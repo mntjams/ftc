@@ -1,4 +1,5 @@
 """An epoch narrows the OpenMP team to FORT_RESIDENT_HOST_THREADS and gives the count back when it ends."""
+
 import os
 import shutil
 import subprocess
@@ -8,14 +9,14 @@ import pytest
 
 RUNTIME = Path(__file__).resolve().parents[1] / "runtime"
 
-CUDA = r'''
+CUDA = r"""
 #include <cuda_runtime.h>
 extern "C" int available() {
     int n=0; return cudaGetDeviceCount(&n)==cudaSuccess && n>0;
 }
-'''
+"""
 
-FORTRAN = r'''
+FORTRAN = r"""
 program test
   use iso_c_binding
   use omp_lib
@@ -41,7 +42,7 @@ program test
   print '(a,i0)', 'kept ', omp_get_max_threads()
   call owner%close()
 end program
-'''
+"""
 
 
 @pytest.mark.cuda
@@ -62,8 +63,21 @@ def test_the_team_is_narrowed_only_while_the_epoch_lasts(tmp_path):
     objects = []
     for path in (cuda, RUNTIME / "scoped_runtime.cu"):
         obj = tmp_path / (path.stem + ".o")
-        run([nvcc, "-std=c++17", "-ccbin", host, "-Xcompiler=-fopenmp", "-I", str(RUNTIME), "-c", str(path),
-             "-o", str(obj)])
+        run(
+            [
+                nvcc,
+                "-std=c++17",
+                "-ccbin",
+                host,
+                "-Xcompiler=-fopenmp",
+                "-I",
+                str(RUNTIME),
+                "-c",
+                str(path),
+                "-o",
+                str(obj),
+            ]
+        )
         objects.append(str(obj))
     for path in (RUNTIME / "scoped_memory.f90", RUNTIME / "resident_domain.f90", source):
         obj = tmp_path / (path.stem + ".o")

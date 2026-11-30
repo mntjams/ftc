@@ -15,7 +15,11 @@ from compiler.offload.config import OffloadConfig
 
 
 def compile_kernel_entry(
-    source_file: Path, kernel: str, *, options: CompilerOptions, offload_config: OffloadConfig,
+    source_file: Path,
+    kernel: str,
+    *,
+    options: CompilerOptions,
+    offload_config: OffloadConfig,
     common_header: str = "common_functions.cuh",
 ) -> tuple[FunctionIR, ExecutionPlan, GeneratedSources]:
     """Lower, schedule and emit one entry. Nothing is written."""
@@ -49,8 +53,12 @@ def kernel_entry_report(
         "numerical_contract": sources.numerical_contract,
         "build_sources": [
             *[{**item, "role": "common_runtime"} for item in sources.scoped["runtime"]["sources"]],
-            {"path": "shared_entry.cu", "language": "cuda", "role": "shared_entry",
-             "numerical_contract": sources.numerical_contract},
+            {
+                "path": "shared_entry.cu",
+                "language": "cuda",
+                "role": "shared_entry",
+                "numerical_contract": sources.numerical_contract,
+            },
             {"path": "shared_interface.f90", "language": "fortran", "role": "shared_entry"},
         ],
         "scoped": sources.scoped,

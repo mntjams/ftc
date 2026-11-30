@@ -30,9 +30,14 @@ def test_public_runtime_cli_from_independent_checkout(tmp_path):
     caller.mkdir()
     destination = caller / "generated"
     environment = {**os.environ, "PYTHONPATH": str(checkout)}
-    result = subprocess.run([sys.executable, "-m", "compiler", "--emit-scoped-runtime", "--json",
-                             "--output-dir", str(destination)], cwd=caller, env=environment,
-                            capture_output=True, text=True, timeout=60)
+    result = subprocess.run(
+        [sys.executable, "-m", "compiler", "--emit-scoped-runtime", "--json", "--output-dir", str(destination)],
+        cwd=caller,
+        env=environment,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
     assert result.returncode == 0, result.stdout + result.stderr
     report = json.loads(result.stdout)
     assert report["supported"] is True

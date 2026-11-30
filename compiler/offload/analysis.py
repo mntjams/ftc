@@ -137,8 +137,7 @@ def _safe_query(expression: Expr, parameters: frozenset[Symbol]) -> bool:
     if isinstance(expression, Binary):
         if expression.operator == "/":
             denominator = _constant(expression.right)
-            return (denominator is not None and denominator > 0
-                    and _safe_query(expression.left, parameters))
+            return denominator is not None and denominator > 0 and _safe_query(expression.left, parameters)
         return expression.operator in {"+", "-", "*"} and all(
             _safe_query(value, parameters) for value in (expression.left, expression.right)
         )
@@ -351,8 +350,7 @@ def _unit_footprints(unit: Unit, parameters: frozenset[Symbol]) -> Unit:
                     # Retire only points whose resolved coordinates depend on
                     # the changed scalar. Unrelated numerical temporaries do
                     # not erase an earlier same-iteration array definition.
-                    defined_points[:] = [point for point in defined_points
-                                         if symbol not in referenced_symbols(point)]
+                    defined_points[:] = [point for point in defined_points if symbol not in referenced_symbols(point)]
                     value = _resolve(statement.value, definitions)
                     # Only scalar integer expressions can affect physical maps.
                     if (
@@ -403,7 +401,8 @@ def _protected_scalar_inputs(region: ParallelRegion, parameters: frozenset[Symbo
     def reads(expression: Expr, guarded: bool) -> None:
         target = protected if guarded else unconditional
         target.update(
-            node.symbol for node in walk_expr(expression)
+            node.symbol
+            for node in walk_expr(expression)
             if isinstance(node, Reference) and node.symbol in parameters and not node.symbol.rank
         )
 

@@ -3,6 +3,7 @@
 ``lend_storage`` lets the domain lend the storage of temporary arrays;
 ``addressable_arrays`` gives the arrays a domain can bind the TARGET attribute.
 """
+
 from __future__ import annotations
 
 import re
@@ -39,13 +40,17 @@ def lend_storage(text: str, domain: ResidentDomain, temporaries: Mapping[str, It
 
     def margin(node: Base) -> str:
         line = lines[span(node)[0] - 1]
-        return line[:len(line) - len(line.lstrip())]
+        return line[: len(line) - len(line.lstrip())]
 
     def block(node: Base, calls: Iterable[str]) -> str:
         indent = margin(node)
-        body = [f"{indent}block", f"{indent}  use, intrinsic :: iso_c_binding, only: c_int64_t",
-                f"{indent}  use {domain.module}, only: {domain.object}",
-                *(f"{indent}  {call}" for call in calls), f"{indent}end block"]
+        body = [
+            f"{indent}block",
+            f"{indent}  use, intrinsic :: iso_c_binding, only: c_int64_t",
+            f"{indent}  use {domain.module}, only: {domain.object}",
+            *(f"{indent}  {call}" for call in calls),
+            f"{indent}end block",
+        ]
         return "".join(line + "\n" for line in body)
 
     for scope in procedures_of(parse_fortran(text)):
@@ -55,8 +60,7 @@ def lend_storage(text: str, domain: ResidentDomain, temporaries: Mapping[str, It
         found: dict[str, set[str]] = {"declared": set(), "allocated": set(), "deallocated": set()}
         local: list[tuple[int, int, str]] = []
         # The procedure's own declarations and statements: an internal procedure's names are its own.
-        own = [part for part in scope.node.content
-               if kind_of(part) in {"Specification_Part", "Execution_Part"}]
+        own = [part for part in scope.node.content if kind_of(part) in {"Specification_Part", "Execution_Part"}]
         for node in walk(own):
             kind = type(node).__name__
             if kind == "Type_Declaration_Stmt":
@@ -66,8 +70,14 @@ def lend_storage(text: str, domain: ResidentDomain, temporaries: Mapping[str, It
                     continue
                 attrs = [item.strip() for item in re.split(r",(?![^()]*\))", str(attributes))] if attributes else []
                 kept = ", ".join([str(dtype), *attrs])
-                lent = ", ".join([str(dtype), *(item for item in attrs if item.lower() not in {"allocatable", "target"}),
-                                  "POINTER", "CONTIGUOUS"])
+                lent = ", ".join(
+                    [
+                        str(dtype),
+                        *(item for item in attrs if item.lower() not in {"allocatable", "target"}),
+                        "POINTER",
+                        "CONTIGUOUS",
+                    ]
+                )
                 others = [str(entity) for entity in entities.items if entity not in mine]
                 indent = margin(node)
                 replacement = [f"{indent}{kept} :: {', '.join(others)}\n"] if others else []
@@ -81,14 +91,19 @@ def lend_storage(text: str, domain: ResidentDomain, temporaries: Mapping[str, It
                 calls: list[str] = []
                 for item in objects:
                     name = str(item.items[0])
-                    bounds = [(str(axis.items[0]) if axis.items[0] is not None else "1", str(axis.items[1]))
-                              for axis in item.items[1].items]
+                    bounds = [
+                        (str(axis.items[0]) if axis.items[0] is not None else "1", str(axis.items[1]))
+                        for axis in item.items[1].items
+                    ]
                     # One place in the source, one piece of storage per shape it is asked for.
-                    site = int.from_bytes(sha256(f"{scope.qualified}::{name.lower()}".encode()).digest()[:8],
-                                          "big") & ((1 << 63) - 1)
-                    calls.append(f"call {domain.object}%work({site}_c_int64_t, &\n"
-                                 f"{margin(node)}    [integer :: {', '.join(lower for lower, _upper in bounds)}], &\n"
-                                 f"{margin(node)}    [integer :: {', '.join(upper for _lower, upper in bounds)}], {name})")
+                    site = int.from_bytes(sha256(f"{scope.qualified}::{name.lower()}".encode()).digest()[:8], "big") & (
+                        (1 << 63) - 1
+                    )
+                    calls.append(
+                        f"call {domain.object}%work({site}_c_int64_t, &\n"
+                        f"{margin(node)}    [integer :: {', '.join(lower for lower, _upper in bounds)}], &\n"
+                        f"{margin(node)}    [integer :: {', '.join(upper for _lower, upper in bounds)}], {name})"
+                    )
                     found["allocated"].add(name.lower())
                 local.append((*span(node), block(node, calls)))
             elif kind == "Deallocate_Stmt":
@@ -105,7 +120,7 @@ def lend_storage(text: str, domain: ResidentDomain, temporaries: Mapping[str, It
     if set(done) != {procedure for procedure, names in wanted.items() if names}:
         raise ValueError("A procedure with temporary arrays is not in its source")
     for first, last, replacement in sorted(changes, reverse=True):
-        lines[first - 1:last] = [replacement]
+        lines[first - 1 : last] = [replacement]
     return "".join(lines)
 
 
@@ -158,13 +173,19 @@ def addressable_arrays(text: str, *, own: bool = True) -> str:
             continue
         dtype, attributes, entities = node.items
         attrs = str(attributes).lower()
-        if (not re.match(r"(?i)^(real|integer|logical|type\s*\()", str(dtype))
-                or re.search(r"\b(target|parameter|pointer)\b", attrs)):
+        if not re.match(r"(?i)^(real|integer|logical|type\s*\()", str(dtype)) or re.search(
+            r"\b(target|parameter|pointer)\b", attrs
+        ):
             continue
         is_array = "dimension" in attrs or any(entity.items[1] is not None for entity in entities.items)
         parent = node.parent
         while parent is not None and type(parent).__name__ not in {
-                "Module", "Derived_Type_Def", "Main_Program", *_PROCEDURES, *_BODIES}:
+            "Module",
+            "Derived_Type_Def",
+            "Main_Program",
+            *_PROCEDURES,
+            *_BODIES,
+        }:
             parent = getattr(parent, "parent", None)
         if not is_array or parent is None or type(parent).__name__ == "Derived_Type_Def":
             continue
@@ -185,5 +206,5 @@ def addressable_arrays(text: str, *, own: bool = True) -> str:
         before, after = str(node).split("::", 1)
         changes.append((first, last, before.rstrip() + ", TARGET ::" + after + "\n"))
     for first, last, replacement in sorted(changes, reverse=True):
-        lines[first - 1:last] = [replacement]
+        lines[first - 1 : last] = [replacement]
     return "".join(lines)

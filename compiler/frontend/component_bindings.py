@@ -66,10 +66,14 @@ class ComponentAccess:
     indices: tuple[Base, ...] = field(default=(), compare=False, repr=False)
 
     def public(self) -> ComponentAccessRecord:
-        return {"resource": self.binding.root, "object_resource": self.root_binding.root,
-                "component_path": list(self.path), "source_selector": str(self.selector),
-                "descriptor": self.binding.public(),
-                "evaluation": "original reached source point; no selector evaluation during analysis"}
+        return {
+            "resource": self.binding.root,
+            "object_resource": self.root_binding.root,
+            "component_path": list(self.path),
+            "source_selector": str(self.selector),
+            "descriptor": self.binding.public(),
+            "evaluation": "original reached source point; no selector evaluation during analysis",
+        }
 
 
 def register_types(analysis: SourceEffects, scope: Scope, spec: Base | None) -> None:
@@ -86,8 +90,11 @@ def register_types(analysis: SourceEffects, scope: Scope, spec: Base | None) -> 
         flags = tuple(str(item).lower() for item in children_of(attributes))
         if "public" in flags or "private" in flags:
             scope.access.setdefault(name, "public" in flags)
-        reason = ("parameterized or extended derived types require a complete field-layout proof"
-                  if parameters is not None or any(flag.startswith("extends") for flag in flags) else None)
+        reason = (
+            "parameterized or extended derived types require a complete field-layout proof"
+            if parameters is not None or any(flag.startswith("extends") for flag in flags)
+            else None
+        )
         members: dict[str, _Member]
         members, private = {}, False
         for part in children_of(node):
@@ -109,8 +116,9 @@ def register_types(analysis: SourceEffects, scope: Scope, spec: Base | None) -> 
     scope.component_types = schemas
 
 
-def _schema(analysis: SourceEffects, scope: Scope, name: str,
-            visited: frozenset[tuple[int, str]] = frozenset()) -> ComponentSchema | None:
+def _schema(
+    analysis: SourceEffects, scope: Scope, name: str, visited: frozenset[tuple[int, str]] = frozenset()
+) -> ComponentSchema | None:
     name = name.lower()
     key = id(scope), name
     if key in visited:
@@ -144,8 +152,9 @@ def _typename(dtype: Base | str) -> str | None:
     return match.group(1) if match else None
 
 
-def _field_binding(analysis: SourceEffects, scope: Scope, parent: Binding, member: str, node: Base, *,
-                   consumer_scope: Scope) -> tuple[Binding, Scope]:
+def _field_binding(
+    analysis: SourceEffects, scope: Scope, parent: Binding, member: str, node: Base, *, consumer_scope: Scope
+) -> tuple[Binding, Scope]:
     from compiler.frontend.source_effects import Binding
 
     typename = _typename(parent.dtype)
@@ -170,8 +179,14 @@ def _field_binding(analysis: SourceEffects, scope: Scope, parent: Binding, membe
             base, width = declared_type(dtype, schema.scope.kinds, SourceLocation(str(scope.path)))
         except CompilationError as error:
             raise CompilationError("source component kind is not fixed: " + member) from error
-        if (base, width) not in {("real", 4), ("real", 8), ("integer", 4), ("integer", 8),
-                                 ("logical", 1), ("logical", 4)}:
+        if (base, width) not in {
+            ("real", 4),
+            ("real", 8),
+            ("integer", 4),
+            ("integer", 8),
+            ("logical", 1),
+            ("logical", 4),
+        }:
             raise CompilationError("unsupported source component numeric kind: " + member)
     elif _typename(dtype):
         base, width = str(dtype).lower(), None
@@ -196,8 +211,18 @@ def _field_binding(analysis: SourceEffects, scope: Scope, parent: Binding, membe
     if len(axes) > 4:
         raise CompilationError("source component rank exceeds supported layout: " + member)
     inherited = parent.attributes & {"save", "target", "contiguous", "intent"}
-    binding = Binding(str(node).lower(), parent.root + "%" + member, base, width, len(axes), parent.intent,
-                      frozenset(flags | inherited), tuple(lowers), tuple(axis.items[0] for axis in axes), axes)
+    binding = Binding(
+        str(node).lower(),
+        parent.root + "%" + member,
+        base,
+        width,
+        len(axes),
+        parent.intent,
+        frozenset(flags | inherited),
+        tuple(lowers),
+        tuple(axis.items[0] for axis in axes),
+        axes,
+    )
     binding.component_object = getattr(parent, "component_object", parent)
     return binding, schema.scope
 
@@ -224,26 +249,43 @@ def _element_field(analysis: SourceEffects, scope: Scope, node: Base) -> Compone
         raise CompilationError("source component object is unresolved: " + str(reference.items[0]))
     indices = tuple(children_of(reference.items[1]))
     if root.rank != 1 or len(indices) != 1 or kind_of(indices[0]) == "Subscript_Triplet":
-        raise ComponentAccessUnsupported("source component needs one element of a rank-one array of derived type: "
-                                         + str(node))
+        raise ComponentAccessUnsupported(
+            "source component needs one element of a rank-one array of derived type: " + str(node)
+        )
     if root.attributes & {"pointer", "optional", "volatile", "asynchronous"}:
         raise CompilationError("source component object association or lifetime is uncertain: " + root.root)
-    field_binding, field_scope = _field_binding(analysis, root.declaring_scope or scope, root, str(member).lower(),
-                                                node, consumer_scope=scope)
+    field_binding, field_scope = _field_binding(
+        analysis, root.declaring_scope or scope, root, str(member).lower(), node, consumer_scope=scope
+    )
     numeric = (field_binding.dtype, field_binding.kind)
-    vector = field_binding.rank == 1 and numeric in {("real", 4), ("real", 8), ("integer", 4)} \
-        and len(selected) <= 1 and not any(kind_of(item) == "Subscript_Triplet" for item in selected)
-    if not vector and (field_binding.rank or selected or numeric not in {("real", 4), ("real", 8), ("integer", 4),
-                                                                         ("logical", 4)}):
-        raise ComponentStorageUnsupported("an element field needs a REAL, default INTEGER or default LOGICAL "
-                                          "component that is a scalar or, but for LOGICAL, a vector: " + str(node))
+    vector = (
+        field_binding.rank == 1
+        and numeric in {("real", 4), ("real", 8), ("integer", 4)}
+        and len(selected) <= 1
+        and not any(kind_of(item) == "Subscript_Triplet" for item in selected)
+    )
+    if not vector and (
+        field_binding.rank or selected or numeric not in {("real", 4), ("real", 8), ("integer", 4), ("logical", 4)}
+    ):
+        raise ComponentStorageUnsupported(
+            "an element field needs a REAL, default INTEGER or default LOGICAL "
+            "component that is a scalar or, but for LOGICAL, a vector: " + str(node)
+        )
     # A vector field has its own axis ahead of the objects': every element of it, or the one selected.
-    own = (field_binding.lower_bounds, field_binding.lower_bound_nodes, field_binding.shape_nodes) if vector \
+    own = (
+        (field_binding.lower_bounds, field_binding.lower_bound_nodes, field_binding.shape_nodes)
+        if vector
         else ((), (), ())
-    binding = replace(field_binding, name=root.name + "%" + str(member).lower(), rank=root.rank + len(own[0]),
-                      attributes=frozenset((field_binding.attributes | {"element_field"}) - {"allocatable"}),
-                      lower_bounds=(*own[0], *root.lower_bounds), lower_bound_nodes=(*own[1], *root.lower_bound_nodes),
-                      shape_nodes=(*own[2], *root.shape_nodes))
+    )
+    binding = replace(
+        field_binding,
+        name=root.name + "%" + str(member).lower(),
+        rank=root.rank + len(own[0]),
+        attributes=frozenset((field_binding.attributes | {"element_field"}) - {"allocatable"}),
+        lower_bounds=(*own[0], *root.lower_bounds),
+        lower_bound_nodes=(*own[1], *root.lower_bound_nodes),
+        shape_nodes=(*own[2], *root.shape_nodes),
+    )
     binding.component_object = root
     if vector and not selected:
         upper = field_scope.constant(field_binding.shape_nodes[0].items[1])
@@ -261,12 +303,17 @@ def component_access(analysis: SourceEffects, scope: Scope, node: Base) -> Compo
 def _component_access(analysis: SourceEffects, scope: Scope, node: Base) -> ComponentAccess:
     """What a ``Data_Ref`` accesses."""
     parts = tuple(node.items)
-    if (getattr(analysis, '_native_metadata', False) and parts and kind_of(parts[0]) == 'Part_Ref'):
+    if getattr(analysis, "_native_metadata", False) and parts and kind_of(parts[0]) == "Part_Ref":
         from compiler.frontend.native_metadata import access
+
         return access(analysis, scope, node)
     # Resident entries bind a field of every element as one array; other consumers keep the boundary.
-    if (getattr(analysis, "element_fields", False) and len(parts) == 2 and kind_of(parts[0]) == "Part_Ref"
-            and kind_of(parts[1]) in {"Name", "Part_Ref"}):
+    if (
+        getattr(analysis, "element_fields", False)
+        and len(parts) == 2
+        and kind_of(parts[0]) == "Part_Ref"
+        and kind_of(parts[1]) in {"Name", "Part_Ref"}
+    ):
         return _element_field(analysis, scope, node)
     if len(parts) < 2 or kind_of(parts[0]) != "Name":
         raise ComponentAccessUnsupported("source component needs one scalar variable object: " + str(node))
@@ -292,13 +339,11 @@ def _component_access(analysis: SourceEffects, scope: Scope, node: Base) -> Comp
             indices = tuple(children_of(part.items[1]))
         else:
             raise CompilationError("source component selector needs a fixed field path: " + str(node))
-        current, defining_scope = _field_binding(analysis, defining_scope, current, member, node,
-                                                consumer_scope=scope)
+        current, defining_scope = _field_binding(analysis, defining_scope, current, member, node, consumer_scope=scope)
         path.append(member)
     if indices and (not current.rank or len(indices) != current.rank):
         raise CompilationError("source component subscript rank differs from its declaration")
-    current.name = "%".join(str(part.items[0] if kind_of(part) == "Part_Ref" else part).lower()
-                            for part in parts)
+    current.name = "%".join(str(part.items[0] if kind_of(part) == "Part_Ref" else part).lower() for part in parts)
     return ComponentAccess(current, getattr(root, "component_object", root), node, tuple(path), indices)
 
 
@@ -362,8 +407,11 @@ def register_associates(analysis: SourceEffects, routine: Routine) -> None:
                     else:
                         raise CompilationError("source ASSOCIATE requires an original scalar variable selector")
                     binding = access.binding
-                    if access.indices or binding.rank or binding.attributes & {
-                            "pointer", "allocatable", "optional", "volatile", "asynchronous"}:
+                    if (
+                        access.indices
+                        or binding.rank
+                        or binding.attributes & {"pointer", "allocatable", "optional", "volatile", "asynchronous"}
+                    ):
                         raise CompilationError("source ASSOCIATE selector association or bounds are unsupported")
                     if alias in child.bindings:
                         raise CompilationError("duplicate source ASSOCIATE alias: " + alias)

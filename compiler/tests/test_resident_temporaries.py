@@ -1,4 +1,5 @@
 """A procedure's temporary arrays get storage the domain lends, instead of an allocation in every call."""
+
 from fparser.two.Fortran2003 import Allocate_Stmt, Deallocate_Stmt
 from fparser.two.utils import walk
 
@@ -40,8 +41,11 @@ def prepared(tmp_path, *, use="", more=""):
     tmp_path.mkdir(exist_ok=True)
     source = tmp_path / "smooth.f90"
     source.write_text(SOURCE.format(use=use, more=more))
-    result = prepare(ResidentProject((source,), (Selection("all", ("smooth::twice",)),)), tmp_path / "prepared",
-                     fortran=required_fortran())
+    result = prepare(
+        ResidentProject((source,), (Selection("all", ("smooth::twice",)),)),
+        tmp_path / "prepared",
+        fortran=required_fortran(),
+    )
     return result, (tmp_path / "prepared/sources/smooth.f90").read_text()
 
 
@@ -51,7 +55,7 @@ def test_an_array_allocated_and_deallocated_in_each_call_is_lent_by_the_domain(t
     # A pointer takes what the domain lends; the two statements ask the domain.
     assert "REAL(KIND = 8), POINTER, CONTIGUOUS :: old(:, :, :)" in text
     assert "allocate(old" not in text
-    work = text[text.index("call resident%work("):]
+    work = text[text.index("call resident%work(") :]
     assert "[integer :: 0, 1, 1], &\n" in work
     assert "[integer :: n + 1, n, n], old)" in work
     assert work.index("call resident_require(fort_device_run(") < work.index("call resident%work_done(old)")
@@ -61,28 +65,39 @@ def test_an_array_allocated_and_deallocated_in_each_call_is_lent_by_the_domain(t
 
 
 def test_an_array_used_in_a_way_a_pointer_would_change_stays_an_allocation(tmp_path):
-    for number, (use, more) in enumerate((
+    for number, (use, more) in enumerate(
+        (
             # Whether it is allocated is asked, the whole array is written out, it is handed to unknown code.
-            ("if (allocated(old)) n = n", ""), ("print *, old", ""), ("call other(old)", ""),
+            ("if (allocated(old)) n = n", ""),
+            ("print *, old", ""),
+            ("call other(old)", ""),
             # Another array shares its statement and is no temporary of this kind.
-            ("", ", line(:)"))):
-        source = SOURCE if more == "" else SOURCE.replace("allocate(old(0:n+1, n, n))",
-                                                          "allocate(old(0:n+1, n, n), line(n))").replace(
-                                                              "deallocate(old)", "deallocate(old, line)")
+            ("", ", line(:)"),
+        )
+    ):
+        source = (
+            SOURCE
+            if more == ""
+            else SOURCE.replace("allocate(old(0:n+1, n, n))", "allocate(old(0:n+1, n, n), line(n))").replace(
+                "deallocate(old)", "deallocate(old, line)"
+            )
+        )
         directory = tmp_path / str(number)
         directory.mkdir()
         path = directory / "smooth.f90"
         path.write_text(source.format(use=use, more=more))
-        result = prepare(ResidentProject((path,), (Selection("all", ("smooth::twice",)),)), directory / "prepared",
-                         fortran=required_fortran())
+        result = prepare(
+            ResidentProject((path,), (Selection("all", ("smooth::twice",)),)),
+            directory / "prepared",
+            fortran=required_fortran(),
+        )
         assert result["temporaries"] == [], use or more
         assert "allocate(old" in (directory / "prepared/sources/smooth.f90").read_text()
 
 
 def test_each_allocation_needs_its_deallocation_among_the_same_statements():
     def paired(body):
-        tree = parse_fortran("subroutine s(n)\ninteger :: n, i\nreal, allocatable :: a(:,:,:)\n"
-                             f"{body}end subroutine\n")
+        tree = parse_fortran(f"subroutine s(n)\ninteger :: n, i\nreal, allocatable :: a(:,:,:)\n{body}end subroutine\n")
         return _paired(walk(tree, Allocate_Stmt), walk(tree, Deallocate_Stmt))
 
     pair = "allocate(a(n,n,n))\na = 0\ndeallocate(a)\n"

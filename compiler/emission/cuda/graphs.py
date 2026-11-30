@@ -23,11 +23,7 @@ def graph_group_eligible(
     for region in regions:
         if protected[region.id]:
             return False
-        expressions = [
-            expression
-            for loop in region.loops
-            for expression in loop.header_expressions()
-        ]
+        expressions = [expression for loop in region.loops for expression in loop.header_expressions()]
         expressions += [
             expression
             for footprint in units[region.id].footprints
@@ -75,16 +71,23 @@ def generate_graph_group(
     """
     if len(regions) != 1 and not merged:
         raise ValueError("Deferred enqueue accepts exactly one checked task")
-    if merged and (prepared_access is not None or len(regions) < 2
-                   or len({region_schedule(region).cuda_threads for region in regions}) != 1):
+    if merged and (
+        prepared_access is not None
+        or len(regions) < 2
+        or len({region_schedule(region).cuda_threads for region in regions}) != 1
+    ):
         raise ValueError("A merged launch queues several regions with one block size")
-    declarations = [*prologue] + ([
-        f"fort_scope_graph_member_v1 fort_graph_members[{len(regions)}]{{}};",
-        "std::size_t fort_graph_count = 0, fort_graph_points = 0;",
-    ] if merged else [
-        f"fort_scope_graph_task_v1 fort_graph_tasks[{len(regions)}]{{}};",
-        "std::size_t fort_graph_count = 0;",
-    ])
+    declarations = [*prologue] + (
+        [
+            f"fort_scope_graph_member_v1 fort_graph_members[{len(regions)}]{{}};",
+            "std::size_t fort_graph_count = 0, fort_graph_points = 0;",
+        ]
+        if merged
+        else [
+            f"fort_scope_graph_task_v1 fort_graph_tasks[{len(regions)}]{{}};",
+            "std::size_t fort_graph_count = 0;",
+        ]
+    )
     all_arguments: list[str] = []
     preparations: list[str] = []
     array_updates: list[str] = []
@@ -134,23 +137,27 @@ def generate_graph_group(
             f"    FORT_SHARED_CHECK({access_name}.export_bindings({prefix}_bindings, {capacity}, &{prefix}_binding_count));",
             f"    {prefix}_active = true;",
         ]
-        code += [
-            f"    fort_graph_members[fort_graph_count++] = {{{prefix}_bindings, {prefix}_binding_count}};",
-            "    if (fort_internal_total > fort_graph_points) fort_graph_points = fort_internal_total;",
-        ] if merged else [
-            f"    auto &{prefix}_task = fort_graph_tasks[fort_graph_count++];",
-            f"    {prefix}_task.bindings = {prefix}_bindings;",
-            f"    {prefix}_task.binding_count = {prefix}_binding_count;",
-            f"    {prefix}_task.kernel.version = FORT_SCOPE_GRAPH_ABI_VERSION;",
-            f"    {prefix}_task.kernel.function = reinterpret_cast<const void *>({kernel_name(region)});",
-            f"    const std::size_t {prefix}_blocks = {blocks};",
-            f"    {prefix}_task.kernel.grid[0] = static_cast<unsigned int>({grid_blocks(prefix + '_blocks')});",
-            f"    {prefix}_task.kernel.grid[1] = {prefix}_task.kernel.grid[2] = 1;",
-            f"    {prefix}_task.kernel.block[0] = {schedule.cuda_threads};",
-            f"    {prefix}_task.kernel.block[1] = {prefix}_task.kernel.block[2] = 1;",
-            f"    {prefix}_task.kernel.arguments = {prefix}_parameters;",
-            f"    {prefix}_task.kernel.argument_count = {len(arguments)};",
-        ]
+        code += (
+            [
+                f"    fort_graph_members[fort_graph_count++] = {{{prefix}_bindings, {prefix}_binding_count}};",
+                "    if (fort_internal_total > fort_graph_points) fort_graph_points = fort_internal_total;",
+            ]
+            if merged
+            else [
+                f"    auto &{prefix}_task = fort_graph_tasks[fort_graph_count++];",
+                f"    {prefix}_task.bindings = {prefix}_bindings;",
+                f"    {prefix}_task.binding_count = {prefix}_binding_count;",
+                f"    {prefix}_task.kernel.version = FORT_SCOPE_GRAPH_ABI_VERSION;",
+                f"    {prefix}_task.kernel.function = reinterpret_cast<const void *>({kernel_name(region)});",
+                f"    const std::size_t {prefix}_blocks = {blocks};",
+                f"    {prefix}_task.kernel.grid[0] = static_cast<unsigned int>({grid_blocks(prefix + '_blocks')});",
+                f"    {prefix}_task.kernel.grid[1] = {prefix}_task.kernel.grid[2] = 1;",
+                f"    {prefix}_task.kernel.block[0] = {schedule.cuda_threads};",
+                f"    {prefix}_task.kernel.block[1] = {prefix}_task.kernel.block[2] = 1;",
+                f"    {prefix}_task.kernel.arguments = {prefix}_parameters;",
+                f"    {prefix}_task.kernel.argument_count = {len(arguments)};",
+            ]
+        )
         for index, (_dtype, value, array) in enumerate(arguments):
             assignment = f"{prefix}_values.value_{index} = {value};"
             if array is None:
@@ -192,27 +199,30 @@ def generate_graph_group(
     )
     if merged:
         threads = region_schedule(regions[0]).cuda_threads
-        submit = "\n".join([
-            "if (!fort_graph_count) return FORT_SCOPE_OK;",
-            "void *fort_graph_parameters[] = {" + ", ".join("&" + value for value in all_arguments) + "};",
-            "const std::size_t fort_graph_argument_sizes[] = {"
-            + ", ".join(f"sizeof({value})" for value in all_arguments) + "};",
-            "fort_scope_kernel_v1 fort_graph_kernel{};",
-            "fort_graph_kernel.version = FORT_SCOPE_GRAPH_ABI_VERSION;",
-            f"fort_graph_kernel.function = reinterpret_cast<const void *>({group_kernel_name(regions)});",
-            # Every thread strides through each member, so the largest member sizes the grid.
-            f"const std::size_t fort_graph_blocks = (fort_graph_points - 1) / {threads} + 1;",
-            f"fort_graph_kernel.grid[0] = static_cast<unsigned int>({grid_blocks('fort_graph_blocks')});",
-            "fort_graph_kernel.grid[1] = fort_graph_kernel.grid[2] = 1;",
-            f"fort_graph_kernel.block[0] = {threads};",
-            "fort_graph_kernel.block[1] = fort_graph_kernel.block[2] = 1;",
-            "fort_graph_kernel.arguments = fort_graph_parameters;",
-            f"fort_graph_kernel.argument_count = {len(all_arguments)};",
-            f"FORT_SHARED_CHECK(fort_scope_graph_enqueue_members_v1(fort_context, {group_key}ULL, &fort_graph_kernel, "
-            "fort_graph_argument_sizes, fort_graph_members, fort_graph_count));",
-            "fort_graph_queued = true;",
-            "return FORT_SCOPE_OK;",
-        ])
+        submit = "\n".join(
+            [
+                "if (!fort_graph_count) return FORT_SCOPE_OK;",
+                "void *fort_graph_parameters[] = {" + ", ".join("&" + value for value in all_arguments) + "};",
+                "const std::size_t fort_graph_argument_sizes[] = {"
+                + ", ".join(f"sizeof({value})" for value in all_arguments)
+                + "};",
+                "fort_scope_kernel_v1 fort_graph_kernel{};",
+                "fort_graph_kernel.version = FORT_SCOPE_GRAPH_ABI_VERSION;",
+                f"fort_graph_kernel.function = reinterpret_cast<const void *>({group_kernel_name(regions)});",
+                # Every thread strides through each member, so the largest member sizes the grid.
+                f"const std::size_t fort_graph_blocks = (fort_graph_points - 1) / {threads} + 1;",
+                f"fort_graph_kernel.grid[0] = static_cast<unsigned int>({grid_blocks('fort_graph_blocks')});",
+                "fort_graph_kernel.grid[1] = fort_graph_kernel.grid[2] = 1;",
+                f"fort_graph_kernel.block[0] = {threads};",
+                "fort_graph_kernel.block[1] = fort_graph_kernel.block[2] = 1;",
+                "fort_graph_kernel.arguments = fort_graph_parameters;",
+                f"fort_graph_kernel.argument_count = {len(all_arguments)};",
+                f"FORT_SHARED_CHECK(fort_scope_graph_enqueue_members_v1(fort_context, {group_key}ULL, &fort_graph_kernel, "
+                "fort_graph_argument_sizes, fort_graph_members, fort_graph_count));",
+                "fort_graph_queued = true;",
+                "return FORT_SCOPE_OK;",
+            ]
+        )
     attempt = [
         *declarations,
         *preparations,

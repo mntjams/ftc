@@ -249,8 +249,17 @@ def _edit(table: Mapping[str, Any], root: Path, where: str) -> Edit:
     between = tuple(table["between"]) if "between" in table else None
     if between is not None and len(between) != 2:
         raise ValueError(f"{where}: between names two pieces of text")
-    return Edit(table["file"], table["action"], text, table.get("procedure"), table.get("function", False),
-                table.get("at"), between, table.get("call"), table.get("module_end"))
+    return Edit(
+        table["file"],
+        table["action"],
+        text,
+        table.get("procedure"),
+        table.get("function", False),
+        table.get("at"),
+        between,
+        table.get("call"),
+        table.get("module_end"),
+    )
 
 
 def load(path: Path) -> Application:
@@ -258,23 +267,58 @@ def load(path: Path) -> Application:
     path = path.resolve(strict=True)
     root = path.parent
     value = tomllib.loads(path.read_text(encoding="utf-8"))
-    _keys(value, {"name", "inputs", "variants", "sources", "program", "addressable", "domain", "held", "selection",
-                  "rewrites", "patch", "rewrite", "edit", "build", "executable", "program_edit", "exclude"}, path.name)
+    _keys(
+        value,
+        {
+            "name",
+            "inputs",
+            "variants",
+            "sources",
+            "program",
+            "addressable",
+            "domain",
+            "held",
+            "selection",
+            "rewrites",
+            "patch",
+            "rewrite",
+            "edit",
+            "build",
+            "executable",
+            "program_edit",
+            "exclude",
+        },
+        path.name,
+    )
     inputs: dict[str, Input] = {}
     for name, table in value.get("inputs", {}).items():
         _keys(table, {"url", "revision", "copy", "suffixes", "names", "clean", "sha256"}, f"inputs.{name}")
         if "sha256" in table and ("revision" in table or "clean" in table):
             raise ValueError(f"inputs.{name}: an archive has a digest, not a revision")
-        inputs[name] = Input(name, table.get("url"), table.get("revision"),
-                             tuple(table["copy"]) if "copy" in table else None, tuple(table.get("suffixes", ())),
-                             tuple(table.get("names", ())), table.get("clean", False), table.get("sha256"))
+        inputs[name] = Input(
+            name,
+            table.get("url"),
+            table.get("revision"),
+            tuple(table["copy"]) if "copy" in table else None,
+            tuple(table.get("suffixes", ())),
+            tuple(table.get("names", ())),
+            table.get("clean", False),
+            table.get("sha256"),
+        )
     variants = {name: tuple(table.get("defines", ())) for name, table in value.get("variants", {}).items()}
     selections: list[Selection] = []
     for table in value.get("selection", ()):
         _keys(table, {"label", "procedures", "minimum_nests", "native_rejections", "assume", "inline"}, "selection")
-        selections.append(Selection(table["label"], tuple(table["procedures"]), table.get("minimum_nests", 0),
-                                    table.get("native_rejections", True), tuple(table.get("assume", ())),
-                                    tuple(table.get("inline", ()))))
+        selections.append(
+            Selection(
+                table["label"],
+                tuple(table["procedures"]),
+                table.get("minimum_nests", 0),
+                table.get("native_rejections", True),
+                tuple(table.get("assume", ())),
+                tuple(table.get("inline", ())),
+            )
+        )
     domain = value.get("domain")
     if domain is not None:
         _keys(domain, {"module", "object", "check", "prefix"}, "domain")
@@ -284,8 +328,21 @@ def load(path: Path) -> Application:
         _keys(table, {"procedure", "array", "handle"}, "held")
         held[table["procedure"], table["array"]] = table["handle"]
     build = value.get("build", {})
-    _keys(build, {"fortran_options", "include", "extra", "resident", "libraries", "link", "resident_link", "cmake",
-                  "source_options"}, "build")
+    _keys(
+        build,
+        {
+            "fortran_options",
+            "include",
+            "extra",
+            "resident",
+            "libraries",
+            "link",
+            "resident_link",
+            "cmake",
+            "source_options",
+        },
+        "build",
+    )
     fields: dict[str, Any] = {key: tuple(item) if isinstance(item, list) else item for key, item in build.items()}
     build = Build(**fields)
     executables: list[Executable] = []
@@ -294,24 +351,39 @@ def load(path: Path) -> Application:
         if table["library"] not in {"native", "resident"}:
             raise ValueError(f"Executable {table['name']} needs the native or the resident library")
         executables.append(Executable(table["name"], table["library"], tuple(table.get("edits", ()))))
-    program_edits = {name: tuple(_edit(table, root, f"program_edit.{name}") for table in tables)
-                     for name, tables in value.get("program_edit", {}).items()}
+    program_edits = {
+        name: tuple(_edit(table, root, f"program_edit.{name}") for table in tables)
+        for name, tables in value.get("program_edit", {}).items()
+    }
     unknown = {name for executable in executables for name in executable.edits} - set(program_edits)
     if unknown:
         raise ValueError("Executables name program edits that are not described: " + ", ".join(sorted(unknown)))
     application = Application(
-        root, value["name"], inputs, variants, tuple(value["sources"]), value["program"],
-        tuple(value.get("addressable", ())), domain, held, tuple(selections),
+        root,
+        value["name"],
+        inputs,
+        variants,
+        tuple(value["sources"]),
+        value["program"],
+        tuple(value.get("addressable", ())),
+        domain,
+        held,
+        tuple(selections),
         {name: tuple(items) for name, items in value.get("rewrites", {}).items()},
         tuple(_edit(table, root, "patch") for table in value.get("patch", ())),
         tuple(_edit(table, root, "rewrite") for table in value.get("rewrite", ())),
-        tuple(_edit(table, root, "edit") for table in value.get("edit", ())), build, tuple(executables), program_edits,
-        tuple(value.get("exclude", ())))
+        tuple(_edit(table, root, "edit") for table in value.get("edit", ())),
+        build,
+        tuple(executables),
+        program_edits,
+        tuple(value.get("exclude", ())),
+    )
     # Where patterns stand for sources, the files they stand for are known when the inputs are.
     if application.program not in application.sources and not any(map(_is_pattern, application.sources)):
         raise ValueError("The program is one of the sources: " + application.program)
-    unknown = application.inputs_of((*application.sources, *application.addressable,
-                                     *build.include, *build.extra, *build.source_options)) - set(inputs)
+    unknown = application.inputs_of(
+        (*application.sources, *application.addressable, *build.include, *build.extra, *build.source_options)
+    ) - set(inputs)
     if unknown:
         raise ValueError("Paths name inputs that are not described: " + ", ".join(sorted(unknown)))
     return application
@@ -334,10 +406,16 @@ def _sources(application: Application, paths: Mapping[str, Path]) -> list[Path]:
         base = paths[prefix[:-1]] if prefix else application.root
         if _is_pattern(str(pattern.parent)):
             raise ValueError("A pattern of sources is one of file names in a directory: " + name)
-        found = [path for path in sorted(pattern.parent.glob(pattern.name)) if path.is_file()
-                 and path not in named and path not in sources
-                 and not any(fnmatchcase(prefix + path.relative_to(base).as_posix(), excluded)
-                             for excluded in application.exclude)]
+        found = [
+            path
+            for path in sorted(pattern.parent.glob(pattern.name))
+            if path.is_file()
+            and path not in named
+            and path not in sources
+            and not any(
+                fnmatchcase(prefix + path.relative_to(base).as_posix(), excluded) for excluded in application.exclude
+            )
+        ]
         if not found and not any(path.is_file() for path in pattern.parent.glob(pattern.name)):
             raise ValueError("A pattern of sources matches no file: " + name)
         sources += found
@@ -355,8 +433,9 @@ def apply_edit(text: str, edit: Edit) -> str:
         start, end = low + start, low + end
     elif edit.between is not None:
         start = find_unique_span(region, edit.between[0], message=f"{edit.file}: expected one {edit.between[0]!r}")[0]
-        tail = find_unique_span(region[start:], edit.between[1],
-                                message=f"{edit.file}: expected one {edit.between[1]!r}")[1]
+        tail = find_unique_span(
+            region[start:], edit.between[1], message=f"{edit.file}: expected one {edit.between[1]!r}"
+        )[1]
         start, end = low + start, low + start + tail
     elif edit.call is not None:
         start, end, _raw, _arguments = find_call_span(text, edit.call, within_routine=edit.procedure)
@@ -391,16 +470,23 @@ def _identity(path: str | Path) -> Identity:
 
 
 def _git(directory: Path, *arguments: str) -> str:
-    return subprocess.run(["git", "-C", str(directory), *arguments], capture_output=True, text=True,
-                          check=True).stdout.strip()
+    return subprocess.run(
+        ["git", "-C", str(directory), *arguments], capture_output=True, text=True, check=True
+    ).stdout.strip()
 
 
 def _check_revision(name: str, source: Path, revision: str, clean: bool) -> None:
     """An input is a git checkout of its revision or of a descendant; a ``clean`` one is exactly that revision."""
     try:
         head = _git(source, "rev-parse", "HEAD")
-        based = subprocess.run(["git", "-C", str(source), "merge-base", "--is-ancestor", revision, head],
-                               capture_output=True, check=False).returncode == 0
+        based = (
+            subprocess.run(
+                ["git", "-C", str(source), "merge-base", "--is-ancestor", revision, head],
+                capture_output=True,
+                check=False,
+            ).returncode
+            == 0
+        )
         changed = clean and _git(source, "status", "--porcelain", "--untracked-files=all")
     except subprocess.CalledProcessError:
         raise ValueError(f"Input {name} must be a git checkout based on {revision}: {source}") from None
@@ -419,8 +505,9 @@ def _copy_tree(source: Path, spec: Input, target: Path, origin: Path | None = No
     for part in spec.copy if spec.copy is not None else (".",):
         root = source / part
         for path in sorted(root.rglob("*")) if root.is_dir() else [root]:
-            if path.is_file() and (not spec.suffixes or path.suffix.lower() in spec.suffixes
-                                   or path.name in spec.names):
+            if path.is_file() and (
+                not spec.suffixes or path.suffix.lower() in spec.suffixes or path.name in spec.names
+            ):
                 files.append(path)
     records: list[dict[str, Identity]] = []
     for path in files:
@@ -455,8 +542,9 @@ def _unpack(name: str, archive: Path, spec: Input, target: Path) -> list[dict[st
         return _copy_tree(root, spec, target, origin=archive)
 
 
-def snapshot_inputs(application: Application, given: Mapping[str, Path], directory: Path, names: Iterable[str]
-                    ) -> tuple[dict[str, Path], dict[str, list[dict[str, Identity]]]]:
+def snapshot_inputs(
+    application: Application, given: Mapping[str, Path], directory: Path, names: Iterable[str]
+) -> tuple[dict[str, Path], dict[str, list[dict[str, Identity]]]]:
     """Copy the named inputs that have a ``copy`` list into ``directory``; return the path of each input.
 
     An input without one is used in place. An input with a ``revision`` is checked against it first. An input with
@@ -490,8 +578,9 @@ def _resolve(name: str, paths: Mapping[str, Path], root: Path) -> Path:
     return root / name
 
 
-def _compare_yield(found: Yield, earlier: Path, reasons: Mapping[str, list[str]],
-                   statements: Mapping[str, list[str]]) -> None:
+def _compare_yield(
+    found: Yield, earlier: Path, reasons: Mapping[str, list[str]], statements: Mapping[str, list[str]]
+) -> None:
     """Say what a preparation yields better than an earlier one, and fail with what it yields worse."""
     record = earlier / "prepared.json"
     if not record.is_file():
@@ -503,14 +592,24 @@ def _compare_yield(found: Yield, earlier: Path, reasons: Mapping[str, list[str]]
     for line in better:
         print(f"Better than in {earlier}:", line, flush=True)
     if worse:
-        raise ValueError(f"The preparation yields less than the one in {earlier}:\n"
-                         + "".join(f"  {line}\n" for line in worse).rstrip("\n"))
+        raise ValueError(
+            f"The preparation yields less than the one in {earlier}:\n"
+            + "".join(f"  {line}\n" for line in worse).rstrip("\n")
+        )
     if not better:
         print("The preparation yields what the one in", earlier, "does", flush=True)
 
 
-def prepare(application: Application, given: Mapping[str, Path], directory: Path, *, variant: str, fortran: str,
-            jobs: int = 1, earlier: Path | None = None) -> PreparedApplication:
+def prepare(
+    application: Application,
+    given: Mapping[str, Path],
+    directory: Path,
+    *,
+    variant: str,
+    fortran: str,
+    jobs: int = 1,
+    earlier: Path | None = None,
+) -> PreparedApplication:
     """Snapshot the inputs and write the resident sources and entries into ``directory``; return the record.
 
     The record says what the preparation yields. With ``earlier``, the
@@ -547,18 +646,21 @@ def prepare(application: Application, given: Mapping[str, Path], directory: Path
         patches.append({"before": before, "after": _identity(path)})
     (directory / "application").mkdir(exist_ok=True)
     (directory / "application" / "source-inputs.json").write_text(
-        json.dumps({"inputs": records, "patches": patches}, indent=2) + "\n")
+        json.dumps({"inputs": records, "patches": patches}, indent=2) + "\n"
+    )
 
     def rewrite(edits: Sequence[Edit]) -> Callable[[str], str]:
         def apply(text: str, edits: Sequence[Edit] = edits) -> str:
             for edit in edits:
                 text = apply_edit(text, edit)
             return text
+
         return apply
 
     # The project names the sources it rewrites by file name.
     rewrites: dict[str, tuple[str | Callable[[str], str], ...]] = {
-        locate(name).name: tuple(items) for name, items in application.rewrites.items()}
+        locate(name).name: tuple(items) for name, items in application.rewrites.items()
+    }
     for rewritten in application.source_rewrites:
         name = locate(rewritten.file).name
         rewrites[name] = (*rewrites.get(name, ()), rewrite((rewritten,)))
@@ -568,28 +670,45 @@ def prepare(application: Application, given: Mapping[str, Path], directory: Path
         return _edited(texts, application.edits, locate)
 
     project = ResidentProject(
-        sources=tuple(sources), selections=application.selections, defines=application.variants[variant],
+        sources=tuple(sources),
+        selections=application.selections,
+        defines=application.variants[variant],
         include=tuple(_resolve(name, paths, application.root) for name in application.build.include),
-        domain=application.domain or DEFAULT_DOMAIN, rewrites=rewrites, edit=edit if application.edits else None, held=application.held,
-        addressable=tuple(_resolve(name, paths, application.root) for name in application.addressable))
+        domain=application.domain or DEFAULT_DOMAIN,
+        rewrites=rewrites,
+        edit=edit if application.edits else None,
+        held=application.held,
+        addressable=tuple(_resolve(name, paths, application.root) for name in application.addressable),
+    )
     prepared = prepare_project(project, directory / "resident", fortran=fortran, jobs=jobs)
     for row in prepared["selections"]:
         print("Generated", row["label"], row["entries"], "entries covering", row["nests"], "source nests", flush=True)
     labels = [selection.label for selection in application.selections]
-    packages = [json.loads((directory / "resident" / (label + "-entries") / "device-entries.json").read_text())
-                for label in labels]
+    packages = [
+        json.loads((directory / "resident" / (label + "-entries") / "device-entries.json").read_text())
+        for label in labels
+    ]
     (directory / "packages.json").write_text(json.dumps(packages, indent=2) + "\n")
     # Where host statements of the selected procedures get arrays back from the device, for reading.
-    (directory / "host-accesses.json").write_text(json.dumps(
-        [{key: item[key] for key in ("procedure", "arrays", "text", "access")} for item in prepared["audit"]],
-        indent=2) + "\n")
+    (directory / "host-accesses.json").write_text(
+        json.dumps(
+            [{key: item[key] for key in ("procedure", "arrays", "text", "access")} for item in prepared["audit"]],
+            indent=2,
+        )
+        + "\n"
+    )
     result: PreparedApplication
-    result = {"version": 3, "application": application.name, "variant": variant,
-              "inputs": {name: str(path) for name, path in paths.items()},
-              "sources": [{**row, "sha256": _identity(row["resident"])["sha256"]} for row in prepared["sources"]],
-              "program": str(program), "entry_directories": prepared["entries"],
-              "packages": str(directory / "packages.json"),
-              "yields": yield_of(packages, prepared["selections"], prepared["audit"])}
+    result = {
+        "version": 3,
+        "application": application.name,
+        "variant": variant,
+        "inputs": {name: str(path) for name, path in paths.items()},
+        "sources": [{**row, "sha256": _identity(row["resident"])["sha256"]} for row in prepared["sources"]],
+        "program": str(program),
+        "entry_directories": prepared["entries"],
+        "packages": str(directory / "packages.json"),
+        "yields": yield_of(packages, prepared["selections"], prepared["audit"]),
+    }
     (directory / "prepared.json").write_text(json.dumps(result, indent=2) + "\n")
     print("Prepared", len(result["entry_directories"]), "GPU entries", flush=True)
     if earlier is not None:
@@ -597,8 +716,19 @@ def prepare(application: Application, given: Mapping[str, Path], directory: Path
     return result
 
 
-def build(application: Application, prepared: PreparedApplication, given: Mapping[str, Path], directory: Path, *,
-          fortran: str, cxx: str, nvcc: str, architecture: str, jobs: int, strict_fp: bool = True) -> Built:
+def build(
+    application: Application,
+    prepared: PreparedApplication,
+    given: Mapping[str, Path],
+    directory: Path,
+    *,
+    fortran: str,
+    cxx: str,
+    nvcc: str,
+    architecture: str,
+    jobs: int,
+    strict_fp: bool = True,
+) -> Built:
     """Compile the native and resident libraries and the executables of a prepared application."""
     from compiler.resident.build import Executable as CMakeExecutable
     from compiler.resident.build import (
@@ -626,8 +756,11 @@ def build(application: Application, prepared: PreparedApplication, given: Mappin
     program = Path(prepared["program"])
     resident_program = next(Path(row["resident"]) for row in prepared["sources"] if row["original"] == str(program))
     extra = [path for path in (_resolve(name, paths, own) for name in application.build.extra) if path.is_file()]
-    native = [Path(row["original"]) for row in prepared["sources"]
-              if row["original"] is not None and Path(row["original"]) != program] + extra
+    native = [
+        Path(row["original"])
+        for row in prepared["sources"]
+        if row["original"] is not None and Path(row["original"]) != program
+    ] + extra
     compiled: PreparedProject = json.loads((directory / "resident" / "prepared.json").read_text())
     resident = resident_sources(compiled, runtime, programs=(program,)) + extra
     resident += [_resolve(name, paths, own) for name in application.build.resident]
@@ -650,9 +783,12 @@ def build(application: Application, prepared: PreparedApplication, given: Mappin
 
     libraries = application.build.libraries
     prologue += [f"find_library(LIB_{lib} NAMES {lib} lib{lib}.so.3 lib{lib}.so.0 REQUIRED)" for lib in libraries]
-    prologue += ["add_library(native_libraries INTERFACE)",
-                 "target_link_libraries(native_libraries INTERFACE "
-                 + " ".join([*application.build.link, *("${LIB_" + lib + "}" for lib in libraries)]) + ")"]
+    prologue += [
+        "add_library(native_libraries INTERFACE)",
+        "target_link_libraries(native_libraries INTERFACE "
+        + " ".join([*application.build.link, *("${LIB_" + lib + "}" for lib in libraries)])
+        + ")",
+    ]
     include = [_resolve(name, paths, own) for name in application.build.include]
     # The main programs are compiled from copies in the build: what the program includes beside itself is in its
     # directory.
@@ -671,25 +807,35 @@ def build(application: Application, prepared: PreparedApplication, given: Mappin
             resolved_source_options[resident_by_original[resolved]] = tuple(options)
     text = cmake_lists(
         application.name,
-        [ObjectLibrary("native", tuple(native), link=("native_libraries",)),
-         ObjectLibrary("resident", tuple(resident), link=("native_libraries", *application.build.resident_link))],
-        [CMakeExecutable(name, source, application.executables[index].library)
-         for index, (name, source) in enumerate(mains.items())],
+        [
+            ObjectLibrary("native", tuple(native), link=("native_libraries",)),
+            ObjectLibrary("resident", tuple(resident), link=("native_libraries", *application.build.resident_link)),
+        ],
+        [
+            CMakeExecutable(name, source, application.executables[index].library)
+            for index, (name, source) in enumerate(mains.items())
+        ],
         include_directories=(*include, runtime),
         definitions=application.variants[prepared["variant"]],
-        fortran_options=application.build.fortran_options, prologue=prologue,
+        fortran_options=application.build.fortran_options,
+        prologue=prologue,
         source_options=resolved_source_options,
-        strict_fp=strict_fp)
+        strict_fp=strict_fp,
+    )
     (directory / "CMakeLists.txt").write_text(text)
     inputs = {str(path): _identity(path)["sha256"] for path in {*native, *resident, *mains.values()}}
     output = configure_and_compile(directory, fortran=fortran, cxx=cxx, nvcc=nvcc, architecture=architecture, jobs=jobs)
     if any(_identity(path)["sha256"] != digest for path, digest in inputs.items()):
         raise ValueError("Build source changed during compilation")
     result: Built
-    result = {"status": "PASS", "strict_fp": strict_fp,
-              "binaries": {name: _identity(output / name) for name in mains},
-              "libraries": {path.name: _identity(path) for path in sorted((output / "lib").glob("*.so"))}
-              if (output / "lib").is_dir() else {}}
+    result = {
+        "status": "PASS",
+        "strict_fp": strict_fp,
+        "binaries": {name: _identity(output / name) for name in mains},
+        "libraries": {path.name: _identity(path) for path in sorted((output / "lib").glob("*.so"))}
+        if (output / "lib").is_dir()
+        else {},
+    }
     (directory / "built.json").write_text(json.dumps(result, indent=2) + "\n")
     print("Built native and resident executables:", output, flush=True)
     return result

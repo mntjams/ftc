@@ -45,8 +45,11 @@ def _parse_args() -> argparse.Namespace:
         action="store_true",
         help="Check every module subroutine and report generation eligibility without writing outputs.",
     )
-    parser.add_argument("--emit-scoped-runtime", action="store_true",
-                        help="Emit the versioned common memory runtime and build manifest; no input required.")
+    parser.add_argument(
+        "--emit-scoped-runtime",
+        action="store_true",
+        help="Emit the versioned common memory runtime and build manifest; no input required.",
+    )
     parser.add_argument(
         "--json", action="store_true", help="Print candidate eligibility or generation results as JSON."
     )
@@ -84,7 +87,9 @@ def _parse_args() -> argparse.Namespace:
         action="store_true",
         help="Print normalized IR, transformations, schedules, addressing proofs, ordered regions, legality, and memory operations.",
     )
-    parser.add_argument("--host-threads", type=int, default=4, help="Total host-thread budget, including GPU coordination.")
+    parser.add_argument(
+        "--host-threads", type=int, default=4, help="Total host-thread budget, including GPU coordination."
+    )
     args = parser.parse_args()
     if args.emit_scoped_runtime:
         if args.input or args.kernel or args.list_candidates:
@@ -161,8 +166,12 @@ def main() -> None:
             _list_candidates(source_file, args, options)
             return
         function, plan, sources = compile_kernel_entry(
-            source_file, args.kernel, options=options, offload_config=_offload_config(args),
-            common_header=args.common_header)
+            source_file,
+            args.kernel,
+            options=options,
+            offload_config=_offload_config(args),
+            common_header=args.common_header,
+        )
         outputs = kernel_entry_outputs(sources, common_header=args.common_header)
     except CompilationError as error:
         if args.json and not args.list_candidates:
@@ -177,8 +186,10 @@ def main() -> None:
         print(format_ir(function), file=stream)
         print("\nExecution plan and dependence checks:", file=stream)
         print(format_plan(plan), file=stream)
-        print("\nMemory ownership: caller domain; shared entries use canonical handles and regional coherence.",
-              file=stream)
+        print(
+            "\nMemory ownership: caller domain; shared entries use canonical handles and regional coherence.",
+            file=stream,
+        )
 
     # Publish only after every stage has validated and generated successfully.
     output_dir = write_kernel_entry(outputs, args.output_dir)

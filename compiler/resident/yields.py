@@ -50,8 +50,9 @@ def _named(procedure: str) -> str:
     return procedure.split("::", 1)[-1]
 
 
-def yield_of(packages: Iterable[Mapping[str, Any]], selections: Iterable[Mapping[str, Any]],
-             audit: Iterable[Mapping[str, Any]]) -> Yield:
+def yield_of(
+    packages: Iterable[Mapping[str, Any]], selections: Iterable[Mapping[str, Any]], audit: Iterable[Mapping[str, Any]]
+) -> Yield:
     """The yield of a preparation: of its packages of entries, its selection summaries and its audit."""
     compiled: Counter[str] = Counter()
     host: Counter[str] = Counter()
@@ -61,7 +62,8 @@ def yield_of(packages: Iterable[Mapping[str, Any]], selections: Iterable[Mapping
         for item in package["entries"]:
             compiled[_named(item["region"]["procedure"])] += len(item["region"]["source_loop_spans"])
             sequential[_named(item["region"]["procedure"])] += sum(
-                region["sequential_loops"] for region in item["entry"]["region_execution"])
+                region["sequential_loops"] for region in item["entry"]["region_execution"]
+            )
     for summary in selections:
         for region in summary["rejected"]:
             host[_named(region["procedure"])] += 1
@@ -74,10 +76,14 @@ def yield_of(packages: Iterable[Mapping[str, Any]], selections: Iterable[Mapping
             found[finding["access"]].append(f"{_named(finding['procedure'])}: {' '.join(finding['text'].split())}")
         else:
             accesses[_named(finding["procedure"])] += 1
-    return {"compiled": dict(sorted(compiled.items())), "host": dict(sorted(host.items())),
-            "sequential": {procedure: loops for procedure, loops in sorted(sequential.items()) if loops},
-            "accesses": dict(sorted(accesses.items())),
-            "leaves": sorted(found["leave"]), "publishes": sorted(found["publish"])}
+    return {
+        "compiled": dict(sorted(compiled.items())),
+        "host": dict(sorted(host.items())),
+        "sequential": {procedure: loops for procedure, loops in sorted(sequential.items()) if loops},
+        "accesses": dict(sorted(accesses.items())),
+        "leaves": sorted(found["leave"]),
+        "publishes": sorted(found["publish"]),
+    }
 
 
 def reasons_of(selections: Iterable[Mapping[str, Any]]) -> dict[str, list[str]]:
@@ -102,8 +108,12 @@ def statements_of(audit: Iterable[Mapping[str, Any]]) -> dict[str, list[str]]:
     return statements
 
 
-def compare(before: Yield, found: Yield, reasons: Mapping[str, list[str]],
-            statements: Mapping[str, list[str]] = MappingProxyType({})) -> tuple[list[str], list[str]]:
+def compare(
+    before: Yield,
+    found: Yield,
+    reasons: Mapping[str, list[str]],
+    statements: Mapping[str, list[str]] = MappingProxyType({}),
+) -> tuple[list[str], list[str]]:
     """What a yield has worse than the one ``before`` it, and what it has better, each as sentences.
 
     Worse is a procedure with more loop nests on the host, more loops that
@@ -124,13 +134,15 @@ def compare(before: Yield, found: Yield, reasons: Mapping[str, list[str]],
             why = "; ".join(reasons.get(procedure, ())[:3])
             (worse if now > earlier else better).append(
                 f"{procedure}: {now} loop nests stay on the host, {earlier} before"
-                + (f" ({why})" if why and now > earlier else ""))
+                + (f" ({why})" if why and now > earlier else "")
+            )
     for procedure in sorted({*before["sequential"], *found["sequential"]}):
         now, earlier = found["sequential"].get(procedure, 0), before["sequential"].get(procedure, 0)
         if now != earlier:
             # A loop that no longer runs its iterations at once costs time and nothing else: no nest is lost.
             (worse if now > earlier else better).append(
-                f"{procedure}: entries run {now} loops one iteration after another, {earlier} before")
+                f"{procedure}: entries run {now} loops one iteration after another, {earlier} before"
+            )
     for procedure in sorted({*before["accesses"], *found["accesses"]}):
         now, earlier = found["accesses"].get(procedure, 0), before["accesses"].get(procedure, 0)
         if now != earlier:
@@ -138,7 +150,8 @@ def compare(before: Yield, found: Yield, reasons: Mapping[str, list[str]],
             shown = "".join(f"\n      {statement}" for statement in statements.get(procedure, ())[:12])
             (worse if now > earlier else better).append(
                 f"{procedure}: {now} host statements take arrays from the device, {earlier} before"
-                + (shown if now > earlier else ""))
+                + (shown if now > earlier else "")
+            )
     for key, effect in (("leaves", "ends the stay on the device"), ("publishes", "brings every value back")):
         now, earlier = Counter(found[key]), Counter(before[key])
         for statement in sorted((now - earlier).elements()):

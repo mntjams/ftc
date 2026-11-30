@@ -1,4 +1,5 @@
 """Lent storage at run time: the same results as the native build, and no device allocation per call."""
+
 import os
 import subprocess
 
@@ -48,15 +49,30 @@ def test_a_temporary_keeps_its_device_storage_from_call_to_call(tmp_path):
     project = ResidentProject((module, source), (Selection("all", ("smooth::twice",), minimum_nests=2),))
     prepared = prepare(project, tmp_path / "prepared", fortran=fortran)
     assert prepared["temporaries"] == [{"procedure": "smooth::twice", "name": "old"}]
-    binaries = build(prepared, tmp_path / "built", name="smoother", programs={"smoother": source}, fortran=fortran,
-                     cxx=host, nvcc=nvcc, architecture=architecture,
-                     jobs=min(8, os.cpu_count() or 2))
+    binaries = build(
+        prepared,
+        tmp_path / "built",
+        name="smoother",
+        programs={"smoother": source},
+        fortran=fortran,
+        cxx=host,
+        nvcc=nvcc,
+        architecture=architecture,
+        jobs=min(8, os.cpu_count() or 2),
+    )
 
     def run(name, calls, **variables):
         environment = {key: value for key, value in os.environ.items() if not key.startswith("FORT_")}
         environment.update(OMP_NUM_THREADS="2", OMP_DYNAMIC="FALSE", **variables)
-        result = subprocess.run([str(binaries[name]), str(calls)], cwd=tmp_path, env=environment,
-                                capture_output=True, text=True, timeout=300, check=False)
+        result = subprocess.run(
+            [str(binaries[name]), str(calls)],
+            cwd=tmp_path,
+            env=environment,
+            capture_output=True,
+            text=True,
+            timeout=300,
+            check=False,
+        )
         assert result.returncode == 0, result.stderr[-4000:]
         return result.stdout, result.stderr
 

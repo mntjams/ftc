@@ -1,4 +1,5 @@
 """Integrated lifetime milestone: queued private work survives source returns."""
+
 import os
 import re
 import shutil
@@ -9,7 +10,7 @@ import pytest
 
 RUNTIME = Path(__file__).resolve().parents[1] / "runtime"
 
-CUDA = r'''
+CUDA = r"""
 #include "scoped_runtime.h"
 #include <cuda_runtime.h>
 extern "C" int available() {
@@ -38,9 +39,9 @@ extern "C" int enqueue(int64_t context,int64_t work,int64_t output,double value)
     fort_scope_external_report_v1 report{};
     return fort_scope_external_execute_v1(context,&call,worker,&value,&report);
 }
-'''
+"""
 
-FORTRAN = r'''
+FORTRAN = r"""
 program test
   use iso_c_binding
   use fort_scoped_memory
@@ -136,7 +137,7 @@ program test
   if (any(output/=822).or.owner%active.or.owner%domain/=0) error stop 'close ordering'
   print *, 'PASS domain-owned workspace'
 end program
-'''
+"""
 
 
 @pytest.mark.cuda
@@ -157,8 +158,7 @@ def test_domain_owned_workspace(tmp_path):
     objects = []
     for path in (cuda, RUNTIME / "scoped_runtime.cu"):
         obj = tmp_path / (path.stem + ".o")
-        run([nvcc, "-std=c++17", "-arch=sm_86", "-ccbin", host, "-I", str(RUNTIME),
-             "-c", str(path), "-o", str(obj)])
+        run([nvcc, "-std=c++17", "-arch=sm_86", "-ccbin", host, "-I", str(RUNTIME), "-c", str(path), "-o", str(obj)])
         objects.append(str(obj))
     for path in (RUNTIME / "scoped_memory.f90", RUNTIME / "resident_domain.f90", source):
         obj = tmp_path / (path.stem + ".o")

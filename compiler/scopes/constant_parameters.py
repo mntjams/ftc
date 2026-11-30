@@ -55,8 +55,13 @@ class _UnsupportedInitializer(CompilationError):
     """An original initializer is outside the outlined constant language."""
 
 
-def outline_constants(analysis: SourceEffects, routine: Routine, bindings: Iterable[Binding], occupied: set[str],
-                      fixed_shape: Callable[[Routine, Binding], tuple[str, ...]]) -> ConstantParameters:
+def outline_constants(
+    analysis: SourceEffects,
+    routine: Routine,
+    bindings: Iterable[Binding],
+    occupied: set[str],
+    fixed_shape: Callable[[Routine, Binding], tuple[str, ...]],
+) -> ConstantParameters:
     """Resolve a bounded declaration closure through original lexical imports."""
     selected: list[Binding] = []
     for binding in bindings:
@@ -91,9 +96,12 @@ def outline_constants(analysis: SourceEffects, routine: Routine, bindings: Itera
         declaring = procedure.scope if procedure is not None else analysis.modules.get(owner)
         # Only a constant that a module or a procedure declares is outlined: not one of a BLOCK,
         # and not an ASSOCIATE name for one.
-        if (scope is None or scope is not declaring
-                or scope.bindings.get(binding.name) is not binding
-                or binding.root != owner + "::" + binding.name):
+        if (
+            scope is None
+            or scope is not declaring
+            or scope.bindings.get(binding.name) is not binding
+            or binding.root != owner + "::" + binding.name
+        ):
             raise CompilationError("inline constant requires its original declaring scope")
         for node in children_of(part_of(scope.node, "Specification_Part")):
             if kind_of(node) != "Type_Declaration_Stmt":
@@ -103,13 +111,18 @@ def outline_constants(analysis: SourceEffects, routine: Routine, bindings: Itera
                 continue
             for entity in children_of(entities):
                 if str(entity.items[0]).lower() == binding.name and entity.items[3] is not None:
-                    dimension = next((item.items[1] for item in children_of(attributes)
-                                      if kind_of(item) == "Dimension_Attr_Spec"), None)
+                    dimension = next(
+                        (item.items[1] for item in children_of(attributes) if kind_of(item) == "Dimension_Attr_Spec"),
+                        None,
+                    )
                     shape = entity.items[1] if entity.items[1] is not None else dimension
                     axes = tuple(children_of(shape))
-                    if (len(axes) != binding.rank or len(binding.shape_nodes) != len(axes)
-                            or any(left is not right for left, right in zip(axes, binding.shape_nodes, strict=True))
-                            or kind_of(dtype) != "Intrinsic_Type_Spec"):
+                    if (
+                        len(axes) != binding.rank
+                        or len(binding.shape_nodes) != len(axes)
+                        or any(left is not right for left, right in zip(axes, binding.shape_nodes, strict=True))
+                        or kind_of(dtype) != "Intrinsic_Type_Spec"
+                    ):
                         raise CompilationError("inline constant descriptor differs from its original declaration")
                     base, width = declared_type(dtype, scope.kinds, SourceLocation(str(scope.path)))
                     if (base, width) != (binding.dtype, binding.kind):
@@ -122,9 +135,11 @@ def outline_constants(analysis: SourceEffects, routine: Routine, bindings: Itera
             raise CompilationError("inline constant closure is cyclic or exceeds the depth budget")
         if binding.root in names:
             return names[binding.root]
-        if ("parameter" not in binding.attributes
-                or (binding.dtype, binding.kind) not in NUMERIC_TYPES
-                or binding.rank > 1):
+        if (
+            "parameter" not in binding.attributes
+            or (binding.dtype, binding.kind) not in NUMERIC_TYPES
+            or binding.rank > 1
+        ):
             raise CompilationError("inline constants require scalar or bounded rank-one numeric PARAMETER storage")
         if len(names) >= _CONSTANTS:
             raise CompilationError("inline constant closure exceeds the declaration budget")
@@ -170,16 +185,21 @@ def outline_constants(analysis: SourceEffects, routine: Routine, bindings: Itera
             raise _UnsupportedInitializer("inline constant initializer requires bounded numeric expressions")
         if kind == "Intrinsic_Function_Reference":
             name = str(value.items[0]).lower()
-            if (name not in {"real", "int"} or analysis._binding(scope, name)
-                    or analysis._candidates(scope, F.Name(name)) or analysis._unknown_exports(scope)):
+            if (
+                name not in {"real", "int"}
+                or analysis._binding(scope, name)
+                or analysis._candidates(scope, F.Name(name))
+                or analysis._unknown_exports(scope)
+            ):
                 raise _UnsupportedInitializer("inline constant initializer requires proved numeric conversions")
         if kind == "Actual_Arg_Spec":
             result = copy.copy(value)
             result.items = (value.items[0], normalize(value.items[1], scope, depth))
             return result
         if kind == "Kind_Selector":
-            return F.Kind_Selector("(kind=" + str(scope.kinds.integer(
-                value.items[1], SourceLocation(str(scope.path)))) + ")")
+            return F.Kind_Selector(
+                "(kind=" + str(scope.kinds.integer(value.items[1], SourceLocation(str(scope.path)))) + ")"
+            )
         if kind in {"Real_Literal_Constant", "Int_Literal_Constant"} and value.items[1] is not None:
             result = copy.copy(value)
             result.items = (value.items[0], str(scope.constant(value.items[1])))
@@ -191,8 +211,11 @@ def outline_constants(analysis: SourceEffects, routine: Routine, bindings: Itera
 
     def intrinsic(name: str, scope: Scope) -> bool:
         """Whether a name means the intrinsic procedure in a scope: nothing else is called so there."""
-        return not (analysis._binding(scope, name) or analysis._candidates(scope, F.Name(name))
-                    or analysis._unknown_exports(scope))
+        return not (
+            analysis._binding(scope, name)
+            or analysis._candidates(scope, F.Name(name))
+            or analysis._unknown_exports(scope)
+        )
 
     def at_call(binding: Binding, depth: int) -> str:
         """A scalar constant as an expression of literals and intrinsic functions, of the constant's type.
@@ -202,8 +225,9 @@ def outline_constants(analysis: SourceEffects, routine: Routine, bindings: Itera
         """
         nonlocal visits
         if depth >= _DEPTH or binding.rank or (binding.dtype, binding.kind) not in NUMERIC_TYPES:
-            raise CompilationError("inline scalar PARAMETER cannot be evaluated where its entry is called: "
-                                   + binding.root)
+            raise CompilationError(
+                "inline scalar PARAMETER cannot be evaluated where its entry is called: " + binding.root
+            )
         scope, initializer = declaration(binding)
         parts: dict[str, str] = {}
 
@@ -228,15 +252,23 @@ def outline_constants(analysis: SourceEffects, routine: Routine, bindings: Itera
                 parts[name] = at_call(other, depth + 1)
                 return F.Name(name)
             if kind == "Intrinsic_Function_Reference":
-                if not intrinsic(str(value.items[0]).lower(), scope) \
-                        or not intrinsic(str(value.items[0]).lower(), routine.scope):
+                if not intrinsic(str(value.items[0]).lower(), scope) or not intrinsic(
+                    str(value.items[0]).lower(), routine.scope
+                ):
                     raise CompilationError("inline constant initializer calls a name that is not surely intrinsic")
-            elif kind in {"Ac_Implied_Do", "Function_Reference", "Structure_Constructor", "Data_Ref", "Part_Ref",
-                          "Array_Constructor"}:
+            elif kind in {
+                "Ac_Implied_Do",
+                "Function_Reference",
+                "Structure_Constructor",
+                "Data_Ref",
+                "Part_Ref",
+                "Array_Constructor",
+            }:
                 raise CompilationError("inline constant initializer requires bounded numeric expressions")
             if kind == "Kind_Selector":
-                return F.Kind_Selector("(kind=" + str(scope.kinds.integer(
-                    value.items[1], SourceLocation(str(scope.path)))) + ")")
+                return F.Kind_Selector(
+                    "(kind=" + str(scope.kinds.integer(value.items[1], SourceLocation(str(scope.path)))) + ")"
+                )
             result = copy.copy(value)
             if kind in {"Real_Literal_Constant", "Int_Literal_Constant"} and value.items[1] is not None:
                 result.items = (value.items[0], str(scope.constant(value.items[1])))
@@ -253,8 +285,7 @@ def outline_constants(analysis: SourceEffects, routine: Routine, bindings: Itera
         return f"{convert}({text}, {binding.kind})"
 
     def capture(binding: Binding) -> None:
-        if (binding.rank or "parameter" not in binding.attributes
-                or (binding.dtype, binding.kind) not in NUMERIC_TYPES):
+        if binding.rank or "parameter" not in binding.attributes or (binding.dtype, binding.kind) not in NUMERIC_TYPES:
             raise CompilationError("inline scalar PARAMETER requires its supported original numeric type")
         try:
             visible = resource_binding(analysis, routine, binding.root)
@@ -263,15 +294,15 @@ def outline_constants(analysis: SourceEffects, routine: Routine, bindings: Itera
             # evaluate what the constant is declared as.
             evaluated.append((binding.root, at_call(binding, 0)))
             captures.append(binding)
-            capture_authority.append(binding.root + "\0" + evaluated[-1][1] + "\0"
-                                     + analysis.sources[str(declaration(binding)[0].path)])
+            capture_authority.append(
+                binding.root + "\0" + evaluated[-1][1] + "\0" + analysis.sources[str(declaration(binding)[0].path)]
+            )
             return
         if visible is not binding:
             raise CompilationError("inline scalar PARAMETER requires its original visible binding") from None
         scope, initializer = declaration(binding)
         captures.append(binding)
-        capture_authority.append(binding.root + "\0" + str(initializer) + "\0"
-                                 + analysis.sources[str(scope.path)])
+        capture_authority.append(binding.root + "\0" + str(initializer) + "\0" + analysis.sources[str(scope.path)])
 
     for binding in sorted(selected, key=lambda item: item.root):
         previous_names, previous_ordered = dict(names), list(ordered)

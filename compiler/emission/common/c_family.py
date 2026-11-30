@@ -42,8 +42,19 @@ def wide_iterator_name(symbol: Symbol) -> str:
 
 
 # The C operators of the Fortran ones that C spells differently.
-C_OPERATORS = {".and.": "&&", ".or.": "||", ".eqv.": "==", ".neqv.": "!=", "/=": "!=", ".eq.": "==", ".ne.": "!=",
-               ".lt.": "<", ".le.": "<=", ".gt.": ">", ".ge.": ">="}
+C_OPERATORS = {
+    ".and.": "&&",
+    ".or.": "||",
+    ".eqv.": "==",
+    ".neqv.": "!=",
+    "/=": "!=",
+    ".eq.": "==",
+    ".ne.": "!=",
+    ".lt.": "<",
+    ".le.": "<=",
+    ".gt.": ">",
+    ".ge.": ">=",
+}
 
 
 def render_wide_condition(expression: Expr) -> str:
@@ -134,9 +145,12 @@ def render_expression(expression: Expr, *, addressing: RegionAddressing | None =
             first = expression.arguments[0]
             while isinstance(first, Unary) and first.operator in {"+", "-"}:
                 first = first.operand
-            if (intrinsic in {"min", "max"} and len(expression.arguments) == 2
-                    and expression.dtype in {ScalarType.REAL, ScalarType.REAL32}
-                    and isinstance(first, Literal)):
+            if (
+                intrinsic in {"min", "max"}
+                and len(expression.arguments) == 2
+                and expression.dtype in {ScalarType.REAL, ScalarType.REAL32}
+                and isinstance(first, Literal)
+            ):
                 name += "_constant_first"
             if intrinsic in {"nint", "floor", "ceiling"}:
                 arguments = arguments[:1]

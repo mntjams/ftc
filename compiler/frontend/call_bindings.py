@@ -55,8 +55,9 @@ def _arrange(callee: Routine, original: Sequence[Any]) -> tuple[Base | None, ...
     return tuple(values.get(formal) for formal in callee.arguments)
 
 
-_SUPPORTED: frozenset[tuple[str, int, int]] = frozenset({("integer", 4, 0), ("integer", 8, 0),
-                                                         ("real", 4, 0), ("real", 8, 0)})
+_SUPPORTED: frozenset[tuple[str, int, int]] = frozenset(
+    {("integer", 4, 0), ("integer", 8, 0), ("real", 4, 0), ("real", 8, 0)}
+)
 
 
 def _supported(signature: _Signature) -> TypeGuard[tuple[str, int, int]]:
@@ -79,13 +80,16 @@ def scalar_numeric_result(operator: str, left: _Signature, right: _Signature) ->
 
 
 def _match_signature(declaration: Binding, signature: _Signature | None) -> None:
-    if (signature is None or None in (declaration.kind, signature[1])
-            or declaration.signature() != signature):
+    if signature is None or None in (declaration.kind, signature[1]) or declaration.signature() != signature:
         raise CompilationError("source-call type, kind or rank mismatch: " + declaration.name)
 
 
-def _resolve_candidates(analysis: SourceEffects, scope: Scope, call_node: Base,
-                        associate: Callable[[Routine, tuple[Base | None, ...]], None]) -> Routine:
+def _resolve_candidates(
+    analysis: SourceEffects,
+    scope: Scope,
+    call_node: Base,
+    associate: Callable[[Routine, tuple[Base | None, ...]], None],
+) -> Routine:
     """The one procedure a CALL can mean whose dummies its actuals associate with."""
     target, arguments = call_node.items
     if kind_of(target) != "Name":
@@ -106,7 +110,9 @@ def _resolve_candidates(analysis: SourceEffects, scope: Scope, call_node: Base,
                 if reason is not None:
                     raise CompilationError(reason + ": " + procedure)
                 if any(kind_of(item) == "Actual_Arg_Spec" for item in original):
-                    raise CompilationError("external keyword arguments require a proven explicit interface: " + procedure)
+                    raise CompilationError(
+                        "external keyword arguments require a proven explicit interface: " + procedure
+                    )
             associate(callee, _arrange(callee, original))
             matches.append(callee)
         except OriginalCallBudgetExceeded:
@@ -137,12 +143,14 @@ class OriginalActualType:
 
 class _OriginalTypes:
     """Bounded declaration/type inspection; no layout, payload or index evaluation."""
+
     def __init__(self, analysis: SourceEffects, caller_scope: Scope):
         self.analysis, self.caller_scope = analysis, caller_scope
         self.visits = self.type_lookups = 0
 
-    def resolve(self, scope: Scope | None, name: str,
-                active: tuple[tuple[int, str], ...] = ()) -> ComponentSchema | None:
+    def resolve(
+        self, scope: Scope | None, name: str, active: tuple[tuple[int, str], ...] = ()
+    ) -> ComponentSchema | None:
         """The derived type that a name means in a scope, through USE and host association."""
         if scope is None or (id(scope), name) in active:
             return None
@@ -189,8 +197,7 @@ class _OriginalTypes:
         scope = binding.declaring_scope
         if scope is None or scope.bindings.get(binding.name) is not binding:
             raise CompilationError("original call requires an exact declared binding")
-        return OriginalActualType(binding.dtype, binding.kind, binding.rank, binding,
-                                  self.schema(scope, binding.dtype))
+        return OriginalActualType(binding.dtype, binding.kind, binding.rank, binding, self.schema(scope, binding.dtype))
 
     def indices(self, scope: Scope, part: Base, rank: int, depth: int) -> int:
         if kind_of(part) != "Part_Ref":
@@ -232,8 +239,9 @@ class _OriginalTypes:
             flags = {str(item).split("(")[0].lower() for item in attributes}
             if (schema.private or "private" in flags) and scope.module != schema.scope.module:
                 raise CompilationError("original call component is inaccessible: " + name)
-            dimension = next((item.items[1] for item in attributes
-                              if kind_of(item) == "Dimension_Component_Attr_Spec"), None)
+            dimension = next(
+                (item.items[1] for item in attributes if kind_of(item) == "Dimension_Component_Attr_Spec"), None
+            )
             shape = entity.items[1] if entity.items[1] is not None else dimension
             field_rank = len(children_of(shape))
             if rank and field_rank:
@@ -267,10 +275,12 @@ class _OriginalTypes:
             if values:
                 typed = tuple(self.actual(scope, value, depth + 1) for value in values)
                 first = typed[0]
-                if (first.dtype in {"integer", "real", "logical"} and first.kind in {1, 4, 8}
-                        and not first.rank
-                        and all((value.dtype, value.kind, value.rank) == (first.dtype, first.kind, 0)
-                                for value in typed)):
+                if (
+                    first.dtype in {"integer", "real", "logical"}
+                    and first.kind in {1, 4, 8}
+                    and not first.rank
+                    and all((value.dtype, value.kind, value.rank) == (first.dtype, first.kind, 0) for value in typed)
+                ):
                     return OriginalActualType(first.dtype, first.kind, 1)
         if kind_of(node) == "Parenthesis":
             typed = self.actual(scope, items[1], depth + 1)
@@ -281,8 +291,9 @@ class _OriginalTypes:
                 return OriginalActualType(typed.dtype, typed.kind, 0)
         if len(items) == 3 and str(items[1]) in {"+", "-", "*", "/", "**"}:
             left, right = (self.actual(scope, child, depth + 1) for child in (items[0], items[2]))
-            signature = scalar_numeric_result(str(items[1]), (left.dtype, left.kind, left.rank),
-                                              (right.dtype, right.kind, right.rank))
+            signature = scalar_numeric_result(
+                str(items[1]), (left.dtype, left.kind, left.rank), (right.dtype, right.kind, right.rank)
+            )
             if signature is not None:
                 return OriginalActualType(*signature)
         if kind_of(node) in {"Int_Literal_Constant", "Real_Literal_Constant", "Logical_Literal_Constant"}:
@@ -304,8 +315,9 @@ class _OriginalTypes:
                     raise CompilationError("source-call canonical declaring type or rank mismatch: " + formal)
             else:
                 _match_signature(declaration, (typed.dtype, typed.kind, typed.rank))
-            if typed.binding is None and (declaration.intent in {"out", "inout"}
-                                          or declaration.attributes & {"pointer", "allocatable"}):
+            if typed.binding is None and (
+                declaration.intent in {"out", "inout"} or declaration.attributes & {"pointer", "allocatable"}
+            ):
                 raise CompilationError("source-call writable or descriptor actual requires original storage: " + formal)
 
 
@@ -321,5 +333,6 @@ def resolve_original_call(analysis: SourceEffects, scope: Scope, call_node: Base
     callee = analysis.resolved_calls.get(id(call_node))
     if callee is None:
         callee = analysis.resolved_calls[id(call_node)] = _resolve_candidates(
-            analysis, scope, call_node, _OriginalTypes(analysis, scope).associate)
+            analysis, scope, call_node, _OriginalTypes(analysis, scope).associate
+        )
     return callee

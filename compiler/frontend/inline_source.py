@@ -17,5 +17,7 @@ def lower_source(source: str, entry: str, *, source_name: str) -> FunctionIR:
     try:
         tree = parser()(FortranStringReader(source, ignore_comments=False))
     except FortranSyntaxError as error:
-        raise CompilationError("invalid compiler-owned Fortran syntax: " + str(error), SourceLocation(source_name)) from error
+        raise CompilationError(
+            "invalid compiler-owned Fortran syntax: " + str(error), SourceLocation(source_name)
+        ) from error
     return _lower_tree(tree, source_name, entry)

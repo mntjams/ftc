@@ -4,6 +4,7 @@ The rewrite keeps every arithmetic expression and its evaluation order. It
 changes only where intermediate values live, so that each output point can be
 computed on its own.
 """
+
 from __future__ import annotations
 
 import re
@@ -40,11 +41,7 @@ def _do_loop_info(loop_node: Base) -> tuple[str, list[Base]]:
 
 
 def _loop_statements(node: Base) -> list[Base]:
-    return [
-        item
-        for item in node.content
-        if type(item).__name__ not in {"Comment", "Nonlabel_Do_Stmt", "End_Do_Stmt"}
-    ]
+    return [item for item in node.content if type(item).__name__ not in {"Comment", "Nonlabel_Do_Stmt", "End_Do_Stmt"}]
 
 
 def _extract_consumer_upper_bound(bound_expr: str, outer_var: str, outer_hi: str) -> str:

@@ -1,4 +1,5 @@
 """Array assignments outside loops are written as the loop nests they stand for."""
+
 import pytest
 
 from compiler.resident.array_statements import lower_array_statements
@@ -29,8 +30,16 @@ def lowered(statement):
 
 def test_a_whole_array_statement_becomes_a_nest_over_the_assigned_array():
     body, records = lowered("a = a + b * w")
-    assert records == [{"procedure": "work::step", "line": 13, "lowered": True, "tag": "fort_arr1_",
-                        "arrays": ["a", "b"], "text": "a = a + b * w"}]
+    assert records == [
+        {
+            "procedure": "work::step",
+            "line": 13,
+            "lowered": True,
+            "tag": "fort_arr1_",
+            "arrays": ["a", "b"],
+            "text": "a = a + b * w",
+        }
+    ]
     # One loop per dimension, the last outermost; the other array is read at the same position of its own bounds.
     assert body == (
         "    integer :: fort_arr1_1, fort_arr1_2\n"
@@ -39,7 +48,8 @@ def test_a_whole_array_statement_becomes_a_nest_over_the_assigned_array():
         "        a(fort_arr1_1, fort_arr1_2) = a(fort_arr1_1, fort_arr1_2) + b(fort_arr1_1 - (lbound(a,1)) + &\n"
         "          (lbound(b,1)), fort_arr1_2 - (lbound(a,2)) + (lbound(b,2))) * w\n"
         "      end do\n"
-        "    end do\n")
+        "    end do\n"
+    )
 
 
 def test_sections_run_over_their_own_bounds_and_scalar_subscripts_stay():
@@ -48,7 +58,8 @@ def test_sections_run_over_their_own_bounds_and_scalar_subscripts_stay():
         "    integer :: fort_arr1_1\n"
         "    do fort_arr1_1 = 2, n\n"
         "      a(fort_arr1_1, j) = SQRT(b(fort_arr1_1 - (2) + (1), j)) + a(fort_arr1_1, j) - MAX(b(0, 0), w)\n"
-        "    end do\n")
+        "    end do\n"
+    )
     # A step is the loop's step; a section with another step is read at the matching element.
     body, _records = lowered("a(n:1:-1, 1) = b(1:2*n:2, 1)")
     assert "do fort_arr1_1 = n, 1, - 1\n" in body
@@ -67,19 +78,23 @@ def test_a_one_line_if_keeps_its_condition_around_the_nest():
         "      do fort_arr1_1 = lbound(a,1), ubound(a,1)\n"
         "        a(fort_arr1_1, 1) = b(fort_arr1_1 - (lbound(a,1)) + (lbound(b,1)), 1)\n"
         "      end do\n"
-        "    end if\n")
+        "    end if\n"
+    )
 
 
-@pytest.mark.parametrize(("statement", "reason"), [
-    # The statement evaluates its right-hand side first; a nest would read what it has just assigned.
-    ("a(2:n, 1) = a(1:n-1, 1)", "it reads other elements of a than it assigns"),
-    ("total = other", "it may give total a new shape"),
-    ("a = view", "view is a pointer and may share storage with another array"),
-    ("a = scale * b", "scale is not declared in the project's sources with all its attributes"),
-    ("a(:, 1) = a(list, 1)", "an array is used as a subscript: list"),
-    ("a = spread(w, 1, n)", "the intrinsic spread is not applied element by element"),
-    ("a(:, 1) = b(:, 1); j = 1", "it is labelled or shares its line with another statement"),
-])
+@pytest.mark.parametrize(
+    ("statement", "reason"),
+    [
+        # The statement evaluates its right-hand side first; a nest would read what it has just assigned.
+        ("a(2:n, 1) = a(1:n-1, 1)", "it reads other elements of a than it assigns"),
+        ("total = other", "it may give total a new shape"),
+        ("a = view", "view is a pointer and may share storage with another array"),
+        ("a = scale * b", "scale is not declared in the project's sources with all its attributes"),
+        ("a(:, 1) = a(list, 1)", "an array is used as a subscript: list"),
+        ("a = spread(w, 1, n)", "the intrinsic spread is not applied element by element"),
+        ("a(:, 1) = b(:, 1); j = 1", "it is labelled or shares its line with another statement"),
+    ],
+)
 def test_a_statement_that_a_nest_would_not_repeat_exactly_stays(statement, reason):
     body, records = lowered(statement)
     assert body == "    " + statement + "\n"

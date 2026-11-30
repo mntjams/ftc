@@ -1,4 +1,5 @@
 """Whole-source preparation for a resident build: anchors, preprocessing, loop rewrites and entry guards."""
+
 import shutil
 from pathlib import Path
 
@@ -191,9 +192,14 @@ def test_sources_are_preprocessed_and_only_selected_procedures_lose_their_direct
     source = tmp_path / "numerics.F90"
     source.write_text(CONFIGURED)
     (tmp_path / "body.inc").write_text("      a(i) = 2 * a(i)\n")
-    record = configure_sources([source], ["numerics::selected"], tmp_path / "configured", fortran=fortran,
-                               defines=["KIND_OF_REAL=8", "SHIFT=1.5d0"])
-    item, = record["sources"]
+    record = configure_sources(
+        [source],
+        ["numerics::selected"],
+        tmp_path / "configured",
+        fortran=fortran,
+        defines=["KIND_OF_REAL=8", "SHIFT=1.5d0"],
+    )
+    (item,) = record["sources"]
     assert item["original"]["path"] == str(source)
     prepared = Path(item["prepared"]["path"])
     assert prepared.parent == tmp_path / "configured"
@@ -231,12 +237,12 @@ def test_an_entry_checks_what_the_loop_bounds_do_not_show(tmp_path):
     source = tmp_path / "halo.f90"
     source.write_text(HALO)
     exported = export_resident_entries([source], ["halo::wrap"], tmp_path / "exported")
-    entry, = pass_scalars_by_value(exported, tmp_path / "values")["entries"]
+    (entry,) = pass_scalars_by_value(exported, tmp_path / "values")["entries"]
     # Whether the copied cells meet depends on nx, which the bounds do not constrain. The entry is
     # compiled for the values of nx for which they do not, and declines the others.
     report = compile_resident_entry(entry["input_path"], entry["entry"], tmp_path / "entry")
     assert all(region["gpu_available"] for region in report["scoped"]["region_execution"])
-    condition, = report["scoped"]["conditions"]
+    (condition,) = report["scoped"]["conditions"]
     assert "nx" in condition
     text = (tmp_path / "entry/shared_entry.cu").read_text()
     assert f"if (!{condition}) return FORT_SCOPE_DECLINED;" in text

@@ -103,8 +103,10 @@ def kernel_arguments(region: ParallelRegion) -> list[tuple[str, str, Symbol | No
 
 
 def _kernel_parameters(region: ParallelRegion) -> list[str]:
-    return [*(cpp_declaration(argument) for argument in abi_arguments(region_symbols(region))),
-            *(f"{ctype} {name}" for ctype, name in _work_parameters(region))]
+    return [
+        *(cpp_declaration(argument) for argument in abi_arguments(region_symbols(region))),
+        *(f"{ctype} {name}" for ctype, name in _work_parameters(region)),
+    ]
 
 
 def _signature(prefix: str, parameters: Sequence[str]) -> list[str]:
@@ -135,10 +137,12 @@ def generate_group_kernel(regions: Sequence[ParallelRegion]) -> list[str]:
     parameters, calls = list[str](), list[str]()
     for position, region in enumerate(regions):
         own = _kernel_parameters(region)
-        lines.extend(_signature(
-            f"static __device__ __forceinline__ void {points_name(region)}",
-            [*own, "const std::size_t fort_internal_grid_stride", "std::size_t fort_internal_point"],
-        ))
+        lines.extend(
+            _signature(
+                f"static __device__ __forceinline__ void {points_name(region)}",
+                [*own, "const std::size_t fort_internal_grid_stride", "std::size_t fort_internal_point"],
+            )
+        )
         # The region's point loop, without the two declarations these parameters replace.
         lines.extend(_kernel_body(region)[2:])
         lines.extend(["}", ""])
@@ -171,8 +175,12 @@ def launch_bounds(region: ParallelRegion) -> list[str]:
 
 
 def generate_launch(
-    region: ParallelRegion, *, stream: str | None = None,
-    prepared_bounds: bool = False, error_check: str | None = None, launch_record: str | None = None,
+    region: ParallelRegion,
+    *,
+    stream: str | None = None,
+    prepared_bounds: bool = False,
+    error_check: str | None = None,
+    launch_record: str | None = None,
 ) -> list[str]:
     schedule = region_schedule(region)
     lines = ["{", f"    // Scheduled parallel region {region.id}."]

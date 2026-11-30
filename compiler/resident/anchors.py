@@ -4,6 +4,7 @@ An anchor is a piece of the original text. It is matched exactly when it
 occurs once, and otherwise by its tokens, so reformatting and comment edits
 do not lose it. Every lookup must identify exactly one place.
 """
+
 from __future__ import annotations
 
 import re
@@ -166,11 +167,19 @@ def _tokenize_line(line: str, *, preserve_comments: bool) -> list[tuple[str, str
                 i += 2
                 continue
         if kind == "word" and value.lower() in {
-            "enddo", "endif", "endsubroutine", "endfunction", "endmodule",
-            "endblock", "endselect", "endassociate", "endtype", "elseif",
+            "enddo",
+            "endif",
+            "endsubroutine",
+            "endfunction",
+            "endmodule",
+            "endblock",
+            "endselect",
+            "endassociate",
+            "endtype",
+            "elseif",
         }:
             prefix = "else" if value.lower().startswith("else") else "end"
-            suffix = value.lower()[len(prefix):]
+            suffix = value.lower()[len(prefix) :]
             tokens.append(("compound", f"{prefix}:{suffix}"))
             i += 1
             continue
@@ -298,9 +307,7 @@ def find_unique_span(text: str, anchor: str, *, message: str | None = None) -> t
     if exact_count > 1:
         raise ValueError(message or f"Expected exactly one occurrence of the anchor: {anchor!r}")
 
-    has_plain_comment = any(
-        _strip_inline_comment(line)[1].strip() for line in anchor.splitlines()
-    )
+    has_plain_comment = any(_strip_inline_comment(line)[1].strip() for line in anchor.splitlines())
     if has_plain_comment:
         matches = _find_token_matches(text, anchor, preserve_comments=True)
         if len(matches) == 1:
@@ -362,8 +369,9 @@ def _line_char_offsets(text: str) -> list[tuple[int, int]]:
     return offsets
 
 
-def find_routine_span(text: str, name: str, *, kind: str = "subroutine",
-                      undefined: tuple[str, ...] = ()) -> tuple[int, int]:
+def find_routine_span(
+    text: str, name: str, *, kind: str = "subroutine", undefined: tuple[str, ...] = ()
+) -> tuple[int, int]:
     """Return ``(start_char, end_char)`` for the named Fortran subroutine or function."""
     target = name.lower()
     sub_kind = "Subroutine_Subprogram" if kind == "subroutine" else "Function_Subprogram"
@@ -409,11 +417,11 @@ def find_routine_span(text: str, name: str, *, kind: str = "subroutine",
     if len(starts) == 1:
         named_end = re.search(
             rf"(?im)^[ \t]*end\s*{kind}\s+{re.escape(name)}\b[^\n]*",
-            text[starts[0].end():],
+            text[starts[0].end() :],
         )
         end = named_end or re.search(
             rf"(?im)^[ \t]*end\s*{kind}[ \t]*(?:!.*)?$",
-            text[starts[0].end():],
+            text[starts[0].end() :],
         )
         if end is not None:
             return starts[0].start(), starts[0].end() + end.end()

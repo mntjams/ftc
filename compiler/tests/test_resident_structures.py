@@ -1,4 +1,5 @@
 """Fields of arrays of derived type as entry resources, and writes through index values."""
+
 from pathlib import Path
 
 import pytest
@@ -132,11 +133,14 @@ def entries(exported, procedure):
 
 
 def test_each_field_is_one_array_resource_with_the_shape_of_its_array(exported):
-    entry, = entries(exported, "relax")
+    (entry,) = entries(exported, "relax")
     resources = {item["name"]: item for item in entry["resources"]}
     assert set(resources) == {"u", "points%flux", "points%xi", "points%yj"}
     assert (resources["points%flux"]["type"], resources["points%flux"]["kind"], resources["points%flux"]["rank"]) == (
-        "real", 8, 1)
+        "real",
+        8,
+        1,
+    )
     assert (resources["points%xi"]["type"], resources["points%xi"]["kind"]) == ("integer", 4)
     assert all("element_field" in resources[name]["attributes"] for name in resources if name != "u")
     assert entry["written_resources"] == ["walls::points%flux"]
@@ -162,31 +166,48 @@ def test_nests_over_different_lists_get_entries_of_their_own(exported):
 
 
 def test_fields_the_entry_cannot_represent_are_rejected_with_their_reason(exported):
-    reason, = (item["reason"] for item in exported[1]["rejected"] if item["procedure"] == "walls::unsupported")
+    (reason,) = (item["reason"] for item in exported[1]["rejected"] if item["procedure"] == "walls::unsupported")
     assert "one element of a rank-one array of derived type" in reason
     # A default LOGICAL field is read as the words it is stored in; a vector field is an array of two axes,
     # its own first, of which a reference may select one element.
-    kept, = entries(exported, "unsupported")
+    (kept,) = entries(exported, "unsupported")
     assert [(item["name"], item["rank"]) for item in kept["resources"] if "%" in item["name"]] == [
-        ("points%active", 1), ("points%history", 2)]
+        ("points%active", 1),
+        ("points%history", 2),
+    ]
 
 
 def test_a_write_through_indices_names_what_the_caller_must_check(exported):
-    scatter, = entries(exported, "correct")
-    assert scatter["injective"] == [{
-        "resource": "argument::u", "array": "u", "loops": ["DO i = 1, SIZE(points)"],
-        "indices": ["points(i) % xi", "points(i) % yj"],
-        "index_resources": ["walls::points%xi", "walls::points%yj"]}]
-    plain, = entries(exported, "by_index")
-    assert plain["injective"] == [{"resource": "argument::a", "array": "a", "loops": ["DO i = 1, n"],
-                                   "indices": ["cell(i)"], "index_resources": ["walls::cell"]}]
+    (scatter,) = entries(exported, "correct")
+    assert scatter["injective"] == [
+        {
+            "resource": "argument::u",
+            "array": "u",
+            "loops": ["DO i = 1, SIZE(points)"],
+            "indices": ["points(i) % xi", "points(i) % yj"],
+            "index_resources": ["walls::points%xi", "walls::points%yj"],
+        }
+    ]
+    (plain,) = entries(exported, "by_index")
+    assert plain["injective"] == [
+        {
+            "resource": "argument::a",
+            "array": "a",
+            "loops": ["DO i = 1, n"],
+            "indices": ["cell(i)"],
+            "index_resources": ["walls::cell"],
+        }
+    ]
     # Every subscript tuple the array is written through is named, across the nests of an entry.
-    both, = entries(exported, "pair")
+    (both,) = entries(exported, "pair")
     assert [(item["loops"], item["indices"]) for item in both["injective"]] == [
-        (["DO i = 1, n"], ["cell(i)"]), (["DO i = 1, n"], ["cell(i) + 1"])]
+        (["DO i = 1, n"], ["cell(i)"]),
+        (["DO i = 1, n"], ["cell(i) + 1"]),
+    ]
     # A scalar the iteration sets once from index values, before it uses it, stands for those values.
     assert [(item["indices"], item["index_resources"]) for item in entries(exported, "computed")[0]["injective"]] == [
-        (["(cell(i))"], ["walls::cell"])]
+        (["(cell(i))"], ["walls::cell"])
+    ]
     # A tuple that is only read, or one that does not go through index values, cannot be checked. Nor can a
     # subscript the nest computes from what an earlier iteration left (see the rejection below).
     assert entries(exported, "shifted")[0]["injective"] == []
@@ -196,8 +217,11 @@ def test_a_write_through_indices_names_what_the_caller_must_check(exported):
 def test_the_check_is_what_lets_the_scatter_run_on_the_device(exported, tmp_path):
     directory, export = exported
     valued = pass_scalars_by_value(export, tmp_path / "values")
-    by_procedure = {entry["procedure"].split("::")[1]: entry for entry in valued["entries"]
-                    if entry["procedure"] != "walls::two_lists"}
+    by_procedure = {
+        entry["procedure"].split("::")[1]: entry
+        for entry in valued["entries"]
+        if entry["procedure"] != "walls::two_lists"
+    }
     plain = by_procedure["by_index"]
     with pytest.raises(CompilationError, match="Cannot parallelize"):
         compile_resident_entry(plain["input_path"], plain["entry"], tmp_path / "unchecked")
@@ -225,29 +249,39 @@ def test_the_check_is_what_lets_the_scatter_run_on_the_device(exported, tmp_path
 
 
 def test_the_call_block_binds_fields_and_checks_before_it_runs(exported, tmp_path):
-    entry, = entries(exported, "correct")
+    (entry,) = entries(exported, "correct")
     package = compile_resident_entries({**exported[1], "entries": [entry], "rejected": []}, tmp_path / "entries")
-    item, = package["entries"]
+    (item,) = package["entries"]
     block = entry_call_block(item["region"], item["entry"], ResidentDomain("state", "flow", "require"))
     assert "use fort_scoped_memory, only: FORT_SCOPE_GPU, FORT_SCOPE_INTEGER32, FORT_SCOPE_REAL64" in block
-    assert ("flow%bind_field(c_loc(points(lbound(points,1))%flux), &\n"
-            "          int(storage_size(points)/8,c_size_t),size(points,kind=c_size_t),FORT_SCOPE_REAL64, &\n"
-            "          .false.,origin='walls::correct::points%flux')") in block
+    assert (
+        "flow%bind_field(c_loc(points(lbound(points,1))%flux), &\n"
+        "          int(storage_size(points)/8,c_size_t),size(points,kind=c_size_t),FORT_SCOPE_REAL64, &\n"
+        "          .false.,origin='walls::correct::points%flux')"
+    ) in block
     # The fields' lower bounds are those of the list.
     assert block.count("lbound(points,1), &") + block.count("lbound(points,1)))") == 3
-    order = [block.index(text) for text in (
-        "      fort_resident = flow%active .and. ((SIZE(points)) >= (1)) .and. size(points) > 0\n",
-        "flow%bind_field(", "if (any(fort_checked /= [flow%generation, flow%stamp",
-        "DO i = 1, SIZE(points)", "fort_resident = fort_distinct", "call require(fort_device_run(",
-        "if (flow%active .and. ((SIZE(points)) >= (1))) call flow%publish()", "@ORIGINAL@")]
+    order = [
+        block.index(text)
+        for text in (
+            "      fort_resident = flow%active .and. ((SIZE(points)) >= (1)) .and. size(points) > 0\n",
+            "flow%bind_field(",
+            "if (any(fort_checked /= [flow%generation, flow%stamp",
+            "DO i = 1, SIZE(points)",
+            "fort_resident = fort_distinct",
+            "call require(fort_device_run(",
+            "if (flow%active .and. ((SIZE(points)) >= (1))) call flow%publish()",
+            "@ORIGINAL@",
+        )
+    ]
     assert order == sorted(order)
     assert block.rstrip().endswith("@ORIGINAL@\n      endif\n    end block")
 
 
 def test_all_tuples_of_an_array_are_checked_in_one_mask(exported, tmp_path):
-    entry, = entries(exported, "pair")
+    (entry,) = entries(exported, "pair")
     package = compile_resident_entries({**exported[1], "entries": [entry], "rejected": []}, tmp_path / "entries")
-    item, = package["entries"]
+    (item,) = package["entries"]
     block = entry_call_block(item["region"], item["entry"], ResidentDomain("state", "flow", "require"))
     # An element that the two nests both name must be found, so their tuples share the mask.
     assert block.count(" allocate(fort_seen_") == 1

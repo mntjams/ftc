@@ -27,7 +27,9 @@ class OriginalRegionContext:
     cyclic_following: tuple[Base, ...]
 
 
-def original_region_context(routine: Routine, sources: Sequence[Base], known: dict[int, Summary]) -> OriginalRegionContext:
+def original_region_context(
+    routine: Routine, sources: Sequence[Base], known: dict[int, Summary]
+) -> OriginalRegionContext:
     """What lies before and after the selected statements in their procedure.
 
     Keeps excluded suffixes and backedges as distinct original paths.
@@ -58,8 +60,11 @@ def original_region_context(routine: Routine, sources: Sequence[Base], known: di
         if isinstance(node, tuple):
             # fparser.walk calls walk(component) for each tuple component;
             # list/tuple arguments are normalized at that call's entry.
-            return tuple(child for component in node
-                         for child in (component if isinstance(component, (list, tuple)) else (component,)))
+            return tuple(
+                child
+                for component in node
+                for child in (component if isinstance(component, (list, tuple)) else (component,))
+            )
         return ()
 
     def summary(node: object) -> tuple[tuple[int, int] | None, bool]:
@@ -134,6 +139,7 @@ def original_region_context(routine: Routine, sources: Sequence[Base], known: di
             for child in node.content:
                 visit(child)
             if kind_of(node) == "Block_Nonlabel_Do_Construct":
+
                 def collect_cyclic(item: Base) -> None:
                     span = prepared_span(item, optional=True)
                     if span is None:

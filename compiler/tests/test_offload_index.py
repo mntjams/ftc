@@ -1,4 +1,5 @@
 """Section-index conversion preserves boundary decisions and host IEEE state."""
+
 import shutil
 import subprocess
 from pathlib import Path
@@ -13,9 +14,18 @@ def test_section_index_round_trip_preserves_results_validity_and_exception_flags
         pytest.skip("C++ compiler required")
     source = tmp_path / "check.cpp"
     source.write_text(SOURCE)
-    command = [cxx, "-O3", "-std=c++17", "-frounding-math", "-ffp-contract=off",
-               "-I", str(Path(__file__).resolve().parents[1] / "runtime"),
-               str(source), "-o", str(tmp_path / "check")]
+    command = [
+        cxx,
+        "-O3",
+        "-std=c++17",
+        "-frounding-math",
+        "-ffp-contract=off",
+        "-I",
+        str(Path(__file__).resolve().parents[1] / "runtime"),
+        str(source),
+        "-o",
+        str(tmp_path / "check"),
+    ]
     if sanitize:
         command += ["-fsanitize=undefined,float-cast-overflow", "-fno-sanitize-recover=all"]
     build = subprocess.run(command, text=True, capture_output=True, timeout=60)
@@ -25,7 +35,7 @@ def test_section_index_round_trip_preserves_results_validity_and_exception_flags
     assert run.stdout.strip() == "CHECKS 640168 FLAG_DIFFERENCES 0"
 
 
-SOURCE = r'''
+SOURCE = r"""
 #include <cassert>
 #include <cfenv>
 #include <chrono>
@@ -65,4 +75,4 @@ int main(){
  std::fesetround(FE_TONEAREST);std::printf("CHECKS %zu FLAG_DIFFERENCES %zu\n",checked,flag_differences);if(flag_differences)return 3;
  return 0;
 }
-'''
+"""

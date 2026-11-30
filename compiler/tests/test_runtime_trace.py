@@ -16,7 +16,7 @@ def test_concurrent_placement_records(tmp_path):
     if not cxx:
         pytest.skip("C++ compiler required")
     (tmp_path / "common.hpp").write_text(read_common_header())
-    (tmp_path / "trace.cpp").write_text(r'''
+    (tmp_path / "trace.cpp").write_text(r"""
 #define FORT_OFFLOAD_ENABLED
 #include "common.hpp"
 #include <atomic>
@@ -36,17 +36,25 @@ int main() {
     ready.store(true);
     for (auto &thread : threads) thread.join();
 }
-''')
+""")
     binary = tmp_path / "trace"
-    build = subprocess.run([cxx, "-std=c++17", "-O2", "-pthread", "trace.cpp", "-o", str(binary)],
-                           cwd=tmp_path, capture_output=True, text=True, timeout=120)
+    build = subprocess.run(
+        [cxx, "-std=c++17", "-O2", "-pthread", "trace.cpp", "-o", str(binary)],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
     assert build.returncode == 0, build.stdout + build.stderr
-    expected = Counter({
-        "FORT_OFFLOAD entry=sample mode=native gpu_units=0 cpu_units=3 unit_kind=regions": 16000,
-    })
+    expected = Counter(
+        {
+            "FORT_OFFLOAD entry=sample mode=native gpu_units=0 cpu_units=3 unit_kind=regions": 16000,
+        }
+    )
     for enabled in ("1", "0"):
-        result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30,
-                                env={**os.environ, "FORT_OFFLOAD_TRACE": enabled})
+        result = subprocess.run(
+            [str(binary)], capture_output=True, text=True, timeout=30, env={**os.environ, "FORT_OFFLOAD_TRACE": enabled}
+        )
         assert result.returncode == 0, result.stderr
         assert not result.stdout
         assert Counter(result.stderr.splitlines()) == (expected if enabled == "1" else Counter())

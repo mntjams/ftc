@@ -3,6 +3,7 @@
 Each function takes a parsed tree (see ``compiler.frontend.syntax``) or the
 lines of the text it was parsed from; none changes a tree.
 """
+
 from __future__ import annotations
 
 import re
@@ -31,8 +32,11 @@ def optional_line_span(node: Base) -> tuple[int, int] | None:
     item = getattr(node, "item", None)
     if item is not None:
         return item.span
-    spans = [span for span in (optional_line_span(child) for child in node.content if kind_of(child) != "Comment")
-             if span is not None]
+    spans = [
+        span
+        for span in (optional_line_span(child) for child in node.content if kind_of(child) != "Comment")
+        if span is not None
+    ]
     # A part that holds nothing but comments has no statement to place it by.
     return (min(first for first, _ in spans), max(last for _, last in spans)) if spans else None
 
@@ -53,8 +57,12 @@ def names_in(node: Any) -> list[str]:
         return [str(node).lower()]
     if kind_of(node) == "Data_Ref":
         # object(i)%field: the object and its subscripts are names of the scope; the field is not.
-        return names_in(node.items[0]) + [name for part in node.items[1:] if kind_of(part) != "Name"
-                                        for name in names_in(getattr(part, "items", (None, None))[1])]
+        return names_in(node.items[0]) + [
+            name
+            for part in node.items[1:]
+            if kind_of(part) != "Name"
+            for name in names_in(getattr(part, "items", (None, None))[1])
+        ]
     children = getattr(node, "items", None)
     if children is None:
         children = getattr(node, "content", ())
@@ -106,8 +114,11 @@ def unit_names(text: str) -> set[str]:
     ``$external::name`` and a named main program ``$program::name``; internal
     procedures add ``::name`` to their host's.
     """
-    return {"$external", "$program",
-            *(match.group(1).lower() for match in re.finditer(r"(?im)^\s*module\s+([a-z_]\w*)\b", text))}
+    return {
+        "$external",
+        "$program",
+        *(match.group(1).lower() for match in re.finditer(r"(?im)^\s*module\s+([a-z_]\w*)\b", text)),
+    }
 
 
 def holds_selected(text: str, patterns: Collection[str]) -> bool:
@@ -123,8 +134,10 @@ def holds_selected(text: str, patterns: Collection[str]) -> bool:
         unit, _, rest = pattern.partition("::")
         name = rest.split("::", 1)[0]
         if any(fnmatchcase(item, unit) for item in units) and (
-                not name or any(mark in name for mark in "*?[") or re.search(
-                    rf"(?i)\b(?:subroutine|function|program)[ \t]+{re.escape(name)}\b", text)):
+            not name
+            or any(mark in name for mark in "*?[")
+            or re.search(rf"(?i)\b(?:subroutine|function|program)[ \t]+{re.escape(name)}\b", text)
+        ):
             return True
     return False
 
@@ -141,8 +154,9 @@ def procedures_of(tree: Base) -> Iterator[Procedure]:
 
     def internal(scope: Procedure) -> Iterator[Procedure]:
         container = part_of(scope.node, "Internal_Subprogram_Part")
-        yield from subprograms(container.content if container is not None else (), scope.qualified,
-                               (scope.node, *scope.hosts))
+        yield from subprograms(
+            container.content if container is not None else (), scope.qualified, (scope.node, *scope.hosts)
+        )
 
     for module in (node for node in walk(tree) if kind_of(node) == "Module"):
         name = str(required_part(module, "Module_Stmt").items[1]).lower()
@@ -161,8 +175,9 @@ def procedures_of(tree: Base) -> Iterator[Procedure]:
 _CHARACTER_LITERAL = re.compile(r"'(?:[^']|'')*(?:'|$)|\"(?:[^\"]|\"\")*(?:\"|$)")
 # What code is read as when names are replaced: a dotted operator or logical constant (.and., .eq., .true.), a
 # number (1, 1.5, 1.e3, .5d0, 2_8; the dot of 1.eq.n is the operator's), or a name.
-_TOKENS = re.compile(r"\.[a-z]+\.|(?:\d+(?:\.(?![a-z]+\.)\d*)?|\.\d+)(?:[edq][+-]?\d+)?(?:_\w+)?|[a-z_]\w*",
-                     re.IGNORECASE)
+_TOKENS = re.compile(
+    r"\.[a-z]+\.|(?:\d+(?:\.(?![a-z]+\.)\d*)?|\.\d+)(?:[edq][+-]?\d+)?(?:_\w+)?|[a-z_]\w*", re.IGNORECASE
+)
 
 
 def renamed_lines(lines: Iterable[str], mapping: Mapping[str, str]) -> list[str]:
@@ -173,7 +188,7 @@ def renamed_lines(lines: Iterable[str], mapping: Mapping[str, str]) -> list[str]
     def rename(match: re.Match[str], code: str) -> str:
         token = match.group(0)
         replacement = mapping.get(token.lower()) if token[0].isalpha() or token[0] == "_" else None
-        if replacement is None or code[:match.start()].rstrip().endswith("%"):
+        if replacement is None or code[: match.start()].rstrip().endswith("%"):
             return token
         return replacement
 
@@ -186,7 +201,7 @@ def renamed_lines(lines: Iterable[str], mapping: Mapping[str, str]) -> list[str]
         parts: list[str] = []
         cursor = 0
         for literal in _CHARACTER_LITERAL.finditer(code):
-            parts += [names(code[cursor:literal.start()]), literal.group(0)]
+            parts += [names(code[cursor : literal.start()]), literal.group(0)]
             cursor = literal.end()
         renamed.append("".join(parts) + names(code[cursor:]) + comment + "\n")
     return renamed
@@ -200,8 +215,9 @@ class Code:
         self.comments = [comment for _code, comment in parts]
         self.text = "\n".join(code for code, _comment in parts)
         # Character constants hold no names: found places are those of the code around them.
-        self.masked = "\n".join(_CHARACTER_LITERAL.sub(lambda match: " " * len(match.group(0)), code)
-                                for code, _comment in parts)
+        self.masked = "\n".join(
+            _CHARACTER_LITERAL.sub(lambda match: " " * len(match.group(0)), code) for code, _comment in parts
+        )
         self.edits: list[tuple[int, int, int, str]] = []
 
     def closing(self, opening: int) -> int:
@@ -256,8 +272,8 @@ def _extract_dimension(attrs: str) -> tuple[str | None, str]:
         index += 1
     if depth != 0:
         return None, attrs
-    bounds = attrs[start:index - 1]
-    stripped = attrs[:match.start()] + attrs[index:]
+    bounds = attrs[start : index - 1]
+    stripped = attrs[: match.start()] + attrs[index:]
     return bounds, stripped
 
 
@@ -286,7 +302,7 @@ def declarations_of(node: Base) -> dict[str, Declaration]:
     """name -> (type text, attribute text, array bounds text or None) for the entities a procedure declares."""
     found: dict[str, Declaration] = {}
     specification = part_of(node, "Specification_Part")
-    for statement in (specification.content if specification is not None else ()):
+    for statement in specification.content if specification is not None else ():
         if kind_of(statement) != "Type_Declaration_Stmt":
             continue
         dtype, attributes, entities = statement.items
@@ -295,14 +311,20 @@ def declarations_of(node: Base) -> dict[str, Declaration]:
         for entity in entities.items:
             bounds = entity.items[1] if entity.items[1] is not None else shared
             found[str(entity.items[0]).lower()] = (
-                str(dtype), stripped, None if bounds is None else normalized(bounds),
-                entity.items[3] is not None)
+                str(dtype),
+                stripped,
+                None if bounds is None else normalized(bounds),
+                entity.items[3] is not None,
+            )
     return found
 
 
 def declarations_end(node: Base) -> int:
     """The last line of a procedure's heading and specifications: what is declared anew goes after it."""
     specification = part_of(node, "Specification_Part")
-    ends = [span[1] for item in (specification.content if specification is not None else ())
-            if kind_of(item) != "Comment" and (span := optional_line_span(item)) is not None]
+    ends = [
+        span[1]
+        for item in (specification.content if specification is not None else ())
+        if kind_of(item) != "Comment" and (span := optional_line_span(item)) is not None
+    ]
     return max([line_span(heading_of(node))[1], *ends])

@@ -1,4 +1,5 @@
 """Preprocess application sources into the text the compiler analyses and edits."""
+
 from __future__ import annotations
 
 import hashlib
@@ -52,8 +53,15 @@ def distinct_name(path: Path) -> str:
     return hashlib.sha256(str(path).encode()).hexdigest()[:12] + "_" + path.name
 
 
-def configure_sources(paths: Iterable[Path], procedures: Iterable[str], directory: Path, *, fortran: str,
-                      defines: Sequence[str] = (), include: Iterable[Path] = ()) -> Configured:
+def configure_sources(
+    paths: Iterable[Path],
+    procedures: Iterable[str],
+    directory: Path,
+    *,
+    fortran: str,
+    defines: Sequence[str] = (),
+    include: Iterable[Path] = (),
+) -> Configured:
     """Preprocess each source and serialize the selected procedures.
 
     Writes one preprocessed copy of every file into ``directory``; the originals
@@ -75,9 +83,19 @@ def configure_sources(paths: Iterable[Path], procedures: Iterable[str], director
     for filename in paths:
         source = filename.resolve(strict=True)
         before = _identity(source)
-        command = [fortran, "-cpp", "-E", "-P", "-O3", "-ffree-line-length-none", "-fopenmp",
-                   *("-D" + value for value in defines), "-I" + str(source.parent),
-                   *("-I" + str(item.resolve()) for item in include), str(source)]
+        command = [
+            fortran,
+            "-cpp",
+            "-E",
+            "-P",
+            "-O3",
+            "-ffree-line-length-none",
+            "-fopenmp",
+            *("-D" + value for value in defines),
+            "-I" + str(source.parent),
+            *("-I" + str(item.resolve()) for item in include),
+            str(source),
+        ]
         result = subprocess.run(command, text=True, capture_output=True, timeout=120)
         if result.returncode:
             raise RuntimeError("Preprocessing failed: " + str(source) + "\n" + result.stderr)
@@ -89,16 +107,24 @@ def configure_sources(paths: Iterable[Path], procedures: Iterable[str], director
                 if not any(fnmatchcase(scope.qualified, pattern) for pattern in selected):
                     continue
                 first, last = item_span(heading_of(scope.node))[0], item_span(scope.node.content[-1])[1]
-                removed += [{"line": index + 1, "directive": directive, "procedure": scope.qualified}
-                            for index, directive in serialize_openmp(lines, first - 1, last)]
+                removed += [
+                    {"line": index + 1, "directive": directive, "procedure": scope.qualified}
+                    for index, directive in serialize_openmp(lines, first - 1, last)
+                ]
         target = directory / distinct_name(source)
         target.write_text("".join(lines))
         if _identity(source) != before:
             raise ValueError("Source changed while it was preprocessed: " + str(source))
-        records.append({"original": before, "prepared": _identity(target), "command": command,
-                        "serialized_directives": removed})
-    return {"version": 1, "kind": "configured_resident_sources", "defines": list(defines),
-            "procedures": sorted(selected), "sources": records}
+        records.append(
+            {"original": before, "prepared": _identity(target), "command": command, "serialized_directives": removed}
+        )
+    return {
+        "version": 1,
+        "kind": "configured_resident_sources",
+        "defines": list(defines),
+        "procedures": sorted(selected),
+        "sources": records,
+    }
 
 
 def serialize_openmp(lines: list[str], first: int, last: int) -> list[tuple[int, str]]:
@@ -119,11 +145,14 @@ def serialize_openmp(lines: list[str], first: int, last: int) -> list[tuple[int,
             continue
         # One directive, with its continuation lines.
         group = [index]
-        while lines[group[-1]].rstrip().endswith("&") and group[-1] + 1 < last \
-                and re.match(r"\s*!\$omp\b", lines[group[-1] + 1], re.IGNORECASE):
+        while (
+            lines[group[-1]].rstrip().endswith("&")
+            and group[-1] + 1 < last
+            and re.match(r"\s*!\$omp\b", lines[group[-1] + 1], re.IGNORECASE)
+        ):
             group.append(group[-1] + 1)
         text = " ".join(re.sub(r"(?i)^\s*!\$omp&?", "", lines[item]).strip().rstrip("&") for item in group)
-        indent = lines[index][:len(lines[index]) - len(lines[index].lstrip())]
+        indent = lines[index][: len(lines[index]) - len(lines[index].lstrip())]
         for item in group:
             removed.append((item, lines[item].rstrip()))
             lines[item] = "\n"
@@ -133,11 +162,22 @@ def serialize_openmp(lines: list[str], first: int, last: int) -> list[tuple[int,
         elif re.search(r"(?i)\bdo\b", text) and parse_license(text)[1]:
             # The scalars a loop's directive makes private have no value when an iteration starts. That is
             # said at the end of the DO statement, where it stays with the loop through every rewrite.
-            loop = next((item for item in range(group[-1] + 1, min(last, group[-1] + 8))
-                         if re.match(r"(?i)\s*do\b", lines[item])), None)
+            loop = next(
+                (
+                    item
+                    for item in range(group[-1] + 1, min(last, group[-1] + 8))
+                    if re.match(r"(?i)\s*do\b", lines[item])
+                ),
+                None,
+            )
             if loop is not None and not lines[loop].rstrip().endswith("&"):
                 code, comment = _strip_inline_comment(lines[loop].rstrip("\n"))
-                lines[loop] = (code.rstrip() + "  " + private_marker(parse_license(text)[1])
-                               + (" " + comment if comment else "") + "\n")
+                lines[loop] = (
+                    code.rstrip()
+                    + "  "
+                    + private_marker(parse_license(text)[1])
+                    + (" " + comment if comment else "")
+                    + "\n"
+                )
         index = group[-1] + 1
     return removed

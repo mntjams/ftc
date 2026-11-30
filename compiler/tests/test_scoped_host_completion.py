@@ -1,4 +1,5 @@
 """Host tasks wait for conflicting DMA uses rather than unrelated device work."""
+
 # ruff: noqa: F811 - imported pytest fixture.
 from __future__ import annotations
 
@@ -11,9 +12,18 @@ from compiler.tests.test_scoped_runtime import RECTANGLE_LIMIT, SIZE, TOKEN, Sco
 
 
 class CompletionStats(c.Structure):
-    _fields_ = [("version", c.c_uint32), ("reserved", c.c_uint32)] + [(name, TOKEN) for name in (
-        "event_records", "event_queries", "event_waits", "stream_waits", "created_events", "reused_events",
-        "independent_host_tasks")]
+    _fields_ = [("version", c.c_uint32), ("reserved", c.c_uint32)] + [
+        (name, TOKEN)
+        for name in (
+            "event_records",
+            "event_queries",
+            "event_waits",
+            "stream_waits",
+            "created_events",
+            "reused_events",
+            "independent_host_tasks",
+        )
+    ]
 
 
 @pytest.fixture

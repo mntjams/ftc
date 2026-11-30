@@ -1,4 +1,5 @@
 """Whether two array sections with symbolic bounds must share an element."""
+
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
@@ -19,7 +20,11 @@ def _affine(expression: Expr) -> _Terms:
     """An integer expression as ``{name: coefficient}``; the constant has the name None."""
     if isinstance(expression, Literal) and expression.dtype is ScalarType.INTEGER:
         return {None: int(expression.value)}
-    if isinstance(expression, Reference) and expression.symbol.dtype is ScalarType.INTEGER and not expression.symbol.rank:
+    if (
+        isinstance(expression, Reference)
+        and expression.symbol.dtype is ScalarType.INTEGER
+        and not expression.symbol.rank
+    ):
         return {f"s{expression.symbol.id}": 1}
     if isinstance(expression, Size):
         return {f"d{expression.symbol.id}_{expression.dimension}": 1}

@@ -99,6 +99,7 @@ def _axis_scores(region: ParallelRegion) -> tuple[tuple[int, ...], ...]:
 
 def schedule_plan(function: FunctionIR, plan: ExecutionPlan, *, options: CompilerOptions) -> ExecutionPlan:
     """Attach schedules without changing source loops or their bound evaluation order."""
+
     def schedule(current: ExecutionPlan) -> ExecutionPlan:
         steps: list[HostBlock | ParallelRegion | ConditionalRegion] = []
         reports = list(current.reports)

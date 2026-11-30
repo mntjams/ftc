@@ -17,16 +17,28 @@ RUNTIME = Path(__file__).resolve().parents[1] / "runtime"
 
 class Lease(c.Structure):
     _fields_ = [
-        ("version", c.c_uint32), ("reserved", c.c_uint32), ("token", TOKEN),
-        ("device", c.c_void_p), ("bytes", c.c_size_t), ("capacity", c.c_size_t),
+        ("version", c.c_uint32),
+        ("reserved", c.c_uint32),
+        ("token", TOKEN),
+        ("device", c.c_void_p),
+        ("bytes", c.c_size_t),
+        ("capacity", c.c_size_t),
     ]
 
 
 class ScratchStats(c.Structure):
     _fields_ = [("version", c.c_uint32), ("active", c.c_uint32)] + [
-        (name, TOKEN) for name in (
-            "acquisitions", "allocations", "reuses", "releases", "grows", "capacity_bytes",
-            "active_bytes", "peak_scratch_bytes", "peak_total_device_bytes",
+        (name, TOKEN)
+        for name in (
+            "acquisitions",
+            "allocations",
+            "reuses",
+            "releases",
+            "grows",
+            "capacity_bytes",
+            "active_bytes",
+            "peak_scratch_bytes",
+            "peak_total_device_bytes",
         )
     ]
 
@@ -38,11 +50,28 @@ def scratch_runtime(tmp_path_factory):
         pytest.skip("g++ unavailable")
     directory = tmp_path_factory.mktemp("scoped_scratch")
     target = directory / "runtime.so"
-    result = subprocess.run([
-        compiler, "-std=c++17", "-Wall", "-Wextra", "-Werror", "-fPIC", "-shared", "-pthread",
-        "-DFORT_SCOPE_CPU_TEST", "-DFORT_SCOPE_TEST_FAULTS", "-x", "c++",
-        str(RUNTIME / "scoped_runtime.cu"), "-o", str(target),
-    ], capture_output=True, text=True, timeout=90)
+    result = subprocess.run(
+        [
+            compiler,
+            "-std=c++17",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-fPIC",
+            "-shared",
+            "-pthread",
+            "-DFORT_SCOPE_CPU_TEST",
+            "-DFORT_SCOPE_TEST_FAULTS",
+            "-x",
+            "c++",
+            str(RUNTIME / "scoped_runtime.cu"),
+            "-o",
+            str(target),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=90,
+    )
     assert result.returncode == 0, result.stderr
     lib = c.CDLL(str(target))
     lib.fort_scope_error.restype = c.c_char_p
@@ -51,9 +80,14 @@ def scratch_runtime(tmp_path_factory):
         "set_device_budget": [TOKEN, c.c_size_t],
         "register": [TOKEN, TOKEN, TOKEN, c.POINTER(Layout), c.c_int, c.POINTER(TOKEN)],
         "device_begin": [TOKEN, TOKEN, c.POINTER(Access), c.POINTER(c.c_void_p)],
-        "device_end": [TOKEN, TOKEN], "cancel_access": [TOKEN, TOKEN],
-        "unregister": [TOKEN, TOKEN], "close": [TOKEN], "abandon": [TOKEN], "wait": [TOKEN],
-        "note_launch": [TOKEN], "execution_error": [TOKEN, c.c_char_p],
+        "device_end": [TOKEN, TOKEN],
+        "cancel_access": [TOKEN, TOKEN],
+        "unregister": [TOKEN, TOKEN],
+        "close": [TOKEN],
+        "abandon": [TOKEN],
+        "wait": [TOKEN],
+        "note_launch": [TOKEN],
+        "execution_error": [TOKEN, c.c_char_p],
         "stats_get": [TOKEN, c.POINTER(Stats)],
         "scratch_acquire_v1": [TOKEN, c.c_size_t, c.POINTER(Lease)],
         "scratch_release_v1": [TOKEN, TOKEN],
@@ -108,7 +142,11 @@ def test_empty_lease_does_not_initialize_or_allocate(scratch_runtime, monkeypatc
 @pytest.mark.native
 @pytest.mark.parametrize(("budget", "requested_bytes"), [(0, 1), (64, c.c_size_t(-1).value)])
 def test_invalid_capacity_fails_before_device_initialization(
-    scratch_runtime, monkeypatch, capfd, budget, requested_bytes,
+    scratch_runtime,
+    monkeypatch,
+    capfd,
+    budget,
+    requested_bytes,
 ):
     scope = Scope(scratch_runtime)
     monkeypatch.setenv("FORT_RUNTIME_TRACE", "1")
@@ -204,8 +242,10 @@ def test_cached_scratch_and_fields_share_device_budget(scratch_runtime, scratch_
         lease = acquire(scope, 64)
         release(scope, lease)
         pointer = c.c_void_p()
-        assert scratch_runtime.fort_scope_device_begin(scope.handle, handle, c.byref(access(flags=1)),
-                                                        c.byref(pointer)) == 4
+        assert (
+            scratch_runtime.fort_scope_device_begin(scope.handle, handle, c.byref(access(flags=1)), c.byref(pointer))
+            == 4
+        )
         assert scope.stats().allocations == 0
         assert scratch_stats(scope).capacity_bytes == 64
     else:
@@ -250,7 +290,7 @@ def test_active_close_fails_before_field_publication(scratch_runtime):
     scope.check(status)
     device = scope.gpu(handle, access(flags=6))
     for i in range(4):
-        device[i] = 10+i
+        device[i] = 10 + i
     scope.gpu_end(handle)
     lease = acquire(scope, 32)
     assert scratch_runtime.fort_scope_close(scope.handle) == 8
@@ -320,12 +360,12 @@ def test_scope_close_publishes_multiple_fields_and_retires_idle_scratch(scratch_
         scope.check(status)
         device = scope.gpu(handle, access(flags=3))
         for i in range(8):
-            device[i] = 100*identity+i
+            device[i] = 100 * identity + i
         scope.gpu_end(handle)
     lease = acquire(scope, 256)
     release(scope, lease)
     scope.close()
-    assert [list(host) for host in fields] == [[100*identity+i for i in range(8)] for identity in (1, 2)]
+    assert [list(host) for host in fields] == [[100 * identity + i for i in range(8)] for identity in (1, 2)]
     assert scratch_runtime.fort_scope_wait(scope.handle) == 2
 
 
@@ -356,7 +396,7 @@ def test_abandon_retires_scratch_without_publishing_failed_fields(scratch_runtim
     scope.check(status)
     device = scope.gpu(handle, access(flags=6))
     for i in range(4):
-        device[i] = 10+i
+        device[i] = 10 + i
     scope.gpu_end(handle)
     lease = acquire(scope, 32)
     if not active:
@@ -374,7 +414,7 @@ def test_fortran_scratch_public_interface(scratch_runtime, tmp_path):
     if not compiler:
         pytest.skip("gfortran unavailable")
     source = tmp_path / "caller.f90"
-    source.write_text('''program caller
+    source.write_text("""program caller
   use iso_c_binding
   use fort_scoped_memory
   implicit none
@@ -409,17 +449,30 @@ contains
     if(status/=FORT_SCOPE_OK) error stop 'runtime status'
   end subroutine
 end program
-''')
-    result = subprocess.run([
-        compiler, "-std=f2018", "-fcheck=all", str(RUNTIME / "scoped_memory.f90"), str(source),
-        scratch_runtime._name, "-Wl,-rpath," + str(Path(scratch_runtime._name).parent), "-o", "caller",
-    ], cwd=tmp_path, capture_output=True, text=True, timeout=60)
+""")
+    result = subprocess.run(
+        [
+            compiler,
+            "-std=f2018",
+            "-fcheck=all",
+            str(RUNTIME / "scoped_memory.f90"),
+            str(source),
+            scratch_runtime._name,
+            "-Wl,-rpath," + str(Path(scratch_runtime._name).parent),
+            "-o",
+            "caller",
+        ],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
     assert result.returncode == 0, result.stderr
     result = subprocess.run([str(tmp_path / "caller")], capture_output=True, text=True, timeout=15)
     assert result.returncode == 0, result.stderr
 
 
-CUDA_CALLER = r'''#include "scoped_runtime.h"
+CUDA_CALLER = r"""#include "scoped_runtime.h"
 #include <cuda_runtime.h>
 #include <cstdio>
 #include <cstdlib>
@@ -546,7 +599,7 @@ int main(int argc,char**argv) {
     check(fort_scope_close(context));
     std::puts("SCRATCH_STREAM_OK");
 }
-'''
+"""
 
 
 @pytest.fixture(scope="module")
@@ -560,11 +613,26 @@ def scratch_cuda(tmp_path_factory):
     source.write_text(CUDA_CALLER)
     # Native code for visible hardware; no architecture or host-target library
     # directory is embedded in this acceptance fixture.
-    result = subprocess.run([
-        nvcc, "-std=c++17", "-O2", "-arch=native", "-ccbin", host,
-        "-DFORT_SCOPE_TEST_FAULTS", "-I", str(RUNTIME),
-        str(RUNTIME / "scoped_runtime.cu"), str(source), "-o", str(binary),
-    ], capture_output=True, text=True, timeout=120)
+    result = subprocess.run(
+        [
+            nvcc,
+            "-std=c++17",
+            "-O2",
+            "-arch=native",
+            "-ccbin",
+            host,
+            "-DFORT_SCOPE_TEST_FAULTS",
+            "-I",
+            str(RUNTIME),
+            str(RUNTIME / "scoped_runtime.cu"),
+            str(source),
+            "-o",
+            str(binary),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
     assert result.returncode == 0, result.stderr
     return binary
 

@@ -1,4 +1,5 @@
 """Owned deferred tasks keep virtual definitions separate from executed state."""
+
 # ruff: noqa: F811 - imported pytest fixture.
 from __future__ import annotations
 
@@ -13,9 +14,20 @@ from compiler.tests.test_scoped_runtime import SIZE, TOKEN, Scope, access, runti
 
 class QueueStats(c.Structure):
     _fields_ = [(name, c.c_uint32) for name in ("version", "queue_enabled", "graphs_enabled", "reserved")] + [
-        (name, TOKEN) for name in ("accepted_tasks", "submissions", "conflict_flushes", "explicit_flushes",
-                                 "pending_tasks", "peak_pending_tasks", "copied_argument_bytes",
-                                 "direct_submissions", "direct_kernels", "graph_resource_fallbacks")]
+        (name, TOKEN)
+        for name in (
+            "accepted_tasks",
+            "submissions",
+            "conflict_flushes",
+            "explicit_flushes",
+            "pending_tasks",
+            "peak_pending_tasks",
+            "copied_argument_bytes",
+            "direct_submissions",
+            "direct_kernels",
+            "graph_resource_fallbacks",
+        )
+    ]
 
 
 class Member(c.Structure):
@@ -25,8 +37,14 @@ class Member(c.Structure):
 @pytest.fixture
 def queue(graphs):
     graphs.fort_scope_graph_enqueue_v1.argtypes = [TOKEN, TOKEN, c.POINTER(Task), c.POINTER(SIZE)]
-    graphs.fort_scope_graph_enqueue_members_v1.argtypes = [TOKEN, TOKEN, c.POINTER(Kernel), c.POINTER(SIZE),
-                                                           c.POINTER(Member), SIZE]
+    graphs.fort_scope_graph_enqueue_members_v1.argtypes = [
+        TOKEN,
+        TOKEN,
+        c.POINTER(Kernel),
+        c.POINTER(SIZE),
+        c.POINTER(Member),
+        SIZE,
+    ]
     graphs.fort_scope_graph_flush_v1.argtypes = graphs.fort_scope_graph_queue_cancel_v1.argtypes = [TOKEN]
     graphs.fort_scope_graph_queue_stats_get_v1.argtypes = [TOKEN, c.POINTER(QueueStats)]
     return graphs
@@ -65,7 +83,8 @@ def enqueue_members(scope, key, *members):
     descriptor.arguments, descriptor.argument_count = arguments, 1
     packed = (Member * len(members))(*(Member(bindings, len(bindings)) for bindings in members))
     return scope.lib.fort_scope_graph_enqueue_members_v1(
-        scope.handle, key, c.byref(descriptor), (SIZE * 1)(c.sizeof(value)), packed, len(members))
+        scope.handle, key, c.byref(descriptor), (SIZE * 1)(c.sizeof(value)), packed, len(members)
+    )
 
 
 @pytest.mark.native
@@ -76,18 +95,21 @@ def test_independent_members_queue_as_one_launch_with_united_effects(queue):
     _, shared = reserve(scope, 3, initialized=True)
     host, other = reserve(scope, 4, initialized=True)
     # Two members write different arrays and read different halves of a third.
-    scope.check(enqueue_members(
-        scope, 11,
-        pack((a, access(flags=6)), (shared, access(read=[([0], [4])]))),
-        pack((b, access(flags=6)), (shared, access(read=[([4], [8])])))))
+    scope.check(
+        enqueue_members(
+            scope,
+            11,
+            pack((a, access(flags=6)), (shared, access(read=[([0], [4])]))),
+            pack((b, access(flags=6)), (shared, access(read=[([4], [8])]))),
+        )
+    )
     result = stats(scope)
     assert result.accepted_tasks == result.pending_tasks == 1
     assert scope.stats().launches == 0
     # The one queued launch reads both halves: a host write to either half
     # must run it first, which the reference backend cannot do.
     for lower in (1, 6):
-        assert queue.fort_scope_host_begin(
-            scope.handle, shared, c.byref(access(write=[([lower], [lower + 1])]))) == 4
+        assert queue.fort_scope_host_begin(scope.handle, shared, c.byref(access(write=[([lower], [lower + 1])]))) == 4
     # Work on an unrelated array leaves it queued, as does reading the shared one.
     scope.cpu_begin(other, access(flags=3))
     host[0] = 5

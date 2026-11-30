@@ -14,7 +14,11 @@ FILL = Path(__file__).parent / "fixtures" / "fill_array.f90"
 def _prepare_fortran_runtime(executable: str, output: Path) -> None:
     result = subprocess.run(
         [executable, "-c", "fort_scoped_memory.f90", "-o", "runtime.o"],
-        cwd=output, capture_output=True, text=True, check=False, timeout=30,
+        cwd=output,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
     )
     assert result.returncode == 0, result.stdout + result.stderr
 

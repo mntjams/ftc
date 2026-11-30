@@ -93,8 +93,12 @@ def _domain_bindings(left: ParallelRegion, right: ParallelRegion) -> dict[Symbol
         symbols = set[Symbol]().union(*(referenced_symbols(bound) for bound in bounds))
         environment = {symbol: Affine(terms=((f"s{symbol.id}", 1),)) for symbol in symbols}
         try:
-            widths = [affine_expression(loop.upper, environment, {}, loop.location).add(
-                affine_expression(loop.lower, environment, {}, loop.location).scale(-1)) for loop in (a, b)]
+            widths = [
+                affine_expression(loop.upper, environment, {}, loop.location).add(
+                    affine_expression(loop.lower, environment, {}, loop.location).scale(-1)
+                )
+                for loop in (a, b)
+            ]
         except CompilationError:
             return None
         if widths[0] != widths[1] or widths[0].terms or not 0 <= widths[0].constant <= INTEGER_MAX:
@@ -220,8 +224,9 @@ def optimize_function(
             # private scalar is defined before every per-iteration read and
             # has no escaping value. Reusing such a temporary's source name
             # does not carry a value between passes.
-            if (block_writes(left.body) & block_reads(right.body)
-                    - {s for s in function.symbols if s.rank} - set(right.private_symbols)):
+            if block_writes(left.body) & block_reads(right.body) - {s for s in function.symbols if s.rank} - set(
+                right.private_symbols
+            ):
                 reports.append(f"{label}: skipped (scalar lifetime crosses source passes)")
                 continue
             fused = _merge(left, right, bindings)

@@ -1,4 +1,5 @@
 """DIRECT copies exact sparse sections without transient transport storage."""
+
 # ruff: noqa: F811 - imported pytest fixtures.
 import ctypes as c
 
@@ -9,7 +10,7 @@ from compiler.tests.test_scoped_scratch import ScratchStats
 
 
 @pytest.mark.native
-@pytest.mark.parametrize('exact_budget', [False, True])
+@pytest.mark.parametrize("exact_budget", [False, True])
 def test_sparse_faces_preserve_host_interior_and_readonly_mirrors(runtime, exact_budget):
     x, y, z = 134, 70, 70
     count = x * y * z

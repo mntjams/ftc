@@ -1,4 +1,5 @@
 """Bounded idle CUDA resources; no buffer identity or freshness is cached."""
+
 from __future__ import annotations
 
 import shutil
@@ -10,7 +11,7 @@ import pytest
 from compiler.emission.common.resources import read_scoped_runtime
 
 RUNTIME = Path(__file__).resolve().parents[1] / "runtime"
-MOCK = r'''
+MOCK = r"""
 #pragma once
 #include <algorithm>
 #include <cassert>
@@ -61,8 +62,8 @@ inline int cudaMemPoolTrimTo(cudaMemPool_t pool,uint64_t bytes) {
 inline int cudaMemPoolDestroy(cudaMemPool_t pool) {
     assert(pool && pool->device==fake::device);--fake::pools;delete pool;return 0;
 }
-'''
-PROGRAM = r'''
+"""
+PROGRAM = r"""
 #include "scoped_cuda_resources.hpp"
 #include <cstring>
 int main(int argc,char **argv) {
@@ -119,7 +120,7 @@ int main(int argc,char **argv) {
     fake::device=1;assert(acquire(1,c) && destroy(c)==0);
     assert(!fake::streams && !fake::pools);
 }
-'''
+"""
 
 
 @pytest.fixture(scope="module")
@@ -133,17 +134,35 @@ def resource_programs(tmp_path_factory):
     binaries = {}
     for version in (11020, 11000):
         binary = directory / f"resources-{version}"
-        result = subprocess.run([
-            compiler, "-std=c++17", "-Wall", "-Wextra", "-Werror", "-pthread",
-            f"-DCUDART_VERSION={version}", "-I", str(directory), "-I", str(RUNTIME),
-            str(directory / "main.cpp"), "-o", str(binary),
-        ], capture_output=True, text=True, timeout=60)
+        result = subprocess.run(
+            [
+                compiler,
+                "-std=c++17",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                "-pthread",
+                f"-DCUDART_VERSION={version}",
+                "-I",
+                str(directory),
+                "-I",
+                str(RUNTIME),
+                str(directory / "main.cpp"),
+                "-o",
+                str(binary),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
         assert result.returncode == 0, result.stderr
         binaries[version] = binary
     return binaries
 
 
-@pytest.mark.parametrize("mode", ["reuse", "failures", "pending", "poisoned", "live-allocation", "oversize", "no-pools"])
+@pytest.mark.parametrize(
+    "mode", ["reuse", "failures", "pending", "poisoned", "live-allocation", "oversize", "no-pools"]
+)
 def test_completed_resources_are_reused_with_strict_idle_bound(resource_programs, mode):
     result = subprocess.run([str(resource_programs[11020]), mode], capture_output=True, text=True, timeout=10)
     assert result.returncode == 0, result.stderr

@@ -119,7 +119,7 @@ def grouped_nodes(nodes: Sequence[Base]) -> list[Group]:
                 # construct. Their source positions precede the loop, so expose
                 # them to the group parser without mutating the original AST.
                 clone = copy.copy(node)
-                clone.content = list(node.content[len(prefix):])
+                clone.content = list(node.content[len(prefix) :])
                 expanded += [*prefix, clone]
                 continue
         expanded.append(node)
@@ -141,14 +141,14 @@ def grouped_nodes(nodes: Sequence[Base]) -> list[Group]:
                 while end < len(nodes) and kind_of(nodes[end]) == "Comment" and directive(nodes[end]) is None:
                     end += 1
                 if end < len(nodes) and directive(nodes[end]) == ending:
-                    result.append(tuple(nodes[index:end + 1]))
+                    result.append(tuple(nodes[index : end + 1]))
                     index = end + 1
                 else:
                     if end < len(nodes) and (directive(nodes[end]) or "").startswith("end parallel"):
                         raise CompilationError("combined PARALLEL DO has a mismatched original join")
                     # Fortran's END PARALLEL DO is optional. The complete DO
                     # itself supplies the join; never absorb following work.
-                    result.append(tuple(nodes[index:loop + 1]))
+                    result.append(tuple(nodes[index : loop + 1]))
                     index = loop + 1
                 continue
             end = index + 1
@@ -156,7 +156,7 @@ def grouped_nodes(nodes: Sequence[Base]) -> list[Group]:
                 end += 1
             if end == len(nodes):
                 raise CompilationError("native PARALLEL group has no proven join")
-            result.append(tuple(nodes[index:end + 1]))
+            result.append(tuple(nodes[index : end + 1]))
             index = end + 1
         else:
             result.append(nodes[index])

@@ -1,4 +1,5 @@
 """Compiled resident entries are called from the source spans they replace."""
+
 import json
 import subprocess
 from hashlib import sha256
@@ -23,7 +24,10 @@ def package(tmp_path, *, rejected=()):
     source = tmp_path / "example.f90"
     source.write_text(SOURCE)
     region = {
-        "source": str(source), "first_line": 2, "last_line": 2, "procedure": "example::update",
+        "source": str(source),
+        "first_line": 2,
+        "last_line": 2,
+        "procedure": "example::update",
         "resources": [
             {"resource": "argument::u", "name": "u", "type": "real", "kind": 8},
             {"resource": "argument::mask", "name": "mask", "type": "integer", "kind": 4},
@@ -38,15 +42,18 @@ def package(tmp_path, *, rejected=()):
         "runtime_guards": ["n > 2"],
     }
     entry = {"fortran_module": "fort_example", "argument_order": ["context", "mode", "u", "u_lb_2", "mask", "n"]}
-    return source, {"source_inputs": {str(source): sha256(source.read_bytes()).hexdigest()},
-                    "entries": [{"region": region, "entry": entry}], "rejected": list(rejected)}
+    return source, {
+        "source_inputs": {str(source): sha256(source.read_bytes()).hexdigest()},
+        "entries": [{"region": region, "entry": entry}],
+        "rejected": list(rejected),
+    }
 
 
 def test_a_compiled_span_becomes_a_guarded_entry_call_with_the_original_as_fallback(tmp_path):
     source, compiled = package(tmp_path)
     result = splice_resident_entries([compiled], tmp_path / "generated", domain=DOMAIN)
     assert json.loads((tmp_path / "generated/source-edits.json").read_text()) == result
-    record, = result["sources"]
+    (record,) = result["sources"]
     assert record["original"]["path"] == str(source)
     assert record["region_count"] == 1
     generated = (tmp_path / "generated/example.f90").read_text()
@@ -58,22 +65,45 @@ def test_a_compiled_span_becomes_a_guarded_entry_call_with_the_original_as_fallb
     assert "      use fort_example, only: fort_device_run => run" in lines
     assert "      integer(c_int64_t) :: fort_handle_u,fort_handle_mask" in lines
     assert "        if (.not. (n > 2)) error stop 'resident numerical geometry changed'" in lines
-    assert "fort_handle_u=flow%bind_real64(u,lbound(u),.true., &\n          origin='example::update::u',tolerant=.true.)" in generated
-    assert "fort_handle_mask=flow%bind_integer32(mask,lbound(mask),.true., &\n          origin='example::update::mask',tolerant=.true.)" in generated
+    assert (
+        "fort_handle_u=flow%bind_real64(u,lbound(u),.true., &\n          origin='example::update::u',tolerant=.true.)"
+        in generated
+    )
+    assert (
+        "fort_handle_mask=flow%bind_integer32(mask,lbound(mask),.true., &\n          origin='example::update::mask',tolerant=.true.)"
+        in generated
+    )
     # Arrays pass as handles, lower bounds as inquiries and scalars by name, in the entry's order.
     call = generated.split("call require(fort_device_run( &\n", 1)[1].split("))", 1)[0]
     assert [argument.strip() for argument in call.split(", &\n")] == [
-        "flow%context", "FORT_SCOPE_GPU", "fort_handle_u", "lbound(u,2)", "fort_handle_mask", "n"]
+        "flow%context",
+        "FORT_SCOPE_GPU",
+        "fort_handle_u",
+        "lbound(u,2)",
+        "fort_handle_mask",
+        "n",
+    ]
     # The original statement runs where the domain is not active, and after a publication where an array
     # could not be kept as it is bound here.
     active = lines.index("      fort_resident = flow%active")
-    assert lines[lines.index("      else", active) + 1:][:2] == ["        if (flow%active) call flow%publish()", "  u=1"]
+    assert lines[lines.index("      else", active) + 1 :][:2] == [
+        "        if (flow%active) call flow%publish()",
+        "  u=1",
+    ]
 
 
 def test_a_rejected_span_publishes_first_unless_the_caller_supplies_its_text(tmp_path):
     source = str(tmp_path / "example.f90")
-    rejected = [{"procedure": "example::update", "source": source, "first_line": line, "last_line": line,
-                 "reason": "unsupported"} for line in (3, 4)]
+    rejected = [
+        {
+            "procedure": "example::update",
+            "source": source,
+            "first_line": line,
+            "last_line": line,
+            "reason": "unsupported",
+        }
+        for line in (3, 4)
+    ]
     _source, compiled = package(tmp_path, rejected=rejected)
     seen = []
 
@@ -85,16 +115,28 @@ def test_a_rejected_span_publishes_first_unless_the_caller_supplies_its_text(tmp
     assert result["sources"][0]["region_count"] == 3
     assert sorted(seen) == [(3, "  mask=0\n"), (4, "  n=n+1\n")]
     generated = (tmp_path / "generated/example.f90").read_text()
-    assert ("    block\n      use flow_state, only: flow\n      if (flow%active) call flow%publish()\n"
-            "  mask=0\n    end block\n") in generated
+    assert (
+        "    block\n      use flow_state, only: flow\n      if (flow%active) call flow%publish()\n"
+        "  mask=0\n    end block\n"
+    ) in generated
     assert "  ! kept by the caller\n  n=n+1\nend subroutine\n" in generated
     assert generated.count("publish()") == 2
 
 
 def test_changed_sources_overlaps_and_unknown_array_types_are_refused(tmp_path):
     source, compiled = package(tmp_path)
-    overlapping = {**compiled, "rejected": [{"procedure": "example::update", "source": str(source),
-                                              "first_line": 2, "last_line": 3, "reason": "unsupported"}]}
+    overlapping = {
+        **compiled,
+        "rejected": [
+            {
+                "procedure": "example::update",
+                "source": str(source),
+                "first_line": 2,
+                "last_line": 3,
+                "reason": "unsupported",
+            }
+        ],
+    }
     with pytest.raises(ValueError, match="Overlapping"):
         splice_resident_entries([overlapping], tmp_path / "overlap", domain=DOMAIN)
     compiled["entries"][0]["region"]["resources"][0]["kind"] = 16
@@ -126,12 +168,21 @@ contains
 end module
 """
     changed = addressable_arrays(text)
-    for declared in ("REAL(KIND = 8), ALLOCATABLE, TARGET :: u(:, :, :)", "REAL(KIND = 8), DIMENSION(4), TARGET :: weights",
-                     "REAL(KIND = 8), INTENT(INOUT), TARGET :: a(:)", "REAL(KIND = 8), ALLOCATABLE, TARGET :: work(:)"):
+    for declared in (
+        "REAL(KIND = 8), ALLOCATABLE, TARGET :: u(:, :, :)",
+        "REAL(KIND = 8), DIMENSION(4), TARGET :: weights",
+        "REAL(KIND = 8), INTENT(INOUT), TARGET :: a(:)",
+        "REAL(KIND = 8), ALLOCATABLE, TARGET :: work(:)",
+    ):
         assert declared in changed, declared
-    for untouched in ("  integer :: count\n", "  real(8), parameter :: table(2) = [1.0d0, 2.0d0]\n",
-                      "  real(8), pointer :: view(:)\n", "    real(8) :: corners(8)\n",
-                      "    integer, intent(in) :: n\n", "    real(8) :: local(3)\n"):
+    for untouched in (
+        "  integer :: count\n",
+        "  real(8), parameter :: table(2) = [1.0d0, 2.0d0]\n",
+        "  real(8), pointer :: view(:)\n",
+        "    real(8) :: corners(8)\n",
+        "    integer, intent(in) :: n\n",
+        "    real(8) :: local(3)\n",
+    ):
         assert untouched in changed, untouched
     assert addressable_arrays(changed) == changed
 
@@ -139,11 +190,18 @@ end module
 def test_an_array_the_domain_already_holds_is_passed_by_its_handle(tmp_path):
     from compiler.scopes.resident_splice import entry_call_block
 
-    region = {"procedure": "example::update", "runtime_guards": [],
-              "resources": [{"resource": "r_u", "name": "u", "type": "real", "kind": 8},
-                            {"resource": "r_w", "name": "Work", "type": "real", "kind": 8}],
-              "parameters": [{"name": "u", "resource": "r_u", "rank": 1, "lower_bound_dimension": None},
-                             {"name": "work", "resource": "r_w", "rank": 1, "lower_bound_dimension": None}]}
+    region = {
+        "procedure": "example::update",
+        "runtime_guards": [],
+        "resources": [
+            {"resource": "r_u", "name": "u", "type": "real", "kind": 8},
+            {"resource": "r_w", "name": "Work", "type": "real", "kind": 8},
+        ],
+        "parameters": [
+            {"name": "u", "resource": "r_u", "rank": 1, "lower_bound_dimension": None},
+            {"name": "work", "resource": "r_w", "rank": 1, "lower_bound_dimension": None},
+        ],
+    }
     entry = {"fortran_module": "fort_shared_x", "argument_order": ["context", "mode", "u", "work"]}
     domain = ResidentDomain("state", "flow", "require")
     block = entry_call_block(region, entry, domain, {("example::update", "work"): "flow%scratch"})
@@ -221,5 +279,7 @@ def test_a_dummy_array_gets_target_from_its_declaration_in_whichever_source(tmp_
     fortran = required_fortran()
     for name, text in (("solver.f90", solver), ("walls.f90", walls)):
         (tmp_path / name).write_text(text)
-        result = subprocess.run([fortran, "-fsyntax-only", name], cwd=tmp_path, capture_output=True, text=True, check=False)
+        result = subprocess.run(
+            [fortran, "-fsyntax-only", name], cwd=tmp_path, capture_output=True, text=True, check=False
+        )
         assert result.returncode == 0, result.stderr

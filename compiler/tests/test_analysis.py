@@ -126,7 +126,7 @@ def test_an_inner_dimension_dependence_runs_its_loop_inside_each_parallel_iterat
 
     # Each column depends on itself only: the columns are parallel, the loop down a column is not.
     outer, along = plan((Binary("-", Reference(i), integer(1)), Reference(j)))
-    region, = along.regions
+    (region,) = along.regions
     assert region.loops == (outer,)
     # A column that depends on the one before can run in parallel neither way.
     with pytest.raises(CompilationError, match="RAW"):

@@ -33,6 +33,7 @@ host code that takes care of its own access, so it is neither compiled nor
 reported. ``reduction`` before a nest says the named scalars only accumulate
 there and the order of their terms is free (see ``compiler.resident.reductions``).
 """
+
 from __future__ import annotations
 
 import re
@@ -44,8 +45,15 @@ from compiler.scopes.segments import FORT_LINE, parse_license
 
 _NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]*(?:%[A-Za-z][A-Za-z0-9_]*)*\Z")
 _FIELD = re.compile(r"([A-Za-z][A-Za-z0-9_]*)\s*\(\s*:\s*\)\s*%\s*([A-Za-z][A-Za-z0-9_]*)\Z")
-_CLAUSES: dict[str, set[str]] = {"enter": {"budget", "if", "device"}, "leave": set(), "close": set(), "publish": {"if"},
-                                 "observe": {"if"}, "release": set(), "active": set()}
+_CLAUSES: dict[str, set[str]] = {
+    "enter": {"budget", "if", "device"},
+    "leave": set(),
+    "close": set(),
+    "publish": {"if"},
+    "observe": {"if"},
+    "release": set(),
+    "active": set(),
+}
 _ARGUMENTS = {"observe", "release", "active"}
 
 
@@ -76,18 +84,24 @@ def _clauses(text: str, line: int) -> tuple[str, list[str], dict[str, str | None
                     break
             if depth:
                 raise ValueError(f"Unbalanced parentheses in the residency directive on line {line}")
-            value = text[start + 1:position - 1].strip()
+            value = text[start + 1 : position - 1].strip()
         words.append((word, value))
     if not words:
         raise ValueError(f"Empty residency directive on line {line}")
     (name, arguments), clauses = words[0], dict(words[1:])
     if name not in _CLAUSES:
         raise ValueError(f"Unknown residency directive on line {line}: {name}")
-    if len(clauses) != len(words) - 1 or set(clauses) - _CLAUSES[name] or any(value is None for value in clauses.values()):
+    if (
+        len(clauses) != len(words) - 1
+        or set(clauses) - _CLAUSES[name]
+        or any(value is None for value in clauses.values())
+    ):
         raise ValueError(f"Unsupported clause in the residency directive on line {line}: {text!r}")
     if (arguments is not None) != (name in _ARGUMENTS):
-        raise ValueError(f"The {name} directive on line {line} "
-                         + ("needs a list of arrays" if name in _ARGUMENTS else "takes no arguments"))
+        raise ValueError(
+            f"The {name} directive on line {line} "
+            + ("needs a list of arrays" if name in _ARGUMENTS else "takes no arguments")
+        )
     names: list[str] = []
     if arguments is not None:
         names = [item.strip() for item in re.split(r",(?![^()]*\))", arguments)]
@@ -104,8 +118,9 @@ def _block(indent: str, domain: ResidentDomain, body: Iterable[str], *, binding:
     return "".join(indent + line + "\n" for line in lines)
 
 
-def _generate(name: str, names: Sequence[str], clauses: Mapping[str, str | None], indent: str, domain: ResidentDomain,
-              origin: str) -> str:
+def _generate(
+    name: str, names: Sequence[str], clauses: Mapping[str, str | None], indent: str, domain: ResidentDomain, origin: str
+) -> str:
     this = domain.object
     condition = clauses.get("if")
     active = f"{this}%active" + (f" .and. ({condition})" if condition else "")
@@ -113,8 +128,12 @@ def _generate(name: str, names: Sequence[str], clauses: Mapping[str, str | None]
         budget = f", int({clauses['budget']}, c_size_t)" if "budget" in clauses else ""
         start = f"call {this}%begin_epoch(int({clauses.get('device', '0')}, c_int){budget})"
         guarded = [f"if ({condition}) {start}"] if condition else [start]
-        return _block(indent, domain, [f"if (.not. {this}%active) then", *("  " + line for line in guarded), "endif"],
-                      binding=True)
+        return _block(
+            indent,
+            domain,
+            [f"if (.not. {this}%active) then", *("  " + line for line in guarded), "endif"],
+            binding=True,
+        )
     if name == "leave":
         return _block(indent, domain, [f"if ({this}%active) call {this}%end_epoch()"])
     if name == "close":
@@ -126,21 +145,30 @@ def _generate(name: str, names: Sequence[str], clauses: Mapping[str, str | None]
             raise ValueError("The active directive takes one logical variable")
         return _block(indent, domain, [f"{names[0]} = {this}%active"])
     if name == "release":
-        return _block(indent, domain, [f"if ({this}%active) then",
-                                       *(f"  call {this}%release_real({item})" for item in names), "endif"])
+        return _block(
+            indent,
+            domain,
+            [f"if ({this}%active) then", *(f"  call {this}%release_real({item})" for item in names), "endif"],
+        )
     handles = f"{domain.prefix}_observed"
     arrays = [item for item in names if not _FIELD.match(item)]
-    binds = [f"  {handles}({index}) = {this}%bind({item}, lbound({item}), .true., origin='{origin}::{item.lower()}')"
-             for index, item in enumerate(arrays, 1)]
+    binds = [
+        f"  {handles}({index}) = {this}%bind({item}, lbound({item}), .true., origin='{origin}::{item.lower()}')"
+        for index, item in enumerate(arrays, 1)
+    ]
     if arrays:
         binds.append(f"  call {this}%observe({handles})")
     for objects, member in (field.groups() for item in names if (field := _FIELD.match(item))):
-        binds.append(f"  if (size({objects}) > 0) call {this}%observe_field(c_loc({objects}(lbound({objects},1))%{member}))")
+        binds.append(
+            f"  if (size({objects}) > 0) call {this}%observe_field(c_loc({objects}(lbound({objects},1))%{member}))"
+        )
     declaration = [f"integer(c_int64_t) :: {handles}({len(arrays)})"] if arrays else []
     return _block(indent, domain, [*declaration, f"if ({active}) then", *binds, "endif"], binding=True)
 
 
-def expand_directives(text: str, domain: ResidentDomain, *, origin: str = "source") -> tuple[str, list[DirectiveRecord]]:
+def expand_directives(
+    text: str, domain: ResidentDomain, *, origin: str = "source"
+) -> tuple[str, list[DirectiveRecord]]:
     """Replace every residency directive in ``text`` by the code it stands for.
 
     ``domain`` is the ``ResidentDomain`` the application's entries use;
@@ -157,7 +185,8 @@ def expand_directives(text: str, domain: ResidentDomain, *, origin: str = "sourc
         word = match.group("body").split("(", 1)[0].strip().lower()
         if word in {"host", "reduction"}:
             if (word == "host") != (match.group("body").strip().lower() == "host") or (
-                    word == "reduction" and not parse_license(match.group("body"))[0]):
+                word == "reduction" and not parse_license(match.group("body"))[0]
+            ):
                 raise ValueError(f"Malformed residency directive on line {number}: {match.group('body')!r}")
             records.append({"line": number, "directive": word, "arrays": [], "clauses": {}})
             continue

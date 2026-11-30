@@ -1,4 +1,5 @@
 """A field copy must not land in host memory that a stale registration still covers."""
+
 import shutil
 import subprocess
 from pathlib import Path
@@ -7,17 +8,17 @@ import pytest
 
 RUNTIME = Path(__file__).resolve().parents[1] / "runtime"
 
-CUDA = r'''
+CUDA = r"""
 #include <cuda_runtime.h>
 extern "C" int available() {
     int n=0; return cudaGetDeviceCount(&n)==cudaSuccess && n>0;
 }
-'''
+"""
 
 # The program binds an array, frees it without telling the domain, and then binds
 # fields of a list. The allocator hands the freed memory to the field copies, where
 # the runtime still has the array registered.
-FORTRAN = r'''
+FORTRAN = r"""
 program test
   use iso_c_binding
   use fort_scoped_memory
@@ -71,7 +72,7 @@ program test
   call owner%close()
   print '(a)', 'PASS field copies avoid stale registrations'
 end program
-'''
+"""
 
 
 def test_field_copies_step_around_memory_a_freed_array_left_registered(tmp_path):

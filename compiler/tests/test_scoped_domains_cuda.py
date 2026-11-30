@@ -12,7 +12,7 @@ import pytest
 
 from compiler.tests.test_scoped_runtime import RUNTIME
 
-CLIENT = r'''
+CLIENT = r"""
 #include "scoped_runtime.h"
 #include <cuda_runtime.h>
 #include <cassert>
@@ -233,7 +233,7 @@ int main(int argc,char **argv) {
     }
     std::puts(rejection?"CHECKED_NATIVE_RECOVERY_OK":"DOMAIN_CHAIN_OK");
 }
-'''
+"""
 
 
 @pytest.fixture(scope="module")
@@ -247,15 +247,20 @@ def domain_cuda_executable(tmp_path_factory):
     objects = []
     for name, path in [("runtime", RUNTIME / "scoped_runtime.cu"), ("client", source)]:
         target = directory / (name + ".o")
-        result = subprocess.run([nvcc, "-std=c++17", "-ccbin", host, "-arch=sm_86", "-I", str(RUNTIME),
-                                 "-c", str(path), "-o", str(target)], capture_output=True, text=True, timeout=120)
+        result = subprocess.run(
+            [nvcc, "-std=c++17", "-ccbin", host, "-arch=sm_86", "-I", str(RUNTIME), "-c", str(path), "-o", str(target)],
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
         (directory / (name + ".stdout")).write_text(result.stdout)
         (directory / (name + ".stderr")).write_text(result.stderr)
         assert result.returncode == 0, result.stdout + result.stderr
         objects.append(str(target))
     target = directory / "run"
-    result = subprocess.run([nvcc, "-ccbin", host, *objects, "-o", str(target)],
-                            capture_output=True, text=True, timeout=60)
+    result = subprocess.run(
+        [nvcc, "-ccbin", host, *objects, "-o", str(target)], capture_output=True, text=True, timeout=60
+    )
     (directory / "link.stdout").write_text(result.stdout)
     (directory / "link.stderr").write_text(result.stderr)
     assert result.returncode == 0, result.stderr
@@ -268,8 +273,9 @@ def test_actual_domain_external_transaction(domain_cuda_executable, mode):
     environment = {**os.environ, "FORT_RUNTIME_TRACE": "1", "FORT_SCOPE_GRAPH_QUEUE": "1"}
     if mode == "empty":
         environment["CUDA_VISIBLE_DEVICES"] = "-1"
-    result = subprocess.run([str(domain_cuda_executable), mode], env=environment,
-                            capture_output=True, text=True, timeout=30)
+    result = subprocess.run(
+        [str(domain_cuda_executable), mode], env=environment, capture_output=True, text=True, timeout=30
+    )
     directory = domain_cuda_executable.parent
     (directory / (mode + ".stdout")).write_text(result.stdout)
     (directory / (mode + ".stderr")).write_text(result.stderr)
@@ -287,10 +293,19 @@ def test_actual_domain_external_transaction(domain_cuda_executable, mode):
         assert all(identity != source_identity for identity, _size in downloads)
         assert result.stderr.count("FORT_SCOPED detach ") == 2
         assert result.stderr.count("FORT_SCOPED external_commit ") == 1
-        lifecycle = [json.loads(line.removeprefix("FORT_SCOPED domain "))
-                     for line in result.stderr.splitlines() if line.startswith("FORT_SCOPED domain ")]
-        assert [row["event"] for row in lifecycle] == ["domain_create", "domain_attach", "domain_detach",
-                                                    "domain_attach", "domain_detach", "domain_retire"]
+        lifecycle = [
+            json.loads(line.removeprefix("FORT_SCOPED domain "))
+            for line in result.stderr.splitlines()
+            if line.startswith("FORT_SCOPED domain ")
+        ]
+        assert [row["event"] for row in lifecycle] == [
+            "domain_create",
+            "domain_attach",
+            "domain_detach",
+            "domain_attach",
+            "domain_detach",
+            "domain_retire",
+        ]
         assert len({row["domain"] for row in lifecycle}) == 1
         assert lifecycle[-1]["last_context"] == lifecycle[-2]["context"]
         assert result.stderr.count("FORT_SCOPED identity_swap ") == int(mode == "swap")

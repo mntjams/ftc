@@ -57,7 +57,8 @@ def read_scoped_runtime() -> tuple[dict[str, str], RuntimeManifest]:
         "scoped_cuda_resources.hpp": runtime.joinpath("scoped_cuda_resources.hpp").read_text(encoding="utf-8"),
         "scoped_graphs.hpp": runtime.joinpath("scoped_graphs.hpp").read_text(encoding="utf-8"),
         "scoped_regions.hpp": runtime.joinpath("scoped_regions.hpp").read_text(encoding="utf-8"),
-        "scoped_runtime.cu": numerical_source_prologue() + runtime.joinpath("scoped_runtime.cu").read_text(encoding="utf-8"),
+        "scoped_runtime.cu": numerical_source_prologue()
+        + runtime.joinpath("scoped_runtime.cu").read_text(encoding="utf-8"),
         "fort_scoped_memory.f90": runtime.joinpath("scoped_memory.f90").read_text(encoding="utf-8"),
     }
     hashes = {name: sha256(content.encode()).hexdigest() for name, content in outputs.items()}
@@ -70,8 +71,13 @@ def read_scoped_runtime() -> tuple[dict[str, str], RuntimeManifest]:
         "numerical_contract": numerical_build_contract(),
         "headers": sorted(name for name in outputs if name.endswith((".h", ".hpp", ".cuh"))),
         "sources": [
-            {"path": "scoped_runtime.cu", "language": "cuda", "standard": "c++17", "host_openmp": True,
-             "numerical_contract": numerical_build_contract()},
+            {
+                "path": "scoped_runtime.cu",
+                "language": "cuda",
+                "standard": "c++17",
+                "host_openmp": True,
+                "numerical_contract": numerical_build_contract(),
+            },
             {"path": "fort_scoped_memory.f90", "language": "fortran", "module": "fort_scoped_memory"},
         ],
         "source_sha256": hashes,
