@@ -11,6 +11,7 @@ what it touches, the domain publishes its device values first. The local names o
 ``fort``. This module infers no effects and grants no activation: both stay
 with the caller.
 """
+
 from __future__ import annotations
 
 import json
@@ -66,10 +67,12 @@ class _Kind(NamedTuple):
 
 
 # A default LOGICAL array is kept as the words it is stored in, and a field of it as INTEGER words.
-_KINDS = {("real", 8): _Kind("bind_real64", "real(c_double)", "FORT_SCOPE_REAL64"),
-          ("real", 4): _Kind("bind_real32", "real(c_float)", "FORT_SCOPE_REAL32"),
-          ("integer", 4): _Kind("bind_integer32", "integer(c_int)", "FORT_SCOPE_INTEGER32"),
-          ("logical", 4): _Kind("bind_logical32", "logical(c_int)", "FORT_SCOPE_INTEGER32")}
+_KINDS = {
+    ("real", 8): _Kind("bind_real64", "real(c_double)", "FORT_SCOPE_REAL64"),
+    ("real", 4): _Kind("bind_real32", "real(c_float)", "FORT_SCOPE_REAL32"),
+    ("integer", 4): _Kind("bind_integer32", "integer(c_int)", "FORT_SCOPE_INTEGER32"),
+    ("logical", 4): _Kind("bind_logical32", "logical(c_int)", "FORT_SCOPE_INTEGER32"),
+}
 
 
 def _identity(path: Path) -> dict[str, str]:
@@ -93,20 +96,25 @@ def _distinct_check(requirements: Sequence[Mapping[str, Any]], number: int) -> l
     """
     array, rank = requirements[0]["array"], len(requirements[0]["indices"])
     seen = f"{_SEEN}{number}"
-    lines = [f"allocate({seen}(" + ",".join(f"lbound({array},{axis}):ubound({array},{axis})"
-                                           for axis in range(1, rank + 1)) + "))",
-             f"{seen} = .false."]
+    lines = [
+        f"allocate({seen}("
+        + ",".join(f"lbound({array},{axis}):ubound({array},{axis})" for axis in range(1, rank + 1))
+        + "))",
+        f"{seen} = .false.",
+    ]
     for requirement in requirements:
         indices = requirement["indices"]
         tuple_text = "[" + ", ".join(indices) + "]"
         lines += requirement["loops"]
-        lines += [f"if (any({tuple_text} < lbound({array})) .or. any({tuple_text} > ubound({array}))) then",
-                  f"  {_DISTINCT} = .false.",
-                  f"else if ({seen}({', '.join(indices)})) then",
-                  f"  {_DISTINCT} = .false.",
-                  "else",
-                  f"  {seen}({', '.join(indices)}) = .true.",
-                  "endif"]
+        lines += [
+            f"if (any({tuple_text} < lbound({array})) .or. any({tuple_text} > ubound({array}))) then",
+            f"  {_DISTINCT} = .false.",
+            f"else if ({seen}({', '.join(indices)})) then",
+            f"  {_DISTINCT} = .false.",
+            "else",
+            f"  {seen}({', '.join(indices)}) = .true.",
+            "endif",
+        ]
         lines += ["END DO"] * len(requirement["loops"])
     lines.append(f"deallocate({seen})")
     return ["          " + line for line in lines]
@@ -122,8 +130,12 @@ class _StandIns(NamedTuple):
     names: dict[str, str]
 
 
-def _stand_ins(region: Mapping[str, Any], entry: Mapping[str, Any], bindings: Mapping[str, Mapping[str, Any]],
-               written: Collection[str]) -> _StandIns:
+def _stand_ins(
+    region: Mapping[str, Any],
+    entry: Mapping[str, Any],
+    bindings: Mapping[str, Mapping[str, Any]],
+    written: Collection[str],
+) -> _StandIns:
     """The arrays that the nests only read and that need not be there when the nests run.
 
     An allocatable array that the nests only read may not be allocated when
@@ -134,19 +146,38 @@ def _stand_ins(region: Mapping[str, Any], entry: Mapping[str, Any], bindings: Ma
     carry, as long as the entry makes no value of its extents (its
     ``sized``): the stand-in has one element where the array has none.
     """
-    readable = [parameter for parameter in region["parameters"]
-                if parameter["rank"] and parameter["lower_bound_dimension"] is None
-                and parameter["resource"] not in written and "part" not in bindings[parameter["resource"]]
-                and "element_field" not in bindings[parameter["resource"]].get("attributes", ())
-                and (bindings[parameter["resource"]]["type"], bindings[parameter["resource"]]["kind"]) in _KINDS]
+    readable = [
+        parameter
+        for parameter in region["parameters"]
+        if parameter["rank"]
+        and parameter["lower_bound_dimension"] is None
+        and parameter["resource"] not in written
+        and "part" not in bindings[parameter["resource"]]
+        and "element_field" not in bindings[parameter["resource"]].get("attributes", ())
+        and (bindings[parameter["resource"]]["type"], bindings[parameter["resource"]]["kind"]) in _KINDS
+    ]
     sized = set(entry.get("sized", ()))
-    unallocated = {parameter["resource"] for parameter in readable
-                   if "allocatable" in bindings[parameter["resource"]].get("attributes", ())}
-    empty = {parameter["resource"] for parameter in readable
-             if bindings[parameter["resource"]].get("conditional") and parameter["name"].lower() not in sized
-             and not {"pointer", "optional"} & set(bindings[parameter["resource"]].get("attributes", ()))}
-    return _StandIns(unallocated, empty, {parameter["resource"]: parameter["name"] for parameter in readable
-                                          if parameter["resource"] in unallocated | empty})
+    unallocated = {
+        parameter["resource"]
+        for parameter in readable
+        if "allocatable" in bindings[parameter["resource"]].get("attributes", ())
+    }
+    empty = {
+        parameter["resource"]
+        for parameter in readable
+        if bindings[parameter["resource"]].get("conditional")
+        and parameter["name"].lower() not in sized
+        and not {"pointer", "optional"} & set(bindings[parameter["resource"]].get("attributes", ()))
+    }
+    return _StandIns(
+        unallocated,
+        empty,
+        {
+            parameter["resource"]: parameter["name"]
+            for parameter in readable
+            if parameter["resource"] in unallocated | empty
+        },
+    )
 
 
 class _Named(NamedTuple):
@@ -220,8 +251,8 @@ class _Bound:
         owner = spelled.get(root, head)
         if root not in spelled and "(" in root and root.split("(", 1)[0] in spelled and "(" in head:
             # An element that comes as a value, or a list, of an array that has another name here.
-            owner = spelled[root.split("(", 1)[0]] + head[head.index("("):]
-        name = owner + declared[len(head):]
+            owner = spelled[root.split("(", 1)[0]] + head[head.index("(") :]
+        name = owner + declared[len(head) :]
         first = f"{owner}(lbound({owner},1))%{name.rsplit('%', 1)[1]}" if element else ""
         # A vector field of the elements has its own axis ahead of the elements'.
         return _Named(owner, name, element, element and binding["rank"] == 2, first)
@@ -256,9 +287,11 @@ class _Bound:
         self.registration.append(
             f"        {handle}=resident%{method}({section}, &\n"
             f"          [{', '.join(f'lbound({array},{axis})' for axis in range(1, rank + 1))}],.true., &\n"
-            f"          origin='{self.region['procedure']}::{section.lower().replace(' ', '')}',tolerant=.true.)")
+            f"          origin='{self.region['procedure']}::{section.lower().replace(' ', '')}',tolerant=.true.)"
+        )
         self.parts_there += ([f"allocated({array})"] if binding["part"]["allocatable"] else []) + [
-            f"({subscript}) >= lbound({array},{rank + 1}) .and. ({subscript}) <= ubound({array},{rank + 1})"]
+            f"({subscript}) >= lbound({array},{rank + 1}) .and. ({subscript}) <= ubound({array},{rank + 1})"
+        ]
 
     def field(self, parameter: Mapping[str, Any], binding: Mapping[str, Any], named: _Named) -> None:
         """A field of the elements of an array of derived type: bound through the domain's copy of it."""
@@ -271,7 +304,8 @@ class _Bound:
             f"        {handle}=resident%bind_field(c_loc({named.first}), &\n"
             f"          int(storage_size({owner})/{_BYTE},c_size_t),size({owner},kind=c_size_t),{kind}, &\n"
             f"          {'.true.' if parameter['resource'] in self.written else '.false.'},origin='{origin}'"
-            + (f", &\n          extent=size({named.first},kind=c_size_t))" if named.vector else ")"))
+            + (f", &\n          extent=size({named.first},kind=c_size_t))" if named.vector else ")")
+        )
         if any("may_be" in item for item in self.bindings.values()):
             # A list may be a part of an array whose field another parameter binds, or the other way
             # round: binding the one makes the domain forget the other.
@@ -283,30 +317,41 @@ class _Bound:
         origin = self.region["procedure"] + "::" + binding["name"]
         kind = _kind_of(binding, "array")
         name, resource = named.name, parameter["resource"]
-        bind = (f"{handle}=resident%{kind.bind}({name},lbound({name}),.true., &\n"
-                f"          origin='{origin}',tolerant=.true.)")
+        bind = (
+            f"{handle}=resident%{kind.bind}({name},lbound({name}),.true., &\n"
+            f"          origin='{origin}',tolerant=.true.)"
+        )
         if resource in self.stand_ins.names:
             rank = binding["rank"]
             none, low = f"{_NONE}{parameter['name']}", f"{_LOW}{parameter['name']}"
             value = ".false." if binding["type"] == "logical" else "0"
             self.declared_stand_ins += [
-                f"      {kind.element}, save, target :: "
-                f"{none}({','.join('1' * rank)}) = {value}",
-                f"      integer :: {low}({rank})"]
+                f"      {kind.element}, save, target :: {none}({','.join('1' * rank)}) = {value}",
+                f"      integer :: {low}({rank})",
+            ]
             unallocated = resource in self.stand_ins.unallocated
             if unallocated and resource in self.stand_ins.empty:
                 some = f"{_SOME}{parameter['name']}"
                 self.declared_stand_ins.append(f"      logical :: {some}")
-                there = [f"        {some} = allocated({name})", f"        if ({some}) {some} = size({name}) > 0",
-                         f"        if ({some}) then"]
+                there = [
+                    f"        {some} = allocated({name})",
+                    f"        if ({some}) {some} = size({name}) > 0",
+                    f"        if ({some}) then",
+                ]
             else:
-                there = [f"        if (allocated({name})) then" if unallocated
-                         else f"        if (size({name}) > 0) then"]
+                there = [
+                    f"        if (allocated({name})) then" if unallocated else f"        if (size({name}) > 0) then"
+                ]
             self.registration += [
-                *there, f"          {low} = lbound({name})", "  " + "        " + bind,
-                "        else", f"          {low} = 1",
+                *there,
+                f"          {low} = lbound({name})",
+                "  " + "        " + bind,
+                "        else",
+                f"          {low} = 1",
                 f"          {handle}=resident%{kind.bind}({none},{low},.true., &\n"
-                f"            origin='{origin}',tolerant=.true.)", "        endif"]
+                f"            origin='{origin}',tolerant=.true.)",
+                "        endif",
+            ]
         else:
             self.registration.append("        " + bind)
         self.plain.append(handle)
@@ -323,9 +368,15 @@ def _call_lines(region: Mapping[str, Any], entry: Mapping[str, Any], actual: Map
     # The statements run on the device; DO variables that are read afterwards get their final values here.
     after = ["        " + line for line in region.get("final_iterators", ())]
     if entry.get("conditions"):
-        return [f"        {_STATUS} = {_RUN}( &", passed + ")",
-                f"        {_RESIDENT} = {_STATUS} /= FORT_SCOPE_DECLINED", f"        if ({_RESIDENT}) then",
-                f"          call resident_require({_STATUS})", *("  " + line for line in after), "        endif"]
+        return [
+            f"        {_STATUS} = {_RUN}( &",
+            passed + ")",
+            f"        {_RESIDENT} = {_STATUS} /= FORT_SCOPE_DECLINED",
+            f"        if ({_RESIDENT}) then",
+            f"          call resident_require({_STATUS})",
+            *("  " + line for line in after),
+            "        endif",
+        ]
     return [f"        call resident_require({_RUN}( &", passed + "))", *after]
 
 
@@ -333,14 +384,18 @@ def _residency_conditions(region: Mapping[str, Any], active: str, parts_there: I
     """What must hold for the device to run the statements, besides the bindings: each asked while all before hold."""
     structures = region.get("structures", ())
     # An empty array of derived type has no element whose fields could be bound.
-    code = [f"      {_RESIDENT} = {active}" + "".join(f" .and. size({item['name']}) > 0" for item in structures
-                                                    if not item.get("exists"))]
+    code = [
+        f"      {_RESIDENT} = {active}"
+        + "".join(f" .and. size({item['name']}) > 0" for item in structures if not item.get("exists"))
+    ]
     for item in structures:
         # Nor has one that is not there, and one whose elements stand apart is not what a binding takes it for.
         # Each is asked only when the one before it holds.
         if item.get("exists"):
-            code += [f"      if ({_RESIDENT}) {_RESIDENT} = {item['exists']}({item['name']})",
-                     f"      if ({_RESIDENT}) {_RESIDENT} = size({item['name']}) > 0"]
+            code += [
+                f"      if ({_RESIDENT}) {_RESIDENT} = {item['exists']}({item['name']})",
+                f"      if ({_RESIDENT}) {_RESIDENT} = size({item['name']}) > 0",
+            ]
         if item.get("apart"):
             code.append(f"      if ({_RESIDENT}) {_RESIDENT} = is_contiguous({item['name']})")
     code += [f"      if ({_RESIDENT}) {_RESIDENT} = {condition}" for condition in parts_there]
@@ -386,24 +441,32 @@ def _distinct_block(checks: Sequence[Mapping[str, Any]], by_resource: Mapping[st
     checked_arrays: dict[str, list[Mapping[str, Any]]] = {}
     for check in checks:
         checked_arrays.setdefault(check["resource"], []).append(check)
-    indices = sorted({by_resource[root] for check in checks for root in check["index_resources"]
-                      if root in by_resource})
+    indices = sorted(
+        {by_resource[root] for check in checks for root in check["index_resources"] if root in by_resource}
+    )
     values = _checked_values(checks)
-    declarations = [f"      logical, save :: {_DISTINCT} = .false.",
-                    f"      integer(c_int64_t), save :: {_CHECKED}({2 + len(indices) + len(values)}) = -1_c_int64_t",
-                    *(f"      logical, allocatable :: {_SEEN}{number}({','.join(':' * len(group[0]['indices']))})"
-                      for number, group in enumerate(checked_arrays.values(), 1))]
+    declarations = [
+        f"      logical, save :: {_DISTINCT} = .false.",
+        f"      integer(c_int64_t), save :: {_CHECKED}({2 + len(indices) + len(values)}) = -1_c_int64_t",
+        *(
+            f"      logical, allocatable :: {_SEEN}{number}({','.join(':' * len(group[0]['indices']))})"
+            for number, group in enumerate(checked_arrays.values(), 1)
+        ),
+    ]
     since = "resident%changed([" + ", ".join(indices) + "])" if indices else "resident%stamp"
     check_key = ", ".join(["resident%generation", since, *indices, *(f"int({value}, c_int64_t)" for value in values)])
-    code = [f"      if ({_RESIDENT}) then",
-            f"        if (any({_CHECKED} /= [{check_key}])) then"]
+    code = [f"      if ({_RESIDENT}) then", f"        if (any({_CHECKED} /= [{check_key}])) then"]
     if indices:
         code.append("          call resident%observe([" + ", ".join(indices) + "])")
     code.append(f"          {_DISTINCT} = .true.")
     for number, group in enumerate(checked_arrays.values(), 1):
         code += _distinct_check(group, number)
-    code += [f"          {_CHECKED} = [{check_key}]",
-             "        endif", f"        {_RESIDENT} = {_DISTINCT}", "      endif"]
+    code += [
+        f"          {_CHECKED} = [{check_key}]",
+        "        endif",
+        f"        {_RESIDENT} = {_DISTINCT}",
+        "      endif",
+    ]
     return _DistinctBlock(declarations, code)
 
 
@@ -446,40 +509,54 @@ def entry_call_block(region: Mapping[str, Any], entry: Mapping[str, Any], kept: 
     if region.get("observed"):
         # The call reads elements of these arrays on the host. Should entries keep one on the device, its
         # values come back first.
-        registration.insert(0, "        call resident%observe([" + ", ".join(
-            f"resident%held({name})" for name in region["observed"]) + "])")
+        registration.insert(
+            0,
+            "        call resident%observe(["
+            + ", ".join(f"resident%held({name})" for name in region["observed"])
+            + "])",
+        )
     conditional = bool(entry.get("conditions"))
     call = _call_lines(region, entry, bound.actual)
     distinct = _distinct_block(region.get("injective", ()), bound.by_resource)
     # Where no nest of the entry has an iteration, the original statements have nothing to do either.
     active = "resident%active" + (f" .and. ({region['runs']})" if region.get("runs") else "")
-    code = ["    block", "      use, intrinsic :: iso_c_binding",
-            "      use fort_scoped_memory, only: " + ", ".join(
-                ["FORT_SCOPE_GPU", *(["FORT_SCOPE_DECLINED"] if conditional else []), *sorted(bound.kinds)]),
-            "      use fort_resident_application, only: resident, resident_require",
-            "      use " + entry["fortran_module"] + f", only: {_RUN} => run",
-            # Variables of the modules of procedures that the nests call, which have no name here.
-            *(f"      use {module}, only: {alias} => {name}" for module, name, alias in region.get("imports", ())),
-            *(["      integer(c_int64_t) :: " + ",".join(bound.handles)] if bound.handles else []),
-            *bound.declared_stand_ins,
-            f"      logical :: {_RESIDENT}",
-            *([f"      integer(c_int) :: {_STATUS}"] if conditional else []),
-            *distinct.declarations,
-            *_residency_conditions(region, active, bound.parts_there),
-            # Where the shape of the nests is not what the entry was compiled for, the original statements run.
-            *(f"      if ({_RESIDENT}) {_RESIDENT} = {guard}" for guard in region["runtime_guards"]),
-            f"      if ({_RESIDENT}) then", *registration]
+    code = [
+        "    block",
+        "      use, intrinsic :: iso_c_binding",
+        "      use fort_scoped_memory, only: "
+        + ", ".join(["FORT_SCOPE_GPU", *(["FORT_SCOPE_DECLINED"] if conditional else []), *sorted(bound.kinds)]),
+        "      use fort_resident_application, only: resident, resident_require",
+        "      use " + entry["fortran_module"] + f", only: {_RUN} => run",
+        # Variables of the modules of procedures that the nests call, which have no name here.
+        *(f"      use {module}, only: {alias} => {name}" for module, name, alias in region.get("imports", ())),
+        *(["      integer(c_int64_t) :: " + ",".join(bound.handles)] if bound.handles else []),
+        *bound.declared_stand_ins,
+        f"      logical :: {_RESIDENT}",
+        *([f"      integer(c_int) :: {_STATUS}"] if conditional else []),
+        *distinct.declarations,
+        *_residency_conditions(region, active, bound.parts_there),
+        # Where the shape of the nests is not what the entry was compiled for, the original statements run.
+        *(f"      if ({_RESIDENT}) {_RESIDENT} = {guard}" for guard in region["runtime_guards"]),
+        f"      if ({_RESIDENT}) then",
+        *registration,
+    ]
     if bound.plain:
         # An array that cannot be kept as it is bound here (it is empty, or a strided section) has no
         # handle, and one that shares its memory with another of these arrays is no longer kept once the
         # other is bound: the statements stay with the host.
         code.append(f"        {_RESIDENT} = resident%kept([" + ", ".join(bound.plain) + "])")
-    code += ["      endif", *distinct.code,
-             f"      if ({_RESIDENT}) then", *call,
-             # An entry that declines leaves everything as it was, for the original statements.
-             *(["      endif", f"      if (.not. {_RESIDENT}) then"] if conditional else ["      else"]),
-             *_fallback(region.get("fallback"), kept, active),
-             ORIGINAL, "      endif", "    end block"]
+    code += [
+        "      endif",
+        *distinct.code,
+        f"      if ({_RESIDENT}) then",
+        *call,
+        # An entry that declines leaves everything as it was, for the original statements.
+        *(["      endif", f"      if (.not. {_RESIDENT}) then"] if conditional else ["      else"]),
+        *_fallback(region.get("fallback"), kept, active),
+        ORIGINAL,
+        "      endif",
+        "    end block",
+    ]
     return "\n".join(code) + "\n"
 
 
@@ -508,9 +585,13 @@ def _fallback(code: Mapping[str, Any] | None, bound: Collection[str], active: st
 
 def _domain_block(margin: str, active: str, action: str, statements: bool) -> list[str]:
     """A block that has the domain do one thing with all it holds, ahead of the statements if they stand in it."""
-    return [f"{margin}block", f"{margin}  use fort_resident_application, only: resident",
-            f"{margin}  if ({active}) call resident%{action}()", *([ORIGINAL] if statements else []),
-            f"{margin}end block"]
+    return [
+        f"{margin}block",
+        f"{margin}  use fort_resident_application, only: resident",
+        f"{margin}  if ({active}) call resident%{action}()",
+        *([ORIGINAL] if statements else []),
+        f"{margin}end block",
+    ]
 
 
 def published_native_block() -> str:
@@ -540,8 +621,13 @@ def bound_resources(packages: Iterable[Mapping[str, Any]]) -> set[str]:
 
 def bound_fields(packages: Iterable[Mapping[str, Any]]) -> set[str]:
     """The fields of elements of arrays of derived type that entries bind, each as ``type%field``."""
-    return {resource["of"] for package in packages for item in package["entries"]
-            for resource in item["region"]["resources"] if "of" in resource}
+    return {
+        resource["of"]
+        for package in packages
+        for item in package["entries"]
+        for resource in item["region"]["resources"]
+        if "of" in resource
+    }
 
 
 def may_be_kept(resource: str, bound: Collection[str]) -> bool:
@@ -574,7 +660,7 @@ class _Touched(NamedTuple):
 def _holds_lists(resource: str, bound: Iterable[str]) -> bool:
     """Whether entries may keep arrays that the elements of the array of derived type ``resource`` hold: a list
     of an element (``table(i)%points``) stands apart from the elements, where no span of them covers it."""
-    return any(item.startswith(resource + "%") and "%" in item[len(resource) + 1:] for item in bound)
+    return any(item.startswith(resource + "%") and "%" in item[len(resource) + 1 :] for item in bound)
 
 
 def _is_precise(code: Mapping[str, Any], arrays: Sequence[Mapping[str, Any]], bound: Collection[str]) -> bool:
@@ -584,8 +670,9 @@ def _is_precise(code: Mapping[str, Any], arrays: Sequence[Mapping[str, Any]], bo
     (``publish``), and an array of derived type whose elements hold arrays
     that entries may keep: those stand apart from the elements.
     """
-    return not code.get("publish") and not any(_holds_lists(item["resource"], bound) for item in arrays
-                                               if not item["field"])
+    return not code.get("publish") and not any(
+        _holds_lists(item["resource"], bound) for item in arrays if not item["field"]
+    )
 
 
 def _derived(item: Mapping[str, Any]) -> bool:
@@ -602,18 +689,27 @@ def _objects_taken(margin: str, condition: str, objects: str, writing: bool, spa
     flag = ".true." if writing else ".false."
     if not spanned:
         return [f"{margin}if ({condition}) call resident%host_objects({flag})"]
-    return [f"{margin}if ({condition}) then",
-            f"{margin}  if (is_contiguous({objects})) then",
-            f"{margin}    if (size({objects}) > 0) call resident%host_objects({flag}, c_loc({objects}), &",
-            f"{margin}      int(size({objects},kind=c_size_t)*(storage_size({objects})/{_BYTE}),c_size_t))",
-            f"{margin}  else",
-            f"{margin}    call resident%host_objects({flag})",
-            f"{margin}  end if",
-            f"{margin}end if"]
+    return [
+        f"{margin}if ({condition}) then",
+        f"{margin}  if (is_contiguous({objects})) then",
+        f"{margin}    if (size({objects}) > 0) call resident%host_objects({flag}, c_loc({objects}), &",
+        f"{margin}      int(size({objects},kind=c_size_t)*(storage_size({objects})/{_BYTE}),c_size_t))",
+        f"{margin}  else",
+        f"{margin}    call resident%host_objects({flag})",
+        f"{margin}  end if",
+        f"{margin}end if",
+    ]
 
 
-def _precise_block(arrays: Sequence[Mapping[str, Any]], touched: _Touched, through: Sequence[Mapping[str, Any]],
-                   margin: str, active: str, opening: bool, bound: Collection[str] = ()) -> list[str]:
+def _precise_block(
+    arrays: Sequence[Mapping[str, Any]],
+    touched: _Touched,
+    through: Sequence[Mapping[str, Any]],
+    margin: str,
+    active: str,
+    opening: bool,
+    bound: Collection[str] = (),
+) -> list[str]:
     """A block that gives each array the access it needs before the statements: brought up to date, taken by the
     host, or released.
 
@@ -644,49 +740,73 @@ def _precise_block(arrays: Sequence[Mapping[str, Any]], touched: _Touched, throu
 
     def calls(action: str, items: Sequence[Mapping[str, Any]]) -> list[str]:
         """One call for the arrays that always exist, and one each for those that may not."""
-        groups = [[item for item in items if not item.get("exists")],
-                  *([item] for item in items if item.get("exists"))]
-        return [f"{margin}  if ({flag(group[0])}) "
-                f"call resident%{action}([ &\n{handles(group)}])" for group in groups if group]
+        groups = [[item for item in items if not item.get("exists")], *([item] for item in items if item.get("exists"))]
+        return [
+            f"{margin}  if ({flag(group[0])}) call resident%{action}([ &\n{handles(group)}])"
+            for group in groups
+            if group
+        ]
 
     def there(item: Mapping[str, Any]) -> list[str]:
         """Whether an array that may not be there is: each inquiry asked only where the one before holds, whether
         it is present first."""
         first, *rest = sorted(item["exists"], key=lambda inquiry: inquiry != "present")
         owner = item.get("object", item["name"])
-        return [f"{margin}  {flag(item)} = {first}({owner})",
-                *(f"{margin}  if ({flag(item)}) {flag(item)} = {inquiry}({owner})" for inquiry in rest)]
+        return [
+            f"{margin}  {flag(item)} = {first}({owner})",
+            *(f"{margin}  if ({flag(item)}) {flag(item)} = {inquiry}({owner})" for inquiry in rest),
+        ]
 
     fields = touched.fields
     # A field read of a rank-one array comes back by itself; any other field, and an array of derived type as a
     # whole, by the elements it stands in.
     observed = [item for item in fields if item["access"] == "read" and item["rank"] == 1]
     objects = [item for item in fields if item not in observed] + [
-        item for item in (*touched.read, *touched.write, *touched.release) if _derived(item)]
-    read, write, release = ([item for item in items if not _derived(item)]
-                            for items in (touched.read, touched.write, touched.release))
-    body = [f"{margin}block",
-            *([f"{margin}  use, intrinsic :: iso_c_binding, only: c_loc"
-               + (", c_size_t" if objects else "")] if through or fields or objects else []),
-            f"{margin}  use fort_resident_application, only: resident",
-            # Module arrays that host procedures called from here use, under names of their own.
-            *(f"{margin}  use {item['use'][0]}, only: {item['name'].split('%', 1)[0]} => {item['use'][1]}"
-              for item in arrays if item.get("use")),
-            f"{margin}  logical :: {', '.join([_HOST, *flags.values()])}",
-            *([f"{margin}  integer :: " + ", ".join(
-                f"{_TABLE_AXIS}{axis}" for axis in range(1, max(item["rank"] for item in through) + 1))]
-              if through else []),
-            f"{margin}  {_HOST} = {active}",
-            *(line for item in maybe for line in there(item)),
-            *(f"{margin}  {flag(item)} = {flag(item)} .and. {_HOST}" for item in maybe)]
+        item for item in (*touched.read, *touched.write, *touched.release) if _derived(item)
+    ]
+    read, write, release = (
+        [item for item in items if not _derived(item)] for items in (touched.read, touched.write, touched.release)
+    )
+    body = [
+        f"{margin}block",
+        *(
+            [f"{margin}  use, intrinsic :: iso_c_binding, only: c_loc" + (", c_size_t" if objects else "")]
+            if through or fields or objects
+            else []
+        ),
+        f"{margin}  use fort_resident_application, only: resident",
+        # Module arrays that host procedures called from here use, under names of their own.
+        *(
+            f"{margin}  use {item['use'][0]}, only: {item['name'].split('%', 1)[0]} => {item['use'][1]}"
+            for item in arrays
+            if item.get("use")
+        ),
+        f"{margin}  logical :: {', '.join([_HOST, *flags.values()])}",
+        *(
+            [
+                f"{margin}  integer :: "
+                + ", ".join(f"{_TABLE_AXIS}{axis}" for axis in range(1, max(item["rank"] for item in through) + 1))
+            ]
+            if through
+            else []
+        ),
+        f"{margin}  {_HOST} = {active}",
+        *(line for item in maybe for line in there(item)),
+        *(f"{margin}  {flag(item)} = {flag(item)} .and. {_HOST}" for item in maybe),
+    ]
     # RELEASE takes the arrays themselves; the other two take their handles.
     body += [f"{margin}  if ({flag(item)}) call resident%release({item['name']})" for item in release]
     body += calls("observe", read) + calls("host_takes", write)
     for item in observed:
-        body += _field_observed(margin + "  ", flag(item), item["object"], item["name"][len(item["object"]) + 1:])
+        body += _field_observed(margin + "  ", flag(item), item["object"], item["name"][len(item["object"]) + 1 :])
     for item in objects:
-        body += _objects_taken(margin + "  ", flag(item), item.get("object", item["name"]), item["access"] != "read",
-                               item["field"] or _holds_fields(item["resource"], bound))
+        body += _objects_taken(
+            margin + "  ",
+            flag(item),
+            item.get("object", item["name"]),
+            item["access"] != "read",
+            item["field"] or _holds_fields(item["resource"], bound),
+        )
     body += _lists_observed(through, margin + "  ")
     body += [] if opening else [ORIGINAL]
     body += [f"{margin}end block"]
@@ -696,8 +816,10 @@ def _precise_block(arrays: Sequence[Mapping[str, Any]], touched: _Touched, throu
 def _touched(arrays: Iterable[Mapping[str, Any]]) -> _Touched:
     """The arrays by what statements do with them (see ``_Touched``)."""
     arrays = list(arrays)
-    return _Touched([item for item in arrays if item["field"]],
-                    *([item for item in arrays if item["access"] == mode and not item["field"]] for mode in _ACCESSES))
+    return _Touched(
+        [item for item in arrays if item["field"]],
+        *([item for item in arrays if item["access"] == mode and not item["field"]] for mode in _ACCESSES),
+    )
 
 
 def _inside_condition(condition: str, body: Iterable[str]) -> list[str]:
@@ -732,8 +854,9 @@ def host_access_block(code: Mapping[str, Any], bound: Collection[str]) -> str | 
     condition = code.get("condition")
     # The access of a one-line IF belongs to its action where the condition reads none of the arrays: a
     # condition that is rarely true must not bring arrays back, nor end the stay on the device.
-    inner = condition is not None and not {item["name"].split("%", 1)[0].lower() for item in arrays} \
-        & set(code["condition_names"])
+    inner = condition is not None and not {item["name"].split("%", 1)[0].lower() for item in arrays} & set(
+        code["condition_names"]
+    )
     margin = "      " if inner else "    "
     # A loop that has no iteration needs nothing.
     active = "resident%active" + (f" .and. ({code['runs']})" if code.get("runs") else "")
@@ -753,10 +876,12 @@ def host_access_block(code: Mapping[str, Any], bound: Collection[str]) -> str | 
 
 def _field_observed(margin: str, condition: str, objects: str, member: str) -> list[str]:
     """Bring a field of the elements of an array of derived type up to date where ``condition`` holds."""
-    return [f"{margin}if ({condition}) then",
-            f"{margin}  if (size({objects}) > 0) call resident%observe_field("
-            f"c_loc({objects}(lbound({objects}, 1))%{member}), size({objects}))",
-            f"{margin}end if"]
+    return [
+        f"{margin}if ({condition}) then",
+        f"{margin}  if (size({objects}) > 0) call resident%observe_field("
+        f"c_loc({objects}(lbound({objects}, 1))%{member}), size({objects}))",
+        f"{margin}end if",
+    ]
 
 
 def _lists_observed(through: Iterable[Mapping[str, Any]], margin: str) -> list[str]:
@@ -770,12 +895,16 @@ def _lists_observed(through: Iterable[Mapping[str, Any]], margin: str) -> list[s
     for item in through:
         axes = [f"{_TABLE_AXIS}{axis}" for axis in range(1, item["rank"] + 1)]
         one = f"{item['table']}({', '.join(axes)})%{item['component']}"
-        lines += [f"{margin}if ({_HOST}) then",
-                  *(f"{margin}do {name} = lbound({item['table']}, {axis}), ubound({item['table']}, {axis})"
-                    for axis, name in reversed(list(enumerate(axes, 1)))),
-                  *_field_observed(margin + "  ", f"{item['exists']}({one})", one, item["field"]),
-                  *(f"{margin}end do" for _name in axes),
-                  f"{margin}end if"]
+        lines += [
+            f"{margin}if ({_HOST}) then",
+            *(
+                f"{margin}do {name} = lbound({item['table']}, {axis}), ubound({item['table']}, {axis})"
+                for axis, name in reversed(list(enumerate(axes, 1)))
+            ),
+            *_field_observed(margin + "  ", f"{item['exists']}({one})", one, item["field"]),
+            *(f"{margin}end do" for _name in axes),
+            f"{margin}end if",
+        ]
     return lines
 
 
@@ -788,17 +917,22 @@ def _on_shared_lines(statements: Iterable[Mapping[str, Any]]) -> list[Mapping[st
     merged: list[Mapping[str, Any]] = []
     for statement in sorted(statements, key=lambda item: (item["source"], item["first_line"], item["last_line"])):
         last = merged[-1] if merged else None
-        if last is None or last["source"] != statement["source"] \
-                or statement["first_line"] > last.get("opens", last["last_line"]):
+        if (
+            last is None
+            or last["source"] != statement["source"]
+            or statement["first_line"] > last.get("opens", last["last_line"])
+        ):
             merged.append(statement)
             continue
         both: dict[str, Any] = {
-            **last, "last_line": max(last["last_line"], statement["last_line"]),
+            **last,
+            "last_line": max(last["last_line"], statement["last_line"]),
             # A statement that opens a construct still cannot have anything handed back after it.
             "kind": next((item["kind"] for item in (last, statement) if item.get("kind") in _OPENING), "statements"),
             "leaves": bool(last.get("leaves") or statement.get("leaves")),
             "leave": bool(last.get("leave") or statement.get("leave")),
-            "publish": bool(last.get("publish") or statement.get("publish"))}
+            "publish": bool(last.get("publish") or statement.get("publish")),
+        }
         for key in ("condition", "action", "condition_names", "runs", "arrays", "opens"):
             both.pop(key, None)
         if both["kind"] in _OPENING:
@@ -811,8 +945,10 @@ def _on_shared_lines(statements: Iterable[Mapping[str, Any]]) -> list[Mapping[st
                     arrays[item["resource"]] = item
             both["arrays"] = [arrays[resource] for resource in sorted(arrays)]
         # The fields that each of them reaches through the lists of a table.
-        through = {(item["table"], item["component"], item["field"]): item
-                   for item in (*last.get("through", ()), *statement.get("through", ()))}
+        through = {
+            (item["table"], item["component"], item["field"]): item
+            for item in (*last.get("through", ()), *statement.get("through", ()))
+        }
         if through:
             both["through"] = list(through.values())
         merged[-1] = both
@@ -836,8 +972,9 @@ def _has_statements(block: str) -> bool:
     return ORIGINAL in block or ACTION in block
 
 
-def _edits(packages: Sequence[Mapping[str, Any]], host: Iterable[Mapping[str, Any]], natives: bool,
-           kept: Collection[str]) -> dict[str, list[_Edit]]:
+def _edits(
+    packages: Sequence[Mapping[str, Any]], host: Iterable[Mapping[str, Any]], natives: bool, kept: Collection[str]
+) -> dict[str, list[_Edit]]:
     """The edits of each source: around host statements, in place of compiled spans, and around rejected ones.
 
     With ``natives``, a rejected span is listed even where it needs nothing:
@@ -849,29 +986,45 @@ def _edits(packages: Sequence[Mapping[str, Any]], host: Iterable[Mapping[str, An
     for statement in _on_shared_lines(host):
         if "action" in statement:
             lines = texts.setdefault(statement["source"], Path(statement["source"]).read_text().splitlines())
-            if not _alone(lines[statement["first_line"] - 1:statement["last_line"]]):
+            if not _alone(lines[statement["first_line"] - 1 : statement["last_line"]]):
                 # The access cannot go inside the condition: the lines that would be written anew hold more.
-                statement = {key: value for key, value in statement.items()
-                             if key not in {"condition", "action", "condition_names"}}
+                statement = {
+                    key: value
+                    for key, value in statement.items()
+                    if key not in {"condition", "action", "condition_names"}
+                }
         block = host_access_block(statement, bound)
         if block is not None:
             last = statement["last_line"] if _has_statements(block) else statement["first_line"] - 1
             edits.setdefault(statement["source"], []).append(
-                _Edit(statement["first_line"], last, block, None, statement.get("action")))
+                _Edit(statement["first_line"], last, block, None, statement.get("action"))
+            )
     for package in packages:
         for item in package["entries"]:
             region = item["region"]
             edits.setdefault(region["source"], []).append(
-                _Edit(region["first_line"], region["last_line"], entry_call_block(region, item["entry"], bound),
-                      None, None))
+                _Edit(
+                    region["first_line"],
+                    region["last_line"],
+                    entry_call_block(region, item["entry"], bound),
+                    None,
+                    None,
+                )
+            )
         for region in package["rejected"]:
             block = host_access_block(region, bound)
             if block is not None and not _has_statements(block):
                 block += ORIGINAL + "\n"
             if block is not None or natives:
                 edits.setdefault(region["source"], []).append(
-                    _Edit(region["first_line"], region["last_line"], block or ORIGINAL + "\n", region,
-                          region.get("action")))
+                    _Edit(
+                        region["first_line"],
+                        region["last_line"],
+                        block or ORIGINAL + "\n",
+                        region,
+                        region.get("action"),
+                    )
+                )
     return edits
 
 
@@ -886,9 +1039,14 @@ def _alone(lines: Sequence[str]) -> bool:
     return ";" not in code and not _LABEL.match(code)
 
 
-def splice_resident_entries(packages: Sequence[Mapping[str, Any]], directory: Path, *,
-                            native: Callable[[dict[str, Any], str], str | None] | None = None,
-                            host: Iterable[Mapping[str, Any]] = (), kept: Collection[str] = ()) -> dict[str, Any]:
+def splice_resident_entries(
+    packages: Sequence[Mapping[str, Any]],
+    directory: Path,
+    *,
+    native: Callable[[dict[str, Any], str], str | None] | None = None,
+    host: Iterable[Mapping[str, Any]] = (),
+    kept: Collection[str] = (),
+) -> dict[str, Any]:
     """Write each source with its compiled spans replaced by entry calls.
 
     ``packages`` are records from ``compile_resident_entries``. A rejected span
@@ -919,18 +1077,19 @@ def splice_resident_entries(packages: Sequence[Mapping[str, Any]], directory: Pa
         if any(a.last_line >= b.first_line for a, b in zip(replacements, replacements[1:], strict=False)):
             raise ValueError("Overlapping resident source replacements")
         for first, last, code, rejected, action in reversed(replacements):
-            original = "".join(lines[first - 1:last])
+            original = "".join(lines[first - 1 : last])
             custom = native(rejected, original) if rejected is not None and native is not None else None
             if action is not None:
                 code = code.replace(ACTION, "      " + action)
-            lines[first - 1:last] = [custom if custom is not None else code.replace(ORIGINAL, original.rstrip())]
+            lines[first - 1 : last] = [custom if custom is not None else code.replace(ORIGINAL, original.rstrip())]
         target = directory / path.name
         if target.exists():
             # Each source is written under its own name: a second of the name would take the first one's place.
             raise ValueError("Two spliced sources share the name " + path.name + ": " + source)
         target.write_text("".join(lines))
-        records.append({"original": _identity(path), "replacement": _identity(target),
-                        "region_count": len(replacements)})
+        records.append(
+            {"original": _identity(path), "replacement": _identity(target), "region_count": len(replacements)}
+        )
     result = {"version": 1, "kind": "resident_source_edits", "sources": records}
     (directory / EDITS_FILE).write_text(json.dumps(result, indent=2) + "\n")
     return result

@@ -1,4 +1,5 @@
 """Whole-task reservations retain mirrors and evict only safe, cold storage."""
+
 # ruff: noqa: F811 - pytest discovers the imported module-scoped fixture.
 from __future__ import annotations
 
@@ -11,8 +12,18 @@ from compiler.tests.test_scoped_runtime import SIZE, TOKEN, Scope, access, runti
 
 class Residency(c.Structure):
     _fields_ = [(name, c.c_uint32) for name in ("version", "reserved")] + [
-        (name, TOKEN) for name in ("reserve_batches", "requested_resources", "reuse_hits", "evictions",
-                                 "evicted_bytes", "dirty_evictions", "dirty_download_bytes", "pressure_flushes")]
+        (name, TOKEN)
+        for name in (
+            "reserve_batches",
+            "requested_resources",
+            "reuse_hits",
+            "evictions",
+            "evicted_bytes",
+            "dirty_evictions",
+            "dirty_download_bytes",
+            "pressure_flushes",
+        )
+    ]
 
 
 @pytest.fixture
@@ -61,7 +72,12 @@ def test_lru_dirty_eviction_preserves_values_and_reloads_exactly(residency):
     assert list(host_a) == [1100 + i for i in range(8)]
     assert scope.stats().download_bytes - before.download_bytes == 64
     observed = statistics(scope)
-    assert (observed.evictions, observed.evicted_bytes, observed.dirty_evictions, observed.dirty_download_bytes) == (1, 64, 1, 64)
+    assert (observed.evictions, observed.evicted_bytes, observed.dirty_evictions, observed.dirty_download_bytes) == (
+        1,
+        64,
+        1,
+        64,
+    )
     device = scope.gpu(a, access(flags=1))
     assert list(device[:8]) == list(host_a)
     scope.gpu_end(a)

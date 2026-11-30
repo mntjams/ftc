@@ -49,10 +49,31 @@ def _named_call(node: object) -> bool:
 
 
 # Statements a PURE procedure may not hold, or that act on storage beyond the procedure's own.
-_IMPURE = frozenset({"Write_Stmt", "Print_Stmt", "Read_Stmt", "Open_Stmt", "Close_Stmt", "Inquire_Stmt",
-                     "Backspace_Stmt", "Rewind_Stmt", "Endfile_Stmt", "Flush_Stmt", "Wait_Stmt", "Stop_Stmt",
-                     "Error_Stop_Stmt", "Pointer_Assignment_Stmt", "Allocate_Stmt", "Deallocate_Stmt",
-                     "Nullify_Stmt", "Entry_Stmt", "Data_Stmt", "Goto_Stmt", "Computed_Goto_Stmt"})
+_IMPURE = frozenset(
+    {
+        "Write_Stmt",
+        "Print_Stmt",
+        "Read_Stmt",
+        "Open_Stmt",
+        "Close_Stmt",
+        "Inquire_Stmt",
+        "Backspace_Stmt",
+        "Rewind_Stmt",
+        "Endfile_Stmt",
+        "Flush_Stmt",
+        "Wait_Stmt",
+        "Stop_Stmt",
+        "Error_Stop_Stmt",
+        "Pointer_Assignment_Stmt",
+        "Allocate_Stmt",
+        "Deallocate_Stmt",
+        "Nullify_Stmt",
+        "Entry_Stmt",
+        "Data_Stmt",
+        "Goto_Stmt",
+        "Computed_Goto_Stmt",
+    }
+)
 
 
 def host_only(analysis: SourceEffects, routine: Routine, statement: Base) -> bool:
@@ -73,8 +94,9 @@ def host_only(analysis: SourceEffects, routine: Routine, statement: Base) -> boo
         return False
     if helper is None or not is_pure(analysis, helper):
         return True
-    return any(_named_call(node) and helper_of(analysis, helper, node.items[0]) is helper
-               for node in walk(helper.execution))
+    return any(
+        _named_call(node) and helper_of(analysis, helper, node.items[0]) is helper for node in walk(helper.execution)
+    )
 
 
 def declared_pure(helper: Routine) -> bool:
@@ -116,8 +138,9 @@ def is_pure(analysis: SourceEffects, helper: Routine, visiting: tuple[str, ...] 
             return False
     if any(kind_of(node) in _IMPURE for node in walk(helper.execution)):
         return False
-    if not all(_its_own(analysis, helper, statement.items[0])
-               for statement in walk(helper.execution, F.Assignment_Stmt)):
+    if not all(
+        _its_own(analysis, helper, statement.items[0]) for statement in walk(helper.execution, F.Assignment_Stmt)
+    ):
         return False
     for node in walk(helper.execution):
         if not _named_call(node):
@@ -131,10 +154,11 @@ def is_pure(analysis: SourceEffects, helper: Routine, visiting: tuple[str, ...] 
                 _child, actuals = helper_actuals(analysis, helper, node, allow_omitted_optional=True)
             except CompilationError:
                 return False
-            if any(actual is not None and _changes(child.scope.bindings[formal])
-                   and not _its_own(analysis, helper, actual)
-                   for formal, actual in zip(child.arguments, actuals, strict=True)
-                   if kind_of(actual) in {"Name", "Part_Ref", "Data_Ref"}):
+            if any(
+                actual is not None and _changes(child.scope.bindings[formal]) and not _its_own(analysis, helper, actual)
+                for formal, actual in zip(child.arguments, actuals, strict=True)
+                if kind_of(actual) in {"Name", "Part_Ref", "Data_Ref"}
+            ):
                 return False
         elif kind_of(node) == "Call_Stmt":
             return False
@@ -158,8 +182,9 @@ def _its_own(analysis: SourceEffects, helper: Routine, target: Base) -> bool:
     return binding.root.startswith(helper.qualified + "::")
 
 
-def helper_actuals(analysis: SourceEffects, routine: Routine, node: Base, *,
-                    allow_omitted_optional: bool = False) -> tuple[Routine | None, tuple[Any, ...]]:
+def helper_actuals(
+    analysis: SourceEffects, routine: Routine, node: Base, *, allow_omitted_optional: bool = False
+) -> tuple[Routine | None, tuple[Any, ...]]:
     """Resolve ordinary numerical calls without evaluating their actuals."""
     if kind_of(node) == "Call_Stmt":
         name, arguments = node.items
@@ -192,15 +217,22 @@ def helper_actuals(analysis: SourceEffects, routine: Routine, node: Base, *,
     missing = set(helper.arguments) - set(actuals)
     if missing:
         if not allow_omitted_optional or any(
-                name not in helper.scope.bindings or "optional" not in helper.scope.bindings[name].attributes
-                for name in missing):
+            name not in helper.scope.bindings or "optional" not in helper.scope.bindings[name].attributes
+            for name in missing
+        ):
             raise CompilationError("inline numerical helper requires all original arguments")
         actuals.update((name, None) for name in missing)
     return helper, tuple(actuals[name] for name in helper.arguments)
 
 
-def same_named(analysis: SourceEffects, routine: Routine, helper: Routine, dummy: str,
-                bodies: Sequence[tuple[Routine, Base | None]], visiting: tuple[str, ...] = ()) -> bool:
+def same_named(
+    analysis: SourceEffects,
+    routine: Routine,
+    helper: Routine,
+    dummy: str,
+    bodies: Sequence[tuple[Routine, Base | None]],
+    visiting: tuple[str, ...] = (),
+) -> bool:
     """Whether every call of a helper in the region hands its dummy the region's array of the same name.
 
     The array comes whole and under that name at every call, in the nests
@@ -220,8 +252,9 @@ def same_named(analysis: SourceEffects, routine: Routine, helper: Routine, dummy
             actual = actuals[position] if position < len(actuals) else None
             if kind_of(actual) != "Name" or str(actual).lower() != dummy:
                 return False
-            if owner is not routine and not same_named(analysis, routine, owner, dummy, bodies,
-                                                        (*visiting, helper.qualified)):
+            if owner is not routine and not same_named(
+                analysis, routine, owner, dummy, bodies, (*visiting, helper.qualified)
+            ):
                 return False
     return True
 
@@ -268,7 +301,8 @@ def helper_closure(analysis: SourceEffects, routine: Routine, loops: Sequence[Ba
                 continue
             if not is_pure(analysis, helper):
                 raise CompilationError(
-                    "inline numerical helper changes or keeps more than its own arguments and locals")
+                    "inline numerical helper changes or keeps more than its own arguments and locals"
+                )
             if len(active) + 1 >= analysis.depth_limit or len(result) >= analysis.procedure_limit:
                 raise CompilationError("inline numerical helper closure budget exceeded")
             result[helper.qualified] = helper

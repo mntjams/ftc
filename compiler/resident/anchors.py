@@ -4,6 +4,7 @@ An anchor is a piece of the original text. It is matched exactly when it
 occurs once, and otherwise by its tokens, so reformatting and comment edits
 do not lose it. Every lookup must identify exactly one place.
 """
+
 from __future__ import annotations
 
 import re
@@ -149,11 +150,19 @@ def _tokenize_line(line: str, *, preserve_comments: bool) -> list[tuple[str, str
                 i += 2
                 continue
         if kind == "word" and value.lower() in {
-            "enddo", "endif", "endsubroutine", "endfunction", "endmodule",
-            "endblock", "endselect", "endassociate", "endtype", "elseif",
+            "enddo",
+            "endif",
+            "endsubroutine",
+            "endfunction",
+            "endmodule",
+            "endblock",
+            "endselect",
+            "endassociate",
+            "endtype",
+            "elseif",
         }:
             prefix = "else" if value.lower().startswith("else") else "end"
-            suffix = value.lower()[len(prefix):]
+            suffix = value.lower()[len(prefix) :]
             tokens.append(("compound", f"{prefix}:{suffix}"))
             i += 1
             continue
@@ -282,8 +291,9 @@ def _exact_matches(text: str, anchor: str) -> list[tuple[int, int]]:
     start = text.find(anchor)
     while start != -1:
         end = start + len(anchor)
-        inside_name = (_WORD.match(anchor[0]) and start > 0 and _WORD.match(text[start - 1])) \
-            or (_WORD.match(anchor[-1]) and end < len(text) and _WORD.match(text[end]))
+        inside_name = (_WORD.match(anchor[0]) and start > 0 and _WORD.match(text[start - 1])) or (
+            _WORD.match(anchor[-1]) and end < len(text) and _WORD.match(text[end])
+        )
         if not inside_name and not (mask is not None and mask[start]):
             found.append((start, end))
         start = text.find(anchor, start + 1)
@@ -302,9 +312,7 @@ def find_unique_span(text: str, anchor: str, *, message: str | None = None) -> t
     if len(exact) > 1:
         raise ValueError(message or f"Expected exactly one occurrence of the anchor: {anchor!r}")
 
-    has_plain_comment = any(
-        strip_inline_comment(line)[1].strip() for line in anchor.splitlines()
-    )
+    has_plain_comment = any(strip_inline_comment(line)[1].strip() for line in anchor.splitlines())
     if has_plain_comment:
         matches = _find_token_matches(text, anchor, preserve_comments=True)
         if len(matches) == 1:
@@ -390,11 +398,11 @@ def find_routine_span(text: str, name: str, *, kind: str = "subroutine") -> tupl
     if len(starts) == 1:
         named_end = re.search(
             rf"(?im)^[ \t]*end\s*{kind}\s+{re.escape(name)}\b[^\n]*",
-            text[starts[0].end():],
+            text[starts[0].end() :],
         )
         end = named_end or re.search(
             rf"(?im)^[ \t]*end\s*{kind}[ \t]*(?:!.*)?$",
-            text[starts[0].end():],
+            text[starts[0].end() :],
         )
         if end is not None:
             return starts[0].start(), starts[0].end() + end.end()
@@ -486,7 +494,7 @@ def find_all_calls(text: str, callee_name: str) -> list[CallSpan]:
                 break
         if pos >= n or text[pos] != "(":
             # A call without arguments ends with the procedure's name.
-            results.append(CallSpan(call_start, m.end(), text[call_start:m.end()], []))
+            results.append(CallSpan(call_start, m.end(), text[call_start : m.end()], []))
             continue
         depth = 0
         in_single = False

@@ -1,4 +1,5 @@
 """ASSOCIATE constructs in the loops of selected procedures are written out as the variables they name."""
+
 import os
 import subprocess
 from pathlib import Path
@@ -41,11 +42,16 @@ def test_the_names_of_a_construct_in_a_loop_become_the_variables_they_stand_for(
       end associate
     end do
 """)
-    assert text == HEAD + """    do j = 1, n
+    assert (
+        text
+        == HEAD
+        + """    do j = 1, n
         if (points(j)%k > 0) flux(points(j)%i) = flux(points(j)%i) + points(j)%weight * a(j) ! p stays p in a comment
         a(j) = a(j) + points(j)%x(2)
     end do
-""" + TAIL
+"""
+        + TAIL
+    )
     assert records == [{"procedure": "lists::step", "line": 15, "names": ["p", "w"]}]
 
 
@@ -95,42 +101,60 @@ def test_a_component_after_a_blank_is_no_use_of_a_name():
     assert "        points(j) % k = m\n" in text
 
 
-@pytest.mark.parametrize(("body", "reason"), [
-    ("""    do j = 1, n
+@pytest.mark.parametrize(
+    ("body", "reason"),
+    [
+        (
+            """    do j = 1, n
       associate(c => b(:, j))
         c(1) = 0
       end associate
     end do
-""", "the selector of c is no variable with scalar subscripts: b(:, j)"),
-    ("""    do m = 1, n
+""",
+            "the selector of c is no variable with scalar subscripts: b(:, j)",
+        ),
+        (
+            """    do m = 1, n
       associate(p => points(j))
         j = j + 1
         p%k = 0
       end associate
     end do
-""", "the construct changes j, which a selector's subscripts read"),
-    ("""    do j = 1, n
+""",
+            "the construct changes j, which a selector's subscripts read",
+        ),
+        (
+            """    do j = 1, n
       associate(w => a(j))
         deallocate(a)
       end associate
     end do
-""", "the construct gives a other storage"),
-    ("""    do j = 1, n
+""",
+            "the construct gives a other storage",
+        ),
+        (
+            """    do j = 1, n
       associate(c => m, w => a(m))
         c = c + 1
         w = 0
       end associate
     end do
-""", "the construct changes m, which a selector's subscripts read"),
-    ("""    do m = 1, n
+""",
+            "the construct changes m, which a selector's subscripts read",
+        ),
+        (
+            """    do m = 1, n
       associate(p => points(j))
         do j = 1, 2
           p%k = 0
         end do
       end associate
     end do
-""", "the construct changes j, which a selector's subscripts read"),
-])
+""",
+            "the construct changes j, which a selector's subscripts read",
+        ),
+    ],
+)
 def test_a_construct_whose_names_could_mean_other_variables_stays(body, reason):
     text, records = written(body)
     assert text == HEAD + body + TAIL
@@ -150,14 +174,19 @@ def test_a_construct_outside_every_loop_and_other_procedures_are_left_alone():
 @pytest.mark.skipif(fortran_compiler() is None, reason="GNU Fortran is required for preprocessing")
 def test_a_loop_over_points_that_associates_each_is_an_entry(tmp_path: Path):
     source = tmp_path / "lists.f90"
-    source.write_text(HEAD + """    do j = 1, size(points)
+    source.write_text(
+        HEAD
+        + """    do j = 1, size(points)
       associate(p => points(j))
         if (p%k > 0) a(p%i) = 2 * p%weight
       end associate
     end do
-""" + TAIL)
-    result = prepare(ResidentProject((source,), Selection(("lists::step",))), tmp_path / "prepared",
-                     fortran=required_fortran())
+"""
+        + TAIL
+    )
+    result = prepare(
+        ResidentProject((source,), Selection(("lists::step",))), tmp_path / "prepared", fortran=required_fortran()
+    )
     assert (result["selection"]["entries"], result["selection"]["rejected"]) == (1, [])
     assert [(record["procedure"], record["names"]) for record in result["associations"]] == [("lists::step", ["p"])]
 
@@ -184,26 +213,48 @@ end program
 def test_a_loop_over_points_that_associates_each_runs_on_the_device(tmp_path: Path):
     nvcc, host, fortran, architecture = cuda_toolchain()
     module, source = tmp_path / "lists.f90", tmp_path / "main.f90"
-    module.write_text(HEAD + """    do j = 1, size(points)
+    module.write_text(
+        HEAD
+        + """    do j = 1, size(points)
       associate(p => points(j))
         if (p%k > 0) a(p%i) = 2 * p%weight
       end associate
     end do
-""" + TAIL)
+"""
+        + TAIL
+    )
     source.write_text(MAIN)
     project = ResidentProject((module, source), Selection(("lists::step",), minimum_nests=1))
     prepared = prepare(project, tmp_path / "prepared", fortran=fortran)
-    binaries = build(prepared, tmp_path / "built", name="main", programs={"main": source}, fortran=fortran,
-                     cxx=host, nvcc=nvcc, architecture=architecture, jobs=min(8, os.cpu_count() or 2))
+    binaries = build(
+        prepared,
+        tmp_path / "built",
+        name="main",
+        programs={"main": source},
+        fortran=fortran,
+        cxx=host,
+        nvcc=nvcc,
+        architecture=architecture,
+        jobs=min(8, os.cpu_count() or 2),
+    )
 
     def run(name, **variables):
         environment = {key: value for key, value in os.environ.items() if not key.startswith("FORT_")}
         environment.update(OMP_NUM_THREADS="2", OMP_DYNAMIC="FALSE", **variables)
-        result = subprocess.run([str(binaries[name])], cwd=tmp_path, env=environment,
-                                capture_output=True, text=True, timeout=300, check=False)
+        result = subprocess.run(
+            [str(binaries[name])],
+            cwd=tmp_path,
+            env=environment,
+            capture_output=True,
+            text=True,
+            timeout=300,
+            check=False,
+        )
         assert result.returncode == 0, result.stderr[-4000:]
         return result.stdout, result.stderr
 
     output, trace = run("main", FORT_RUNTIME_TRACE="1")
     assert output == run("main-native")[0]
-    assert sum(line.startswith(("FORT_SCOPED launch ", "FORT_SCOPED graph_kernel ")) for line in trace.splitlines()) == 1
+    assert (
+        sum(line.startswith(("FORT_SCOPED launch ", "FORT_SCOPED graph_kernel ")) for line in trace.splitlines()) == 1
+    )

@@ -58,10 +58,7 @@ def iteration_value(suffix: str, ordinal: str) -> str:
 
 
 def _wide_iteration_value(suffix: str, ordinal: str) -> str:
-    return (
-        f"static_cast<long long>({lower_name(suffix)})"
-        f" + static_cast<long long>({ordinal}) * {stride_name(suffix)}"
-    )
+    return f"static_cast<long long>({lower_name(suffix)}) + static_cast<long long>({ordinal}) * {stride_name(suffix)}"
 
 
 def mapped_coordinates(region: ParallelRegion) -> list[str]:

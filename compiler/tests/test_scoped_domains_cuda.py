@@ -11,7 +11,7 @@ import pytest
 
 from compiler.tests.test_scoped_runtime import RUNTIME
 
-CLIENT = r'''
+CLIENT = r"""
 #include "scoped_runtime.h"
 #include <cuda_runtime.h>
 #include <cassert>
@@ -218,7 +218,7 @@ int main(int argc,char **argv) {
     }
     std::puts(rejection?"CHECKED_NATIVE_RECOVERY_OK":"DOMAIN_CHAIN_OK");
 }
-'''
+"""
 
 
 @pytest.fixture(scope="module")
@@ -232,15 +232,20 @@ def domain_cuda_executable(tmp_path_factory):
     objects = []
     for name, path in [("runtime", RUNTIME / "scoped_runtime.cu"), ("client", source)]:
         target = directory / (name + ".o")
-        result = subprocess.run([nvcc, "-std=c++17", "-ccbin", host, "-arch=sm_86", "-I", str(RUNTIME),
-                                 "-c", str(path), "-o", str(target)], capture_output=True, text=True, timeout=120)
+        result = subprocess.run(
+            [nvcc, "-std=c++17", "-ccbin", host, "-arch=sm_86", "-I", str(RUNTIME), "-c", str(path), "-o", str(target)],
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
         (directory / (name + ".stdout")).write_text(result.stdout)
         (directory / (name + ".stderr")).write_text(result.stderr)
         assert result.returncode == 0, result.stdout + result.stderr
         objects.append(str(target))
     target = directory / "run"
-    result = subprocess.run([nvcc, "-ccbin", host, *objects, "-o", str(target)],
-                            capture_output=True, text=True, timeout=60)
+    result = subprocess.run(
+        [nvcc, "-ccbin", host, *objects, "-o", str(target)], capture_output=True, text=True, timeout=60
+    )
     (directory / "link.stdout").write_text(result.stdout)
     (directory / "link.stderr").write_text(result.stderr)
     assert result.returncode == 0, result.stderr
@@ -253,8 +258,9 @@ def test_actual_domain_external_transaction(domain_cuda_executable, mode):
     environment = {**os.environ, "FORT_RUNTIME_TRACE": "1", "FORT_SCOPE_GRAPH_QUEUE": "1"}
     if mode == "empty":
         environment["CUDA_VISIBLE_DEVICES"] = "-1"
-    result = subprocess.run([str(domain_cuda_executable), mode], env=environment,
-                            capture_output=True, text=True, timeout=30)
+    result = subprocess.run(
+        [str(domain_cuda_executable), mode], env=environment, capture_output=True, text=True, timeout=30
+    )
     directory = domain_cuda_executable.parent
     (directory / (mode + ".stdout")).write_text(result.stdout)
     (directory / (mode + ".stderr")).write_text(result.stderr)

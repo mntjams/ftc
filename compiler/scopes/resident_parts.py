@@ -5,6 +5,7 @@ array of its own. The procedures that are handed a part keep it on the device
 as the array they are given, so an entry whose nests use one part binds that
 part, under a name that stands for it while the nests are exported.
 """
+
 from __future__ import annotations
 
 from collections.abc import Collection, Mapping, Sequence
@@ -52,8 +53,11 @@ def whole_part(analysis: SourceEffects, scope: Scope, binding: Binding | None, r
     if not binding.contiguous:
         return False
     leading = whole.index(False) if False in whole else len(whole)
-    return leading > 0 and not any(whole[leading:]) and all(
-        one_index(analysis, scope, item) for item in subscripts[leading:])
+    return (
+        leading > 0
+        and not any(whole[leading:])
+        and all(one_index(analysis, scope, item) for item in subscripts[leading:])
+    )
 
 
 def one_index(analysis: SourceEffects, scope: Scope, subscript: Base) -> bool:
@@ -62,8 +66,12 @@ def one_index(analysis: SourceEffects, scope: Scope, subscript: Base) -> bool:
         kind = kind_of(node)
         if kind in {"Subscript_Triplet", "Array_Constructor"}:
             return False
-        if kind == "Name" and not (kind_of(node.parent) == "Part_Ref" and node.parent.items[0] is node) \
-                and (binding := analysis._binding(scope, node)) is not None and binding.rank:
+        if (
+            kind == "Name"
+            and not (kind_of(node.parent) == "Part_Ref" and node.parent.items[0] is node)
+            and (binding := analysis._binding(scope, node)) is not None
+            and binding.rank
+        ):
             return False
     return True
 
@@ -78,8 +86,12 @@ def is_handed(analysis: SourceEffects, routine: Routine, reference: Base) -> boo
     if kind_of(above) == "Section_Subscript_List":
         above = above.parent
     # A function of the sources is written like an element of an array.
-    return kind_of(above) == "Part_Ref" and above.items[0] is not reference and kind_of(above.items[0]) == "Name" \
+    return (
+        kind_of(above) == "Part_Ref"
+        and above.items[0] is not reference
+        and kind_of(above.items[0]) == "Name"
         and analysis._binding(routine.scope, above.items[0]) is None
+    )
 
 
 def handed_parts(facts: ExportFacts, routine: Routine) -> set[str]:
@@ -107,11 +119,16 @@ def handed_parts(facts: ExportFacts, routine: Routine) -> set[str]:
                 continue
             parts = children_of(value.items[1])
             if kind_of(parts[-1]) == "Subscript_Triplet" or not all(
-                    kind_of(part) == "Subscript_Triplet" for part in parts[:-1]):
+                kind_of(part) == "Subscript_Triplet" for part in parts[:-1]
+            ):
                 continue
             binding = analysis._binding(owner.scope, value.items[0])
-            if binding is not None and len(parts) == binding.rank and whole_part(analysis, owner.scope, binding, value) \
-                    and is_handed(analysis, owner, value):
+            if (
+                binding is not None
+                and len(parts) == binding.rank
+                and whole_part(analysis, owner.scope, binding, value)
+                and is_handed(analysis, owner, value)
+            ):
                 found.add(binding.root)
     known[top] = found
     return found
@@ -126,8 +143,9 @@ def _stays(analysis: SourceEffects, routine: Routine, node: object, assigned: Co
     kind = kind_of(node)
     if kind == "Name":
         scalar = analysis._binding(routine.scope, node)
-        return str(node).lower() not in assigned and scalar is not None and not scalar.rank \
-            and scalar.dtype == "integer"
+        return (
+            str(node).lower() not in assigned and scalar is not None and not scalar.rank and scalar.dtype == "integer"
+        )
     if kind == "Intrinsic_Function_Reference":
         return _inquired(analysis, routine, node) is not None
     if kind not in PLAIN:
@@ -138,8 +156,12 @@ def _stays(analysis: SourceEffects, routine: Routine, node: object, assigned: Co
 def _inquired(analysis: SourceEffects, routine: Routine, node: Base) -> tuple[Base, int] | None:
     """The array and the dimension of ``lbound(a, n)``, ``ubound(a, n)`` or ``size(a, n)``; None for anything else."""
     arguments = children_of(node.items[1]) if kind_of(node.items[1]) == "Actual_Arg_Spec_List" else ()
-    if str(node.items[0]).lower() not in {"lbound", "ubound", "size"} or len(arguments) != 2 \
-            or kind_of(arguments[0]) != "Name" or kind_of(arguments[1]) != "Int_Literal_Constant":
+    if (
+        str(node.items[0]).lower() not in {"lbound", "ubound", "size"}
+        or len(arguments) != 2
+        or kind_of(arguments[0]) != "Name"
+        or kind_of(arguments[1]) != "Int_Literal_Constant"
+    ):
         return None
     binding = analysis._binding(routine.scope, arguments[0])
     dimension = int(str(arguments[1].items[0]))
@@ -148,8 +170,13 @@ def _inquired(analysis: SourceEffects, routine: Routine, node: Base) -> tuple[Ba
     return arguments[0], dimension
 
 
-def fixed_sections(analysis: SourceEffects, routine: Routine, nodes: Sequence[Base],
-                   handed: Collection[str], taken: Collection[str] = ()) -> dict[str, list[Base]]:
+def fixed_sections(
+    analysis: SourceEffects,
+    routine: Routine,
+    nodes: Sequence[Base],
+    handed: Collection[str],
+    taken: Collection[str] = (),
+) -> dict[str, list[Base]]:
     """References to the arrays of which nests use one part only, where the program hands their parts on as arrays.
 
     ``scalar_adv(i, j, k, sc)``, in nests that do not change ``sc``, names
@@ -185,17 +212,23 @@ def fixed_sections(analysis: SourceEffects, routine: Routine, nodes: Sequence[Ba
             if binding is None or not binding.rank:
                 continue
             root, reference = binding.root, name.parent
-            if (root not in handed or binding.rank < 2 or len(binding.shape_nodes) != binding.rank
-                    or (binding.dtype, binding.kind) not in NUMERIC_TYPES or hasattr(binding, "component_object")
-                    or binding.attributes & {"pointer", "optional", "parameter", "volatile", "asynchronous", "value"}
-                    or not binding.contiguous
-                    # Working storage of the procedure itself is each call's own.
-                    or (root.startswith(own) and not binding.attributes & {"save", "allocatable", "target"})):
+            if (
+                root not in handed
+                or binding.rank < 2
+                or len(binding.shape_nodes) != binding.rank
+                or (binding.dtype, binding.kind) not in NUMERIC_TYPES
+                or hasattr(binding, "component_object")
+                or binding.attributes & {"pointer", "optional", "parameter", "volatile", "asynchronous", "value"}
+                or not binding.contiguous
+                # Working storage of the procedure itself is each call's own.
+                or (root.startswith(own) and not binding.attributes & {"save", "allocatable", "target"})
+            ):
                 refused.add(root)
                 continue
             question = getattr(reference, "parent", None)
-            inquired = _inquired(analysis, routine, question) \
-                if kind_of(question) == "Intrinsic_Function_Reference" else None
+            inquired = (
+                _inquired(analysis, routine, question) if kind_of(question) == "Intrinsic_Function_Reference" else None
+            )
             if inquired is not None and inquired[0] is name:
                 (which if inquired[1] == binding.rank else asked).setdefault(root, []).append(name)
                 continue
@@ -210,15 +243,21 @@ def fixed_sections(analysis: SourceEffects, routine: Routine, nodes: Sequence[Ba
         tails = [children_of(reference.items[1])[-1] for reference in references]
         # One part of each array: all its references end in the same subscript, and what the nests ask
         # about the last dimension, they ask there.
-        if root in refused or len({spelling_of(tail) for tail in tails}) != 1 or not all(
-                any(above is tail for tail in tails for above in ancestors(name)) for name in which.get(root, ())):
+        if (
+            root in refused
+            or len({spelling_of(tail) for tail in tails}) != 1
+            or not all(
+                any(above is tail for tail in tails for above in ancestors(name)) for name in which.get(root, ())
+            )
+        ):
             continue
         sections[root] = references + asked.get(root, [])
     return sections
 
 
-def as_sections(edits: TreeEdits, analysis: SourceEffects, routine: Routine, parts: Mapping[str, Sequence[Base]]
-                ) -> dict[str, PartRecord]:
+def as_sections(
+    edits: TreeEdits, analysis: SourceEffects, routine: Routine, parts: Mapping[str, Sequence[Base]]
+) -> dict[str, PartRecord]:
     """Name an array of one dimension less in place of each of the ``parts`` in the parse tree, through ``edits``.
 
     ``parts`` holds, by array, the elements and then the names under which
@@ -235,13 +274,27 @@ def as_sections(edits: TreeEdits, analysis: SourceEffects, routine: Routine, par
     for number, (root, references) in enumerate(sorted(parts.items()), 1):
         name = f"{PART_NAME}{number}"
         binding = analysis._binding(routine.scope, references[0].items[0])
-        edits.bind(Binding(
-            name, routine.qualified + "::" + name, binding.dtype, binding.kind, binding.rank - 1, binding.intent,
-            frozenset({"save"}), binding.lower_bounds[:-1], binding.lower_bound_nodes[:-1], binding.shape_nodes[:-1],
-            binding.declaring_scope))
+        edits.bind(
+            Binding(
+                name,
+                routine.qualified + "::" + name,
+                binding.dtype,
+                binding.kind,
+                binding.rank - 1,
+                binding.intent,
+                frozenset({"save"}),
+                binding.lower_bounds[:-1],
+                binding.lower_bound_nodes[:-1],
+                binding.shape_nodes[:-1],
+                binding.declaring_scope,
+            )
+        )
         sections[routine.qualified + "::" + name] = {
-            "array": str(references[0].items[0]), "resource": root, "allocatable": "allocatable" in binding.attributes,
-            "subscript": subscripts_written[root]}
+            "array": str(references[0].items[0]),
+            "resource": root,
+            "allocatable": "allocatable" in binding.attributes,
+            "subscript": subscripts_written[root],
+        }
         for reference in references:
             if kind_of(reference) == "Name":
                 # The array in a question about a dimension of the part.

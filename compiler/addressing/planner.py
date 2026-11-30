@@ -93,6 +93,7 @@ def _region_addressing(region: ParallelRegion, *, enabled: bool) -> RegionAddres
 
 def plan_addressing(plan: ExecutionPlan, *, options: CompilerOptions) -> ExecutionPlan:
     """Select wide-safe subscripts after scheduling, retaining all source IR."""
+
     def address(region: ParallelRegion) -> tuple[ParallelRegion, list[str]]:
         addressing = _region_addressing(region, enabled=options.resolved_indexing == "auto")
         total = sum(decision.occurrences for decision in addressing.decisions)

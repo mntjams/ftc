@@ -126,14 +126,14 @@ def test_an_inner_dimension_dependence_runs_its_loop_inside_each_parallel_iterat
 
     # Each column depends on itself only: the columns are parallel, the loop down a column is not.
     outer, along = plan((Binary("-", Reference(i), integer(1)), Reference(j)))
-    region, = along.regions
+    (region,) = along.regions
     assert region.loops == (outer,)
     # Each row depends on itself only, column after column: the rows are parallel, with the loop over the
     # columns inside each of them.
     outer, across = plan((Reference(i), Binary("-", Reference(j), integer(1))))
-    region, = across.regions
+    (region,) = across.regions
     assert [item.iterator for item in region.loops] == [i]
-    inside, = region.body.statements
+    (inside,) = region.body.statements
     assert isinstance(inside, Loop)
     assert (inside.iterator, inside.body) == (j, outer.body.statements[0].body)
     # An element that depends on the one before in both directions can run in parallel neither way.
@@ -152,8 +152,12 @@ def test_every_loop_that_carries_nothing_is_parallel_wherever_it_stands_in_the_n
         here = ArrayAccess(arr, (Reference(i), Reference(j), Reference(k)))
         there = ArrayAccess(arr, neighbour)
         moved = ArrayAccess(flux, (Reference(i), Reference(j), Reference(k)))
-        body = Block((Assignment(here, Binary("-", here, moved), LOCATION),
-                      Assignment(there, Binary("+", there, moved), LOCATION)))
+        body = Block(
+            (
+                Assignment(here, Binary("-", here, moved), LOCATION),
+                Assignment(there, Binary("+", there, moved), LOCATION),
+            )
+        )
         loops = [Loop(i, integer(1), Reference(n), body, LOCATION)]
         loops.insert(0, Loop(j, integer(1), Reference(n), Block((loops[0],)), LOCATION))
         loops.insert(0, Loop(k, integer(1), Reference(n), Block((loops[0],)), LOCATION))
@@ -162,14 +166,14 @@ def test_every_loop_that_carries_nothing_is_parallel_wherever_it_stands_in_the_n
     # The neighbour is the next one along the middle loop: only that loop hands anything on. The two around
     # and inside it are parallel, and it runs in each of their iterations.
     body, middle = plan(Reference(i), Binary("+", Reference(j), integer(1)), Reference(k))
-    region, = middle.regions
+    (region,) = middle.regions
     assert [item.iterator for item in region.loops] == [k, i]
-    inside, = region.body.statements
+    (inside,) = region.body.statements
     assert isinstance(inside, Loop)
     assert (inside.iterator, inside.body) == (j, body)
     # Along the first loop: it goes inside, since every other loop is parallel then.
     _, first = plan(Reference(i), Reference(j), Binary("+", Reference(k), integer(1)))
-    region, = first.regions
+    (region,) = first.regions
     assert [item.iterator for item in region.loops] == [j, i]
     # Along the first and the last: the middle loop alone could be parallel with the first inside, but the
     # body of the first may do better on its own, so the nest as a whole is refused.

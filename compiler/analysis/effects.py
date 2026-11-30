@@ -26,8 +26,12 @@ def header_reads(loop: Loop) -> frozenset[Symbol]:
 
 def header_values(loop: Loop) -> frozenset[Symbol]:
     """The variables whose values the loop's header reads: not the arrays of which it takes an extent alone."""
-    return frozenset(node.symbol for expression in loop.header_expressions() for node in walk_expr(expression)
-                     if isinstance(node, (Reference, ArrayAccess)))
+    return frozenset(
+        node.symbol
+        for expression in loop.header_expressions()
+        for node in walk_expr(expression)
+        if isinstance(node, (Reference, ArrayAccess))
+    )
 
 
 def all_loops(block: Block) -> Iterator[Loop]:
@@ -88,7 +92,11 @@ def upward_reads(block: Block) -> frozenset[Symbol]:
 
 def array_effects(block: Block) -> tuple[tuple[Symbol, ...], tuple[Symbol, ...]]:
     """Read data, excluding SIZE metadata; writes conservatively union branches."""
-    reads = {node.symbol for expression in block_read_expressions(block) for node in walk_expr(expression)
-             if isinstance(node, ArrayAccess)}
+    reads = {
+        node.symbol
+        for expression in block_read_expressions(block)
+        for node in walk_expr(expression)
+        if isinstance(node, ArrayAccess)
+    }
     writes = {statement.target.symbol for statement in assignments(block) if isinstance(statement.target, ArrayAccess)}
     return tuple(sorted(reads, key=lambda s: s.id)), tuple(sorted(writes, key=lambda s: s.id))

@@ -1,4 +1,5 @@
 """Real delayed GPU work proves independent host tasks return before completion."""
+
 from __future__ import annotations
 
 import os
@@ -9,7 +10,7 @@ import pytest
 
 from compiler.tests.test_scoped_runtime import RUNTIME
 
-CLIENT = r'''
+CLIENT = r"""
 #include "scoped_runtime.h"
 #include <cuda_runtime.h>
 #include <cassert>
@@ -166,7 +167,7 @@ int main(int argc,char **argv) {
     } else return 2;
     f.close(); std::puts("dependent host completion accepted");
 }
-'''
+"""
 
 
 @pytest.fixture(scope="module")
@@ -181,20 +182,39 @@ def cuda_completion_executable(tmp_path_factory):
     objects = []
     for name, path in [("runtime", RUNTIME / "scoped_runtime.cu"), ("client", source)]:
         target = directory / (name + ".o")
-        result = subprocess.run([nvcc, "-std=c++17", "-ccbin", host, "-arch=sm_86", "-I", str(RUNTIME),
-                                 "-DFORT_SCOPE_TEST_FAULTS", "-c", str(path), "-o", str(target)],
-                                capture_output=True, text=True, timeout=120)
+        result = subprocess.run(
+            [
+                nvcc,
+                "-std=c++17",
+                "-ccbin",
+                host,
+                "-arch=sm_86",
+                "-I",
+                str(RUNTIME),
+                "-DFORT_SCOPE_TEST_FAULTS",
+                "-c",
+                str(path),
+                "-o",
+                str(target),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
         assert result.returncode == 0, result.stdout + result.stderr
         objects.append(str(target))
     target = directory / "run"
-    result = subprocess.run([nvcc, "-ccbin", host, *objects, "-o", str(target)],
-                            capture_output=True, text=True, timeout=60)
+    result = subprocess.run(
+        [nvcc, "-ccbin", host, *objects, "-o", str(target)], capture_output=True, text=True, timeout=60
+    )
     assert result.returncode == 0, result.stderr
     return target
 
 
 @pytest.mark.cuda
-@pytest.mark.parametrize("mode", ["independent", "overlap", "disjoint", "read_mirror", "downloads", "observe_all", "reuse"])
+@pytest.mark.parametrize(
+    "mode", ["independent", "overlap", "disjoint", "read_mirror", "downloads", "observe_all", "reuse"]
+)
 def test_host_completion_with_pending_real_gpu_work(cuda_completion_executable, mode):
     result = subprocess.run([str(cuda_completion_executable), mode], capture_output=True, text=True, timeout=15)
     if result.returncode == 77:
@@ -204,7 +224,12 @@ def test_host_completion_with_pending_real_gpu_work(cuda_completion_executable, 
 
 @pytest.mark.cuda
 def test_host_only_has_no_cuda_initialization(cuda_completion_executable):
-    result = subprocess.run([str(cuda_completion_executable), "host_only"], capture_output=True, text=True,
-                            env={**os.environ, "CUDA_VISIBLE_DEVICES": "", "FORT_RUNTIME_TRACE": "1"}, timeout=15)
+    result = subprocess.run(
+        [str(cuda_completion_executable), "host_only"],
+        capture_output=True,
+        text=True,
+        env={**os.environ, "CUDA_VISIBLE_DEVICES": "", "FORT_RUNTIME_TRACE": "1"},
+        timeout=15,
+    )
     assert result.returncode == 0, result.stdout + result.stderr
     assert "FORT_SCOPED initialize" not in result.stderr

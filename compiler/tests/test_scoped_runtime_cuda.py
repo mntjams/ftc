@@ -11,7 +11,7 @@ import pytest
 
 RUNTIME = Path(__file__).resolve().parents[1] / "runtime"
 
-PRODUCER = r'''
+PRODUCER = r"""
 #include "scoped_runtime.h"
 #include <cuda_runtime.h>
 namespace {
@@ -35,9 +35,9 @@ extern "C" int producer(fort_scope_t context, fort_buffer_t a, fort_buffer_t b) 
     if ((status=fort_scope_device_end(context,b))) return status;
     return fort_scope_gpu_leave(context,previous);
 }
-'''
+"""
 
-CONSUMER = r'''
+CONSUMER = r"""
 #include "scoped_runtime.h"
 #include <cuda_runtime.h>
 namespace {
@@ -63,9 +63,9 @@ extern "C" int consumer(fort_scope_t context, fort_buffer_t a, fort_buffer_t b, 
     if ((status=fort_scope_device_end(context,output))) return status;
     return fort_scope_gpu_leave(context,previous);
 }
-'''
+"""
 
-MAIN = r'''
+MAIN = r"""
 #include "scoped_runtime.h"
 #include <cuda_runtime.h>
 #include <cassert>
@@ -311,7 +311,7 @@ int main(int argc,char **argv) {
     else if (argc>1 && !std::strcmp(argv[1],"coalesced-stencil")) coalesced_stencil();
     else if (argc>1 && !std::strcmp(argv[1],"sections")) sections(); else chain();
 }
-'''
+"""
 
 
 @pytest.fixture(scope="module")
@@ -329,15 +329,27 @@ def cuda_runtime_executable(tmp_path_factory):
         else:
             source = RUNTIME / "scoped_runtime.cu"
         target = directory / (name + ".o")
-        command = [nvcc, "-std=c++17", "-ccbin", host, "-arch=sm_86", "-I", str(RUNTIME),
-                   "-c", str(source), "-o", str(target)]
+        command = [
+            nvcc,
+            "-std=c++17",
+            "-ccbin",
+            host,
+            "-arch=sm_86",
+            "-I",
+            str(RUNTIME),
+            "-c",
+            str(source),
+            "-o",
+            str(target),
+        ]
         if name == "runtime":
             command.insert(1, "-DFORT_SCOPE_TEST_FAULTS")
         result = subprocess.run(command, capture_output=True, text=True, timeout=120)
         assert result.returncode == 0, result.stdout + result.stderr
         objects.append(str(target))
-    result = subprocess.run([nvcc, "-ccbin", host, *objects, "-o", str(directory / "run")],
-                            capture_output=True, text=True, timeout=60)
+    result = subprocess.run(
+        [nvcc, "-ccbin", host, *objects, "-o", str(directory / "run")], capture_output=True, text=True, timeout=60
+    )
     assert result.returncode == 0, result.stderr
     return directory / "run"
 
@@ -355,8 +367,13 @@ def test_scoped_cuda_public_consumers(cuda_runtime_executable, mode):
 def test_native_only_and_empty_scope_with_cuda_devices_hidden(cuda_runtime_executable):
     import os
 
-    result = subprocess.run([str(cuda_runtime_executable), "lazy"], capture_output=True, text=True,
-                            env={**os.environ, "CUDA_VISIBLE_DEVICES": "", "FORT_RUNTIME_TRACE": "1"}, timeout=30)
+    result = subprocess.run(
+        [str(cuda_runtime_executable), "lazy"],
+        capture_output=True,
+        text=True,
+        env={**os.environ, "CUDA_VISIBLE_DEVICES": "", "FORT_RUNTIME_TRACE": "1"},
+        timeout=30,
+    )
     assert result.returncode == 0, result.stdout + result.stderr
     assert "initialize" not in result.stderr
 
@@ -367,20 +384,28 @@ def test_close_combines_stream_ordered_retirement_without_delaying_host_boundary
     import os
     import re
 
-    result = subprocess.run([str(cuda_runtime_executable), mode], capture_output=True, text=True,
-                            env={**os.environ, "FORT_RUNTIME_TRACE": "1"}, timeout=30)
-    (cuda_runtime_executable.parent / (mode+".stdout")).write_text(result.stdout)
-    (cuda_runtime_executable.parent / (mode+".stderr")).write_text(result.stderr)
+    result = subprocess.run(
+        [str(cuda_runtime_executable), mode],
+        capture_output=True,
+        text=True,
+        env={**os.environ, "FORT_RUNTIME_TRACE": "1"},
+        timeout=30,
+    )
+    (cuda_runtime_executable.parent / (mode + ".stdout")).write_text(result.stdout)
+    (cuda_runtime_executable.parent / (mode + ".stderr")).write_text(result.stderr)
     if result.returncode == 77:
         pytest.skip(result.stderr.strip())
     assert result.returncode == 0, result.stdout + result.stderr
     expected = int(re.search(r"expected waits: (\d+)", result.stdout)[1])
     boundary_waits = int(re.search(r"observed boundary waits: (\d+)", result.stdout)[1])
-    completions = [json.loads(line.removeprefix("FORT_SCOPED evidence "))
-                   for line in result.stderr.splitlines() if line.startswith("FORT_SCOPED evidence ")]
-    completion, = [event for event in completions if event["event"] == "completion_statistics"]
+    completions = [
+        json.loads(line.removeprefix("FORT_SCOPED evidence "))
+        for line in result.stderr.splitlines()
+        if line.startswith("FORT_SCOPED evidence ")
+    ]
+    (completion,) = [event for event in completions if event["event"] == "completion_statistics"]
     assert completion["complete"]
     assert completion["event_waits"] == boundary_waits
-    assert completion["stream_waits"] == expected-boundary_waits
+    assert completion["stream_waits"] == expected - boundary_waits
     assert len(re.findall(r"^FORT_SCOPED wait ", result.stderr, re.MULTILINE)) == expected
     assert len(re.findall(r"^FORT_SCOPED download ", result.stderr, re.MULTILINE)) == 2

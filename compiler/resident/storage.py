@@ -5,6 +5,7 @@ call to call; ``lend_storage`` lets the domain lend the storage of temporary
 arrays; ``addressable_arrays`` gives the arrays a domain can bind the TARGET
 attribute.
 """
+
 from __future__ import annotations
 
 import re
@@ -45,13 +46,15 @@ def allocation_lines(name: str, stale: str, shape: str) -> list[str]:
 
     An array that is stale is released by the domain and deallocated first.
     """
-    return [f"if (allocated({name})) then",
-            f"  if ({stale}) then",
-            f"    !$fort release({name})",
-            f"    deallocate({name})",
-            "  end if",
-            "end if",
-            f"if (.not. allocated({name})) allocate({name}({shape}))"]
+    return [
+        f"if (allocated({name})) then",
+        f"  if ({stale}) then",
+        f"    !$fort release({name})",
+        f"    deallocate({name})",
+        "  end if",
+        "end if",
+        f"if (.not. allocated({name})) allocate({name}({shape}))",
+    ]
 
 
 # The last dimension of an array of assumed size: ``*`` or ``lower:*``.
@@ -60,8 +63,9 @@ _ASSUMED_SIZE = re.compile(r"\s*(?:[^:]*:)?\s*\*\s*")
 _NOT_AUTOMATIC = re.compile(r"(?i)(allocatable|pointer|save|parameter|target|intent|optional|value|dimension)\b")
 
 
-def keep_automatic_arrays(text: str, procedures: Iterable[str], constants: Collection[str] = ()
-                          ) -> tuple[str, list[KeptArray]]:
+def keep_automatic_arrays(
+    text: str, procedures: Iterable[str], constants: Collection[str] = ()
+) -> tuple[str, list[KeptArray]]:
     """Keep the automatic arrays that the loops of the selected procedures use from one call to the next.
 
     An automatic array, a local array whose bounds are known only when the
@@ -92,19 +96,28 @@ def keep_automatic_arrays(text: str, procedures: Iterable[str], constants: Colle
     records: list[KeptArray] = []
     for scope, execution in rewrite.procedures():
         heading = heading_of(scope.node)
-        if kind_of(heading) == "Program_Stmt" \
-                or re.search(r"(?i)\b(recursive|pure|elemental)\b", str(heading.items[0] or "")):
+        if kind_of(heading) == "Program_Stmt" or re.search(
+            r"(?i)\b(recursive|pure|elemental)\b", str(heading.items[0] or "")
+        ):
             continue
         # The dummies and the result of a function are the caller's: they stay as they are.
         dummies = escaping_names(scope.node)
         first, last = line_span(scope.node)
-        private = set().union(*(private_names(line) for line in lines[first - 1:last]))
-        in_loops = {str(name).lower() for loop in walk(execution) if kind_of(loop) == LOOP
-                    for name in walk(loop) if kind_of(name) == "Name"}
+        private = set().union(*(private_names(line) for line in lines[first - 1 : last]))
+        in_loops = {
+            str(name).lower()
+            for loop in walk(execution)
+            if kind_of(loop) == LOOP
+            for name in walk(loop)
+            if kind_of(name) == "Name"
+        }
         opening: list[str] = []
         for declaration in type_declarations(scope.node):
-            if optional_line_span(declaration.statement) is None or not re.match(r"(?i)real\b", declaration.dtype) \
-                    or any(_NOT_AUTOMATIC.match(item) for item in declaration.attributes):
+            if (
+                optional_line_span(declaration.statement) is None
+                or not re.match(r"(?i)real\b", declaration.dtype)
+                or any(_NOT_AUTOMATIC.match(item) for item in declaration.attributes)
+            ):
                 continue
             kept: list[str] = []
             moved: list[tuple[str, list[str]]] = []
@@ -112,20 +125,39 @@ def keep_automatic_arrays(text: str, procedures: Iterable[str], constants: Colle
                 name = str(entity.items[0]).lower()
                 bounds = [str(item) for item in entity.items[1].items] if entity.items[1] is not None else []
                 fixed = all(name_ in known for item in bounds for name_ in re.findall(r"(?i)(?<![\w.])[a-z]\w*", item))
-                if not bounds or fixed or entity.items[3] is not None or name in dummies or name in private \
-                        or name not in in_loops or any(_ASSUMED_SIZE.fullmatch(item) for item in bounds):
+                if (
+                    not bounds
+                    or fixed
+                    or entity.items[3] is not None
+                    or name in dummies
+                    or name in private
+                    or name not in in_loops
+                    or any(_ASSUMED_SIZE.fullmatch(item) for item in bounds)
+                ):
                     kept.append(str(entity))
                 else:
-                    moved.append((str(entity.items[0]), [":".join(part.strip() for part in (
-                        item if ":" in item else "1:" + item).split(":", 1)) for item in bounds]))
+                    moved.append(
+                        (
+                            str(entity.items[0]),
+                            [
+                                ":".join(part.strip() for part in (item if ":" in item else "1:" + item).split(":", 1))
+                                for item in bounds
+                            ],
+                        )
+                    )
             if not moved:
                 continue
             start, end = line_span(declaration.statement)
             indent = indent_of(lines[start - 1])
             declared = [declaration.written(indent, kept)] if kept else []
             for name, bounds in moved:
-                declared.append(declaration.written(indent, [f"{name}({', '.join(':' * len(bounds))})"],
-                                                    [*declaration.attributes, "allocatable", "save"]))
+                declared.append(
+                    declaration.written(
+                        indent,
+                        [f"{name}({', '.join(':' * len(bounds))})"],
+                        [*declaration.attributes, "allocatable", "save"],
+                    )
+                )
                 lower = ", ".join(item.split(":", 1)[0] for item in bounds)
                 upper = ", ".join(item.split(":", 1)[1] for item in bounds)
                 stale = f"any(lbound({name}) /= [{lower}]) .or. any(ubound({name}) /= [{upper}])"
@@ -163,8 +195,7 @@ def lend_storage(text: str, temporaries: Mapping[str, Iterable[str]]) -> str:
         handled: dict[str, set[str]] = {kind: set() for kind in _LENDERS}
         local: list[Edit] = []
         # The procedure's own declarations and statements: an internal procedure's names are its own.
-        own = [part for part in scope.node.content
-               if kind_of(part) in {"Specification_Part", "Execution_Part"}]
+        own = [part for part in scope.node.content if kind_of(part) in {"Specification_Part", "Execution_Part"}]
         for node in walk(own):
             kind = kind_of(node)
             if kind not in _LENDERS:
@@ -201,9 +232,13 @@ class _Lent(NamedTuple):
 
 def _domain_block(indent: str, calls: Iterable[str]) -> str:
     """A BLOCK construct that makes ``calls`` to the residency domain."""
-    body = [f"{indent}block", f"{indent}  use, intrinsic :: iso_c_binding, only: c_int64_t",
-            f"{indent}  use fort_resident_application, only: resident",
-            *(f"{indent}  {call}" for call in calls), f"{indent}end block"]
+    body = [
+        f"{indent}block",
+        f"{indent}  use, intrinsic :: iso_c_binding, only: c_int64_t",
+        f"{indent}  use fort_resident_application, only: resident",
+        *(f"{indent}  {call}" for call in calls),
+        f"{indent}end block",
+    ]
     return "".join(line + "\n" for line in body)
 
 
@@ -234,13 +269,17 @@ def _lent_allocation(node: Base, names: Collection[str], lines: Sequence[str], p
     calls: list[str] = []
     for item in objects:
         name = str(item.items[0])
-        bounds = [(str(axis.items[0]) if axis.items[0] is not None else "1", str(axis.items[1]))
-                  for axis in item.items[1].items]
+        bounds = [
+            (str(axis.items[0]) if axis.items[0] is not None else "1", str(axis.items[1]))
+            for axis in item.items[1].items
+        ]
         # One place in the source, one piece of storage per shape it is asked for.
         site = int.from_bytes(sha256(f"{procedure}::{name.lower()}".encode()).digest()[:8], "big") & ((1 << 63) - 1)
-        calls.append(f"call resident%work({site}_c_int64_t, &\n"
-                     f"{indent}    [integer :: {', '.join(lower for lower, _upper in bounds)}], &\n"
-                     f"{indent}    [integer :: {', '.join(upper for _lower, upper in bounds)}], {name})")
+        calls.append(
+            f"call resident%work({site}_c_int64_t, &\n"
+            f"{indent}    [integer :: {', '.join(lower for lower, _upper in bounds)}], &\n"
+            f"{indent}    [integer :: {', '.join(upper for _lower, upper in bounds)}], {name})"
+        )
     return _Lent(_domain_block(indent, calls), {str(item.items[0]).lower() for item in objects})
 
 
@@ -250,14 +289,18 @@ def _lent_deallocation(node: Base, names: Collection[str], lines: Sequence[str],
     parts = [listed] if kind_of(listed) == "Name" else list(listed.items)
     if not any(str(item).lower() in names for item in parts):
         return None
-    return _Lent(_domain_block(_indent(node, lines), [f"call resident%work_done({item})" for item in parts]),
-                 {str(item).lower() for item in parts})
+    return _Lent(
+        _domain_block(_indent(node, lines), [f"call resident%work_done({item})" for item in parts]),
+        {str(item).lower() for item in parts},
+    )
 
 
 # What writes each kind of statement that names a lent array.
 _LENDERS: dict[str, Callable[[Base, Collection[str], Sequence[str], str], _Lent | None]] = {
-    "Type_Declaration_Stmt": _lent_declaration, "Allocate_Stmt": _lent_allocation,
-    "Deallocate_Stmt": _lent_deallocation}
+    "Type_Declaration_Stmt": _lent_declaration,
+    "Allocate_Stmt": _lent_allocation,
+    "Deallocate_Stmt": _lent_deallocation,
+}
 
 
 _PROCEDURES = {"Subroutine_Subprogram", "Function_Subprogram"}
@@ -301,8 +344,9 @@ def addressable_arrays(text: str, *, own: bool = True) -> str:
     for node in walk(tree, Fortran2003.Type_Declaration_Stmt):
         dtype, attributes, entities = node.items
         attrs = str(attributes).lower()
-        if (not re.match(r"(?i)^(real|integer|logical|type\s*\()", str(dtype))
-                or re.search(r"\b(target|parameter|pointer)\b", attrs)):
+        if not re.match(r"(?i)^(real|integer|logical|type\s*\()", str(dtype)) or re.search(
+            r"\b(target|parameter|pointer)\b", attrs
+        ):
             continue
         is_array = "dimension" in attrs or any(entity.items[1] is not None for entity in entities.items)
         parent = next((item for item in ancestors(node) if kind_of(item) in _OWNERS), None)

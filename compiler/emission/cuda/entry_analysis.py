@@ -55,15 +55,24 @@ def _canonical(value: object, root: str) -> str:
     """A plan, or part of one, as text without its reports and with ``root``, the directory of its source, as one
     placeholder."""
     if is_dataclass(value) and not isinstance(value, type):
-        return type(value).__name__ + "(" + ", ".join(
-            f"{item.name}={_canonical(getattr(value, item.name), root)}" for item in fields(value)
-            if item.name not in _REPORTS) + ")"
+        return (
+            type(value).__name__
+            + "("
+            + ", ".join(
+                f"{item.name}={_canonical(getattr(value, item.name), root)}"
+                for item in fields(value)
+                if item.name not in _REPORTS
+            )
+            + ")"
+        )
     if isinstance(value, tuple | list):
         return "(" + ", ".join(_canonical(item, root) for item in value) + ")"
     if isinstance(value, set | frozenset):
         return "{" + ", ".join(sorted(_canonical(item, root) for item in value)) + "}"
     if isinstance(value, dict):
-        return "{" + ", ".join(f"{_canonical(key, root)}: {_canonical(item, root)}" for key, item in value.items()) + "}"
+        return (
+            "{" + ", ".join(f"{_canonical(key, root)}: {_canonical(item, root)}" for key, item in value.items()) + "}"
+        )
     return repr(value).replace(root, "<source>")
 
 
@@ -97,9 +106,17 @@ class EntryIdentity:
         procedure_id = provenance.add("procedure", procedure=procedure, source=source, numerical_identity=numerical)
         implementations = {
             (region.id, backend): provenance.add(
-                "implementation", procedure_id=procedure_id, procedure=procedure, source=source,
-                region=region.id, backend=backend, numerical_identity=numerical)
-            for region in plan.regions for backend in _BACKENDS}
+                "implementation",
+                procedure_id=procedure_id,
+                procedure=procedure,
+                source=source,
+                region=region.id,
+                backend=backend,
+                numerical_identity=numerical,
+            )
+            for region in plan.regions
+            for backend in _BACKENDS
+        }
         return cls(name, "cpp_" + name, procedure_id, implementations, provenance)
 
     def graph_key(self, kind: str, regions: Sequence[ParallelRegion]) -> int:
@@ -109,14 +126,18 @@ class EntryIdentity:
 
     def trace_device(self, region: ParallelRegion) -> str:
         """The statement that marks what follows as the region's kernel."""
-        return (f'fort_scoped::TracePosition fort_worker_trace(fort_context, "{self.procedure_id}", '
-                f'"{self.implementations[region.id, "cuda"]}");')
+        return (
+            f'fort_scoped::TracePosition fort_worker_trace(fort_context, "{self.procedure_id}", '
+            f'"{self.implementations[region.id, "cuda"]}");'
+        )
 
     def trace_worker(self, region: ParallelRegion) -> str:
         """The statement that marks what follows as the region's kernel or its host worker, as ``fort_gpu`` says."""
-        return (f'fort_scoped::TracePosition fort_worker_trace(fort_context, "{self.procedure_id}", '
-                f'fort_gpu ? "{self.implementations[region.id, "cuda"]}" : '
-                f'"{self.implementations[region.id, "generated_cpu"]}");')
+        return (
+            f'fort_scoped::TracePosition fort_worker_trace(fort_context, "{self.procedure_id}", '
+            f'fort_gpu ? "{self.implementations[region.id, "cuda"]}" : '
+            f'"{self.implementations[region.id, "generated_cpu"]}");'
+        )
 
     def trace_cpu(self, region: ParallelRegion) -> str:
         """The statement that marks what follows as the region's host worker after all."""
@@ -153,18 +174,26 @@ class EntryAnalysis:
         invariants: dict[int, frozenset[Symbol]] = {}
         _collect_invariants(plan, function.parameters, invariants)
         units = {region.id: _unit_footprints(region, invariants[region.id]) for region in plan.regions}
-        protected = {region.id: protected_scalar_inputs(region, frozenset(function.parameters))
-                     for region in plan.regions}
+        protected = {
+            region.id: protected_scalar_inputs(region, frozenset(function.parameters)) for region in plan.regions
+        }
         protected_footprints = {
-            region.id: any(referenced_symbols(expression) & protected[region.id]
-                           for footprint in units[region.id].footprints
-                           for box in (*footprint.reads, *footprint.writes)
-                           for expression in (*box.lower, *box.upper))
+            region.id: any(
+                referenced_symbols(expression) & protected[region.id]
+                for footprint in units[region.id].footprints
+                for box in (*footprint.reads, *footprint.writes)
+                for expression in (*box.lower, *box.upper)
+            )
             for region in plan.regions
         }
         host_locals = host_symbols(function, plan)
         return cls(
-            arrays, scalars, host_locals, units, protected, protected_footprints,
+            arrays,
+            scalars,
+            host_locals,
+            units,
+            protected,
+            protected_footprints,
             {region.id: _captures(region, host_locals) for region in plan.regions},
             frozenset(_written_arrays(plan)),
             tuple(expression for region in plan.regions for expression in region.assumptions),
@@ -191,13 +220,19 @@ def _collect_invariants(
         elif isinstance(step, ParallelRegion):
             # The region's own loop variables change in it too, whatever the host gave them before. An array
             # keeps its extents whatever the region gives its elements.
-            written = {symbol for symbol in (set(step.private_symbols) | block_writes(step.body)
-                                             | {loop.iterator for loop in step.loops}) if not symbol.rank}
+            written = {
+                symbol
+                for symbol in (
+                    set(step.private_symbols) | block_writes(step.body) | {loop.iterator for loop in step.loops}
+                )
+                if not symbol.rank
+            }
             invariants[step.id] = frozenset(scoped - written)
             scoped -= written
         elif isinstance(step, ConditionalRegion):
-            scoped = (_collect_invariants(step.then_plan, scoped, invariants)
-                      & _collect_invariants(step.else_plan, scoped, invariants))
+            scoped = _collect_invariants(step.then_plan, scoped, invariants) & _collect_invariants(
+                step.else_plan, scoped, invariants
+            )
     return scoped
 
 
@@ -241,8 +276,11 @@ def _launch_groups(
             _close(groups, run)
             continue
         member = graph_group_eligible(step, protected)
-        if (member and all(_independent(units[earlier.id], units[step.id]) for earlier in run)
-                and sum(len(kernel_arguments(region)) for region in (*run, step)) <= _MERGED_ARGUMENTS):
+        if (
+            member
+            and all(_independent(units[earlier.id], units[step.id]) for earlier in run)
+            and sum(len(kernel_arguments(region)) for region in (*run, step)) <= _MERGED_ARGUMENTS
+        ):
             run.append(step)
             continue
         _close(groups, run)
@@ -271,13 +309,13 @@ def _independent(first: Unit, second: Unit) -> bool:
     """Whether one launch may run both regions: nothing says that one touches what the other writes."""
     if region_schedule(first.region).cuda_threads != region_schedule(second.region).cuda_threads:
         return False
-    shared = ((_arrays_written(first) & (_arrays_read(second) | _arrays_written(second)))
-              | (_arrays_written(second) & _arrays_read(first)))
+    shared = (_arrays_written(first) & (_arrays_read(second) | _arrays_written(second))) | (
+        _arrays_written(second) & _arrays_read(first)
+    )
     if not shared:
         return True
     # Both members run, so each of their loops has an iteration.
-    running = [(loop.lower, loop.upper) for unit in (first, second) for loop in unit.region.loops
-               if loop.step == 1]
+    running = [(loop.lower, loop.upper) for unit in (first, second) for loop in unit.region.loops if loop.step == 1]
     for mine in first.footprints:
         for theirs in second.footprints:
             if mine.symbol is not theirs.symbol or mine.symbol not in shared:

@@ -2,6 +2,7 @@
 
 Host-runtime control only: this grants no compiler lifetime or GPU qualification.
 """
+
 import ctypes as c
 
 import pytest
@@ -14,7 +15,7 @@ domain_runtime = _domain_runtime
 pytestmark = pytest.mark.native
 
 
-@pytest.mark.parametrize('replace_storage', [False, True])
+@pytest.mark.parametrize("replace_storage", [False, True])
 def test_publication_retires_every_field_but_retains_explicit_workspace(domain_runtime, replace_storage):
     lib = domain_runtime
     lib.fort_scope_unregister.argtypes = [TOKEN, TOKEN]
@@ -49,11 +50,16 @@ def test_publication_retires_every_field_but_retains_explicit_workspace(domain_r
         status, target = scope.register(output, [4], identity=2, generation=generation, initialized=False, lower=[-2])
         scope.check(status)
         before = list(output)
-        status, report = execute(scope, [binding(source, access(read=interior)),
-            binding(target, access(write=interior, overwrite=interior))], provider, lease=lease.value, workspace=64)
+        status, report = execute(
+            scope,
+            [binding(source, access(read=interior)), binding(target, access(write=interior, overwrite=interior))],
+            provider,
+            lease=lease.value,
+            workspace=64,
+        )
         scope.check(status)
         assert (report.version, report.started, report.committed) == (1, 1, 1)
-        assert list(output) == before, 'a commit alone must not publish output'
+        assert list(output) == before, "a commit alone must not publish output"
         for handle in (source, target):
             scope.check(lib.fort_scope_unregister(scope.handle, handle))
         assert list(output) == [before[0], 2 * values[1], 2 * values[2], before[3]]
@@ -76,6 +82,6 @@ def test_publication_retires_every_field_but_retains_explicit_workspace(domain_r
     assert stats.upload_bytes == stats.download_bytes == 32
     assert stats.allocations == 4
     assert stats.allocated_bytes == 0
-    assert lib.fort_scope_close(scope.handle) == 8, 'workspace owner must retire its provider first'
+    assert lib.fort_scope_close(scope.handle) == 8, "workspace owner must retire its provider first"
     scope.check(lib.fort_scope_domain_workspace_release_v1(scope.handle, lease))
     scope.close()

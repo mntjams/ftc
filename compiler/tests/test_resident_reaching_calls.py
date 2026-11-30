@@ -1,5 +1,6 @@
 """A host statement whose calls come to entries keeps the values on the device where all it does with the arrays
 entries keep is read them, or hand them whole to procedures that see to their own."""
+
 import os
 import subprocess
 
@@ -76,8 +77,9 @@ SELECTED = ("flow::axpy", "flow::grow", "flow::total", "flow::stage")
 def _audit(tmp_path, **options):
     source = tmp_path / "flow.f90"
     source.write_text(FLOW)
-    prepared = prepare(ResidentProject((source,), Selection(SELECTED), **options), tmp_path / "prepared",
-                       fortran=required_fortran())
+    prepared = prepare(
+        ResidentProject((source,), Selection(SELECTED), **options), tmp_path / "prepared", fortran=required_fortran()
+    )
     return {(item["procedure"], item["text"]): (item["access"], item["arrays"]) for item in prepared["audit"]}
 
 
@@ -108,14 +110,30 @@ def test_the_values_a_statement_reads_before_its_calls_are_the_newest(tmp_path):
     source.write_text(MAIN)
     project = ResidentProject((module, source), Selection(SELECTED, minimum_nests=3))
     prepared = prepare(project, tmp_path / "prepared", fortran=fortran)
-    binaries = build(prepared, tmp_path / "built", name="main", programs={"main": source}, fortran=fortran,
-                     cxx=host, nvcc=nvcc, architecture=architecture, jobs=min(8, os.cpu_count() or 2))
+    binaries = build(
+        prepared,
+        tmp_path / "built",
+        name="main",
+        programs={"main": source},
+        fortran=fortran,
+        cxx=host,
+        nvcc=nvcc,
+        architecture=architecture,
+        jobs=min(8, os.cpu_count() or 2),
+    )
 
     def run(name):
         environment = {key: value for key, value in os.environ.items() if not key.startswith("FORT_")}
         environment.update(OMP_NUM_THREADS="2", OMP_DYNAMIC="FALSE")
-        result = subprocess.run([str(binaries[name])], cwd=tmp_path, env=environment,
-                                capture_output=True, text=True, timeout=300, check=False)
+        result = subprocess.run(
+            [str(binaries[name])],
+            cwd=tmp_path,
+            env=environment,
+            capture_output=True,
+            text=True,
+            timeout=300,
+            check=False,
+        )
         assert result.returncode == 0, result.stderr[-4000:]
         return result.stdout
 
@@ -156,8 +174,9 @@ end module
 def test_a_section_that_a_dummy_of_assumed_shape_takes_where_it_stands_is_the_procedures(tmp_path):
     source = tmp_path / "parts.f90"
     source.write_text(PARTS)
-    prepared = prepare(ResidentProject((source,), Selection(("parts::*",))), tmp_path / "prepared",
-                       fortran=required_fortran())
+    prepared = prepare(
+        ResidentProject((source,), Selection(("parts::*",))), tmp_path / "prepared", fortran=required_fortran()
+    )
     audit = {item["text"]: item["access"] for item in prepared["audit"]}
     # double's entry binds the part, or gives the values back first and runs its loop where it cannot: the
     # stay goes on. triple's dummy of explicit shape may get a copy of the section, made from host memory.
@@ -225,8 +244,9 @@ end program
 def test_an_array_component_handed_whole_is_the_procedures(tmp_path):
     source = tmp_path / "held.f90"
     source.write_text(HELD)
-    prepared = prepare(ResidentProject((source,), Selection(("held::*",))), tmp_path / "prepared",
-                       fortran=required_fortran())
+    prepared = prepare(
+        ResidentProject((source,), Selection(("held::*",))), tmp_path / "prepared", fortran=required_fortran()
+    )
     audit = {item["text"]: item["access"] for item in prepared["audit"]}
     # A component of an object stands in memory as an array does: handed whole, or as a section that a dummy of
     # assumed shape takes where it stands, it is double's, as a whole array would be.
@@ -241,14 +261,30 @@ def test_an_array_component_handed_whole_keeps_its_newest_values(tmp_path):
     source.write_text(HELD_MAIN)
     project = ResidentProject((module, source), Selection(("held::*",), minimum_nests=1))
     prepared = prepare(project, tmp_path / "prepared", fortran=fortran)
-    binaries = build(prepared, tmp_path / "built", name="main", programs={"main": source}, fortran=fortran,
-                     cxx=host, nvcc=nvcc, architecture=architecture, jobs=min(8, os.cpu_count() or 2))
+    binaries = build(
+        prepared,
+        tmp_path / "built",
+        name="main",
+        programs={"main": source},
+        fortran=fortran,
+        cxx=host,
+        nvcc=nvcc,
+        architecture=architecture,
+        jobs=min(8, os.cpu_count() or 2),
+    )
 
     def run(name):
         environment = {key: value for key, value in os.environ.items() if not key.startswith("FORT_")}
         environment.update(OMP_NUM_THREADS="2", OMP_DYNAMIC="FALSE")
-        result = subprocess.run([str(binaries[name])], cwd=tmp_path, env=environment,
-                                capture_output=True, text=True, timeout=300, check=False)
+        result = subprocess.run(
+            [str(binaries[name])],
+            cwd=tmp_path,
+            env=environment,
+            capture_output=True,
+            text=True,
+            timeout=300,
+            check=False,
+        )
         assert result.returncode == 0, result.stderr[-4000:]
         return result.stdout
 

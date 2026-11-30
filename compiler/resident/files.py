@@ -1,4 +1,5 @@
 """Files a preparation or a build reads and writes: their identities, their names, and the records about them."""
+
 from __future__ import annotations
 
 import hashlib

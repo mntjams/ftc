@@ -3,6 +3,7 @@
 Each function takes a parsed tree (see ``compiler.frontend.syntax``) or the
 lines of the text it was parsed from; none changes a tree.
 """
+
 from __future__ import annotations
 
 import re
@@ -78,8 +79,11 @@ def optional_line_span(node: Base) -> tuple[int, int] | None:
     item = getattr(node, "item", None)
     if item is not None:
         return item.span
-    spans = [span for span in (optional_line_span(child) for child in node.content if kind_of(child) != "Comment")
-             if span is not None]
+    spans = [
+        span
+        for span in (optional_line_span(child) for child in node.content if kind_of(child) != "Comment")
+        if span is not None
+    ]
     # A part that holds nothing but comments has no statement to place it by.
     return (min(first for first, _ in spans), max(last for _, last in spans)) if spans else None
 
@@ -103,8 +107,12 @@ def names_in(node: Any) -> list[str]:
         return [str(node).lower()]
     if kind_of(node) == "Data_Ref":
         # object(i)%field: the object and its subscripts are names of the scope; the field is not.
-        return names_in(node.items[0]) + [name for part in node.items[1:] if kind_of(part) != "Name"
-                                        for name in names_in(getattr(part, "items", (None, None))[1])]
+        return names_in(node.items[0]) + [
+            name
+            for part in node.items[1:]
+            if kind_of(part) != "Name"
+            for name in names_in(getattr(part, "items", (None, None))[1])
+        ]
     children = getattr(node, "items", None)
     if children is None:
         children = getattr(node, "content", ())
@@ -156,8 +164,11 @@ def unit_names(text: str) -> set[str]:
     ``$external::name`` and a named main program ``$program::name``; internal
     procedures add ``::name`` to their host's.
     """
-    return {"$external", "$program",
-            *(match.group(1).lower() for match in re.finditer(r"(?im)^\s*module\s+([a-z_]\w*)\b", text))}
+    return {
+        "$external",
+        "$program",
+        *(match.group(1).lower() for match in re.finditer(r"(?im)^\s*module\s+([a-z_]\w*)\b", text)),
+    }
 
 
 _GLOB = "*?["
@@ -211,8 +222,10 @@ class Selected:
         ``*::name``, from holding in every text.
         """
         units, declared = _declared(text)
-        return any((name is None or name in declared) and any(fnmatchcase(item, unit) for item in units)
-                   for unit, name in self._parts)
+        return any(
+            (name is None or name in declared) and any(fnmatchcase(item, unit) for item in units)
+            for unit, name in self._parts
+        )
 
     def within(self, tree: Base) -> Iterator[Procedure]:
         """The selected procedures of a parsed source."""
@@ -235,8 +248,9 @@ def procedures_of(tree: Base) -> Iterator[Procedure]:
 
     def internal(scope: Procedure) -> Iterator[Procedure]:
         container = part_of(scope.node, "Internal_Subprogram_Part")
-        yield from subprograms(container.content if container is not None else (), scope.qualified,
-                               (scope.node, *scope.hosts))
+        yield from subprograms(
+            container.content if container is not None else (), scope.qualified, (scope.node, *scope.hosts)
+        )
 
     for module in (node for node in tree.content if kind_of(node) == "Module"):
         name = str(required_part(module, "Module_Stmt").items[1]).lower()
@@ -252,8 +266,18 @@ def procedures_of(tree: Base) -> Iterator[Procedure]:
 
 
 # The statements of a nest that holds nothing but loops, conditions and assignments.
-NEST_STATEMENTS = frozenset({"Nonlabel_Do_Stmt", "End_Do_Stmt", "If_Then_Stmt", "Else_If_Stmt", "Else_Stmt",
-                             "End_If_Stmt", "If_Stmt", "Assignment_Stmt"})
+NEST_STATEMENTS = frozenset(
+    {
+        "Nonlabel_Do_Stmt",
+        "End_Do_Stmt",
+        "If_Then_Stmt",
+        "Else_If_Stmt",
+        "Else_Stmt",
+        "End_If_Stmt",
+        "If_Stmt",
+        "Assignment_Stmt",
+    }
+)
 # The kind of a DO construct, and the statements that open and close one.
 LOOP = "Block_Nonlabel_Do_Construct"
 _LOOP_ENDS = frozenset({"Nonlabel_Do_Stmt", "End_Do_Stmt"})
@@ -310,13 +334,17 @@ class Loop:
         if self.counter is None:
             return None
         limits = self.limits
-        return Counting(str(self.counter[0]).lower(), *(str(limit) for limit in limits),
-                        *(["1"] if len(limits) == 2 else []))
+        return Counting(
+            str(self.counter[0]).lower(), *(str(limit) for limit in limits), *(["1"] if len(limits) == 2 else [])
+        )
 
     def body(self, comments: bool = False) -> list[Base]:
         """What stands between the DO and the END DO statement, with ``comments`` the comment lines too."""
-        return [item for item in self.node.content
-                if kind_of(item) not in _LOOP_ENDS and (comments or kind_of(item) != "Comment")]
+        return [
+            item
+            for item in self.node.content
+            if kind_of(item) not in _LOOP_ENDS and (comments or kind_of(item) != "Comment")
+        ]
 
     def inner(self) -> Loop | None:
         """The loop that is all the body holds, or None."""
@@ -348,7 +376,7 @@ def _extract_dimension(attrs: str) -> tuple[str | None, str]:
     closing = closing_parenthesis(attrs, match.end() - 1) if match is not None else None
     if match is None or closing is None:
         return None, attrs
-    return attrs[match.end():closing], attrs[:match.start()] + attrs[closing + 1:]
+    return attrs[match.end() : closing], attrs[: match.start()] + attrs[closing + 1 :]
 
 
 def integer_variables(texts: Iterable[str]) -> dict[str, str]:
@@ -365,8 +393,11 @@ def integer_variables(texts: Iterable[str]) -> dict[str, str]:
         for module in (node for node in parse_fortran(text).content if kind_of(node) == "Module"):
             for name, declared in declarations_of(module).items():
                 dtype = normalized(declared.dtype)
-                if declared.bounds is None and "parameter" not in declared.attributes \
-                        and types.setdefault(name, dtype) != dtype:
+                if (
+                    declared.bounds is None
+                    and "parameter" not in declared.attributes
+                    and types.setdefault(name, dtype) != dtype
+                ):
                     conflicting.add(name)
     return {name: dtype for name, dtype in types.items() if dtype.startswith("integer") and name not in conflicting}
 
@@ -391,8 +422,10 @@ class TypeDeclaration(NamedTuple):
 
     def split(self, names: Container[str]) -> tuple[list[Base], list[Base]]:
         """The entities whose names are not among ``names``, and those whose names are, each in source order."""
-        return ([entity for entity in self.entities if entity_name(entity) not in names],
-                [entity for entity in self.entities if entity_name(entity) in names])
+        return (
+            [entity for entity in self.entities if entity_name(entity) not in names],
+            [entity for entity in self.entities if entity_name(entity) in names],
+        )
 
     def text(self, entities: Iterable[object], attributes: Iterable[str] | None = None) -> str:
         """The statement that declares ``entities`` alone, with ``attributes`` in place of its own where given."""
@@ -406,15 +439,23 @@ class TypeDeclaration(NamedTuple):
 
 def type_declarations(node: Base) -> Iterator[TypeDeclaration]:
     """The type declaration statements among the specifications of a procedure or a module."""
-    return (TypeDeclaration.of(statement) for statement in children_of(part_of(node, "Specification_Part"))
-            if kind_of(statement) == "Type_Declaration_Stmt")
+    return (
+        TypeDeclaration.of(statement)
+        for statement in children_of(part_of(node, "Specification_Part"))
+        if kind_of(statement) == "Type_Declaration_Stmt"
+    )
 
 
 def _component_definitions(definition: Base) -> Iterator[TypeDeclaration]:
     """The definitions of data components in a derived type, which are written as type declaration statements are."""
     # A comment or an empty line ends one part of the components and begins another.
-    return (TypeDeclaration.of(statement) for part in children_of(definition) if kind_of(part) == "Component_Part"
-            for statement in children_of(part) if kind_of(statement) == "Data_Component_Def_Stmt")
+    return (
+        TypeDeclaration.of(statement)
+        for part in children_of(definition)
+        if kind_of(part) == "Component_Part"
+        for statement in children_of(part)
+        if kind_of(statement) == "Data_Component_Def_Stmt"
+    )
 
 
 def declarations_of(node: Base) -> dict[str, Declaration]:
@@ -425,9 +466,9 @@ def declarations_of(node: Base) -> dict[str, Declaration]:
         shared, stripped = _extract_dimension(", ".join(declaration.attributes).lower())
         for entity in declaration.entities:
             bounds = entity.items[1] if entity.items[1] is not None else shared
-            found[entity_name(entity)] = Declaration(declaration.dtype, stripped,
-                                                     None if bounds is None else normalized(bounds),
-                                                     entity.items[3] is not None)
+            found[entity_name(entity)] = Declaration(
+                declaration.dtype, stripped, None if bounds is None else normalized(bounds), entity.items[3] is not None
+            )
     return found
 
 
@@ -441,8 +482,11 @@ def visible_declarations(scope: Procedure) -> dict[str, Declaration]:
 
 def declarations_end(node: Base) -> int:
     """The last line of a procedure's heading and specifications: what is declared anew goes after it."""
-    ends = [span[1] for item in children_of(part_of(node, "Specification_Part"))
-            if kind_of(item) != "Comment" and (span := optional_line_span(item)) is not None]
+    ends = [
+        span[1]
+        for item in children_of(part_of(node, "Specification_Part"))
+        if kind_of(item) != "Comment" and (span := optional_line_span(item)) is not None
+    ]
     return max([line_span(heading_of(node))[1], *ends])
 
 
@@ -451,13 +495,17 @@ def heading_margin(node: Base, lines: Sequence[str]) -> str:
     return margin_of(lines[line_span(heading_of(node))[1] - 1])
 
 
-def declare(node: Base, lines: Sequence[str], declarations: Iterable[str], margin: str | None = None,
-            wrap: bool = False) -> Edit:
+def declare(
+    node: Base, lines: Sequence[str], declarations: Iterable[str], margin: str | None = None, wrap: bool = False
+) -> Edit:
     """The edit that puts ``declarations``, each on a line, after the specifications of a procedure; with ``wrap``,
     one that is long goes on in the lines after it."""
     margin = heading_margin(node, lines) if margin is None else margin
-    written = [line for item in declarations for line in wrapped(item, margin)] if wrap \
+    written = (
+        [line for item in declarations for line in wrapped(item, margin)]
+        if wrap
         else [margin + item + "\n" for item in declarations]
+    )
     return Edit.after(declarations_end(node), written)
 
 
@@ -474,8 +522,9 @@ class Rewrite:
         self.lines = self.text.splitlines(keepends=True)
 
     @classmethod
-    def of(cls, text: str, procedures: Selected | Iterable[str], marker: re.Pattern[str] | None = None
-           ) -> Rewrite | None:
+    def of(
+        cls, text: str, procedures: Selected | Iterable[str], marker: re.Pattern[str] | None = None
+    ) -> Rewrite | None:
         """The pass over ``text``; None where it can hold no selected procedure, or no ``marker`` where one is given."""
         selected = Selected.of(procedures)
         if (marker is not None and marker.search(text) is None) or not selected.may_hold(text):

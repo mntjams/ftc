@@ -29,6 +29,7 @@ be taken for: its call manages a temporary as well, which it releases. Where
 no temporary can stand in (a function reference, an optional dummy, ...), the
 stay on the device ends before the statement instead.
 """
+
 from __future__ import annotations
 
 from collections.abc import Collection, Iterable, Iterator, Mapping
@@ -161,8 +162,11 @@ def _actual(analysis: SourceEffects, routine: Routine, scope: Scope, value: Base
         return _part(analysis, scope, binding, value, str(value.items[0])) if binding is not None else None
     if kind == "Data_Ref" and kind_of(value.items[-1]) in {"Name", "Part_Ref"}:
         last = value.items[-1]
-        whole = value if kind_of(last) == "Name" else Data_Ref(" % ".join(
-            [*(str(part) for part in value.items[:-1]), str(last.items[0])]))
+        whole = (
+            value
+            if kind_of(last) == "Name"
+            else Data_Ref(" % ".join([*(str(part) for part in value.items[:-1]), str(last.items[0])]))
+        )
         access = known_access(analysis, scope, whole)
         if access is None or not access.binding.rank or getattr(access.root_binding, "rank", 0):
             return None
@@ -200,8 +204,11 @@ def _simply_contiguous(analysis: SourceEffects, scope: Scope, subscripts: tuple[
     if not triplets:
         return False
     last = triplets[-1]
-    return all(_colon(item) for item in subscripts[:last]) and subscripts[last].items[2] is None \
-        and all(one_index(analysis, scope, item) for item in subscripts[last + 1:])
+    return (
+        all(_colon(item) for item in subscripts[:last])
+        and subscripts[last].items[2] is None
+        and all(one_index(analysis, scope, item) for item in subscripts[last + 1 :])
+    )
 
 
 def _arguments(node: Base) -> list[tuple[str | None, Base]]:
@@ -235,14 +242,17 @@ def _associated(callee: Routine, node: Base, first: int = 0) -> list[tuple[int, 
     return found
 
 
-def _reached(facts: ExportFacts, routine: Routine, node: Base, names: Iterable[str]
-             ) -> Iterator[tuple[str, list[tuple[int, Base, Binding | None]]]]:
+def _reached(
+    facts: ExportFacts, routine: Routine, node: Base, names: Iterable[str]
+) -> Iterator[tuple[str, list[tuple[int, Base, Binding | None]]]]:
     """Each procedure a call or a reference may reach, with its actual arguments and the dummies they are for."""
     analysis = facts.analysis
     designator = node.items[0]
     if kind_of(designator) == "Procedure_Designator":
-        targets = bound_targets(facts, object_type(analysis, routine, designator.items[0]),
-                                str(designator.items[2]).lower()) or set()
+        targets = (
+            bound_targets(facts, object_type(analysis, routine, designator.items[0]), str(designator.items[2]).lower())
+            or set()
+        )
         reached = sorted((name, int(first)) for name, first in targets)
     else:
         reached = [(name, 0) for name in sorted(set(names))]
@@ -253,8 +263,9 @@ def _reached(facts: ExportFacts, routine: Routine, node: Base, names: Iterable[s
             yield name, associated
 
 
-def _handing_calls(facts: ExportFacts, callers: Iterable[str], wanted: Collection[str], launching: Collection[str]
-                   ) -> Iterator[CopiedCall]:
+def _handing_calls(
+    facts: ExportFacts, callers: Iterable[str], wanted: Collection[str], launching: Collection[str]
+) -> Iterator[CopiedCall]:
     """The record of each call and reference of the callers that hands a procedure of ``wanted`` a copy that matters.
 
     That is any array a dummy takes through a copy, where it is not
@@ -278,22 +289,31 @@ def _handing_calls(facts: ExportFacts, callers: Iterable[str], wanted: Collectio
                     if dummy is None or not _takes_copies(dummy):
                         continue
                     actual = _actual(analysis, routine, scope, value)
-                    if actual is None or not actual.section and _contiguous(actual.binding) \
-                            or actual.section and (dummy.intent != "in" or callee not in launching):
+                    if (
+                        actual is None
+                        or not actual.section
+                        and _contiguous(actual.binding)
+                        or actual.section
+                        and (dummy.intent != "in" or callee not in launching)
+                    ):
                         continue
                     known = handed.get(position)
                     handed[position] = _Handed(
-                        actual, value, dummy.intent != "out" or bool(known and known.copy_in),
+                        actual,
+                        value,
+                        dummy.intent != "out" or bool(known and known.copy_in),
                         dummy.intent != "in" or bool(known and known.copy_back),
-                        "optional" in dummy.attributes or bool(known and known.optional))
+                        "optional" in dummy.attributes or bool(known and known.optional),
+                    )
                     if callee not in reached:
                         reached.append(callee)
             if handed:
                 yield _call_record(routine, site.node, reached, handed)
 
 
-def copied_calls(facts: ExportFacts, seeing: Collection[str], launching: Collection[str],
-                 forwarders: Mapping[str, HostRecord]) -> list[CopiedCall]:
+def copied_calls(
+    facts: ExportFacts, seeing: Collection[str], launching: Collection[str], forwarders: Mapping[str, HostRecord]
+) -> list[CopiedCall]:
     """The calls that would hand copies to procedures that see to their arrays, one record per call's text.
 
     ``seeing`` are the procedures that see to their own arrays: the selected
@@ -304,8 +324,10 @@ def copied_calls(facts: ExportFacts, seeing: Collection[str], launching: Collect
     """
     chosen = set(seeing)
     # What each host procedure behind the calls reaches through the host procedures it calls, itself among them.
-    reach = {name: set(closure([name], lambda current: forwarders[current]["calls"] if current in forwarders else ()))
-             for name in forwarders}
+    reach = {
+        name: set(closure([name], lambda current: forwarders[current]["calls"] if current in forwarders else ()))
+        for name in forwarders
+    }
     carriers = {name for name, reached in reach.items() if reached & chosen}
     launched = set(launching) | {name for name, reached in reach.items() if reached & set(launching)}
     # Calls of one text in one procedure are written alike: where the first is found, so are the others.
@@ -333,15 +355,33 @@ def _call_record(routine: Routine, node: Base, callees: list[str], handed: Mappi
             leave.append(f"{item.actual.name} is of type {binding.dtype}")
         elif absent:
             leave.append(f"{item.actual.name} may be absent")
-        arguments.append({"position": position, "actual": text_of(item.value), "array": item.actual.name,
-                          "type": binding.dtype, "rank": item.actual.rank, "copy_in": item.copy_in,
-                          "copy_back": item.copy_back, "pointer": whole and "pointer" in binding.attributes,
-                          "whole": whole, "tested": whole and binding.dtype in _COPIED_TYPES and not absent})
+        arguments.append(
+            {
+                "position": position,
+                "actual": text_of(item.value),
+                "array": item.actual.name,
+                "type": binding.dtype,
+                "rank": item.actual.rank,
+                "copy_in": item.copy_in,
+                "copy_back": item.copy_back,
+                "pointer": whole and "pointer" in binding.attributes,
+                "whole": whole,
+                "tested": whole and binding.dtype in _COPIED_TYPES and not absent,
+            }
+        )
     text = text_of(statement)
-    record: CopiedCall = {"procedure": routine.qualified, "source": str(routine.scope.path),
-                          "first_line": first, "last_line": last, "callees": callees, "text": text,
-                          "id": host_statement_id(routine.qualified, text), "kind": kind_of(node),
-                          "call": spelling_of(node), "arguments": arguments}
+    record: CopiedCall = {
+        "procedure": routine.qualified,
+        "source": str(routine.scope.path),
+        "first_line": first,
+        "last_line": last,
+        "callees": callees,
+        "text": text,
+        "id": host_statement_id(routine.qualified, text),
+        "kind": kind_of(node),
+        "call": spelling_of(node),
+        "arguments": arguments,
+    }
     if leave:
         record["leave"] = "; ".join(leave)
     return record

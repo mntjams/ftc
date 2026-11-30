@@ -8,6 +8,7 @@ the device, where they are lost when the copy is unpacked. The call asks
 whether the array is contiguous when it runs: if it is, a CONTIGUOUS pointer
 hands it over as it stands.
 """
+
 import shutil
 import subprocess
 from pathlib import Path
@@ -95,30 +96,54 @@ def prepared(tmp_path, calls, *, more="", procedures=("work::scale", "work::midd
 def procedure(text, name):
     """The text of one subroutine of a source."""
     start = text.index(f"subroutine {name}(")
-    return text[start:text.index("end subroutine", start)]
+    return text[start : text.index("end subroutine", start)]
 
 
 def compiled_tree(result, tmp_path, name):
     """The tree that the compiler makes of a resident source before it optimizes, where it packs arrays: gfortran
     11's where there is one, which packs for a CONTIGUOUS dummy whatever the array is when the program runs."""
     fortran = shutil.which("gfortran-11") or required_fortran()
-    units = [RUNTIME / "scoped_memory.f90", RUNTIME / "resident_domain.f90", RUNTIME / "resident_application.f90",
-             *(Path(entry) / "shared_interface.f90" for entry in result["entries"])]
+    units = [
+        RUNTIME / "scoped_memory.f90",
+        RUNTIME / "resident_domain.f90",
+        RUNTIME / "resident_application.f90",
+        *(Path(entry) / "shared_interface.f90" for entry in result["entries"]),
+    ]
     build = tmp_path / "build"
     build.mkdir()
     for index, unit in enumerate(units):
-        subprocess.run([fortran, "-c", "-fopenmp", "-ffree-line-length-none", str(unit), "-o", f"unit{index}.o"],
-                       cwd=build, check=True, capture_output=True, text=True)
+        subprocess.run(
+            [fortran, "-c", "-fopenmp", "-ffree-line-length-none", str(unit), "-o", f"unit{index}.o"],
+            cwd=build,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
     source = next(Path(row["resident"]) for row in result["sources"] if Path(row["resident"]).name == name)
-    return subprocess.run([fortran, "-c", "-fopenmp", "-ffree-line-length-none", "-Wall", "-Werror=implicit-interface",
-                           "-fdump-tree-original=/dev/stdout", str(source), "-o", "source.o"],
-                          cwd=build, check=True, capture_output=True, text=True).stdout
+    return subprocess.run(
+        [
+            fortran,
+            "-c",
+            "-fopenmp",
+            "-ffree-line-length-none",
+            "-Wall",
+            "-Werror=implicit-interface",
+            "-fdump-tree-original=/dev/stdout",
+            str(source),
+            "-o",
+            "source.o",
+        ],
+        cwd=build,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
 
 
 def body(tree, name):
     """What the compiler makes of one procedure."""
-    found = tree[tree.index(f"void {name} ("):]
-    return found[:found.index("\n}\n")]
+    found = tree[tree.index(f"void {name} (") :]
+    return found[: found.index("\n}\n")]
 
 
 def packs(code):
@@ -130,17 +155,28 @@ def packs(code):
 def test_a_call_that_hands_an_array_of_assumed_shape_asks_whether_it_is_contiguous(tmp_path):
     # Whatever the callers hand middle, its call of scale asks when it runs. The dummy stays as it is.
     result, text = prepared(tmp_path, "call middle(a)\n  call middle(a(1:10:2, :))")
-    assert [{key: row[key] for key in ("procedure", "callees", "text", "arrays", "temporaries", "tested",
-                                       "statements")} for row in result["copies"]] == [
-        {"procedure": "work::middle", "callees": ["work::scale"], "text": "CALL scale(y)", "arrays": ["y"],
-         "temporaries": True, "tested": "is_contiguous(y)", "statements": 1}]
+    assert [
+        {key: row[key] for key in ("procedure", "callees", "text", "arrays", "temporaries", "tested", "statements")}
+        for row in result["copies"]
+    ] == [
+        {
+            "procedure": "work::middle",
+            "callees": ["work::scale"],
+            "text": "CALL scale(y)",
+            "arrays": ["y"],
+            "temporaries": True,
+            "tested": "is_contiguous(y)",
+            "statements": 1,
+        }
+    ]
     middle = procedure(text, "middle")
     assert "REAL(KIND = 8), INTENT(INOUT), TARGET :: y(- 1 :, - 1 :)" in middle
     assert TESTED in middle
     # Where the test fails, the call brings the array back and hands it to the host: the finding says so.
-    assert [(row["procedure"], row["text"], row["arrays"], row["calls"], row["access"], row["unless"])
-            for row in result["audit"]] == [
-        ("work::middle", "CALL scale(y)", ["y"], ["work::scale"], "arrays", "is_contiguous(y)")]
+    assert [
+        (row["procedure"], row["text"], row["arrays"], row["calls"], row["access"], row["unless"])
+        for row in result["audit"]
+    ] == [("work::middle", "CALL scale(y)", ["y"], ["work::scale"], "arrays", "is_contiguous(y)")]
     # The pointer is CONTIGUOUS: the call hands it over as it is, and nothing is packed before the ELSE.
     tested = body(compiled_tree(result, tmp_path, "work.f90"), "middle").split("\n    else\n")[0]
     assert "scale (&fort_contig1);" in tested
@@ -168,7 +204,8 @@ def test_an_array_that_is_neither_a_pointer_nor_a_target_keeps_its_temporary_alo
     untargeted = WORK.replace("    real(8), intent(inout) :: y(-1:, -1:)\n", "    real(8) :: y(-1:, -1:)\n")
     result, text = prepared(tmp_path, "call middle(a)", work=untargeted)
     assert [(row["untested"], row["temporaries"]) for row in result["copies"]] == [
-        ("y is neither a pointer nor a target", True)]
+        ("y is neither a pointer nor a target", True)
+    ]
     middle = procedure(text, "middle")
     assert "is_contiguous" not in middle
     assert "call scale(fort_copy1)" in middle
@@ -181,8 +218,7 @@ def test_a_dummy_that_hands_on_to_such_a_dummy_is_left_as_it_is(tmp_path):
     real(8), intent(inout) :: z(-1:, -1:)
     call middle(z)
   end subroutine"""
-    result, text = prepared(tmp_path, "call top(a)", more=more,
-                            procedures=("work::scale", "work::middle", "work::top"))
+    result, text = prepared(tmp_path, "call top(a)", more=more, procedures=("work::scale", "work::middle", "work::top"))
     assert [row["procedure"] for row in result["copies"]] == ["work::middle"]
     assert "call middle(z)\n" in procedure(text, "top")
     assert "CONTIGUOUS" not in procedure(text, "top") + procedure(text, "middle")
@@ -229,24 +265,38 @@ def test_a_pointer_is_pointed_at_and_its_temporary_follows_the_dummy(tmp_path):
     call reader(shared, total)
     if (flag) call filler(shared)
   end subroutine"""
-    result, text = prepared(tmp_path, "shared => a(:, 1:10:2)\n  call pointed(.true.)", more=more,
-                            procedures=("work::reader", "work::filler", "work::pointed"))
+    result, text = prepared(
+        tmp_path,
+        "shared => a(:, 1:10:2)\n  call pointed(.true.)",
+        more=more,
+        procedures=("work::reader", "work::filler", "work::pointed"),
+    )
     assert [(row["text"], row["tested"]) for row in result["copies"]] == [
         ("CALL reader(shared, total)", "is_contiguous(shared)"),
-        ("IF (flag) CALL filler(shared)", "is_contiguous(shared)")]
+        ("IF (flag) CALL filler(shared)", "is_contiguous(shared)"),
+    ]
     pointed = procedure(text, "pointed")
-    read = pointed[:pointed.index("if (flag) then")]
-    assert read.index("fort_contig1 => shared") < read.index("call reader(fort_contig1, total)") \
-        < read.index("    else\n")
-    assert read.index("fort_copy1_target => shared") < read.index("allocate(fort_copy1, source=fort_copy1_target)") \
-        < read.index("call reader(fort_copy1, total)") < read.index("call resident%release(fort_copy1)") \
+    read = pointed[: pointed.index("if (flag) then")]
+    assert (
+        read.index("fort_contig1 => shared") < read.index("call reader(fort_contig1, total)") < read.index("    else\n")
+    )
+    assert (
+        read.index("fort_copy1_target => shared")
+        < read.index("allocate(fort_copy1, source=fort_copy1_target)")
+        < read.index("call reader(fort_copy1, total)")
+        < read.index("call resident%release(fort_copy1)")
         < read.index("deallocate(fort_copy1)")
+    )
     assert "= fort_copy1\n" not in read
-    defined = pointed[pointed.index("if (flag) then"):]
+    defined = pointed[pointed.index("if (flag) then") :]
     assert defined.index("if (is_contiguous(shared)) then") < defined.index("call filler(fort_contig2)")
     assert "call resident%observe(resident%held(fort_copy2_target))" not in defined
-    assert defined.index("allocate(fort_copy2, mold=fort_copy2_target)") < defined.index("call filler(fort_copy2)") \
-        < defined.index("fort_copy2_target = fort_copy2") < defined.index("      end if\n    end if\n")
+    assert (
+        defined.index("allocate(fort_copy2, mold=fort_copy2_target)")
+        < defined.index("call filler(fort_copy2)")
+        < defined.index("fort_copy2_target = fort_copy2")
+        < defined.index("      end if\n    end if\n")
+    )
     compiled_tree(result, tmp_path, "work.f90")
 
 
@@ -278,20 +328,28 @@ def test_a_section_that_a_procedure_with_entries_only_reads_is_copied_and_releas
     call scale(w(1:11:2, :))
     call reader(w(:, 2:5), total)
   end subroutine"""
-    result, text = prepared(tmp_path, "call sections(a)", more=more,
-                            procedures=("work::scale", "work::reader", "work::quiet", "work::sections"))
+    result, text = prepared(
+        tmp_path,
+        "call sections(a)",
+        more=more,
+        procedures=("work::scale", "work::reader", "work::quiet", "work::sections"),
+    )
     assert [(row["text"], row["arrays"], row.get("temporaries"), row["untested"]) for row in result["copies"]] == [
-        ("CALL reader(w(1 : 11 : 2, :), total)", ["w(1 : 11 : 2, :)"], True, "it hands sections alone")]
+        ("CALL reader(w(1 : 11 : 2, :), total)", ["w(1 : 11 : 2, :)"], True, "it hands sections alone")
+    ]
     sections = procedure(text, "sections")
     assert "real(kind(w)), allocatable :: fort_copy1(:, :)" in sections
-    copied = sections[sections.index("allocate(fort_copy1, source=w(1 : 11 : 2, :))"):]
+    copied = sections[sections.index("allocate(fort_copy1, source=w(1 : 11 : 2, :))") :]
     assert copied.index("call reader(fort_copy1, total)") < copied.index("call resident%release(fort_copy1)")
     # The audit sees the array used at the call and brings it back there; the call does not ask again.
     assert "resident%held(w(1 : 11 : 2, :))" not in sections
     assert "is_contiguous" not in sections
     assert [(row["text"], row["access"]) for row in result["audit"] if row["procedure"] == "work::sections"] == [
-        ("CALL reader(w(1 : 11 : 2, :), total)", "arrays"), ("CALL quiet(w(1 : 11 : 2, :))", "arrays"),
-        ("CALL scale(w(1 : 11 : 2, :))", "leave"), ("CALL reader(w(:, 2 : 5), total)", "arrays")]
+        ("CALL reader(w(1 : 11 : 2, :), total)", "arrays"),
+        ("CALL quiet(w(1 : 11 : 2, :))", "arrays"),
+        ("CALL scale(w(1 : 11 : 2, :))", "leave"),
+        ("CALL reader(w(:, 2 : 5), total)", "arrays"),
+    ]
     assert "call quiet(w(1:11:2, :))" in sections
     assert "call scale(w(1:11:2, :))" in sections
     assert "call reader(w(:, 2:5), total)" in sections
@@ -317,19 +375,33 @@ def test_where_no_temporary_can_stand_in_the_stay_ends_where_the_test_fails(tmp_
     s = total_of(v)
     if (present(o)) call scale(o)
   end subroutine"""
-    result, text = prepared(tmp_path, "call either(a(1:10:2, :), a(1:10:2, :))", more=more,
-                            procedures=("work::scale", "work::total_of", "work::either"))
+    result, text = prepared(
+        tmp_path,
+        "call either(a(1:10:2, :), a(1:10:2, :))",
+        more=more,
+        procedures=("work::scale", "work::total_of", "work::either"),
+    )
     assert [(row["text"], row["leave"], row.get("tested"), row.get("untested")) for row in result["copies"]] == [
         ("s = total_of(v)", "a function reference hands them", "is_contiguous(v)", None),
-        ("IF (PRESENT(o)) CALL scale(o)", "o may be absent", None, "o may be absent")]
+        ("IF (PRESENT(o)) CALL scale(o)", "o may be absent", None, "o may be absent"),
+    ]
     either = procedure(text, "either")
     ending = "if (resident%active) call resident%end_epoch()\n"
-    assert either.index("if (is_contiguous(v)) then") < either.index("fort_contig1 => v") \
-        < either.index("s = total_of(fort_contig1)") < either.index("    else\n") < either.index(ending) \
-        < either.index("      s = total_of(v)") < either.index("    end if\n") < either.rindex(ending) \
+    assert (
+        either.index("if (is_contiguous(v)) then")
+        < either.index("fort_contig1 => v")
+        < either.index("s = total_of(fort_contig1)")
+        < either.index("    else\n")
+        < either.index(ending)
+        < either.index("      s = total_of(v)")
+        < either.index("    end if\n")
+        < either.rindex(ending)
         < either.index("if (present(o)) call scale(o)")
+    )
     assert [(row["text"], row["access"], row.get("unless")) for row in result["audit"]] == [
-        ("s = total_of(v)", "leave", "is_contiguous(v)"), ("IF (PRESENT(o)) CALL scale(o)", "leave", None)]
+        ("s = total_of(v)", "leave", "is_contiguous(v)"),
+        ("IF (PRESENT(o)) CALL scale(o)", "leave", None),
+    ]
     compiled_tree(result, tmp_path, "work.f90")
 
 
@@ -347,7 +419,8 @@ def test_a_statement_with_two_references_that_hand_copies_is_not_tested(tmp_path
   end subroutine"""
     result, text = prepared(tmp_path, "call two(a, a)", more=more, procedures=("work::total_of", "work::two"))
     assert [row["untested"] for row in result["copies"]] == [
-        "the statement cannot be written in a branch of its own"] * 2
+        "the statement cannot be written in a branch of its own"
+    ] * 2
     two = procedure(text, "two")
     assert two.count("call resident%end_epoch()") == 1
     assert "is_contiguous" not in two
@@ -368,10 +441,16 @@ def test_calls_that_hand_contiguous_arrays_or_procedures_on_the_host_are_left_as
     real(8), intent(inout) :: y(-1:, -1:)
     call report(y)
   end subroutine"""
-    result, text = prepared(tmp_path, "call scale(a)\n  call plain(a)\n  call host(a(1:10:2, :))", more=more,
-                            procedures=("work::scale", "work::plain", "work::host"), follow=False)
+    result, text = prepared(
+        tmp_path,
+        "call scale(a)\n  call plain(a)\n  call host(a(1:10:2, :))",
+        more=more,
+        procedures=("work::scale", "work::plain", "work::host"),
+        follow=False,
+    )
     assert result["copies"] == []
     assert "fort_copy" not in text
     assert "is_contiguous" not in text
     assert [(row["text"], row["arrays"], row["access"]) for row in result["audit"]] == [
-        ("CALL report(y)", ["y"], "arrays")]
+        ("CALL report(y)", ["y"], "arrays")
+    ]

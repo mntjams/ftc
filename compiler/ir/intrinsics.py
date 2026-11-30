@@ -50,8 +50,10 @@ class _BitOperand(NamedTuple):
 # whose second argument Fortran limits.
 _BIT_SIZE = 32
 _BIT_POSITIONS = frozenset(("btest", "ibset", "ibclr"))
-_BIT_OPERANDS = {**{name: _BitOperand("bit position", range(_BIT_SIZE)) for name in _BIT_POSITIONS},
-                 "ishft": _BitOperand("shift", range(-_BIT_SIZE, _BIT_SIZE + 1))}
+_BIT_OPERANDS = {
+    **{name: _BitOperand("bit position", range(_BIT_SIZE)) for name in _BIT_POSITIONS},
+    "ishft": _BitOperand("shift", range(-_BIT_SIZE, _BIT_SIZE + 1)),
+}
 INTRINSICS = {
     "abs": IntrinsicSignature(("a",), 1, _NUMERIC),
     **{name: IntrinsicSignature(("a1", "a2"), 2, _NUMERIC, variadic=True) for name in ("min", "max")},
@@ -91,8 +93,9 @@ def check_bit_operands(name: str, arguments: Sequence[Expr], location: SourceLoc
     operand = _BIT_OPERANDS.get(name)
     value = None if operand is None else constant_integer(arguments[1], location)
     if operand is not None and value is not None and value not in operand.values:
-        raise CompilationError(f"{name.upper()} {operand.what} {value} is outside "
-                               f"{operand.values.start}..{operand.values[-1]}", location)
+        raise CompilationError(
+            f"{name.upper()} {operand.what} {value} is outside {operand.values.start}..{operand.values[-1]}", location
+        )
 
 
 def intrinsic_type(

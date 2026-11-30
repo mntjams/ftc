@@ -136,6 +136,7 @@ end module
     assert len(plan.regions) == 1
     # Re-run the ordinary semantic/dependency checker on the translated body.
     from compiler.analysis import build_execution_plan
+
     assert len(build_execution_plan(transformed).regions) == 1
 
 
@@ -395,11 +396,14 @@ def test_private_temporary_does_not_hide_array_dependence(tmp_path):
     assert len(plan.regions) == 2
 
 
-@pytest.mark.parametrize(("second", "tail"), [
-    ("b(i)=t", ""),
-    ("t=b(i)+2; b(i)=t", "b(1)=t"),
-    ("if(b(i)>0) t=b(i)+2\n b(i)=t", ""),
-])
+@pytest.mark.parametrize(
+    ("second", "tail"),
+    [
+        ("b(i)=t", ""),
+        ("t=b(i)+2; b(i)=t", "b(1)=t"),
+        ("if(b(i)>0) t=b(i)+2\n b(i)=t", ""),
+    ],
+)
 def test_escaping_or_carried_scalar_does_not_become_private(tmp_path, second, tail):
     from compiler.analysis import ParallelizationError
 
@@ -435,4 +439,5 @@ end module
     _, plan = optimize_function(lower_file(source, "entry"))
     assert len(plan.regions) == 1
     assert [report.rsplit(": ", 1)[1] for report in plan.reports if report.startswith("fusion")] == [
-        "applied; moved 0 scalar setup assignment(s)"] * 2
+        "applied; moved 0 scalar setup assignment(s)"
+    ] * 2

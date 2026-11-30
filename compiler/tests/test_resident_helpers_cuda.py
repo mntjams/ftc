@@ -1,4 +1,5 @@
 """A point loop that calls rewritten procedures runs on the device and writes what its native build writes."""
+
 import os
 import subprocess
 
@@ -49,19 +50,40 @@ def test_the_wall_law_runs_on_the_device_with_the_host_results(tmp_path, walls):
     module, source = tmp_path / "walls.f90", tmp_path / "law.f90"
     module.write_text(walls)
     # Where the points keep a mean velocity, what the three steps left of it is printed too.
-    source.write_text(MAIN.replace("  !$fort close\n", "  print '(3es25.17)', points(7)%mean, points(64)%mean\n  print *, count(points%seen)\n"
-                                   "  !$fort close\n") if walls is VECTORS else MAIN)
+    source.write_text(
+        MAIN.replace(
+            "  !$fort close\n",
+            "  print '(3es25.17)', points(7)%mean, points(64)%mean\n  print *, count(points%seen)\n  !$fort close\n",
+        )
+        if walls is VECTORS
+        else MAIN
+    )
     project = ResidentProject((module, source), Selection(("walls::viscs",), minimum_nests=1))
     prepared = prepare(project, tmp_path / "prepared", fortran=fortran)
-    binaries = build(prepared, tmp_path / "built", name="law", programs={"law": source}, fortran=fortran,
-                     cxx=host, nvcc=nvcc, architecture=architecture,
-                     jobs=min(8, os.cpu_count() or 2))
+    binaries = build(
+        prepared,
+        tmp_path / "built",
+        name="law",
+        programs={"law": source},
+        fortran=fortran,
+        cxx=host,
+        nvcc=nvcc,
+        architecture=architecture,
+        jobs=min(8, os.cpu_count() or 2),
+    )
 
     def run(name, **variables):
         environment = {key: value for key, value in os.environ.items() if not key.startswith("FORT_")}
         environment.update(OMP_NUM_THREADS="2", OMP_DYNAMIC="FALSE", **variables)
-        result = subprocess.run([str(binaries[name])], cwd=tmp_path, env=environment,
-                                capture_output=True, text=True, timeout=300, check=False)
+        result = subprocess.run(
+            [str(binaries[name])],
+            cwd=tmp_path,
+            env=environment,
+            capture_output=True,
+            text=True,
+            timeout=300,
+            check=False,
+        )
         assert result.returncode == 0, result.stderr[-4000:]
         return result.stdout, result.stderr
 
@@ -69,4 +91,6 @@ def test_the_wall_law_runs_on_the_device_with_the_host_results(tmp_path, walls):
     # NORM2, the iteration to convergence, however it is left, and the copies of the friction velocities give
     # the host's bits.
     assert output == run("law-native")[0]
-    assert sum(line.startswith(("FORT_SCOPED launch ", "FORT_SCOPED graph_kernel ")) for line in trace.splitlines()) == 3
+    assert (
+        sum(line.startswith(("FORT_SCOPED launch ", "FORT_SCOPED graph_kernel ")) for line in trace.splitlines()) == 3
+    )

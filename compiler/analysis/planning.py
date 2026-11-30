@@ -58,16 +58,24 @@ class ProofCache:
         to the same question where there is one."""
         # Of the statements after the nest only the scalars of the nest that they read matter.
         live = upward_reads(later) & block_writes(Block((loop,)))
-        key = (region_id, id(loop), frozenset(environment.items()), frozenset(defined), live, frozenset(injective),
-               frozenset(promises.values()))
+        key = (
+            region_id,
+            id(loop),
+            frozenset(environment.items()),
+            frozenset(defined),
+            live,
+            frozenset(injective),
+            frozenset(promises.values()),
+        )
         known = self._proofs.get(key)
         answer: ParallelRegion | ParallelizationError
         if known is not None:
             answer = known[1]
         else:
             try:
-                answer = prove_region(region_id, loop, environment, defined, later, injective=injective,
-                                      promises=promises)
+                answer = prove_region(
+                    region_id, loop, environment, defined, later, injective=injective, promises=promises
+                )
             except ParallelizationError as error:
                 answer = error
             # A region that runs an inner loop of the nest outside starts at a loop made for it, and what joins
@@ -157,15 +165,19 @@ def _plan(
                 steps.append(
                     ConditionalRegion(statement.condition, then_plan, else_plan, statement.location, reads, writes)
                 )
-                statements.append(statement if then_body is statement.then_body and else_body is statement.else_body
-                                  else replace(statement, then_body=then_body, else_body=else_body))
+                statements.append(
+                    statement
+                    if then_body is statement.then_body and else_body is statement.else_body
+                    else replace(statement, then_body=then_body, else_body=else_body)
+                )
                 defined = validate_block(Block((statement,)), defined)
                 written = block_writes(statement.then_body) | block_writes(statement.else_body)
             else:
                 region_id = next(next_region)
                 try:
-                    region = proofs.prove(region_id, statement, environment, defined, later, injective=injective,
-                                          promises=promises)
+                    region = proofs.prove(
+                        region_id, statement, environment, defined, later, injective=injective, promises=promises
+                    )
                 except ParallelizationError:
                     split = _split(statement, environment, defined, later) if distribute else None
                     if split is None:
@@ -183,8 +195,12 @@ def _plan(
                 if symbol in defined and symbol.dtype is ScalarType.INTEGER and not symbol.rank:
                     environment[symbol] = snapshot(symbol)
         flush_host()
-        rewritten = block if len(statements) == len(block.statements) and all(
-            new is old for new, old in zip(statements, block.statements, strict=True)) else Block(tuple(statements))
+        rewritten = (
+            block
+            if len(statements) == len(block.statements)
+            and all(new is old for new, old in zip(statements, block.statements, strict=True))
+            else Block(tuple(statements))
+        )
         return ExecutionPlan(tuple(steps)), rewritten
 
     def _split(
@@ -223,8 +239,9 @@ def format_plan(plan: ExecutionPlan) -> str:
             lines.append(f"  retained sequential loops: {len(tuple(all_loops(step.body)))}")
             lines.append(f"  dependence model: {'conservative' if step.report.conservative else 'exact'}")
             if step.report.promised_by is not None:
-                lines.append("  independence: promised by the OpenMP directive of the loop at "
-                             + step.report.promised_by)
+                lines.append(
+                    "  independence: promised by the OpenMP directive of the loop at " + step.report.promised_by
+                )
             lines.append(f"  private: {', '.join(s.cpp_name for s in step.private_symbols) or '(none)'}")
             for name in ("domain", "schedule", "raw", "war", "waw"):
                 lines.append(

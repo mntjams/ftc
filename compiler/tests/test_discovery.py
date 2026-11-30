@@ -113,15 +113,18 @@ def test_unresolved_or_unsupported_kind_is_never_assumed_double(tmp_path, specif
         ("", "logical(kind=4)", ScalarType.LOGICAL),
     ],
 )
-def test_integer_and_logical_selectors_of_the_default_kind_are_accepted(tmp_path, specification, declaration,
-                                                                         expected):
-    source = write_module(tmp_path, f"""
+def test_integer_and_logical_selectors_of_the_default_kind_are_accepted(tmp_path, specification, declaration, expected):
+    source = write_module(
+        tmp_path,
+        f"""
 subroutine entry(a,x)
 real(8),intent(out)::a(:)
 {declaration},intent(in)::x
 a(1)=0.25d0
 end subroutine
-""", specification)
+""",
+        specification,
+    )
     assert lower_file(source, "entry").parameters[1].dtype is expected
 
 
@@ -135,19 +138,25 @@ end subroutine
     ],
 )
 def test_integer_and_logical_of_other_kinds_are_refused(tmp_path, specification, declaration, message):
-    source = write_module(tmp_path, f"""
+    source = write_module(
+        tmp_path,
+        f"""
 subroutine entry(a,x)
 real(8),intent(out)::a(:)
 {declaration},intent(in)::x
 a(1)=0.25d0
 end subroutine
-""", specification)
+""",
+        specification,
+    )
     with pytest.raises(CompilationError, match=message):
         lower_file(source, "entry")
 
 
 def test_default_kind_selectors_type_results_locals_and_constructors(tmp_path):
-    source = write_module(tmp_path, """
+    source = write_module(
+        tmp_path,
+        """
 pure integer(4) function twice(k)
 integer(kind=4),intent(in)::k
 twice=2*k
@@ -162,10 +171,12 @@ do i=1,n
 a(i)=twice(i)+w(2)
 end do
 end subroutine
-""")
+""",
+    )
     function = lower_file(source, "entry")
-    assert {symbol.dtype for symbol in function.symbols if not symbol.rank and symbol.name.startswith("w_")} \
-        == {ScalarType.INTEGER}
+    assert {symbol.dtype for symbol in function.symbols if not symbol.rank and symbol.name.startswith("w_")} == {
+        ScalarType.INTEGER
+    }
     assert any(symbol.name == "i" and symbol.dtype is ScalarType.INTEGER for symbol in function.symbols)
 
 

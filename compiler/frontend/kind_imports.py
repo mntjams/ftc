@@ -73,8 +73,12 @@ class KindImports:
                 self._selector_nodes.setdefault(id(declared.scope), []).append(declared.selector)
         key = id(target)
         if key not in self._selectors:
-            self._selectors[key] = frozenset(str(node).lower() for selector in self._selector_nodes.get(key, ())
-                                             for node in walk(selector) if kind_of(node) == "Name")
+            self._selectors[key] = frozenset(
+                str(node).lower()
+                for selector in self._selector_nodes.get(key, ())
+                for node in walk(selector)
+                if kind_of(node) == "Name"
+            )
         return self._selectors[key]
 
     def binding(self, target: Scope, name: str) -> Binding | None:
@@ -121,15 +125,22 @@ class KindImports:
         binding = owner.bindings.get(spelling)
         if binding is not None:
             return _Found({id(binding)}, False)
-        if (spelling in owner.ambiguous_imports or spelling in owner.procedures or spelling in owner.generics
-                or spelling in owner.externals or spelling in owner.procedure_arguments):
+        if (
+            spelling in owner.ambiguous_imports
+            or spelling in owner.procedures
+            or spelling in owner.generics
+            or spelling in owner.externals
+            or spelling in owner.procedure_arguments
+        ):
             return _Found(set(), True)
         identities: set[_Identity] = set(self.direct_kinds(owner).get(spelling, ()))
         blocked = False
         explicit = owner.imports.get(spelling)
         sources = ([explicit] if explicit is not None else []) + [
-            (module, spelling) for module in owner.wildcards
-            if spelling not in owner.wildcard_exclusions.get(module, ())]
+            (module, spelling)
+            for module in owner.wildcards
+            if spelling not in owner.wildcard_exclusions.get(module, ())
+        ]
         for module, remote in sources:
             target = self.analysis.modules.get(module)
             if target is None:

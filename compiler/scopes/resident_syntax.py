@@ -3,6 +3,7 @@
 The kinds of nodes and the sets of them that several modules name, and the
 readings of a loop, a reference or a list of statements that they share.
 """
+
 from __future__ import annotations
 
 import re
@@ -18,8 +19,21 @@ DO_CONSTRUCT = "Block_Nonlabel_Do_Construct"
 DO_STATEMENT = "Nonlabel_Do_Stmt"
 SUBSCRIPTS = "Section_Subscript_List"
 # The intrinsic functions that ask about an array without reading a value of it.
-INQUIRIES = frozenset({"lbound", "ubound", "size", "shape", "allocated", "associated", "present", "kind", "rank",
-                       "storage_size", "is_contiguous"})
+INQUIRIES = frozenset(
+    {
+        "lbound",
+        "ubound",
+        "size",
+        "shape",
+        "allocated",
+        "associated",
+        "present",
+        "kind",
+        "rank",
+        "storage_size",
+        "is_contiguous",
+    }
+)
 # The statements that open the parts of a construct whose own statements are host code.
 CONSTRUCT_HEADERS = frozenset({"If_Then_Stmt", "Else_If_Stmt", "Associate_Stmt", "Select_Case_Stmt"})
 # The inquiry that says whether an array with the attribute exists.
@@ -27,18 +41,41 @@ EXISTS = {"allocatable": "allocated", "pointer": "associated", "optional": "pres
 # The attributes of an array that may not be there when it is named.
 ABSENT = frozenset(EXISTS)
 # The statements through which control leaves the statements around them.
-LEAVING = frozenset({"Return_Stmt", "Goto_Stmt", "Computed_Goto_Stmt", "Stop_Stmt", "Error_Stop_Stmt", "Exit_Stmt",
-                     "Cycle_Stmt"})
+LEAVING = frozenset(
+    {"Return_Stmt", "Goto_Stmt", "Computed_Goto_Stmt", "Stop_Stmt", "Error_Stop_Stmt", "Exit_Stmt", "Cycle_Stmt"}
+)
 # A declared derived type, with its name.
 # What names the procedure of a function reference: fparser reads one without arguments as a constructor of a type.
 FUNCTION_NAMES = frozenset({"Name", "Type_Name"})
 DERIVED_TYPE = re.compile(r"(?:type|class)\s*\(\s*(\w+)\s*\)")
 # The constructs and statements under which a statement runs only where a condition holds.
-CONDITIONAL = frozenset({"If_Construct", "If_Stmt", "Case_Construct", "Where_Construct", "Where_Stmt",
-                         "Forall_Construct", "Forall_Stmt", "Select_Type_Construct"})
+CONDITIONAL = frozenset(
+    {
+        "If_Construct",
+        "If_Stmt",
+        "Case_Construct",
+        "Where_Construct",
+        "Where_Stmt",
+        "Forall_Construct",
+        "Forall_Stmt",
+        "Select_Type_Construct",
+    }
+)
 # What an expression of integer constants and scalars is made of.
-PLAIN = frozenset({"Name", "Int_Literal_Constant", "Level_2_Expr", "Level_2_Unary_Expr", "Add_Operand",
-                   "Mult_Operand", "Parenthesis", SUBSCRIPTS, "str", "NoneType"})
+PLAIN = frozenset(
+    {
+        "Name",
+        "Int_Literal_Constant",
+        "Level_2_Expr",
+        "Level_2_Unary_Expr",
+        "Add_Operand",
+        "Mult_Operand",
+        "Parenthesis",
+        SUBSCRIPTS,
+        "str",
+        "NoneType",
+    }
+)
 # A call that may reach a procedure of the sources that is not known, and one that names no known procedure.
 OPAQUE = "$opaque"
 UNRESOLVED = "$unresolved"
@@ -141,6 +178,8 @@ def allocation_shapes(node: Base) -> set[int]:
 
 def inquired_arguments(node: Base) -> set[int]:
     """The ids of the first arguments of the inquiry functions in ``node``: what is asked about, not read."""
-    return {id(reference.items[1].items[0]) for reference in walk(node, Intrinsic_Function_Reference)
-            if str(reference.items[0]).lower() in INQUIRIES and reference.items[1] is not None
-            and reference.items[1].items}
+    return {
+        id(reference.items[1].items[0])
+        for reference in walk(node, Intrinsic_Function_Reference)
+        if str(reference.items[0]).lower() in INQUIRIES and reference.items[1] is not None and reference.items[1].items
+    }

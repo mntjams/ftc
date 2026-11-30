@@ -1,4 +1,5 @@
 """The temporary arrays of a procedure: locals that it allocates and deallocates in pairs, in every call."""
+
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
@@ -32,18 +33,21 @@ _JUMPS = frozenset({"Return_Stmt", "Goto_Stmt", "Computed_Goto_Stmt"})
 # The inquiries that a pointer answers as the allocatable array it stands for does.
 _SHAPE_INQUIRIES = frozenset({"lbound", "ubound", "size", "shape"})
 # Statements that divide the statements of one construct into branches.
-_BRANCHES = frozenset({"Else_If_Stmt", "Else_Stmt", "Case_Stmt", "Type_Guard_Stmt", "Masked_Elsewhere_Stmt",
-                       "Elsewhere_Stmt"})
+_BRANCHES = frozenset(
+    {"Else_If_Stmt", "Else_Stmt", "Case_Stmt", "Type_Guard_Stmt", "Masked_Elsewhere_Stmt", "Elsewhere_Stmt"}
+)
 
 
 def _leaves(nodes: Iterable[Base]) -> bool:
     """Whether an EXIT or CYCLE in the statements may go on outside them."""
+
     def left(node: object, loops: int) -> bool:
         kind = kind_of(node)
         if kind in {"Exit_Stmt", "Cycle_Stmt"}:
             return not loops or children_of(node)[1] is not None
         loops += kind == DO_CONSTRUCT or kind == "Block_Label_Do_Construct"
         return any(left(item, loops) for item in children_of(node) if isinstance(item, Base))
+
     return any(left(node, 0) for node in nodes)
 
 
@@ -58,11 +62,14 @@ def _paired(allocations: Sequence[Base], deallocations: Sequence[Base]) -> bool:
         return False
     ordered = sorted([*allocations, *deallocations], key=lambda item: statement_span(item)[0])
     for first, second in zip(ordered[::2], ordered[1::2], strict=True):
-        if kind_of(first) != "Allocate_Stmt" or kind_of(second) != "Deallocate_Stmt" \
-                or first.parent is not second.parent:
+        if (
+            kind_of(first) != "Allocate_Stmt"
+            or kind_of(second) != "Deallocate_Stmt"
+            or first.parent is not second.parent
+        ):
             return False
         siblings = children_of(first.parent)
-        between = siblings[index_of(siblings, first) + 1:index_of(siblings, second)]
+        between = siblings[index_of(siblings, first) + 1 : index_of(siblings, second)]
         if any(kind_of(item) in _BRANCHES for item in between) or _leaves(between):
             return False
     return True
@@ -91,15 +98,23 @@ def _temporaries(analysis: SourceEffects, routine: Routine, procedure: str) -> l
     inner: set[str] = set()
     for part in (item for item in children_of(node) if kind_of(item) == "Internal_Subprogram_Part"):
         for internal in children_of(part):
-            own = {str(entity.items[0]).lower() for statement in walk(internal, Type_Declaration_Stmt)
-                   for entity in children_of(statement.items[2])}
+            own = {
+                str(entity.items[0]).lower()
+                for statement in walk(internal, Type_Declaration_Stmt)
+                for entity in children_of(statement.items[2])
+            }
             inner |= {str(name).lower() for name in walk(internal, Name)} - own
-    candidates = {name: binding for name, binding in routine.scope.bindings.items()
-                  if binding.rank == _LENT_RANK and (binding.dtype, binding.kind) in _LENT_TYPES
-                  and binding.intent is None
-                  and "allocatable" in binding.attributes
-                  and not binding.attributes & {"save", "pointer", "target", "optional", "parameter"}
-                  and name not in routine.arguments and name not in inner}
+    candidates = {
+        name: binding
+        for name, binding in routine.scope.bindings.items()
+        if binding.rank == _LENT_RANK
+        and (binding.dtype, binding.kind) in _LENT_TYPES
+        and binding.intent is None
+        and "allocatable" in binding.attributes
+        and not binding.attributes & {"save", "pointer", "target", "optional", "parameter"}
+        and name not in routine.arguments
+        and name not in inner
+    }
     if not candidates:
         return []
     statements: dict[str, dict[str, list[Base]]] = {"Allocate_Stmt": {}, "Deallocate_Stmt": {}}
@@ -110,8 +125,11 @@ def _temporaries(analysis: SourceEffects, routine: Routine, procedure: str) -> l
         if kind == "Allocate_Stmt":
             objects = [item for item in walk(statement, Allocation)]
             named = [str(item.items[0]).lower() for item in objects]
-            plain = statement.items[0] is None and statement.items[2] is None and all(
-                item.items[1] is not None and len(children_of(item.items[1])) == _LENT_RANK for item in objects)
+            plain = (
+                statement.items[0] is None
+                and statement.items[2] is None
+                and all(item.items[1] is not None and len(children_of(item.items[1])) == _LENT_RANK for item in objects)
+            )
         else:
             listed = statement.items[0]
             parts = [listed] if kind_of(listed) == "Name" else list(children_of(listed))
@@ -140,8 +158,12 @@ def _temporaries(analysis: SourceEffects, routine: Routine, procedure: str) -> l
         for position, argument in enumerate(children_of(call.items[1]) if call.items[1] is not None else ()):
             formal = callee.arguments[position] if callee is not None and position < len(callee.arguments) else None
             binding = callee.scope.bindings.get(formal) if callee is not None and formal is not None else None
-            if kind_of(argument) == "Name" and binding is not None and binding.rank \
-                    and not binding.attributes & {"allocatable", "pointer"}:
+            if (
+                kind_of(argument) == "Name"
+                and binding is not None
+                and binding.rank
+                and not binding.attributes & {"allocatable", "pointer"}
+            ):
                 allowed.add(id(argument))
     for name in walk(execution, Name):
         if str(name).lower() in candidates and id(name) not in allowed:
@@ -152,16 +174,27 @@ def _temporaries(analysis: SourceEffects, routine: Routine, procedure: str) -> l
         deallocations = statements["Deallocate_Stmt"].get(name, [])
         if name in refused or not _paired(allocations, deallocations):
             continue
-        found.append({"procedure": procedure, "source": str(routine.scope.path), "name": binding.name,
-                      "resource": binding.root, "kind": binding.kind,
-                      "allocate": [list(statement_span(item)) for item in allocations],
-                      "deallocate": [list(statement_span(item)) for item in deallocations]})
+        found.append(
+            {
+                "procedure": procedure,
+                "source": str(routine.scope.path),
+                "name": binding.name,
+                "resource": binding.root,
+                "kind": binding.kind,
+                "allocate": [list(statement_span(item)) for item in allocations],
+                "deallocate": [list(statement_span(item)) for item in deallocations],
+            }
+        )
     # Arrays that share a statement go together or not at all, through any chain of shared statements.
     kept = {item["name"].lower() for item in found}
 
     def partners(name: str) -> list[str]:
         """The arrays that share an ALLOCATE or a DEALLOCATE statement with an array, the array among them."""
-        return [other for listed in statements.values() for other, theirs in listed.items()
-                if any(one is another for one in listed.get(name, ()) for another in theirs)]
+        return [
+            other
+            for listed in statements.values()
+            for other, theirs in listed.items()
+            if any(one is another for one in listed.get(name, ()) for another in theirs)
+        ]
 
     return [item for item in found if set(closure([item["name"].lower()], partners)) <= kept]

@@ -1,4 +1,5 @@
 """Original CPU may-accesses preserve tracked values without defining holes."""
+
 import ctypes as c
 
 import pytest

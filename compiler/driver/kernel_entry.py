@@ -17,7 +17,11 @@ from compiler.offload.config import OffloadConfig
 
 
 def compile_kernel_entry(
-    source_file: Path, kernel: str, *, options: CompilerOptions, offload_config: OffloadConfig,
+    source_file: Path,
+    kernel: str,
+    *,
+    options: CompilerOptions,
+    offload_config: OffloadConfig,
     common_header: str = "common_functions.cuh",
 ) -> tuple[FunctionIR, ExecutionPlan, GeneratedSources]:
     """Lower, schedule and emit one entry. Nothing is written."""
@@ -33,13 +37,15 @@ def compile_kernel_entry(
 _common_header = cache(read_common_header)
 
 
-def kernel_entry_outputs(sources: GeneratedSources, *, common_header: str = "common_functions.cuh",
-                         runtime: bool = True) -> dict[str, str]:
+def kernel_entry_outputs(
+    sources: GeneratedSources, *, common_header: str = "common_functions.cuh", runtime: bool = True
+) -> dict[str, str]:
     """The files of a compiled entry, by name: its sources and the common header they include, and with
     ``runtime`` the scoped runtime they include as well, for a consumer that does not have it."""
     outputs = {common_header: _common_header()}
-    outputs.update(sources.artifacts if runtime else
-                   {name: sources.artifacts[name] for name in (CUDA_SOURCE, FORTRAN_SOURCE)})
+    outputs.update(
+        sources.artifacts if runtime else {name: sources.artifacts[name] for name in (CUDA_SOURCE, FORTRAN_SOURCE)}
+    )
     return outputs
 
 
@@ -58,19 +64,32 @@ def kernel_entry_report(
         "numerical_contract": sources.numerical_contract,
         "build_sources": [
             *[{**item, "role": "common_runtime"} for item in sources.scoped["runtime"]["sources"]],
-            {"path": "shared_entry.cu", "language": "cuda", "role": "shared_entry",
-             "numerical_contract": sources.numerical_contract},
+            {
+                "path": "shared_entry.cu",
+                "language": "cuda",
+                "role": "shared_entry",
+                "numerical_contract": sources.numerical_contract,
+            },
             {"path": "shared_interface.f90", "language": "fortran", "role": "shared_entry"},
         ],
         "scoped": sources.scoped,
     }
 
 
-def emit_kernel_entry(source_file: Path, kernel: str, directory: Path, *, options: CompilerOptions,
-                      offload_config: OffloadConfig, common_header: str, runtime: bool = True) -> dict[str, object]:
+def emit_kernel_entry(
+    source_file: Path,
+    kernel: str,
+    directory: Path,
+    *,
+    options: CompilerOptions,
+    offload_config: OffloadConfig,
+    common_header: str,
+    runtime: bool = True,
+) -> dict[str, object]:
     """Compile one entry, write its files into ``directory`` (see ``kernel_entry_outputs``) and return its report."""
-    _function, plan, sources = compile_kernel_entry(source_file, kernel, options=options,
-                                                    offload_config=offload_config, common_header=common_header)
+    _function, plan, sources = compile_kernel_entry(
+        source_file, kernel, options=options, offload_config=offload_config, common_header=common_header
+    )
     outputs = kernel_entry_outputs(sources, common_header=common_header, runtime=runtime)
     write_kernel_entry(outputs, directory)
     return kernel_entry_report(kernel, plan, sources, outputs)

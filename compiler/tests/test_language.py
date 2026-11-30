@@ -1,6 +1,5 @@
 """Structured conditions, scalar logical values, and typed scalar intrinsics."""
 
-
 import pytest
 
 from compiler.analysis import ParallelizationError, build_execution_plan

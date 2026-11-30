@@ -1,6 +1,5 @@
 """Bounded numerical helper closures lower into the existing scalar IR."""
 
-
 import pytest
 
 from compiler.analysis import build_execution_plan
@@ -55,20 +54,21 @@ end subroutine
 def test_internal_closure_private_arrays_and_formal_rebasing(tmp_path):
     function = lower_file(source(tmp_path, CLOSURE), "advance")
     assert all(symbol.rank == 0 for symbol in function.symbols if not symbol.parameter)
-    loop, = function.body.statements
+    (loop,) = function.body.statements
     assert isinstance(loop, Loop)
     plan = build_execution_plan(function)
     assert len(plan.regions) == 1
     assert {symbol.name for symbol in plan.regions[0].write_symbols} == {"b"}
     assert {symbol.name for symbol in plan.regions[0].read_symbols} == {"a"}
-    assert any("determinant" in " ".join(statement.location.call_stack)
-               for statement in loop.body.statements)
+    assert any("determinant" in " ".join(statement.location.call_stack) for statement in loop.body.statements)
     records = discover_file(source(tmp_path, CLOSURE))
     assert [(item.name, item.lowerable) for item in records] == [("advance", True)]
 
 
 def test_pure_module_functions_return_values_and_scalar_expression_actuals(tmp_path):
-    path = source(tmp_path, """
+    path = source(
+        tmp_path,
+        """
 pure real(8) function square(x)
 real(8),intent(in)::x
 square=x*x
@@ -81,17 +81,19 @@ do i=1,n
 a(i)=square(a(i)+1.0_8)+square(a(i)-1.0_8)
 enddo
 end subroutine
-""")
+""",
+    )
     function = lower_file(path, "advance")
     assert len(build_execution_plan(function).regions) == 1
-    calls = [statement for statement in function.body.statements[0].body.statements
-             if statement.location.call_stack]
+    calls = [statement for statement in function.body.statements[0].body.statements if statement.location.call_stack]
     assert len(calls) == 2
     assert calls[0].target.symbol != calls[1].target.symbol
 
 
 def test_function_preludes_remain_inside_protected_else_branch(tmp_path):
-    path = source(tmp_path, """
+    path = source(
+        tmp_path,
+        """
 subroutine advance(a,n)
 real(8),intent(inout)::a(:)
 integer,intent(in)::n
@@ -106,9 +108,10 @@ real(8),intent(in)::x
 positive=x>0.0_8
 end function
 end subroutine
-""")
+""",
+    )
     function = lower_file(path, "advance")
-    outer, = function.body.statements
+    (outer,) = function.body.statements
     assert isinstance(outer, If)
     assert len(outer.else_body.statements) == 3
     assert isinstance(outer.else_body.statements[-1], If)
@@ -116,7 +119,9 @@ end subroutine
 
 
 def test_negative_private_bounds_inquiries_and_strided_vector_sections(tmp_path):
-    path = source(tmp_path, """
+    path = source(
+        tmp_path,
+        """
 subroutine advance(a,n)
 real(8),intent(out)::a(:)
 integer,intent(in)::n
@@ -130,7 +135,8 @@ g(1)=4.0_8
 a(i)=dot_product(g(-2:1:2),g(1:-2:-2))+lbound(g,1)+ubound(g,1)+size(g)
 enddo
 end subroutine
-""")
+""",
+    )
     function = lower_file(path, "advance")
     value = function.body.statements[0].body.statements[-1].value
     assert all(not getattr(getattr(node, "symbol", None), "rank", 0) for node in walk_expr(value))
@@ -138,21 +144,26 @@ end subroutine
     assert len(build_execution_plan(function).regions) == 1
 
 
-@pytest.mark.parametrize(("change", "message"), [
-    (lambda text: text.replace("g(2,2)=4.0_8", ""), "complete ordered definitions"),
-    (lambda text: text.replace("g(2,2)=4.0_8", "g(2,2)=g(2,2)+1.0_8"), "read before"),
-    (lambda text: text.replace("g(0,1)=a(k)+shift", "a(k)=1.0_8"), "cannot write INTENT"),
-    (lambda text: text.replace("value=g(1,1)**2-g(2,1)*g(3,1)", "value=determinant(g)"), "recursive"),
-    (lambda text: text.replace("g(0,1)=a(k)+shift", "print *, k"), "Print_Stmt"),
-    (lambda text: text.replace("g(0,1)=a(k)+shift", "g(k,1)=a(k)+shift"), "constant subscripts"),
-])
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        (lambda text: text.replace("g(2,2)=4.0_8", ""), "complete ordered definitions"),
+        (lambda text: text.replace("g(2,2)=4.0_8", "g(2,2)=g(2,2)+1.0_8"), "read before"),
+        (lambda text: text.replace("g(0,1)=a(k)+shift", "a(k)=1.0_8"), "cannot write INTENT"),
+        (lambda text: text.replace("value=g(1,1)**2-g(2,1)*g(3,1)", "value=determinant(g)"), "recursive"),
+        (lambda text: text.replace("g(0,1)=a(k)+shift", "print *, k"), "Print_Stmt"),
+        (lambda text: text.replace("g(0,1)=a(k)+shift", "g(k,1)=a(k)+shift"), "constant subscripts"),
+    ],
+)
 def test_unsafe_or_unproved_helper_closures_are_rejected(tmp_path, change, message):
     with pytest.raises(CompilationError, match=message):
         build_execution_plan(lower_file(source(tmp_path, change(CLOSURE)), "advance"))
 
 
 def test_pure_writable_arguments_cannot_alias(tmp_path):
-    path = source(tmp_path, """
+    path = source(
+        tmp_path,
+        """
 subroutine advance(a,n)
 real(8),intent(out)::a(:)
 integer,intent(in)::n
@@ -170,25 +181,31 @@ x=y+1.0_8
 y=x+1.0_8
 end subroutine
 end subroutine
-""")
+""",
+    )
     with pytest.raises(CompilationError, match="overlapping writable storage"):
         lower_file(path, "advance")
 
 
 def test_private_fixed_array_budget_is_bounded(tmp_path):
-    path = source(tmp_path, """
+    path = source(
+        tmp_path,
+        """
 subroutine advance(a)
 real(8),intent(out)::a(:)
 real(8)::huge(257)
 a(1)=0.0_8
 end subroutine
-""")
+""",
+    )
     with pytest.raises(CompilationError, match="256-element"):
         lower_file(path, "advance")
 
 
 def test_bounded_private_index_loops_unroll_in_fortran_order(tmp_path):
-    path = source(tmp_path, """
+    path = source(
+        tmp_path,
+        """
 subroutine advance(a,n)
 real(8),intent(out)::a(:)
 integer,intent(in)::n
@@ -203,21 +220,25 @@ enddo
 a(i)=dot_product(g(:,1),g(:,2))+j+k
 enddo
 end subroutine
-""")
+""",
+    )
     function = lower_file(path, "advance")
-    loop, = function.body.statements
+    (loop,) = function.body.statements
     assert not any(isinstance(statement, Loop) for statement in loop.body.statements)
     assert len(build_execution_plan(function).regions) == 1
 
 
 def test_empty_private_vector_dot_product_is_zero(tmp_path):
-    path = source(tmp_path, """
+    path = source(
+        tmp_path,
+        """
 subroutine advance(a)
 real(8),intent(out)::a(:)
 real(8)::empty(-2:-3)
 a(1)=dot_product(empty,empty)+lbound(empty,1)+ubound(empty,1)+size(empty)
 end subroutine
-""")
+""",
+    )
     function = lower_file(path, "advance")
     value = function.body.statements[0].value
     assert not any(isinstance(node, Reference) for node in walk_expr(value))

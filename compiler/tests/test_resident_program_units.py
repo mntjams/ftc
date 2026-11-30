@@ -1,4 +1,5 @@
 """Procedures outside modules are selected under prefixes of their own."""
+
 import pytest
 
 from compiler.resident.project import ResidentProject, Selection, prepare
@@ -69,6 +70,7 @@ subroutine apart(a, n, top)
   end do
 end subroutine
 """
+
     def found(*patterns):
         return [record["procedure"] for record in lower_reductions(source, patterns)[1]]
 
@@ -84,24 +86,29 @@ def test_a_main_program_with_its_time_loop_is_prepared(tmp_path):
     # program and in the external procedure), the copy and the scaling.
     assert prepared["selection"] == {"entries": 8, "nests": 12, "rejected": []}
     assert [(row["procedure"], row["compiled"]) for row in prepared["reductions"]] == [
-        ("$external::damp", True), ("$program::relax", True)]
+        ("$external::damp", True),
+        ("$program::relax", True),
+    ]
     assert [(row["procedure"], row["lowered"]) for row in prepared["array_statements"]] == [
-        ("$external::damp", True), *[("$program::relax", True)] * 4]
+        ("$external::damp", True),
+        *[("$program::relax", True)] * 4,
+    ]
     # The directives before the output and the deallocation answer for the host statements there. The one
     # cell that a plain statement sets inside the loop gets its access generated.
     assert [(item["text"], item["arrays"], item["access"]) for item in prepared["audit"]] == [
-        ("u(n, n) = 0.5_rp * (u(n, n) + v(n - 1, n))", ["u", "v"], "arrays")]
+        ("u(n, n) = 0.5_rp * (u(n, n) + v(n - 1, n))", ["u", "v"], "arrays")
+    ]
     text = (tmp_path / "prepared/sources/relax.f90").read_text()
-    sweeps = text[text.index("do sweep = 1, sweeps"):text.index("open(newunit=unit")]
+    sweeps = text[text.index("do sweep = 1, sweeps") : text.index("open(newunit=unit")]
     # The host runs the sweep loop; the nests in its body are entries.
     assert sweeps.count("call resident_require(fort_device_run(") >= 3
     statement = sweeps.index("u(n, n) = 0.5_rp * (u(n, n) + v(n-1, n))")
-    cell = sweeps[sweeps.rindex("fort_host = resident%active", 0, statement):statement]
+    cell = sweeps[sweeps.rindex("fort_host = resident%active", 0, statement) : statement]
     # v is only read there; u is read and changed, so the host takes it before the statement.
     assert cell.index("resident%held(v)") < cell.index("call resident%host_takes([ &")
     assert "call damp(u, n, top)" in sweeps
     # An external procedure's dummies get no TARGET: its callers have no interface to learn it from.
-    damp = text[text.index("subroutine damp"):]
+    damp = text[text.index("subroutine damp") :]
     assert "TARGET" not in damp.split("integer :: i, j")[0]
     assert "ALLOCATABLE, TARGET :: u" in text
 
@@ -136,7 +143,7 @@ end do
 end program
 """)
     exported = export_resident_entries([source], ["$program::drive"], tmp_path / "exported")
-    call, = (item for item in exported["host_statements"] if item["kind"] == "Call_Stmt")
+    (call,) = (item for item in exported["host_statements"] if item["kind"] == "Call_Stmt")
     # The procedure only reads its array, so the call needs no more of it than a call in a procedure would.
     assert call["calls"] == ["helpers::show"]
     assert [(row["name"], row["access"]) for row in call["arrays"]] == [("b", "read")]

@@ -82,15 +82,19 @@ def element_count(binding: Binding, reference: Base) -> bool:
     """Whether ``reference`` names an array of derived type only to ask for its extent or its bounds: SIZE,
     LBOUND or UBOUND, without DIM or along its one dimension."""
     parent = getattr(getattr(reference, "parent", None), "parent", None)
-    if not (binding.rank == 1 and str(binding.dtype).lower().startswith("type")
-            and (kind_of(reference) == "Name" or "list" in binding.attributes)
-            and kind_of(parent) == "Intrinsic_Function_Reference"):
+    if not (
+        binding.rank == 1
+        and str(binding.dtype).lower().startswith("type")
+        and (kind_of(reference) == "Name" or "list" in binding.attributes)
+        and kind_of(parent) == "Intrinsic_Function_Reference"
+    ):
         return False
     intrinsic, arguments = str(parent.items[0]).lower(), children_of(parent.items[1])
     if not arguments or arguments[0] is not reference:
         return False
     return (intrinsic == "size" and len(arguments) == 1) or (
-        intrinsic in {"size", "lbound", "ubound"} and len(arguments) == 2 and str(arguments[1]) == "1")
+        intrinsic in {"size", "lbound", "ubound"} and len(arguments) == 2 and str(arguments[1]) == "1"
+    )
 
 
 class ValuedElement(NamedTuple):
@@ -172,8 +176,9 @@ class Rewriter:
     result is a copy, which is only written out.
     """
 
-    def __init__(self, analysis: SourceEffects, routine: Routine, bodies: Sequence[tuple[Routine, Base]],
-                 interface: Interface) -> None:
+    def __init__(
+        self, analysis: SourceEffects, routine: Routine, bodies: Sequence[tuple[Routine, Base]], interface: Interface
+    ) -> None:
         self.analysis, self.routine, self.bodies, self.interface = analysis, routine, bodies, interface
         # The index variables of whole-array sections, and the conditions under which the sections conform.
         self.section_variables: list[str] = []
@@ -207,8 +212,9 @@ class Rewriter:
             stop = original_upper if stop is None else stop
             # Omitted endpoints above already use normalized descriptor names;
             # transform only original expressions, never synthetic source names.
-            first = str(start) if start is original_lower or start is original_upper \
-                else str(self.rewrite(start, owner))
+            first = (
+                str(start) if start is original_lower or start is original_upper else str(self.rewrite(start, owner))
+            )
             last = str(stop) if stop is original_lower or stop is original_upper else str(self.rewrite(stop, owner))
             rendered.append(f"({first}) - {lower} + 1 : ({last}) - {lower} + 1 : {stride}")
         return rendered
@@ -225,8 +231,12 @@ class Rewriter:
         if kind_of(value) != "Data_Ref":
             return None
         access = known_access(self.analysis, source_scope_for(self.analysis, value, owner.scope), value)
-        if (access is None or not logical_field(access.binding) or access.binding.root not in captures
-                or not access.indices):
+        if (
+            access is None
+            or not logical_field(access.binding)
+            or access.binding.root not in captures
+            or not access.indices
+        ):
             return None
         name = names[access.binding.root]
         return _reference(name, self.indices(name, access.indices, owner))
@@ -275,10 +285,12 @@ class Rewriter:
         _dtype, attributes, entities = declaration.items
         captures = self.interface.captures
         # A constant that the entry declares or is given is no longer the helper's own.
-        retained = [entity for entity in children_of(entities)
-                    if (root := helper.scope.bindings[str(entity.items[0]).lower()].root)
-                    not in self.interface.constants.names
-                    and not (root in captures and "parameter" in captures[root].attributes)]
+        retained = [
+            entity
+            for entity in children_of(entities)
+            if (root := helper.scope.bindings[str(entity.items[0]).lower()].root) not in self.interface.constants.names
+            and not (root in captures and "parameter" in captures[root].attributes)
+        ]
         if not retained:
             return None
         entities = copy.copy(entities)
@@ -294,18 +306,25 @@ class Rewriter:
         if any(binding.signature()[:2] != own[0].signature()[:2] for binding in own):
             raise CompilationError("inline numerical helper declaration has inconsistent type")
         updated = copy.copy(declaration)
-        updated.items = (F.Intrinsic_Type_Spec(numerical_type(own[0])), self.rewrite(attributes, helper),
-                         self.rewrite(entities, helper))
+        updated.items = (
+            F.Intrinsic_Type_Spec(numerical_type(own[0])),
+            self.rewrite(attributes, helper),
+            self.rewrite(entities, helper),
+        )
         return str(updated)
 
-    def _from_one(self, attributes: Base | None, entities: Sequence[Base], own: Sequence[Binding]
-                  ) -> tuple[Base | None, tuple[Base, ...]]:
+    def _from_one(
+        self, attributes: Base | None, entities: Sequence[Base], own: Sequence[Binding]
+    ) -> tuple[Base | None, tuple[Base, ...]]:
         """The attributes and entities of a declaration whose array dummies with lower bounds are declared from one.
 
         A DIMENSION attribute gives its shape to each entity, which then says it itself.
         """
-        shared = next((item for item in children_of(attributes) if kind_of(item) == "Dimension_Attr_Spec"), None) \
-            if attributes is not None else None
+        shared = (
+            next((item for item in children_of(attributes) if kind_of(item) == "Dimension_Attr_Spec"), None)
+            if attributes is not None
+            else None
+        )
         rebased: list[Base] = []
         for entity, binding in zip(entities, own, strict=True):
             if id(binding) in self.interface.helper_lowers:
@@ -335,12 +354,13 @@ class Rewriter:
         target = value.items[0]
         base = target.items[0] if kind_of(target) == "Part_Ref" else target
         target_binding = self.analysis._binding(owner.scope, base)
-        bounded = (kind_of(target) == "Part_Ref" and any(kind_of(index) == "Subscript_Triplet"
-                   and any(child is not None for child in index.items) for index in children_of(target.items[1])))
+        bounded = kind_of(target) == "Part_Ref" and any(
+            kind_of(index) == "Subscript_Triplet" and any(child is not None for child in index.items)
+            for index in children_of(target.items[1])
+        )
         if bounded or (target_binding and target_binding.root in self.interface.private):
             return None
-        expanded = expand_full_sections(self.analysis, self.routine, value, self.section_variables,
-                                        self.section_guards)
+        expanded = expand_full_sections(self.analysis, self.routine, value, self.section_variables, self.section_guards)
         return None if expanded is None else self.rewrite(expanded, owner)
 
     def _if_stmt(self, value: Base, owner: Routine) -> object:
@@ -361,8 +381,9 @@ class Rewriter:
             word = self.stored_word(actual, owner) if actual is not None else None
             declared = helper.scope.bindings.get(formal)
             if word is not None and (declared is None or declared.intent != "in"):
-                flags[id(actual)] = _Flag(self._flag_name(), word,
-                                          declared.intent if declared is not None and declared.intent else "inout")
+                flags[id(actual)] = _Flag(
+                    self._flag_name(), word, declared.intent if declared is not None and declared.intent else "inout"
+                )
                 self.flag_variables.append(flags[id(actual)].name)
         if not flags:
             return self._helper_call(value, helper, owner)
@@ -381,9 +402,15 @@ class Rewriter:
         arguments.items = tuple(argument(item) for item in value.items[1].items)
         call = copy.copy(value)
         call.items = (F.Name(self.interface.helper_names[helper.qualified]), arguments, *value.items[2:])
-        return _Text("\n".join([
-            *(f"{flag.name} = ({flag.word} /= 0)" for flag in flags.values() if flag.intent != "out"), str(call),
-            *(_stored(flag.name, flag.word) for flag in flags.values())]))
+        return _Text(
+            "\n".join(
+                [
+                    *(f"{flag.name} = ({flag.word} /= 0)" for flag in flags.values() if flag.intent != "out"),
+                    str(call),
+                    *(_stored(flag.name, flag.word) for flag in flags.values()),
+                ]
+            )
+        )
 
     def _flag_name(self) -> str:
         """A name for the next flag that no name of the region or its helpers is."""
@@ -395,8 +422,11 @@ class Rewriter:
     def _helper_call(self, value: Base, helper: Routine, owner: Routine) -> Base:
         """A call or a reference of a helper, which the entry holds a copy of under a name of its own."""
         result = copy.copy(value)
-        result.items = (F.Name(self.interface.helper_names[helper.qualified]), self.rewrite(value.items[1], owner),
-                        *value.items[2:])
+        result.items = (
+            F.Name(self.interface.helper_names[helper.qualified]),
+            self.rewrite(value.items[1], owner),
+            *value.items[2:],
+        )
         return result
 
     def _helper_reference(self, value: Base, owner: Routine) -> object | None:
@@ -443,16 +473,21 @@ class Rewriter:
         """LBOUND, UBOUND or SIZE of a captured array, by the bounds and the extents the entry is given."""
         captures, names = self.interface.captures, self.interface.capture_names
         arguments = children_of(value.items[1])
-        original_array = (self.analysis._binding(source_scope_for(self.analysis, arguments[0], owner.scope),
-                                                 arguments[0])
-                          if arguments and kind_of(arguments[0]) in {"Name", "Data_Ref"} else None)
+        original_array = (
+            self.analysis._binding(source_scope_for(self.analysis, arguments[0], owner.scope), arguments[0])
+            if arguments and kind_of(arguments[0]) in {"Name", "Data_Ref"}
+            else None
+        )
         if original_array is not None and element_count(original_array, arguments[0]):
             # Every element field has the extent of its array of derived type, along its last axis: a
             # vector field has its own axis ahead of it.
-            fields = sorted((name, captures[root].rank) for root, name in names.items()
-                            if getattr(captures[root], "component_object", None) is not None
-                            and captures[root].component_object.root == original_array.root
-                            and "element_field" in captures[root].attributes)
+            fields = sorted(
+                (name, captures[root].rank)
+                for root, name in names.items()
+                if getattr(captures[root], "component_object", None) is not None
+                and captures[root].component_object.root == original_array.root
+                and "element_field" in captures[root].attributes
+            )
             if not fields:
                 raise CompilationError("SIZE of an array of derived type needs one of its fields in the region")
             name, rank = fields[0]
@@ -463,8 +498,11 @@ class Rewriter:
             return F.Name(lower) if intrinsic == "lbound" else _last_index(lower, name, rank)
         if original_array is None or original_array.root not in captures or not original_array.rank:
             raise CompilationError("inline array inquiry requires an original array descriptor")
-        if owner is not self.routine and original_array is owner.scope.bindings.get(original_array.name) \
-                and not same_named(self.analysis, self.routine, owner, original_array.name, self.bodies):
+        if (
+            owner is not self.routine
+            and original_array is owner.scope.bindings.get(original_array.name)
+            and not same_named(self.analysis, self.routine, owner, original_array.name, self.bodies)
+        ):
             # The dummy of a helper has the descriptor of whatever it is handed.
             raise CompilationError("inline array inquiry of a helper's dummy needs the array of that name")
         name = names[original_array.root]
@@ -490,15 +528,28 @@ class Rewriter:
         interface = self.interface
         binding = self.analysis._binding(owner.scope, value.items[0])
         # A dummy or a local of a helper is the helper's, whatever array of the region goes by the same name.
-        captured_array = (binding is not None and binding.root in interface.captures and binding.rank
-                          and not (owner is not self.routine and binding is owner.scope.bindings.get(binding.name)))
-        private_array = binding is not None and binding.rank and (
-            binding.root in interface.private or binding.root in interface.constants.names
-            or binding is owner.scope.bindings.get(binding.name))
+        captured_array = (
+            binding is not None
+            and binding.root in interface.captures
+            and binding.rank
+            and not (owner is not self.routine and binding is owner.scope.bindings.get(binding.name))
+        )
+        private_array = (
+            binding is not None
+            and binding.rank
+            and (
+                binding.root in interface.private
+                or binding.root in interface.constants.names
+                or binding is owner.scope.bindings.get(binding.name)
+            )
+        )
         if not captured_array and not private_array:
             name = str(value.items[0]).lower()
-            found = self.analysis._candidates(source_scope_for(self.analysis, value, owner.scope), value.items[0]) \
-                if name == "ieee_is_nan" and len(children_of(value.items[1])) == 1 else ()
+            found = (
+                self.analysis._candidates(source_scope_for(self.analysis, value, owner.scope), value.items[0])
+                if name == "ieee_is_nan" and len(children_of(value.items[1])) == 1
+                else ()
+            )
             if found and all(item.removeprefix("$intrinsic::").startswith("ieee_arithmetic::") for item in found):
                 # IEEE_IS_NAN of IEEE_ARITHMETIC, the intrinsic module or a source module that stands in
                 # for it where the compiler has none: the comparison that only a NaN fails.
@@ -519,8 +570,10 @@ class Rewriter:
             indices = children_of(value.items[1])
             if len(indices) != binding.rank or any(kind_of(index) == "Subscript_Triplet" for index in indices):
                 raise CompilationError(ELEMENT_REFERENCES)
-            rendered = [f"({self.rewrite(index, owner)}) - ({lower}) + 1"
-                        for index, lower in zip(indices, interface.helper_lowers[id(binding)], strict=True)]
+            rendered = [
+                f"({self.rewrite(index, owner)}) - ({lower}) + 1"
+                for index, lower in zip(indices, interface.helper_lowers[id(binding)], strict=True)
+            ]
             return F.Part_Ref(_reference(str(value.items[0]), rendered))
         return None
 
@@ -528,8 +581,11 @@ class Rewriter:
         # In a helper function, its name stands for its result, which takes the helper's new name; in the
         # region's own function it is the result variable, a scalar like any other.
         statement = part_of(owner.scope.node, "Function_Stmt") if owner is not self.routine else None
-        if (statement is not None and statement.items[3] is None
-                and str(value).lower() == str(statement.items[1]).lower()):
+        if (
+            statement is not None
+            and statement.items[3] is None
+            and str(value).lower() == str(statement.items[1]).lower()
+        ):
             return F.Name(self.interface.helper_names[owner.qualified])
         binding = self.analysis._binding(owner.scope, value)
         if binding is None and owner.scope.kinds.has_constant(str(value).lower()):
@@ -567,8 +623,19 @@ class Rewriter:
     # What rewrites a node of each kind; a node of another kind, or one that these leave (None), is copied with
     # its parts rewritten.
     _BY_KIND: ClassVar[dict[str, Callable[[Rewriter, Base, Routine], object | None]]] = {
-        "Assignment_Stmt": _assignment, "If_Stmt": _if_stmt, "Call_Stmt": _call, "Data_Ref": _data_ref,
-        "Comment": _keep, "End_Do_Stmt": _copy, "Actual_Arg_Spec": _second_item, "Nonlabel_Do_Stmt": _second_item,
-        "Intrinsic_Function_Reference": _intrinsic, "Part_Ref": _part_ref, "Function_Reference": _helper_reference,
-        "Structure_Constructor": _helper_reference, "Name": _name, "Real_Literal_Constant": _literal,
-        "Int_Literal_Constant": _literal}
+        "Assignment_Stmt": _assignment,
+        "If_Stmt": _if_stmt,
+        "Call_Stmt": _call,
+        "Data_Ref": _data_ref,
+        "Comment": _keep,
+        "End_Do_Stmt": _copy,
+        "Actual_Arg_Spec": _second_item,
+        "Nonlabel_Do_Stmt": _second_item,
+        "Intrinsic_Function_Reference": _intrinsic,
+        "Part_Ref": _part_ref,
+        "Function_Reference": _helper_reference,
+        "Structure_Constructor": _helper_reference,
+        "Name": _name,
+        "Real_Literal_Constant": _literal,
+        "Int_Literal_Constant": _literal,
+    }

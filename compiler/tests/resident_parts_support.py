@@ -88,8 +88,15 @@ end subroutine
 end module
 """
 
-PROCEDURES = ("tracers::advance", "tracers::advance::sources", "tracers::tendency", "tracers::add",
-              "tracers::record", "tracers::volume", "tracers::average")
+PROCEDURES = (
+    "tracers::advance",
+    "tracers::advance::sources",
+    "tracers::tendency",
+    "tracers::add",
+    "tracers::record",
+    "tracers::volume",
+    "tracers::average",
+)
 
 MAIN = """program tracing
 use tracers

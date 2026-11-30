@@ -150,9 +150,21 @@ def test_json_candidate_list_retains_existing_record_shape(tmp_path):
     assert record["supported"]
     # A host-thread budget the compiler cannot use is the command's error, not every candidate's reason.
     refused = subprocess.run(
-        [sys.executable, "-m", "compiler", "--input", str(tmp_path / "input.f90"), "--list-candidates", "--json",
-         "--host-threads", "0"],
-        cwd=ROOT, capture_output=True, text=True, timeout=30,
+        [
+            sys.executable,
+            "-m",
+            "compiler",
+            "--input",
+            str(tmp_path / "input.f90"),
+            "--list-candidates",
+            "--json",
+            "--host-threads",
+            "0",
+        ],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        timeout=30,
     )
     assert refused.returncode != 0
     assert "Host thread budget must be positive" in refused.stdout + refused.stderr

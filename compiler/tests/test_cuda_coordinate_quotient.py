@@ -109,7 +109,9 @@ def coordinate_program(tmp_path_factory):
         )
         source.append("    const std::size_t fort_internal_point=flat;")
         source.extend(f"    const std::size_t fort_internal_extent{axis}=extents[{axis}];" for axis in range(rank))
-        source.append("    const std::size_t fort_internal_total=" + "*".join(f"extents[{a}]" for a in range(rank)) + ";")
+        source.append(
+            "    const std::size_t fort_internal_total=" + "*".join(f"extents[{a}]" for a in range(rank)) + ";"
+        )
         source.extend(kernel[start:end])
         source.extend(f"    out[{axis}]=fort_internal_ordinal{axis};" for axis in range(rank))
         source.append("}")
@@ -263,12 +265,20 @@ def test_actual_device_decoder_matches_full_width_divmod(tmp_path):
     decoder = "\n".join(lines[start:end])
     declarations = "\n".join(f"const std::size_t fort_internal_extent{a}=r.extents[{a}];" for a in range(5))
     stores = "\n".join(f"r.actual[{a}]=fort_internal_ordinal{a};" for a in range(5))
-    source = DEVICE_DECODER.replace("// DECLARATIONS", declarations).replace("// DECODER", decoder).replace("// STORES", stores)
+    source = (
+        DEVICE_DECODER.replace("// DECLARATIONS", declarations)
+        .replace("// DECODER", decoder)
+        .replace("// STORES", stores)
+    )
     path = tmp_path / "decoder.cu"
     path.write_text(source)
     binary = tmp_path / "decoder"
-    compiled = subprocess.run([nvcc, "-O3", "-std=c++17", "-arch=sm_86", "-ccbin", host, str(path), "-o", str(binary)],
-                              capture_output=True, text=True, timeout=120)
+    compiled = subprocess.run(
+        [nvcc, "-O3", "-std=c++17", "-arch=sm_86", "-ccbin", host, str(path), "-o", str(binary)],
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
     assert compiled.returncode == 0, compiled.stdout + compiled.stderr
     run = subprocess.run([str(binary)], capture_output=True, text=True, timeout=60)
     if run.returncode == 77:
@@ -277,7 +287,7 @@ def test_actual_device_decoder_matches_full_width_divmod(tmp_path):
     assert "DEVICE_DECODER_PASS" in run.stdout
 
 
-DEVICE_DECODER = r'''
+DEVICE_DECODER = r"""
 #include <cuda_runtime.h>
 #include <cstddef>
 #include <cstdint>
@@ -326,4 +336,4 @@ int main() {
     }
     std::printf("DEVICE_DECODER_PASS %zu rows\n",rows.size());
 }
-'''
+"""

@@ -1,4 +1,5 @@
 """Section bounds are the exact integers, and say when they cannot be."""
+
 import shutil
 import subprocess
 from pathlib import Path
@@ -12,9 +13,23 @@ def test_wide_bounds_are_the_exact_integers_and_say_when_they_cannot_be(tmp_path
         pytest.skip("C++ compiler required")
     source = tmp_path / "wide.cpp"
     source.write_text(WIDE)
-    build = subprocess.run([cxx, "-O2", "-std=c++17", "-fsanitize=undefined", "-fno-sanitize-recover=all",
-                            "-I", str(Path(__file__).resolve().parents[1] / "runtime"), str(source),
-                            "-o", str(tmp_path / "wide")], text=True, capture_output=True, timeout=60)
+    build = subprocess.run(
+        [
+            cxx,
+            "-O2",
+            "-std=c++17",
+            "-fsanitize=undefined",
+            "-fno-sanitize-recover=all",
+            "-I",
+            str(Path(__file__).resolve().parents[1] / "runtime"),
+            str(source),
+            "-o",
+            str(tmp_path / "wide"),
+        ],
+        text=True,
+        capture_output=True,
+        timeout=60,
+    )
     assert build.returncode == 0, build.stdout + build.stderr
     run = subprocess.run([str(tmp_path / "wide")], text=True, capture_output=True, timeout=30)
     assert run.returncode == 0, run.stdout + run.stderr
@@ -23,7 +38,7 @@ def test_wide_bounds_are_the_exact_integers_and_say_when_they_cannot_be(tmp_path
 
 # Bounds as the generated code writes them, against the same terms in the extended floating-point type that
 # held them before: sums, products, quotients, least and greatest of sizes and bounds of the source.
-WIDE = r'''
+WIDE = r"""
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -69,4 +84,4 @@ int main() {
              int(by_zero), int(left), int(lowest), int(exact));
  return mismatches != 0;
 }
-'''
+"""

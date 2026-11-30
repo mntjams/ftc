@@ -77,8 +77,7 @@ def _default_integer(binding: Binding) -> bool:
 
 def _surely_intrinsic(analysis: SourceEffects, name: str, scope: Scope) -> bool:
     """Whether a name means the intrinsic procedure in a scope: nothing else is called so there."""
-    return not (analysis._binding(scope, name) or analysis._candidates(scope, name)
-                or analysis._unknown_exports(scope))
+    return not (analysis._binding(scope, name) or analysis._candidates(scope, name) or analysis._unknown_exports(scope))
 
 
 def _parameter_declaration(analysis: SourceEffects, binding: Binding) -> tuple[Scope, Base]:
@@ -89,9 +88,12 @@ def _parameter_declaration(analysis: SourceEffects, binding: Binding) -> tuple[S
     declaring = procedure.scope if procedure is not None else analysis.modules.get(owner)
     # Only a constant that a module or a procedure declares is outlined: not one of a BLOCK,
     # and not an ASSOCIATE name for one.
-    if (scope is None or scope is not declaring
-            or scope.bindings.get(binding.name) is not binding
-            or binding.root != owner + "::" + binding.name):
+    if (
+        scope is None
+        or scope is not declaring
+        or scope.bindings.get(binding.name) is not binding
+        or binding.root != owner + "::" + binding.name
+    ):
         raise CompilationError("inline constant requires its original declaring scope")
     for node in children_of(part_of(scope.node, "Specification_Part")):
         if kind_of(node) != "Type_Declaration_Stmt":
@@ -101,13 +103,17 @@ def _parameter_declaration(analysis: SourceEffects, binding: Binding) -> tuple[S
             continue
         for entity in children_of(entities):
             if str(entity.items[0]).lower() == binding.name and entity.items[3] is not None:
-                dimension = next((item.items[1] for item in children_of(attributes)
-                                  if kind_of(item) == "Dimension_Attr_Spec"), None)
+                dimension = next(
+                    (item.items[1] for item in children_of(attributes) if kind_of(item) == "Dimension_Attr_Spec"), None
+                )
                 shape = entity.items[1] if entity.items[1] is not None else dimension
                 axes = tuple(children_of(shape))
-                if (len(axes) != binding.rank or len(binding.shape_nodes) != len(axes)
-                        or any(left is not right for left, right in zip(axes, binding.shape_nodes, strict=True))
-                        or kind_of(dtype) != "Intrinsic_Type_Spec"):
+                if (
+                    len(axes) != binding.rank
+                    or len(binding.shape_nodes) != len(axes)
+                    or any(left is not right for left, right in zip(axes, binding.shape_nodes, strict=True))
+                    or kind_of(dtype) != "Intrinsic_Type_Spec"
+                ):
                     raise CompilationError("inline constant descriptor differs from its original declaration")
                 base, width = declared_type(dtype, scope.kinds, SourceLocation(str(scope.path)))
                 if (base, width) != (binding.dtype, binding.kind):
@@ -170,9 +176,11 @@ class _Outline:
             raise CompilationError("inline constant closure is cyclic or exceeds the depth budget")
         if binding.root in self.names:
             return self.names[binding.root]
-        if ("parameter" not in binding.attributes
-                or (binding.dtype, binding.kind) not in NUMERIC_TYPES
-                or binding.rank > 1):
+        if (
+            "parameter" not in binding.attributes
+            or (binding.dtype, binding.kind) not in NUMERIC_TYPES
+            or binding.rank > 1
+        ):
             raise CompilationError("inline constants require scalar or bounded rank-one numeric PARAMETER storage")
         if len(self.names) >= _CONSTANTS:
             raise CompilationError("inline constant closure exceeds the declaration budget")
@@ -215,16 +223,18 @@ class _Outline:
         mean there what it means where the constant is declared.
         """
         if depth >= _DEPTH or binding.rank or (binding.dtype, binding.kind) not in NUMERIC_TYPES:
-            raise CompilationError("inline scalar PARAMETER cannot be evaluated where its entry is called: "
-                                   + binding.root)
+            raise CompilationError(
+                "inline scalar PARAMETER cannot be evaluated where its entry is called: " + binding.root
+            )
         scope, initializer = _parameter_declaration(self.analysis, binding)
         parts: dict[str, str] = {}
 
         def refuse(kind: str, value: Base) -> None:
             if kind == "Intrinsic_Function_Reference":
                 called = str(value.items[0]).lower()
-                if not _surely_intrinsic(self.analysis, called, scope) \
-                        or not _surely_intrinsic(self.analysis, called, self.routine.scope):
+                if not _surely_intrinsic(self.analysis, called, scope) or not _surely_intrinsic(
+                    self.analysis, called, self.routine.scope
+                ):
                     raise CompilationError(_NOT_INTRINSIC)
             elif kind in _UNBOUNDED | _ELEMENTS:
                 raise CompilationError(_BOUNDED)
@@ -250,8 +260,7 @@ class _Outline:
 
     def capture(self, binding: Binding) -> None:
         """Give the entry a scalar constant as a value, which the call reads or evaluates."""
-        if (binding.rank or "parameter" not in binding.attributes
-                or (binding.dtype, binding.kind) not in NUMERIC_TYPES):
+        if binding.rank or "parameter" not in binding.attributes or (binding.dtype, binding.kind) not in NUMERIC_TYPES:
             raise CompilationError("inline scalar PARAMETER requires its supported original numeric type")
         try:
             visible = resource_binding(self.analysis, self.routine, binding.root)
@@ -260,8 +269,13 @@ class _Outline:
             # evaluate what the constant is declared as.
             self.evaluated.append((binding.root, self.at_call(binding, 0)))
             self.captures.append(binding)
-            self.authority.append(binding.root + "\0" + self.evaluated[-1][1] + "\0" + self.analysis.sources[
-                str(_parameter_declaration(self.analysis, binding)[0].path)])
+            self.authority.append(
+                binding.root
+                + "\0"
+                + self.evaluated[-1][1]
+                + "\0"
+                + self.analysis.sources[str(_parameter_declaration(self.analysis, binding)[0].path)]
+            )
             return
         if visible is not binding:
             raise CompilationError("inline scalar PARAMETER requires its original visible binding") from None
@@ -274,16 +288,28 @@ class _Outline:
         # Include original dependency files and normalized declarations: configured
         # initializers can differ even when their original edit target is unchanged.
         authority = "\0".join([*(root + "\0" + text for root, text in self.ordered), *self.authority])
-        return ConstantParameters(self.names, tuple(text for _, text in self.ordered),
-                                  sha256(authority.encode()).hexdigest(), tuple(self.captures), tuple(self.evaluated))
+        return ConstantParameters(
+            self.names,
+            tuple(text for _, text in self.ordered),
+            sha256(authority.encode()).hexdigest(),
+            tuple(self.captures),
+            tuple(self.evaluated),
+        )
 
     def _tick(self) -> None:
         self.visits += 1
         if self.visits > _VISITS:
             raise CompilationError("inline constant initializer exceeds the expression budget")
 
-    def _initializer(self, value: object, scope: Scope, named: Callable[[Base], object],
-                     refuse: Callable[[str, Base], None], *, keywords: bool) -> object:
+    def _initializer(
+        self,
+        value: object,
+        scope: Scope,
+        named: Callable[[Base], object],
+        refuse: Callable[[str, Base], None],
+        *,
+        keywords: bool,
+    ) -> object:
         """A copy of an initializer of ``scope`` with its kinds as literals.
 
         ``named`` gives what takes the place of a name, and ``refuse`` raises
@@ -301,8 +327,9 @@ class _Outline:
             return named(value)
         refuse(kind, value)
         if kind == "Kind_Selector":
-            return F.Kind_Selector("(kind=" + str(scope.kinds.integer(
-                value.items[1], SourceLocation(str(scope.path)))) + ")")
+            return F.Kind_Selector(
+                "(kind=" + str(scope.kinds.integer(value.items[1], SourceLocation(str(scope.path)))) + ")"
+            )
         result = copy.copy(value)
         if kind == "Actual_Arg_Spec" and keywords:
             result.items = (value.items[0], self._initializer(value.items[1], scope, named, refuse, keywords=keywords))
@@ -313,8 +340,9 @@ class _Outline:
         return result
 
 
-def outline_constants(analysis: SourceEffects, routine: Routine, bindings: Iterable[Binding],
-                      occupied: set[str]) -> ConstantParameters:
+def outline_constants(
+    analysis: SourceEffects, routine: Routine, bindings: Iterable[Binding], occupied: set[str]
+) -> ConstantParameters:
     """Resolve a bounded declaration closure through original lexical imports."""
     selected: list[Binding] = []
     for binding in bindings:

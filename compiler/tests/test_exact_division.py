@@ -1,4 +1,5 @@
 """Exact power-of-two division keeps scalar types and exceptional bit patterns."""
+
 import os
 import shutil
 import subprocess
@@ -11,15 +12,22 @@ from compiler.emission.numerical_contract import cuda_compile_options
 from compiler.ir import Binary, Literal, Reference, ScalarType, Symbol
 
 
-@pytest.mark.parametrize(("left", "right"), [
-    (ScalarType.REAL, ScalarType.REAL), (ScalarType.REAL32, ScalarType.REAL32),
-    (ScalarType.INTEGER, ScalarType.REAL), (ScalarType.REAL, ScalarType.INTEGER),
-    (ScalarType.REAL32, ScalarType.REAL), (ScalarType.REAL, ScalarType.REAL32),
-])
+@pytest.mark.parametrize(
+    ("left", "right"),
+    [
+        (ScalarType.REAL, ScalarType.REAL),
+        (ScalarType.REAL32, ScalarType.REAL32),
+        (ScalarType.INTEGER, ScalarType.REAL),
+        (ScalarType.REAL, ScalarType.INTEGER),
+        (ScalarType.REAL32, ScalarType.REAL),
+        (ScalarType.REAL, ScalarType.REAL32),
+    ],
+)
 def test_dynamic_floating_division_preserves_operand_types(left, right):
     a, b = Symbol(0, "a", left), Symbol(1, "b", right)
     assert render_expression(Binary("/", Reference(a), Reference(b))) == (
-        "::generated_kernels::numeric::divide(fort_v0_a, fort_v1_b)")
+        "::generated_kernels::numeric::divide(fort_v0_a, fort_v1_b)"
+    )
 
 
 def test_integer_division_and_constant_floating_divisors_retain_original_lowering():
@@ -38,7 +46,7 @@ def test_cuda_exact_division_matches_original_bits_across_exponents_and_special_
         pytest.skip("NVCC options from the environment would change what is compiled")
     (tmp_path / "runtime.hpp").write_text(read_common_header())
     source = tmp_path / "division.cu"
-    source.write_text(r'''
+    source.write_text(r"""
 #include "runtime.hpp"
 #include <cstdint>
 #include <cstring>
@@ -85,10 +93,20 @@ template<class T,class U,int M,int E> void check() {
     std::printf("PASS %zu %d\n",sizeof(T),2*n);
 }
 int main(){check<float,uint32_t,23,8>();check<double,uint64_t,52,11>();}
-''')
-    command = [nvcc, "-ccbin", host, "-std=c++17", "-O3", "-Xcompiler=-fopenmp",
-               "-arch=" + os.environ.get("FORT_TEST_CUDA_ARCH", "native"),
-               *cuda_compile_options(), str(source), "-o", str(tmp_path / "division")]
+""")
+    command = [
+        nvcc,
+        "-ccbin",
+        host,
+        "-std=c++17",
+        "-O3",
+        "-Xcompiler=-fopenmp",
+        "-arch=" + os.environ.get("FORT_TEST_CUDA_ARCH", "native"),
+        *cuda_compile_options(),
+        str(source),
+        "-o",
+        str(tmp_path / "division"),
+    ]
     build = subprocess.run(command, text=True, capture_output=True, timeout=120)
     (tmp_path / "compile.log").write_text(build.stdout + build.stderr)
     assert build.returncode == 0, build.stdout + build.stderr

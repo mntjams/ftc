@@ -67,8 +67,28 @@ def wide_iterator_name(symbol: Symbol) -> str:
 C_OPERATORS = {".and.": "&&", ".or.": "||", ".eqv.": "==", ".neqv.": "!=", "/=": "!="}
 _C_BINARY = frozenset({"+", "-", "*", "/", "<", ">", "<=", ">=", "==", "!=", "&&", "||"})
 # The intrinsics that ``runtime/numeric.hpp`` implements; NOT is its ``complement``, as C++ reserves the word.
-_NUMERIC_HELPERS = frozenset({"min", "max", "mod", "modulo", "sign", "dim", "merge", "nint", "floor", "ceiling",
-                              "btest", "ibset", "ibclr", "iand", "ior", "ieor", "not", "ishft"})
+_NUMERIC_HELPERS = frozenset(
+    {
+        "min",
+        "max",
+        "mod",
+        "modulo",
+        "sign",
+        "dim",
+        "merge",
+        "nint",
+        "floor",
+        "ceiling",
+        "btest",
+        "ibset",
+        "ibclr",
+        "iand",
+        "ior",
+        "ieor",
+        "not",
+        "ishft",
+    }
+)
 
 
 def _wide_literal(value: str) -> str:
@@ -180,9 +200,12 @@ def render_expression(expression: Expr, *, addressing: RegionAddressing | None =
             first = expression.arguments[0]
             while isinstance(first, Unary) and first.operator in {"+", "-"}:
                 first = first.operand
-            if (intrinsic in {"min", "max"} and len(expression.arguments) == 2
-                    and expression.dtype in {ScalarType.REAL, ScalarType.REAL32}
-                    and isinstance(first, Literal)):
+            if (
+                intrinsic in {"min", "max"}
+                and len(expression.arguments) == 2
+                and expression.dtype in {ScalarType.REAL, ScalarType.REAL32}
+                and isinstance(first, Literal)
+            ):
                 name += "_constant_first"
             if intrinsic in {"nint", "floor", "ceiling"}:
                 arguments = arguments[:1]
@@ -203,8 +226,11 @@ def render_expression(expression: Expr, *, addressing: RegionAddressing | None =
         operator = C_OPERATORS.get(expression.operator, expression.operator)
         if operator not in _C_BINARY:
             raise CompilationError(f"unsupported emission operator: {expression.operator}")
-        divide = (operator == "/" and referenced_symbols(expression.right)
-                  and expression_type(expression, None) in {ScalarType.REAL, ScalarType.REAL32})
+        divide = (
+            operator == "/"
+            and referenced_symbols(expression.right)
+            and expression_type(expression, None) in {ScalarType.REAL, ScalarType.REAL32}
+        )
         left = render_expression(expression.left, addressing=addressing)
         right = render_expression(expression.right, addressing=addressing)
         return f"::generated_kernels::numeric::divide({left}, {right})" if divide else f"({left} {operator} {right})"

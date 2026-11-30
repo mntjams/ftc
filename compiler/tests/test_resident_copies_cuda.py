@@ -9,6 +9,7 @@ own instead), and adds a section with a stride that an entry only reads (the
 copy stands where the last one stood, and the domain must not take it for
 that one).
 """
+
 import os
 import shutil
 import subprocess
@@ -99,14 +100,33 @@ def test_arrays_handed_through_copies_get_the_native_results(tmp_path, compiler_
     assert [(row["procedure"], row["text"], row.get("tested")) for row in prepared["copies"]] == [
         ("work::middle", "CALL scale(y)", "is_contiguous(y)"),
         ("work::step", "CALL spread(a(- 1 : 10 : 2, :), c)", None),
-        ("work::strided", "CALL scale(y)", "is_contiguous(y)")]
-    binaries = build(prepared, tmp_path / "built", name="main", programs={"main": source}, fortran=fortran,
-                     cxx=host, nvcc=nvcc, architecture=architecture, jobs=min(8, os.cpu_count() or 2))
+        ("work::strided", "CALL scale(y)", "is_contiguous(y)"),
+    ]
+    binaries = build(
+        prepared,
+        tmp_path / "built",
+        name="main",
+        programs={"main": source},
+        fortran=fortran,
+        cxx=host,
+        nvcc=nvcc,
+        architecture=architecture,
+        jobs=min(8, os.cpu_count() or 2),
+    )
     environment = {key: value for key, value in os.environ.items() if not key.startswith("FORT_")}
     environment.update(OMP_NUM_THREADS="2", OMP_DYNAMIC="FALSE")
-    results = [subprocess.run([str(binaries[name])], cwd=tmp_path, env={**environment, **variables},
-                              capture_output=True, text=True, timeout=300, check=False)
-               for name, variables in (("main", {"FORT_RUNTIME_TRACE": "1"}), ("main-native", {}))]
+    results = [
+        subprocess.run(
+            [str(binaries[name])],
+            cwd=tmp_path,
+            env={**environment, **variables},
+            capture_output=True,
+            text=True,
+            timeout=300,
+            check=False,
+        )
+        for name, variables in (("main", {"FORT_RUNTIME_TRACE": "1"}), ("main-native", {}))
+    ]
     assert [result.returncode for result in results] == [0, 0], results[0].stderr[-4000:]
     assert results[0].stdout == results[1].stdout
 

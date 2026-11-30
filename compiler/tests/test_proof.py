@@ -62,8 +62,7 @@ def test_integer_guard_proves_periodic_halo_copy_only_on_disjoint_domain(guarded
     three = Literal("3", ScalarType.INTEGER)
     target = ArrayAccess(A, (Binary("+", Reference(N), Reference(ITERATOR)),))
     assignment = Assignment(target, POINT, LOCATION)
-    body = (If(Binary(">=", Reference(N), three), Block((assignment,)), Block(()), LOCATION)
-            if guarded else assignment)
+    body = If(Binary(">=", Reference(N), three), Block((assignment,)), Block(()), LOCATION) if guarded else assignment
     loop = Loop(ITERATOR, ONE, three, Block((body,)), LOCATION)
     function = replace(function_with_assignment(POINT, ONE), body=Block((loop,)))
     region = query(function)

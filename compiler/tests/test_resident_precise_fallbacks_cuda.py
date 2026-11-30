@@ -8,6 +8,7 @@ between entries that keep it. Each gets the arrays it touches and nothing
 else: where nothing is let go, the device allocates no more for many steps
 than for a few.
 """
+
 import os
 import subprocess
 from pathlib import Path
@@ -121,8 +122,11 @@ end program
 
 CASES = {
     "declining": (DECLINING, "", ""),
-    "fields": (FIELDS, "allocate(pts(n))\n  do i = 1, n\n    pts(i)%x = i\n    pts(i)%w = 1d0 / i\n  end do",
-               "print '(2es24.16)', sum(pts%x), sum(pts%w)"),
+    "fields": (
+        FIELDS,
+        "allocate(pts(n))\n  do i = 1, n\n    pts(i)%x = i\n    pts(i)%w = 1d0 / i\n  end do",
+        "print '(2es24.16)', sum(pts%x), sum(pts%w)",
+    ),
     "leaving": (LEAVING, "", ""),
 }
 
@@ -134,17 +138,34 @@ def test_host_code_between_entries_takes_what_it_touches(tmp_path, case):
     module, source = tmp_path / "work.f90", tmp_path / "main.f90"
     module.write_text(work)
     source.write_text(MAIN.replace("{setup}", setup).replace("{report}", report))
-    prepared = prepare(ResidentProject((module, source), Selection(("work::step",))), tmp_path / "prepared",
-                       fortran=fortran)
+    prepared = prepare(
+        ResidentProject((module, source), Selection(("work::step",))), tmp_path / "prepared", fortran=fortran
+    )
     assert not any("publish" in Path(row["resident"]).read_text() for row in prepared["sources"] if row["changed"])
-    binaries = build(prepared, tmp_path / "built", name="main", programs={"main": source}, fortran=fortran,
-                     cxx=host, nvcc=nvcc, architecture=architecture, jobs=min(8, os.cpu_count() or 2))
+    binaries = build(
+        prepared,
+        tmp_path / "built",
+        name="main",
+        programs={"main": source},
+        fortran=fortran,
+        cxx=host,
+        nvcc=nvcc,
+        architecture=architecture,
+        jobs=min(8, os.cpu_count() or 2),
+    )
 
     def run(name, steps, **variables):
         environment = {key: value for key, value in os.environ.items() if not key.startswith("FORT_")}
         environment.update(OMP_NUM_THREADS="2", OMP_DYNAMIC="FALSE", **variables)
-        result = subprocess.run([str(binaries[name]), str(steps)], cwd=tmp_path, env=environment,
-                                capture_output=True, text=True, timeout=300, check=False)
+        result = subprocess.run(
+            [str(binaries[name]), str(steps)],
+            cwd=tmp_path,
+            env=environment,
+            capture_output=True,
+            text=True,
+            timeout=300,
+            check=False,
+        )
         assert result.returncode == 0, result.stderr[-4000:]
         return result.stdout, result.stderr
 

@@ -1,4 +1,5 @@
 """Arrays that nests write through index values, and what a caller must check before the nests run."""
+
 from __future__ import annotations
 
 import re
@@ -43,8 +44,11 @@ def indirect_writes(analysis: SourceEffects, routine: Routine, loops: Sequence[B
     found: dict[str, list[IndexRequirement]] = {}
     refused: set[str] = set()
     for loop in loops:
-        computed = {str(statement.items[0]).lower() for statement in walk(loop, Assignment_Stmt)
-                    if kind_of(statement.items[0]) == "Name"}
+        computed = {
+            str(statement.items[0]).lower()
+            for statement in walk(loop, Assignment_Stmt)
+            if kind_of(statement.items[0]) == "Name"
+        }
         forwarded = _forwarded(analysis, routine, loop, computed)
         accesses: dict[str, _Accesses] = {}
         for reference in walk(loop, Part_Ref):
@@ -70,15 +74,20 @@ def indirect_writes(analysis: SourceEffects, routine: Routine, loops: Sequence[B
                 indexed: dict[str, str] = {}
                 named = {str(name).lower() for part in subscripts for name in walk(part, Name)} & computed
                 # A scalar set from index values at the top of the iteration stands for those values.
-                uses_computed |= any(name not in forwarded or not _after(forwarded[name], reference)
-                                     for name in named)
+                uses_computed |= any(name not in forwarded or not _after(forwarded[name], reference) for name in named)
                 for part in (*subscripts, *(forwarded[name].items[2] for name in named if name in forwarded)):
-                    indexed.update((root_, access.binding.name)
-                                   for root_, access in structure_fields(analysis, routine.scope, part).items())
+                    indexed.update(
+                        (root_, access.binding.name)
+                        for root_, access in structure_fields(analysis, routine.scope, part).items()
+                    )
                     for inner in walk(part, Part_Ref):
                         index = analysis._binding(routine.scope, inner.items[0])
-                        if (index is not None and index.rank and not str(index.dtype).lower().startswith("type")
-                                and not (kind_of(inner.parent) == "Data_Ref" and inner.parent.items[0] is inner)):
+                        if (
+                            index is not None
+                            and index.rank
+                            and not str(index.dtype).lower().startswith("type")
+                            and not (kind_of(inner.parent) == "Data_Ref" and inner.parent.items[0] is inner)
+                        ):
                             indexed[index.root] = index.name
                 by_tuple.append((reference, indexed))
             if not any(indexed for _, indexed in by_tuple) and not uses_computed:
@@ -88,22 +97,41 @@ def indirect_writes(analysis: SourceEffects, routine: Routine, loops: Sequence[B
                 refused.add(root)
                 continue
             for reference, indexed in by_tuple:
-                enclosing = [do_statement(node) for node in chain((reference,), ancestors(reference))
-                             if kind_of(node) == DO_CONSTRUCT and _inside_or(node, loop)][::-1]
+                enclosing = [
+                    do_statement(node)
+                    for node in chain((reference,), ancestors(reference))
+                    if kind_of(node) == DO_CONSTRUCT and _inside_or(node, loop)
+                ][::-1]
                 subscripts = children_of(reference.items[1])
-                read = (*enclosing, *subscripts, *(forwarded[name].items[2] for name in forwarded
-                                                   if any(str(item).lower() == name
-                                                          for part in subscripts for item in walk(part, Name))))
-                requirement: IndexRequirement = {"resource": root, "array": item["name"],
-                               "loops": [text_of(statement) for statement in enclosing],
-                               "indices": [_substituted(text_of(part), forwarded) for part in subscripts],
-                               "index_resources": sorted(indexed),
-                               "values": [name for name in _integer_scalars(analysis, routine, read, enclosing)
-                                          if name.lower() not in forwarded]}
+                read = (
+                    *enclosing,
+                    *subscripts,
+                    *(
+                        forwarded[name].items[2]
+                        for name in forwarded
+                        if any(str(item).lower() == name for part in subscripts for item in walk(part, Name))
+                    ),
+                )
+                requirement: IndexRequirement = {
+                    "resource": root,
+                    "array": item["name"],
+                    "loops": [text_of(statement) for statement in enclosing],
+                    "indices": [_substituted(text_of(part), forwarded) for part in subscripts],
+                    "index_resources": sorted(indexed),
+                    "values": [
+                        name
+                        for name in _integer_scalars(analysis, routine, read, enclosing)
+                        if name.lower() not in forwarded
+                    ],
+                }
                 if requirement not in found.setdefault(root, []):
                     found[root].append(requirement)
-    return [requirement for root, requirements in sorted(found.items()) if root not in refused
-            for requirement in requirements]
+    return [
+        requirement
+        for root, requirements in sorted(found.items())
+        if root not in refused
+        for requirement in requirements
+    ]
 
 
 def _inside_or(node: Base, loop: Base) -> bool:
@@ -111,17 +139,22 @@ def _inside_or(node: Base, loop: Base) -> bool:
     return node is loop or any(above is loop for above in ancestors(node))
 
 
-def _integer_scalars(analysis: SourceEffects, routine: Routine, nodes: Sequence[Base], loops: Sequence[Base]
-                     ) -> list[str]:
+def _integer_scalars(
+    analysis: SourceEffects, routine: Routine, nodes: Sequence[Base], loops: Sequence[Base]
+) -> list[str]:
     """The integer scalars of the procedure that ``nodes`` read, other than the variables of ``loops``."""
     variables = {str(statement.items[1].items[1][0]).lower() for statement in loops}
     found: set[str] = set()
     for node in nodes:
         for name in walk(node, Name):
             binding = analysis._binding(routine.scope, name)
-            if binding is not None and not binding.rank and binding.dtype == "integer" \
-                    and str(name).lower() not in variables and not (kind_of(name.parent) == "Data_Ref"
-                                                                     and name.parent.items[0] is not name):
+            if (
+                binding is not None
+                and not binding.rank
+                and binding.dtype == "integer"
+                and str(name).lower() not in variables
+                and not (kind_of(name.parent) == "Data_Ref" and name.parent.items[0] is not name)
+            ):
                 found.add(binding.name)
     return sorted(found)
 
@@ -135,9 +168,11 @@ def _forwarded(analysis: SourceEffects, routine: Routine, loop: Base, computed: 
     so the scalar is the same function of the iteration wherever the body
     that sets it reads it after the assignment.
     """
-    body = [statement for inner in (loop, *(node for node in walk(loop) if kind_of(node) == DO_CONSTRUCT
-                                            and node is not loop))
-            for statement in loop_body(inner)]
+    body = [
+        statement
+        for inner in (loop, *(node for node in walk(loop) if kind_of(node) == DO_CONSTRUCT and node is not loop))
+        for statement in loop_body(inner)
+    ]
     written: set[str] = set()
     for statement in walk(loop, Assignment_Stmt):
         target = statement.items[0]
@@ -155,14 +190,16 @@ def _forwarded(analysis: SourceEffects, routine: Routine, loop: Base, computed: 
         if kind_of(statement) != "Assignment_Stmt" or kind_of(statement.items[0]) != "Name":
             continue
         name = str(statement.items[0]).lower()
-        if counts.get(name) != 1 \
-                or any(kind_of(item) in {"Call_Stmt", "Function_Reference"} for item in walk(statement)):
+        if counts.get(name) != 1 or any(
+            kind_of(item) in {"Call_Stmt", "Function_Reference"} for item in walk(statement)
+        ):
             continue
         others = other_names(statement.items[2])
         names = [item for item in walk(statement.items[2], Name) if id(item) not in others]
         values = [analysis._binding(routine.scope, item) for item in names]
         if any(str(item).lower() in computed for item in names) or any(
-                binding is not None and binding.rank and binding.root in written for binding in values):
+            binding is not None and binding.rank and binding.root in written for binding in values
+        ):
             continue
         found[name] = statement
     return found
@@ -171,9 +208,10 @@ def _forwarded(analysis: SourceEffects, routine: Routine, loop: Base, computed: 
 def _after(assignment: Base, reference: Base) -> bool:
     """Whether ``reference`` stands in a statement after ``assignment`` in the body of the loop that holds it."""
     loop = assignment.parent
-    node = next((item for item in chain((reference,), ancestors(reference)) if getattr(item, "parent", None) is loop),
-                None)
-    return node is not None and any(item is assignment for item in loop.content[:index_of(loop.content, node)])
+    node = next(
+        (item for item in chain((reference,), ancestors(reference)) if getattr(item, "parent", None) is loop), None
+    )
+    return node is not None and any(item is assignment for item in loop.content[: index_of(loop.content, node)])
 
 
 def _substituted(text: str, forwarded: Mapping[str, Base]) -> str:

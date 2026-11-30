@@ -115,14 +115,17 @@ def kernel_arguments(region: ParallelRegion) -> list[KernelArgument]:
     for argument in abi_arguments(region_symbols(region)):
         pointer = argument.dimension is None and argument.symbol.rank
         value = device_name(argument.symbol) if pointer else argument.name
-        arguments.append(KernelArgument(f"std::decay_t<decltype({value})>", value,
-                                        argument.symbol if pointer else None))
+        arguments.append(
+            KernelArgument(f"std::decay_t<decltype({value})>", value, argument.symbol if pointer else None)
+        )
     return [*arguments, *(KernelArgument(ctype, name, None) for ctype, name in _work_parameters(region))]
 
 
 def _kernel_parameters(region: ParallelRegion) -> list[str]:
-    return [*(cpp_declaration(argument) for argument in abi_arguments(region_symbols(region))),
-            *(f"{ctype} {name}" for ctype, name in _work_parameters(region))]
+    return [
+        *(cpp_declaration(argument) for argument in abi_arguments(region_symbols(region))),
+        *(f"{ctype} {name}" for ctype, name in _work_parameters(region)),
+    ]
 
 
 def _signature(prefix: str, parameters: Sequence[str]) -> list[str]:
@@ -153,10 +156,12 @@ def generate_group_kernel(regions: Sequence[ParallelRegion]) -> list[str]:
     parameters, calls = list[str](), list[str]()
     for position, region in enumerate(regions):
         own = _kernel_parameters(region)
-        lines.extend(_signature(
-            f"static __device__ __forceinline__ void {points_name(region)}",
-            [*own, "const std::size_t fort_internal_grid_stride", "std::size_t fort_internal_point"],
-        ))
+        lines.extend(
+            _signature(
+                f"static __device__ __forceinline__ void {points_name(region)}",
+                [*own, "const std::size_t fort_internal_grid_stride", "std::size_t fort_internal_point"],
+            )
+        )
         # The region's point loop: the parameters stand for the declarations that open a kernel.
         lines.extend(_point_loop(region))
         lines.extend(["}", ""])
@@ -194,7 +199,9 @@ def generate_launch(region: ParallelRegion, *, stream: str, error_check: str, la
         "        const unsigned int fort_internal_blocks = static_cast<unsigned int>(",
         f"            {grid_blocks('fort_internal_needed_blocks')});",
         f"            {kernel_name(region)}<<<fort_internal_blocks, fort_internal_threads, 0, {stream}>>>(",
-        *indent([argument + ("," if index < len(arguments) - 1 else "") for index, argument in enumerate(arguments)], 4),
+        *indent(
+            [argument + ("," if index < len(arguments) - 1 else "") for index, argument in enumerate(arguments)], 4
+        ),
         "            );",
         "        " + error_check,
         "        " + launch_record,
@@ -206,10 +213,11 @@ def generate_launch(region: ParallelRegion, *, stream: str, error_check: str, la
 def generate_cpu_worker(region: ParallelRegion, signature: str, name: str) -> list[str]:
     """The host worker of a region: thread ``tid`` of a team of ``team`` runs its share of the points."""
     bound_params = ", ".join(
-        f"int {lower_name(a)}, int {stride_name(a)}, std::size_t {extent_name(a)}"
-        for a in range(len(region.loops))
+        f"int {lower_name(a)}, int {stride_name(a)}, std::size_t {extent_name(a)}" for a in range(len(region.loops))
     )
-    extra = (f", {bound_params}, std::size_t fort_internal_total" if bound_params else ", std::size_t fort_internal_total")
+    extra = (
+        f", {bound_params}, std::size_t fort_internal_total" if bound_params else ", std::size_t fort_internal_total"
+    )
     return [
         f"static void {name}({signature}{extra}, int tid, int team) {{",
         "    const std::size_t chunk = (fort_internal_total + static_cast<std::size_t>(team) - 1) / static_cast<std::size_t>(team);",

@@ -48,8 +48,9 @@ def _reads(analysis: SourceEffects, routine: Routine, node: Base) -> set[str]:
     return result
 
 
-def _host_associated_reads(analysis: SourceEffects, routine: Routine, helper: Routine,
-                           active: frozenset[str] = frozenset()) -> set[str]:
+def _host_associated_reads(
+    analysis: SourceEffects, routine: Routine, helper: Routine, active: frozenset[str] = frozenset()
+) -> set[str]:
     """Conservative lexical captures, including callbacks and entry bounds.
 
     This is liveness only. It neither executes a callee nor grants an effect or
@@ -61,17 +62,18 @@ def _host_associated_reads(analysis: SourceEffects, routine: Routine, helper: Ro
     if owner is None:
         return set()
     if helper.qualified in active or len(active) >= analysis.depth_limit:
-        raise CompilationError('inline scalar liveness needs a bounded nonrecursive lexical closure')
+        raise CompilationError("inline scalar liveness needs a bounded nonrecursive lexical closure")
     active = active | {helper.qualified}
     roots = {binding.root for binding in routine.scope.bindings.values()}
     found: set[str] = set()
     children: dict[str, Routine] = {}
-    for part in (part_of(helper.scope.node, 'Specification_Part'), helper.execution):
+    for part in (part_of(helper.scope.node, "Specification_Part"), helper.execution):
         if part is None:
             continue
         try:
-            found.update([binding.root for binding, _ in references(analysis, helper.scope, part)
-                          if binding.root in roots])
+            found.update(
+                [binding.root for binding, _ in references(analysis, helper.scope, part) if binding.root in roots]
+            )
         except CompilationError:
             # Something in it cannot be resolved: every name of the host that it mentions counts as read.
             named = (analysis._binding(helper.scope, name) for name in walk(part, F.Name))
@@ -85,8 +87,14 @@ def _host_associated_reads(analysis: SourceEffects, routine: Routine, helper: Ro
     return found
 
 
-def loop_control(analysis: SourceEffects, routine: Routine, loops: Sequence[Base], live: AbstractSet[str],
-                  iterators: AbstractSet[str], changed: AbstractSet[str]) -> tuple[str, ...]:
+def loop_control(
+    analysis: SourceEffects,
+    routine: Routine,
+    loops: Sequence[Base],
+    live: AbstractSet[str],
+    iterators: AbstractSet[str],
+    changed: AbstractSet[str],
+) -> tuple[str, ...]:
     """The loops of a region without their statements, for the DO variables that are read after it.
 
     A counted loop leaves its variable with a value that only its bounds

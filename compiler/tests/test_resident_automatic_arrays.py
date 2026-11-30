@@ -1,4 +1,5 @@
 """An automatic array that a loop of a selected procedure uses lives from one call to the next."""
+
 import re
 from pathlib import Path
 
@@ -36,7 +37,8 @@ def test_the_array_is_allocated_with_the_bounds_of_the_call_and_kept():
     assert records == [{"procedure": "columns::diffuse", "array": "az", "line": 9}]
     # It is allocated before the first statement, and anew where a call comes with other bounds; what an entry
     # keeps of the old one is released first.
-    assert """REAL(KIND = 8), allocatable, save :: az(:)
+    assert (
+        """REAL(KIND = 8), allocatable, save :: az(:)
 integer :: k
 if (allocated(az)) then
   if (any(lbound(az) /= [0]) .or. any(ubound(az) /= [n + 1])) then
@@ -46,7 +48,9 @@ if (allocated(az)) then
 end if
 if (.not. allocated(az)) allocate(az(0:n + 1))
 az = 1 / dz
-""" in text
+"""
+        in text
+    )
 
 
 def test_each_array_of_a_declaration_is_judged_for_itself():
@@ -62,14 +66,17 @@ def test_each_array_of_a_declaration_is_judged_for_itself():
     assert "if (.not. allocated(plane)) allocate(plane(1:n, 2:n))\n" in text
 
 
-@pytest.mark.parametrize("changes", [
-    {"declared": "real(8) :: az(0:levels+1)"},                    # the bounds are constants
-    {"declared": "real(8), allocatable :: az(:)"},                # no automatic array
-    {"declared": "integer :: az(0:n+1)"},                         # no REAL array
-    {"marker": "!$fort private(k, az)"},                          # each iteration has its own
-    {"prefix": "recursive "},                                     # each call needs its own
-    {"prefix": "pure "},
-])
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"declared": "real(8) :: az(0:levels+1)"},  # the bounds are constants
+        {"declared": "real(8), allocatable :: az(:)"},  # no automatic array
+        {"declared": "integer :: az(0:n+1)"},  # no REAL array
+        {"marker": "!$fort private(k, az)"},  # each iteration has its own
+        {"prefix": "recursive "},  # each call needs its own
+        {"prefix": "pure "},
+    ],
+)
 def test_an_array_that_is_not_one_calls_own_storage_of_real_values_stays(changes):
     constants = ["levels"]
     source = columns(**changes)
@@ -167,13 +174,14 @@ def test_a_step_with_an_automatic_array_a_shorter_reference_and_a_mask_becomes_e
     assert [record.get("lowered") for record in prepared["array_statements"]] == [True]
     text = (tmp_path / "prepared/sources/transport.f90").read_text()
     # The kept array is released where the bounds of a call differ, as a statement of the domain.
-    assert re.search(r"if \(any\(lbound\(az\) /= \[0\]\)[^\n]*\n\s*block\n(?:[^\n]*\n){2}\s*call resident%release\(az\)",
-                     text)
+    assert re.search(
+        r"if \(any\(lbound\(az\) /= \[0\]\)[^\n]*\n\s*block\n(?:[^\n]*\n){2}\s*call resident%release\(az\)", text
+    )
     # The mask is bound as the words a default LOGICAL is stored in, and an entry reads a word for what it says.
     assert re.search(r"resident%bind_logical32\(open_face\b", text)
     entries = [(Path(entry) / "shared_entry.cu").read_text() for entry in prepared["entries"]]
     masked = [entry for entry in entries if "open_face" in entry]
-    masked, = (entry for entry in entries if "open_face" in entry)
+    (masked,) = (entry for entry in entries if "open_face" in entry)
     assert re.search(r"if \(\(\w*open_face\[.*\] != 0\)\) \{", masked)
     # The smallest of three values is taken two at a time, in the order they are written in.
     assert "numeric::minimum(::generated_kernels::numeric::minimum((2 * ::fabs(" in masked

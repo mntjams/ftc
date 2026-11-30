@@ -15,26 +15,43 @@ pytestmark = pytest.mark.native
 
 
 class Binding(c.Structure):
-    _fields_ = [("buffer", TOKEN), ("type", c.c_uint32), ("rank", c.c_uint32),
-                ("element_bytes", SIZE), ("access", Access)]
+    _fields_ = [
+        ("buffer", TOKEN),
+        ("type", c.c_uint32),
+        ("rank", c.c_uint32),
+        ("element_bytes", SIZE),
+        ("access", Access),
+    ]
 
 
 class View(c.Structure):
-    _fields_ = [("buffer", TOKEN), ("generation", TOKEN), ("type", c.c_uint32),
-                ("rank", c.c_uint32), ("element_bytes", SIZE), ("bytes", SIZE),
-                ("extents", c.POINTER(SIZE)), ("strides", c.POINTER(SIZE)),
-                ("lower_bounds", c.POINTER(c.c_int64)), ("device", c.c_void_p)]
+    _fields_ = [
+        ("buffer", TOKEN),
+        ("generation", TOKEN),
+        ("type", c.c_uint32),
+        ("rank", c.c_uint32),
+        ("element_bytes", SIZE),
+        ("bytes", SIZE),
+        ("extents", c.POINTER(SIZE)),
+        ("strides", c.POINTER(SIZE)),
+        ("lower_bounds", c.POINTER(c.c_int64)),
+        ("device", c.c_void_p),
+    ]
 
 
 class Call(c.Structure):
-    _fields_ = [("version", c.c_uint32), ("reserved", c.c_uint32),
-                ("bindings", c.POINTER(Binding)), ("binding_count", SIZE),
-                ("workspace_lease", TOKEN), ("workspace_bytes", SIZE)]
+    _fields_ = [
+        ("version", c.c_uint32),
+        ("reserved", c.c_uint32),
+        ("bindings", c.POINTER(Binding)),
+        ("binding_count", SIZE),
+        ("workspace_lease", TOKEN),
+        ("workspace_bytes", SIZE),
+    ]
 
 
 class Report(c.Structure):
-    _fields_ = [("version", c.c_uint32), ("status", c.c_int32),
-                ("started", c.c_uint32), ("committed", c.c_uint32)]
+    _fields_ = [("version", c.c_uint32), ("status", c.c_int32), ("started", c.c_uint32), ("committed", c.c_uint32)]
 
 
 Worker = c.CFUNCTYPE(c.c_int, c.c_void_p, c.POINTER(View), SIZE, c.c_void_p, c.POINTER(c.c_int))
@@ -47,8 +64,23 @@ def domain_runtime(tmp_path_factory):
     if not compiler:
         pytest.skip("g++ unavailable")
     target = directory / "runtime.so"
-    command = [compiler, "-std=c++17", "-Wall", "-Wextra", "-Werror", "-fPIC", "-shared", "-pthread", "-fopenmp",
-               "-DFORT_SCOPE_CPU_TEST", "-x", "c++", str(RUNTIME / "scoped_runtime.cu"), "-o", str(target)]
+    command = [
+        compiler,
+        "-std=c++17",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        "-fPIC",
+        "-shared",
+        "-pthread",
+        "-fopenmp",
+        "-DFORT_SCOPE_CPU_TEST",
+        "-x",
+        "c++",
+        str(RUNTIME / "scoped_runtime.cu"),
+        "-o",
+        str(target),
+    ]
     built = subprocess.run(command, capture_output=True, text=True, timeout=90)
     assert built.returncode == 0, built.stderr
     lib = c.CDLL(str(target))
@@ -64,8 +96,12 @@ def domain_runtime(tmp_path_factory):
         "set_device_budget": [TOKEN, SIZE],
         "device_begin": [TOKEN, TOKEN, c.POINTER(Access), c.POINTER(c.c_void_p)],
         "host_begin": [TOKEN, TOKEN, c.POINTER(Access)],
-        "device_end": [TOKEN, TOKEN], "host_end": [TOKEN, TOKEN], "cancel_access": [TOKEN, TOKEN],
-        "retire_v1": [TOKEN, TOKEN], "close": [TOKEN], "wait": [TOKEN],
+        "device_end": [TOKEN, TOKEN],
+        "host_end": [TOKEN, TOKEN],
+        "cancel_access": [TOKEN, TOKEN],
+        "retire_v1": [TOKEN, TOKEN],
+        "close": [TOKEN],
+        "wait": [TOKEN],
         "stats_get": [TOKEN, c.POINTER(Stats)],
         "external_execute_v1": [TOKEN, c.POINTER(Call), Worker, c.c_void_p, c.POINTER(Report)],
     }
@@ -81,8 +117,9 @@ def execute(scope, bindings, worker, *, lease=0, workspace=0):
     packed = (Binding * len(bindings))(*bindings)
     descriptor = Call(1, 0, packed, len(bindings), lease, workspace)
     callback, report = Worker(worker), Report()
-    status = scope.lib.fort_scope_external_execute_v1(scope.handle, c.byref(descriptor), callback, None,
-                                                     c.byref(report))
+    status = scope.lib.fort_scope_external_execute_v1(
+        scope.handle, c.byref(descriptor), callback, None, c.byref(report)
+    )
     return status, report
 
 
@@ -170,8 +207,17 @@ def test_external_typed_partial_effects_and_workspace_are_checked(domain_runtime
     observations = []
 
     def worker(_user, views, count, stream, started):
-        observations.append((count, stream, views[0].generation, views[0].extents[0], views[0].strides[0],
-                             views[0].lower_bounds[0], views[1].bytes))
+        observations.append(
+            (
+                count,
+                stream,
+                views[0].generation,
+                views[0].extents[0],
+                views[0].strides[0],
+                views[0].lower_bounds[0],
+                views[1].bytes,
+            )
+        )
         started[0] = 1
         av, bv = [c.cast(views[i].device, c.POINTER(c.c_double)) for i in range(2)]
         for i in range(1, 5):
@@ -258,10 +304,12 @@ def test_external_checked_rejection_grants_no_output_definitions_and_allows_host
     assert list(host) == [0, 2, 4, 6]
 
 
-@pytest.mark.parametrize("mode", ["submitted_failure", "missing_marker", "success_without_submission",
-                                 "execution_failure", "commit_failure"])
-def test_external_uncertain_or_started_failure_poison_context_without_publication_or_replay(domain_runtime, monkeypatch,
-                                                                                            mode):
+@pytest.mark.parametrize(
+    "mode", ["submitted_failure", "missing_marker", "success_without_submission", "execution_failure", "commit_failure"]
+)
+def test_external_uncertain_or_started_failure_poison_context_without_publication_or_replay(
+    domain_runtime, monkeypatch, mode
+):
     scope = Scope(domain_runtime)
     host = (c.c_double * 4)(1, 2, 3, 4)
     status, handle = scope.register(host, [4])
@@ -305,8 +353,7 @@ def test_failed_context_still_takes_back_provider_workspace(domain_runtime):
         started[0] = 1
         return 6
 
-    status, _report = execute(scope, [binding(handle, access(flags=3))], fail,
-                              lease=lease.value, workspace=16)
+    status, _report = execute(scope, [binding(handle, access(flags=3))], fail, lease=lease.value, workspace=16)
     assert status == 6
     other = TOKEN()
     assert domain_runtime.fort_scope_domain_workspace_reserve_v1(scope.handle, 16, c.byref(other)) == 6
@@ -348,8 +395,11 @@ def test_close_publishes_and_keeps_explicit_source_attribution(domain_runtime, m
     scope.close()
     assert list(host) == [1, 12]
     lines = capfd.readouterr().err.splitlines()
-    evidence = [json.loads(line.removeprefix("FORT_SCOPED evidence "))
-                for line in lines if line.startswith("FORT_SCOPED evidence ")]
+    evidence = [
+        json.loads(line.removeprefix("FORT_SCOPED evidence "))
+        for line in lines
+        if line.startswith("FORT_SCOPED evidence ")
+    ]
     completion = [row for row in evidence if row["event"] == "completion_statistics"]
     assert len(completion) == 1
     assert completion[0]["context"] == scope.handle.value
@@ -385,8 +435,7 @@ int main() {
 """)
     target = tmp_path / "throws"
     compiler = shutil.which("g++-14") or shutil.which("g++")
-    command = [compiler, "-std=c++17", "-I", str(RUNTIME), str(source), domain_runtime._name,
-               "-o", str(target)]
+    command = [compiler, "-std=c++17", "-I", str(RUNTIME), str(source), domain_runtime._name, "-o", str(target)]
     # The already-built runtime is passed as an absolute DT_NEEDED path, so
     # this client does not compile another implementation or select by PATH.
     built = subprocess.run(command, capture_output=True, text=True, timeout=30)

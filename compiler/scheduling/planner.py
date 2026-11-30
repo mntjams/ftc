@@ -58,8 +58,12 @@ def _accesses(block: Block) -> Iterator[tuple[ArrayAccess, int]]:
     for statement in walk_statements(block):
         if isinstance(statement, Assignment) and isinstance(statement.target, ArrayAccess):
             yield statement.target, 2
-        yield from ((node, 1) for expression in read_expressions(statement) for node in walk_expr(expression)
-                    if isinstance(node, ArrayAccess))
+        yield from (
+            (node, 1)
+            for expression in read_expressions(statement)
+            for node in walk_expr(expression)
+            if isinstance(node, ArrayAccess)
+        )
 
 
 def _axis_scores(region: ParallelRegion) -> tuple[tuple[int, ...], ...]:
@@ -81,14 +85,17 @@ def _axis_scores(region: ParallelRegion) -> tuple[tuple[int, ...], ...]:
 
 def schedule_plan(plan: ExecutionPlan, *, options: CompilerOptions) -> ExecutionPlan:
     """Attach schedules without changing source loops or their bound evaluation order."""
+
     def schedule(region: ParallelRegion) -> tuple[ParallelRegion, tuple[str]]:
         scores = _axis_scores(region)
         axes = tuple(reversed(range(len(region.loops))))
         if options.resolved_schedule == "auto":
             axes = tuple(sorted(axes, key=lambda axis: (scores[axis], axis), reverse=True))
         order = ",".join(region.loops[axis].iterator.name for axis in axes)
-        report = (f"region {region.id}: {options.resolved_schedule} schedule fastest-first [{order}], "
-                  f"locality scores={scores}, tiles=none")
+        report = (
+            f"region {region.id}: {options.resolved_schedule} schedule fastest-first [{order}], "
+            f"locality scores={scores}, tiles=none"
+        )
         return replace(region, schedule=RegionSchedule(axes)), (report,)
 
     return plan.map_regions(schedule)

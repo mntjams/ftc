@@ -4,6 +4,7 @@ A call names its procedure, goes through a binding of a derived type, or
 through a dummy procedure. Each is resolved as far as the sources say, and
 never to less than the call reaches.
 """
+
 from __future__ import annotations
 
 import re
@@ -36,8 +37,9 @@ def bound_targets(facts: ExportFacts, declared: str | None, name: str) -> set[tu
         extended = set(closure([declared], lambda owner: parents.get(owner, ())))
         children = inverse(parents)
         owners &= extended | set(closure([declared], lambda owner: children.get(owner, set()) - extended))
-    names = closure([name], lambda current: [generic for owner in owners
-                                             for generic in bound["generic"].get((owner, current), ())])
+    names = closure(
+        [name], lambda current: [generic for owner in owners for generic in bound["generic"].get((owner, current), ())]
+    )
     specific = [bound["specific"].get((owner, current), set()) for current in names for owner in owners]
     if None in specific:
         return None
@@ -81,8 +83,10 @@ def given_procedures(facts: ExportFacts, routine: Routine, name: str) -> tuple[s
     for caller in {**analysis.routines, **analysis.numerical_helpers}.values():
         for call in walk(caller.execution, Call_Stmt) if caller.execution is not None else ():
             arguments = list(children_of(call.items[1])) if call.items[1] is not None else []
-            if any(kind_of(item) == "Name" and routine.qualified in analysis._candidates(caller.scope, item)
-                   for item in walk(arguments)):
+            if any(
+                kind_of(item) == "Name" and routine.qualified in analysis._candidates(caller.scope, item)
+                for item in walk(arguments)
+            ):
                 return ()
             if kind_of(call.items[0]) != "Name":
                 if routine.qualified in callees(facts, caller, call):
@@ -93,8 +97,14 @@ def given_procedures(facts: ExportFacts, routine: Routine, name: str) -> tuple[s
                 continue
             if len(targets) != 1:
                 return ()
-            keyword = next((item.items[1] for item in arguments
-                            if kind_of(item) == "Actual_Arg_Spec" and str(item.items[0]).lower() == name), None)
+            keyword = next(
+                (
+                    item.items[1]
+                    for item in arguments
+                    if kind_of(item) == "Actual_Arg_Spec" and str(item.items[0]).lower() == name
+                ),
+                None,
+            )
             plain = [item for item in arguments if kind_of(item) != "Actual_Arg_Spec"]
             actual = keyword if keyword is not None else plain[position] if position < len(plain) else None
             given = analysis._candidates(caller.scope, actual) if kind_of(actual) == "Name" else []
@@ -145,7 +155,8 @@ def call_sites(facts: ExportFacts, routine: Routine) -> list[CallSite]:
         known = facts.call_sites[routine.qualified] = [
             CallSite(call, callees(facts, routine, call))
             for call in walk(routine.execution, (Call_Stmt, Part_Ref, Function_Reference, Structure_Constructor))
-            if kind_of(call) == "Call_Stmt" or kind_of(call.items[0]) in {"Procedure_Designator", *FUNCTION_NAMES}]
+            if kind_of(call) == "Call_Stmt" or kind_of(call.items[0]) in {"Procedure_Designator", *FUNCTION_NAMES}
+        ]
     return known
 
 
@@ -162,8 +173,13 @@ def _callees(facts: ExportFacts, routine: Routine, call: Base) -> list[str]:
     analysis = facts.analysis
     designator = call.items[0]
     if kind_of(designator) == "Procedure_Designator":
-        return sorted(name for name, _first in bound_targets(facts, object_type(analysis, routine, designator.items[0]),
-                                                             str(designator.items[2]).lower()) or ())
+        return sorted(
+            name
+            for name, _first in bound_targets(
+                facts, object_type(analysis, routine, designator.items[0]), str(designator.items[2]).lower()
+            )
+            or ()
+        )
     if kind_of(designator) not in FUNCTION_NAMES:
         return []
     if kind_of(call) == "Call_Stmt":
@@ -188,6 +204,7 @@ def followable(analysis: SourceEffects, name: str) -> bool:
     routine = analysis.routines.get(name)
     if routine is None or routine.execution is None or routine.source_kind == "external" or name.startswith("$"):
         return False
-    heading = next(item for item in children_of(routine.scope.node)
-                   if kind_of(item) in {"Subroutine_Stmt", "Function_Stmt"})
+    heading = next(
+        item for item in children_of(routine.scope.node) if kind_of(item) in {"Subroutine_Stmt", "Function_Stmt"}
+    )
     return not re.search(r"(?i)\b(pure|elemental)\b", str(heading.items[0] or ""))

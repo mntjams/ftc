@@ -6,6 +6,7 @@ split a line into code and comment, find names and parentheses in code, and
 write code back so that comments and character constants stay as they are.
 Nothing here reads a tree.
 """
+
 from __future__ import annotations
 
 import re
@@ -25,8 +26,9 @@ INTEGER_LITERAL = re.compile(r"[+-]?\d+\Z")
 CHARACTER_LITERAL = re.compile(r"'(?:[^']|'')*(?:'|$)|\"(?:[^\"]|\"\")*(?:\"|$)")
 # What code is read as when names are replaced: a dotted operator or logical constant (.and., .eq., .true.), a
 # number (1, 1.5, 1.e3, .5d0, 2_8; the dot of 1.eq.n is the operator's), or a name.
-_TOKENS = re.compile(r"\.[a-z]+\.|(?:\d+(?:\.(?![a-z]+\.)\d*)?|\.\d+)(?:[edq][+-]?\d+)?(?:_\w+)?|[a-z_]\w*",
-                     re.IGNORECASE)
+_TOKENS = re.compile(
+    r"\.[a-z]+\.|(?:\d+(?:\.(?![a-z]+\.)\d*)?|\.\d+)(?:[edq][+-]?\d+)?(?:_\w+)?|[a-z_]\w*", re.IGNORECASE
+)
 # The name of the function whose argument list opens at the end of some code.
 _CALLED = re.compile(r"(?i)(?<![\w%])(\w+)\s*\(\s*$")
 
@@ -121,11 +123,14 @@ def apply_edits(lines: list[str], edits: Iterable[Edit], *, ties_by_text: bool =
     lines in among those another replaces, raise ``ValueError``: the one
     applied first would be lost.
     """
-    ordered = sorted(edits, reverse=True) if ties_by_text else \
-        sorted(edits, key=lambda edit: (edit.first, edit.last), reverse=True)
+    ordered = (
+        sorted(edits, reverse=True)
+        if ties_by_text
+        else sorted(edits, key=lambda edit: (edit.first, edit.last), reverse=True)
+    )
     _check_apart(ordered)
     for first, last, replacement in ordered:
-        lines[first - 1:last] = replacement
+        lines[first - 1 : last] = replacement
     return lines
 
 
@@ -162,7 +167,7 @@ def _scan(line: str, quote: str = "") -> tuple[list[int], str, int]:
     while index < len(line):
         char = line[index]
         if quote:
-            if char == quote and line[index + 1:index + 2] == quote:
+            if char == quote and line[index + 1 : index + 2] == quote:
                 index += 1
             elif char == quote:
                 quote = ""
@@ -210,24 +215,28 @@ def separate_statements(text: str) -> str:
         if not places:
             output.append(line)
             continue
-        ending = line[len(line.rstrip("\r\n")):]
+        ending = line[len(line.rstrip("\r\n")) :]
         bounds = [-1, *places, comment]
-        pieces = [line[start + 1:end] for start, end in zip(bounds, bounds[1:], strict=False)]
+        pieces = [line[start + 1 : end] for start, end in zip(bounds, bounds[1:], strict=False)]
         indent = indent_of(line)
         # The first statement keeps its place in the line, and the last one the blanks before the comment.
-        written = [piece.rstrip() if index == 0 else indent + piece.strip()
-                   for index, piece in enumerate(pieces) if piece.strip()] or [indent]
+        written = [
+            piece.rstrip() if index == 0 else indent + piece.strip()
+            for index, piece in enumerate(pieces)
+            if piece.strip()
+        ] or [indent]
         remark = line[comment:].rstrip("\r\n")
         if remark:
-            written[-1] = (written[-1] + pieces[-1][len(pieces[-1].rstrip()):] if pieces[-1].strip()
-                           else written[-1] + " ") + remark
+            written[-1] = (
+                written[-1] + pieces[-1][len(pieces[-1].rstrip()) :] if pieces[-1].strip() else written[-1] + " "
+            ) + remark
         output += [item + "\n" for item in written[:-1]] + [written[-1] + ending]
     return "".join(output)
 
 
 def indent_of(line: str) -> str:
     """The blanks a line begins with."""
-    return line[:len(line) - len(line.lstrip())]
+    return line[: len(line) - len(line.lstrip())]
 
 
 def margin_of(heading: str) -> str:
@@ -296,7 +305,7 @@ def outside_literals(line: str, change: Callable[[str], str]) -> str:
     parts: list[str] = []
     cursor = 0
     for literal in CHARACTER_LITERAL.finditer(code):
-        parts += [change(code[cursor:literal.start()]), literal.group(0)]
+        parts += [change(code[cursor : literal.start()]), literal.group(0)]
         cursor = literal.end()
     return "".join(parts) + change(code[cursor:]) + comment + "\n"
 
@@ -309,7 +318,7 @@ def renamed_lines(lines: Iterable[str], mapping: Mapping[str, str]) -> list[str]
     def rename(match: re.Match[str], code: str) -> str:
         token = match.group(0)
         replacement = mapping.get(token.lower()) if token[0].isalpha() or token[0] == "_" else None
-        if replacement is None or code[:match.start()].rstrip().endswith("%"):
+        if replacement is None or code[: match.start()].rstrip().endswith("%"):
             return token
         return replacement
 
@@ -336,8 +345,9 @@ class Code:
         self.comments = [comment for _code, comment in parts]
         self.text = "\n".join(code for code, _comment in parts)
         # Character constants hold no names: found places are those of the code around them.
-        self.masked = "\n".join(CHARACTER_LITERAL.sub(lambda match: " " * len(match.group(0)), code)
-                                for code, _comment in parts)
+        self.masked = "\n".join(
+            CHARACTER_LITERAL.sub(lambda match: " " * len(match.group(0)), code) for code, _comment in parts
+        )
         self.edits: list[_Change] = []
 
     def closing(self, opening: int) -> int:

@@ -70,8 +70,10 @@ def resource_binding(analysis: SourceEffects, routine: Routine, resource: str) -
         scopes.append(current)
         current = current.parent
     # The modules that the scopes use whole, and those that these use whole in turn.
-    modules = closure([module for scope in scopes for module in scope.wildcards],
-                      lambda module: analysis.modules[module].wildcards if module in analysis.modules else ())
+    modules = closure(
+        [module for scope in scopes for module in scope.wildcards],
+        lambda module: analysis.modules[module].wildcards if module in analysis.modules else (),
+    )
     candidates = {resource.rsplit("::", 1)[-1]}
     for scope in (*scopes, *(analysis.modules[module] for module in modules if module in analysis.modules)):
         candidates.update(scope.bindings)

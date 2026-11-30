@@ -42,6 +42,7 @@ elements it also assigns, so a statement is rewritten only when
 
 Anything else stays as it is, with the reason in the record.
 """
+
 from __future__ import annotations
 
 import re
@@ -78,8 +79,20 @@ from .forms import Form, strict_form
 from .names import ELEMENTAL, Modules, Names, Unchanged, subscripts_of
 from .specialize import Decider
 
-_OPERATIONS = frozenset({"Level_2_Expr", "Level_2_Unary_Expr", "Add_Operand", "Mult_Operand", "Parenthesis",
-                         "Level_4_Expr", "And_Operand", "Or_Operand", "Equiv_Operand"})
+_OPERATIONS = frozenset(
+    {
+        "Level_2_Expr",
+        "Level_2_Unary_Expr",
+        "Add_Operand",
+        "Mult_Operand",
+        "Parenthesis",
+        "Level_4_Expr",
+        "And_Operand",
+        "Or_Operand",
+        "Equiv_Operand",
+    }
+)
+
 
 class _Section(NamedTuple):
     """The texts of the first and the last element and of the step of a dimension a reference runs over, and of
@@ -120,8 +133,9 @@ class LoweredArrayStatement(Place):
 ArrayStatementRecord = Kept | LoweredArrayStatement
 
 
-def _operands(node: Base | str, names: Names, found: list[Base], scalar_arrays: set[str] | None = None,
-              spread: bool = False) -> None:
+def _operands(
+    node: Base | str, names: Names, found: list[Base], scalar_arrays: set[str] | None = None, spread: bool = False
+) -> None:
     """Collect the array-valued references of an expression into ``found``; raise when it has other parts.
 
     With ``spread``, a SPREAD of a reference is an operand of its own.
@@ -173,8 +187,10 @@ def _sections(reference: Base, names: Names) -> list[_Section]:
     """Each dimension that an array-valued reference runs over."""
     if kind_of(reference) == "Name":
         name = str(reference)
-        return [_Section(f"lbound({name},{axis})", f"ubound({name},{axis})", None, f"size({name},{axis})")
-                for axis in range(1, names.rank(name) + 1)]
+        return [
+            _Section(f"lbound({name},{axis})", f"ubound({name},{axis})", None, f"size({name},{axis})")
+            for axis in range(1, names.rank(name) + 1)
+        ]
     name = str(reference.items[0])
     result: list[_Section] = []
     subscripts = subscripts_of(reference)
@@ -183,10 +199,14 @@ def _sections(reference: Base, names: Names) -> list[_Section]:
     for axis, item in enumerate(subscripts, 1):
         if kind_of(item) == "Subscript_Triplet":
             first, last, step = item.items
-            result.append(_Section(f"lbound({name},{axis})" if first is None else str(first),
-                                   f"ubound({name},{axis})" if last is None else str(last),
-                                   None if step is None else str(step),
-                                   f"size({name},{axis})" if all(part is None for part in item.items) else None))
+            result.append(
+                _Section(
+                    f"lbound({name},{axis})" if first is None else str(first),
+                    f"ubound({name},{axis})" if last is None else str(last),
+                    None if step is None else str(step),
+                    f"size({name},{axis})" if all(part is None for part in item.items) else None,
+                )
+            )
     return result
 
 
@@ -195,8 +215,13 @@ def _element(reference: Base, positions: Iterable[str]) -> str:
     if kind_of(reference) == "Name":
         return f"{reference}({', '.join(positions)})"
     positions = iter(positions)
-    return f"{reference.items[0]}(" + ", ".join(
-        next(positions) if kind_of(item) == "Subscript_Triplet" else str(item) for item in subscripts_of(reference)) + ")"
+    return (
+        f"{reference.items[0]}("
+        + ", ".join(
+            next(positions) if kind_of(item) == "Subscript_Triplet" else str(item) for item in subscripts_of(reference)
+        )
+        + ")"
+    )
 
 
 def _position(variable: str, target: _Section, source: _Section) -> str:
@@ -209,8 +234,15 @@ def _position(variable: str, target: _Section, source: _Section) -> str:
     return f"({source.first}) + {steps} * ({source.step or 1})"
 
 
-def loop_nest(statement: Base, names: Names, number: int, indent: str, prefix: str = Prefix.ARRAY_NEST,
-              shaped: Collection[str] = (), otherwise: Sequence[str] | None = None) -> LoopNest | None:
+def loop_nest(
+    statement: Base,
+    names: Names,
+    number: int,
+    indent: str,
+    prefix: str = Prefix.ARRAY_NEST,
+    shaped: Collection[str] = (),
+    otherwise: Sequence[str] | None = None,
+) -> LoopNest | None:
     """The loop nest for one array assignment, or None when the statement assigns no array of this file.
 
     Its loop variables are ``<prefix><number>_<dimension>``. ``shaped`` are the
@@ -232,8 +264,9 @@ def loop_nest(statement: Base, names: Names, number: int, indent: str, prefix: s
         if not names.array(str(target)):
             return None
     elif kind == "Part_Ref":
-        if (not names.array(str(target.items[0]))
-                or not any(kind_of(item) == "Subscript_Triplet" for item in subscripts_of(target))):
+        if not names.array(str(target.items[0])) or not any(
+            kind_of(item) == "Subscript_Triplet" for item in subscripts_of(target)
+        ):
             return None
     else:
         return None
@@ -251,17 +284,26 @@ def loop_nest(statement: Base, names: Names, number: int, indent: str, prefix: s
     # An element of the target, read anywhere in the value or the mask, a subscript included, would be read after
     # the nest has changed it.
     if name in scalar_arrays or any(
-            str(reference.items[0]).lower() == name
-            and not any(kind_of(item) == "Subscript_Triplet" for item in subscripts_of(reference))
-            for part in (value, mask) if part is not None for reference in walk(part, Fortran2003.Part_Ref)):
+        str(reference.items[0]).lower() == name
+        and not any(kind_of(item) == "Subscript_Triplet" for item in subscripts_of(reference))
+        for part in (value, mask)
+        if part is not None
+        for reference in walk(part, Fortran2003.Part_Ref)
+    ):
         raise Unchanged(f"it reads scalar elements of {name} while assigning to it")
     for operand in (*operands, *masking):
         own = str(operand if kind_of(operand) == "Name" else operand.items[0]).lower()
         if own == name and normalized(operand) != normalized(target):
             raise Unchanged(f"it reads other elements of {name} than it assigns")
     # An assignment under a mask keeps the shape of what it assigns.
-    reshaping = mask is None and whole and names.allocatable(name) and name not in shaped and bool(operands) \
+    reshaping = (
+        mask is None
+        and whole
+        and names.allocatable(name)
+        and name not in shaped
+        and bool(operands)
         and not any(normalized(item) == name for item in operands)
+    )
     if reshaping and otherwise is None:
         raise Unchanged(f"it may give {name} a new shape")
     ranges = _sections(target, names)
@@ -281,8 +323,9 @@ def loop_nest(statement: Base, names: Names, number: int, indent: str, prefix: s
         extents = [section.extent for section in _sections(operands[0], names)]
         lines = _where_shaped(str(target), extents, flag, indent, lines, otherwise)
         variables.append(flag)
-    arrays = sorted({name, *(str(item if kind_of(item) == "Name" else item.items[0]).lower()
-                             for item in (*operands, *masking))})
+    arrays = sorted(
+        {name, *(str(item if kind_of(item) == "Name" else item.items[0]).lower() for item in (*operands, *masking))}
+    )
     return LoopNest(lines, variables, arrays)
 
 
@@ -293,8 +336,11 @@ class _Allocated(Decider):
         self.name = name
 
     def atom(self, node: Base) -> bool | None:
-        asked = kind_of(node) == "Intrinsic_Function_Reference" and str(node.items[0]).lower() == "allocated" \
+        asked = (
+            kind_of(node) == "Intrinsic_Function_Reference"
+            and str(node.items[0]).lower() == "allocated"
             and [str(item).lower() for item in children_of(node.items[1])] == [self.name]
+        )
         return True if asked else None
 
 
@@ -314,8 +360,14 @@ def _allocates(node: Base, name: str, top: Base) -> bool:
         if kind_of(construct) != "If_Construct":
             continue
         place = next(index for index, item in enumerate(construct.content) if item is child)
-        header = next((item for item in reversed(construct.content[:place])
-                       if kind_of(item) in {"If_Then_Stmt", "Else_If_Stmt", "Else_Stmt"}), None)
+        header = next(
+            (
+                item
+                for item in reversed(construct.content[:place])
+                if kind_of(item) in {"If_Then_Stmt", "Else_If_Stmt", "Else_Stmt"}
+            ),
+            None,
+        )
         if header is not None and kind_of(header) != "Else_Stmt" and decider.decide(header.items[0]) is False:
             return True
     return False
@@ -326,8 +378,9 @@ def _deeper(lines: Sequence[str]) -> list[str]:
     return list(lines) if any("'" in line or '"' in line for line in lines) else [INDENT + line for line in lines]
 
 
-def _where_shaped(name: str, extents: Sequence[str], flag: str, indent: str, nest: Sequence[str],
-                  otherwise: Sequence[str]) -> list[str]:
+def _where_shaped(
+    name: str, extents: Sequence[str], flag: str, indent: str, nest: Sequence[str], otherwise: Sequence[str]
+) -> list[str]:
     """The nest of an assignment to the whole of an allocatable array, where the array has the shape that the
     right-hand side gives it already, and the statement ``otherwise``: it allocates the array anew.
 
@@ -336,13 +389,22 @@ def _where_shaped(name: str, extents: Sequence[str], flag: str, indent: str, nes
     question reads no value of either.
     """
     fits = " .and. ".join(f"size({name},{axis}) == {extent}" for axis, extent in enumerate(extents, 1))
-    return [f"{indent}{flag} = 0\n", *wrapped(f"if (allocated({name})) then", indent),
-            *wrapped(f"if ({fits}) {flag} = 1", indent + INDENT), f"{indent}end if\n",
-            *wrapped(f"if ({flag} == 1) then", indent), *nest, f"{indent}else\n", *otherwise, f"{indent}end if\n"]
+    return [
+        f"{indent}{flag} = 0\n",
+        *wrapped(f"if (allocated({name})) then", indent),
+        *wrapped(f"if ({fits}) {flag} = 1", indent + INDENT),
+        f"{indent}end if\n",
+        *wrapped(f"if ({flag} == 1) then", indent),
+        *nest,
+        f"{indent}else\n",
+        *otherwise,
+        f"{indent}end if\n",
+    ]
 
 
-def _elements_of(text: str, operands: Sequence[Base], names: Names, variables: Sequence[str],
-                 ranges: Sequence[_Section]) -> str:
+def _elements_of(
+    text: str, operands: Sequence[Base], names: Names, variables: Sequence[str], ranges: Sequence[_Section]
+) -> str:
     """An array expression's text with each of its array-valued ``operands`` replaced by the element that belongs
     to the nest's position, the assigned section running over ``ranges`` with ``variables``.
 
@@ -351,16 +413,21 @@ def _elements_of(text: str, operands: Sequence[Base], names: Names, variables: S
     """
     replaced: dict[str, str] = {}
     for operand in operands:
-        source, dimension = _spread(operand, names) if kind_of(operand) == "Intrinsic_Function_Reference" \
-            else (operand, 0)
-        mine = [(variable, section) for axis, (variable, section) in enumerate(zip(variables, ranges, strict=True), 1)
-                if axis != dimension]
+        source, dimension = (
+            _spread(operand, names) if kind_of(operand) == "Intrinsic_Function_Reference" else (operand, 0)
+        )
+        mine = [
+            (variable, section)
+            for axis, (variable, section) in enumerate(zip(variables, ranges, strict=True), 1)
+            if axis != dimension
+        ]
         own = _sections(source, names)
         if len(own) != len(mine) or len(mine) != len(ranges) - bool(dimension):
             raise Unchanged("its arrays do not have the same number of dimensions: " + spaced(operand))
         key = spaced(operand)
-        replaced[key] = _element(source, [_position(variable, section, other)
-                                          for (variable, section), other in zip(mine, own, strict=True)])
+        replaced[key] = _element(
+            source, [_position(variable, section, other) for (variable, section), other in zip(mine, own, strict=True)]
+        )
         if key not in text:
             raise Unchanged("the statement could not be taken apart")
     return _substituted(text, replaced)
@@ -371,8 +438,10 @@ def _substituted(text: str, replaced: dict[str, str]) -> str:
     if not replaced:
         return text
     # Longer references first: a section holds its array's name.
-    pattern = "|".join(r"(?<![\w%])" + re.escape(key) + (r"(?!\w)(?!\s*\()" if re.fullmatch(r"\w+", key) else "")
-                       for key in sorted(replaced, key=len, reverse=True))
+    pattern = "|".join(
+        r"(?<![\w%])" + re.escape(key) + (r"(?!\w)(?!\s*\()" if re.fullmatch(r"\w+", key) else "")
+        for key in sorted(replaced, key=len, reverse=True)
+    )
     return re.sub(pattern, lambda match: replaced[match.group(0)], text)
 
 
@@ -380,9 +449,13 @@ def _spread(call: Base, names: Names) -> tuple[Base, int]:
     """The reference that a SPREAD repeats and the dimension it repeats it along, a constant."""
     arguments = _arguments(call, ("source", "dim", "ncopies"))
     source, dimension = arguments.get("source"), arguments.get("dim")
-    if source is None or dimension is None or kind_of(dimension) != "Int_Literal_Constant" \
-            or kind_of(source) not in {"Name", "Part_Ref"} or not names.rank(str(
-                source if kind_of(source) == "Name" else source.items[0])):
+    if (
+        source is None
+        or dimension is None
+        or kind_of(dimension) != "Int_Literal_Constant"
+        or kind_of(source) not in {"Name", "Part_Ref"}
+        or not names.rank(str(source if kind_of(source) == "Name" else source.items[0]))
+    ):
         raise Unchanged("a SPREAD repeats no array along a constant dimension: " + spaced(call))
     return source, int(str(dimension))
 
@@ -424,8 +497,9 @@ def _assignments(nodes: Iterable[Base]) -> Iterator[tuple[Base, Base | None, Bas
             yield node, None, node
 
 
-def lower_array_statements(text: str, procedures: Iterable[str], sources: Sequence[str] = (),
-                           shaped: Collection[tuple[str, str]] = ()) -> tuple[str, list[ArrayStatementRecord]]:
+def lower_array_statements(
+    text: str, procedures: Iterable[str], sources: Sequence[str] = (), shaped: Collection[tuple[str, str]] = ()
+) -> tuple[str, list[ArrayStatementRecord]]:
     """Rewrite the array assignments outside loops in the selected procedures of one source.
 
     ``procedures`` are ``module::name`` values or globs, as in a selection.
@@ -459,13 +533,16 @@ def lower_array_statements(text: str, procedures: Iterable[str], sources: Sequen
             # Where the statement may give the array a new shape, it runs as it stands, a level deeper; where it can
             # only allocate the array, it stays as it is.
             inner = indent + (INDENT if condition is not None else "")
-            otherwise = wrapped(spaced(statement), inner + INDENT) if condition is not None \
-                else _deeper(lines[first - 1:last])
+            otherwise = (
+                wrapped(spaced(statement), inner + INDENT)
+                if condition is not None
+                else _deeper(lines[first - 1 : last])
+            )
             target = statement.items[1].items[0] if kind_of(statement) == "Where_Stmt" else statement.items[0]
             if kind_of(target) == "Name" and _allocates(node, str(target).lower(), execution):
                 otherwise = None
             try:
-                if getattr(node.item, "label", None) is not None or shares_lines(lines[first - 1:last]):
+                if getattr(node.item, "label", None) is not None or shares_lines(lines[first - 1 : last]):
                     if loop_nest(statement, names, 0, indent, shaped=own) is None:
                         continue
                     raise Unchanged("it is labelled or shares its line with another statement")
@@ -480,25 +557,32 @@ def lower_array_statements(text: str, procedures: Iterable[str], sources: Sequen
                 nest = [*wrapped(f"if ({condition}) then", indent), *nest, indent + "end if\n"]
             edits.append(Edit(first, last, nest))
             added.extend(made.variables)
-            records.append({**record, "lowered": True, "tag": f"{numbers.fresh()}_", "arrays": made.arrays,
-                            "text": spaced(node)})
+            records.append(
+                {**record, "lowered": True, "tag": f"{numbers.fresh()}_", "arrays": made.arrays, "text": spaced(node)}
+            )
         rewrite.declare(scope.node, [f"integer :: {', '.join(added)}"] if added else [], wrap=True)
     return rewrite.result(), records
 
 
 # The reductions of arrays that a nest may hold, with the keywords of their arguments.
-_REDUCTIONS: dict[str, tuple[str, ...]] = {"sum": ("array", "dim", "mask"), "dot_product": ("vector_a", "vector_b"),
-                                           "count": ("mask", "dim", "kind"), "any": ("mask", "dim"),
-                                           "all": ("mask", "dim"), "maxval": ("array", "dim", "mask"),
-                                           "minval": ("array", "dim", "mask")}
+_REDUCTIONS: dict[str, tuple[str, ...]] = {
+    "sum": ("array", "dim", "mask"),
+    "dot_product": ("vector_a", "vector_b"),
+    "count": ("mask", "dim", "kind"),
+    "any": ("mask", "dim"),
+    "all": ("mask", "dim"),
+    "maxval": ("array", "dim", "mask"),
+    "minval": ("array", "dim", "mask"),
+}
 # The reductions whose result no order of the elements changes, with the operator of a ``!$fort reduction`` line
 # that says so; a sum is one where it adds integers.
 _ORDER_FREE = {"count": "+", "any": ".or.", "all": ".and.", "maxval": "max", "minval": "min"}
 # The words of a type's text that name no constant.
 _TYPE_WORDS = frozenset({"real", "integer", "double", "precision", "kind"})
 # The intrinsic functions whose result has the type of their arguments, element by element.
-_TYPE_KEEPING = frozenset({"abs", "min", "max", "sqrt", "exp", "log", "log10", "sin", "cos", "tan", "sign", "mod",
-                           "modulo", "spread"})
+_TYPE_KEEPING = frozenset(
+    {"abs", "min", "max", "sqrt", "exp", "log", "log10", "sin", "cos", "tan", "sign", "mod", "modulo", "spread"}
+)
 
 
 class SectionOperationRecord(Place):
@@ -525,8 +609,11 @@ def _affine(text: str, names: Names) -> Form | None:
     form = strict_form(text)
     if form is None:
         return None
-    constants = {name for name in form.names() if (found := names.find(name)) is not None and found.bounds is None
-                 and "parameter" in found.attributes}
+    constants = {
+        name
+        for name in form.names()
+        if (found := names.find(name)) is not None and found.bounds is None and "parameter" in found.attributes
+    }
     return form.given({name: Form() for name in constants})
 
 
@@ -542,17 +629,28 @@ def _declared_shape(reference: Base, names: Names) -> list[_Section]:
     """Each dimension that a reference runs over, with the bounds its declaration gives where it names none."""
     name = str(reference if kind_of(reference) == "Name" else reference.items[0])
     found = names.find(name)
-    bounds = [found.bounds[start:end] for start, end in top_level_parts(found.bounds, ",")] \
-        if found is not None and found.bounds else []
+    bounds = (
+        [found.bounds[start:end] for start, end in top_level_parts(found.bounds, ",")]
+        if found is not None and found.bounds
+        else []
+    )
     declared = [(part.split(":", 1) if ":" in part else ["1", part]) for part in bounds]
     sections = _sections(reference, names)
-    axes = [axis for axis, item in enumerate(subscripts_of(reference)) if kind_of(item) == "Subscript_Triplet"] \
-        if kind_of(reference) == "Part_Ref" else list(range(len(sections)))
+    axes = (
+        [axis for axis, item in enumerate(subscripts_of(reference)) if kind_of(item) == "Subscript_Triplet"]
+        if kind_of(reference) == "Part_Ref"
+        else list(range(len(sections)))
+    )
     shaped: list[_Section] = []
     for axis, section in zip(axes, sections, strict=True):
         low, high = declared[axis] if axis < len(declared) else ("", "")
-        shaped.append(_Section(low if section.first.startswith("lbound(") else section.first,
-                               high if section.last.startswith("ubound(") else section.last, section.step))
+        shaped.append(
+            _Section(
+                low if section.first.startswith("lbound(") else section.first,
+                high if section.last.startswith("ubound(") else section.last,
+                section.step,
+            )
+        )
     return shaped
 
 
@@ -611,8 +709,11 @@ def _element_type(arguments: Iterable[Base], names: Names) -> str:
                 raise Unchanged("the elements combine numbers of different kinds")
             # The type as the declaration writes it, which names its kind where the procedure sees that name.
             dtype = written[found[0][1]]
-            unseen = [name for name in re.findall(r"[a-z_]\w*", dtype.lower())
-                      if name not in _TYPE_WORDS and names.find(name) is None]
+            unseen = [
+                name
+                for name in re.findall(r"[a-z_]\w*", dtype.lower())
+                if name not in _TYPE_WORDS and names.find(name) is None
+            ]
             if unseen:
                 raise Unchanged(f"the kind of the elements, {dtype}, has no name in the procedure")
             return dtype
@@ -634,8 +735,7 @@ def _reduction(call: Base, names: Names, number: int, indent: str, alone: bool =
     function = str(call.items[0]).lower()
     keywords = _REDUCTIONS[function]
     given = children_of(call.items[1])
-    if keywords[1] == "dim" and len(given) > 1 and kind_of(given[1]) != "Actual_Arg_Spec" \
-            and _logical(given[1], names):
+    if keywords[1] == "dim" and len(given) > 1 and kind_of(given[1]) != "Actual_Arg_Spec" and _logical(given[1], names):
         # The form without DIM: a LOGICAL second argument is the mask.
         keywords = tuple(keyword for keyword in keywords if keyword != "dim")
     arguments = _arguments(call, keywords)
@@ -661,8 +761,10 @@ def _reduction(call: Base, names: Names, number: int, indent: str, alone: bool =
     ranges = _sections(reference, names)
     value = f"{Prefix.SECTION_LOOP}{number}"
     variables = [f"{value}_{axis}" for axis in range(1, len(ranges) + 1)]
-    elements = [None if part is None else _elements_of(spaced(part), found, names, variables, ranges)
-                for part, found in zip(parts, operands, strict=True)]
+    elements = [
+        None if part is None else _elements_of(spaced(part), found, names, variables, ranges)
+        for part, found in zip(parts, operands, strict=True)
+    ]
     again: list[str] = []
     if function in {"sum", "maxval", "minval"}:
         dtype = _element_type(parts[:1], names)
@@ -671,8 +773,10 @@ def _reduction(call: Base, names: Names, number: int, indent: str, alone: bool =
         taken = elements[1]
         if function != "sum" and not integer:
             if not alone:
-                raise Unchanged(f"{function} of reals in a nest: its loops cannot give the NaN or the infinity it gives "
-                                "where it takes no other element")
+                raise Unchanged(
+                    f"{function} of reals in a nest: its loops cannot give the NaN or the infinity it gives "
+                    "where it takes no other element"
+                )
             compared = f"({elements[0]}) == ({elements[0]})"
             taken = compared if taken is None else f"({taken}) .and. {compared}"
             again = wrapped(f"if ({value} == {first}) {value} = {spaced(call)}", indent)
@@ -735,13 +839,17 @@ def _found(part: Base, names: Names) -> list[Base]:
 
 def _outermost_reductions(value: Base) -> list[Base]:
     """The array reductions in an expression that stand in no other one, in the order of the source."""
-    calls = [node for node in walk(value) if kind_of(node) == "Intrinsic_Function_Reference"
-             and str(node.items[0]).lower() in _REDUCTIONS]
+    calls = [
+        node
+        for node in walk(value)
+        if kind_of(node) == "Intrinsic_Function_Reference" and str(node.items[0]).lower() in _REDUCTIONS
+    ]
     return [call for call in calls if not any(other is not call and call in walk(other) for other in calls)]
 
 
-def _section_statement(statement: Base, names: Names, numbers: Numbered, indent: str, nested: bool = True
-                       ) -> _Written | None:
+def _section_statement(
+    statement: Base, names: Names, numbers: Numbered, indent: str, nested: bool = True
+) -> _Written | None:
     """What computes one assignment whose array operations the front end cannot take: the loops of its
     reductions, then the statement, or, in a nest, the loops it stands for; None where it holds no such operation.
 
@@ -759,8 +867,12 @@ def _section_statement(statement: Base, names: Names, numbers: Numbered, indent:
         if key not in text:
             raise Unchanged("the statement could not be taken apart")
         text = text.replace(key, f"{Prefix.SECTION_LOOP}{numbers.taken}", 1)
-        written = _Written([*written.lines, *reduced.lines], [*written.variables, *reduced.variables],
-                           [*written.declarations, *reduced.declarations], [*written.loops, *reduced.loops])
+        written = _Written(
+            [*written.lines, *reduced.lines],
+            [*written.variables, *reduced.variables],
+            [*written.declarations, *reduced.declarations],
+            [*written.loops, *reduced.loops],
+        )
     if not nested:
         return _Written([*written.lines, *wrapped(text, indent)], *written[1:]) if written.lines else None
     assignment = Fortran2003.Assignment_Stmt(text) if written.lines else statement
@@ -768,17 +880,26 @@ def _section_statement(statement: Base, names: Names, numbers: Numbered, indent:
     sections: list[Base] = []
     if kind_of(target) == "Part_Ref" and any(kind_of(item) == "Subscript_Triplet" for item in subscripts_of(target)):
         sections.append(target)
-        sections += [item for item in walk(assignment.items[2])
-                     if kind_of(item) == "Part_Ref" and any(kind_of(sub) == "Subscript_Triplet"
-                                                            for sub in subscripts_of(item))]
-    partial = [item for item in sections if any(kind_of(sub) == "Subscript_Triplet" and any(sub.items)
-                                                for sub in subscripts_of(item))]
+        sections += [
+            item
+            for item in walk(assignment.items[2])
+            if kind_of(item) == "Part_Ref" and any(kind_of(sub) == "Subscript_Triplet" for sub in subscripts_of(item))
+        ]
+    partial = [
+        item
+        for item in sections
+        if any(kind_of(sub) == "Subscript_Triplet" and any(sub.items) for sub in subscripts_of(item))
+    ]
     if partial and _runs_long(partial, names):
         made = loop_nest(assignment, names, numbers.take(), indent, prefix=Prefix.SECTION_LOOP)
         if made is None:
             raise Unchanged("it assigns no array of this file")
-        return _Written([*written.lines, *made.lines], [*written.variables, *made.variables], written.declarations,
-                        [*written.loops, "assignment"])
+        return _Written(
+            [*written.lines, *made.lines],
+            [*written.variables, *made.variables],
+            written.declarations,
+            [*written.loops, "assignment"],
+        )
     if not written.lines:
         return None
     return _Written([*written.lines, *wrapped(text, indent)], *written[1:])
@@ -790,8 +911,9 @@ def _in_nest(node: Base, top: Base) -> bool:
     return bool(loops) and not any(kind_of(item) == "Call_Stmt" for item in walk(loops[-1]))
 
 
-def lower_section_operations(text: str, procedures: Iterable[str], sources: Sequence[str] = ()
-                             ) -> tuple[str, list[SectionOperationRecord]]:
+def lower_section_operations(
+    text: str, procedures: Iterable[str], sources: Sequence[str] = ()
+) -> tuple[str, list[SectionOperationRecord]]:
     """Write the array operations of run-time extent in the nests of the selected procedures as the loops they are.
 
     The front end takes a section in a nest only where its extent is a
@@ -848,22 +970,31 @@ def lower_section_operations(text: str, procedures: Iterable[str], sources: Sequ
             condition, statement = (node.items[0], node.items[1]) if kind == "If_Stmt" else (None, node)
             # A statement of its own: not the action of a one-line IF (taken with it), WHERE or FORALL.
             nested = id(node) not in outside
-            if kind_of(statement) != "Assignment_Stmt" or getattr(node, "item", None) is None \
-                    or nested and not _in_nest(node, execution):
+            if (
+                kind_of(statement) != "Assignment_Stmt"
+                or getattr(node, "item", None) is None
+                or nested
+                and not _in_nest(node, execution)
+            ):
                 continue
             first, last = line_span(node)
             indent = indent_of(lines[first - 1])
             taken = numbers.taken
             try:
-                written = _section_statement(statement, names, numbers,
-                                             indent + (INDENT if condition is not None else ""), nested)
-                if written is not None and (getattr(node.item, "label", None) is not None
-                                            or shares_lines(lines[first - 1:last])):
+                written = _section_statement(
+                    statement, names, numbers, indent + (INDENT if condition is not None else ""), nested
+                )
+                if written is not None and (
+                    getattr(node.item, "label", None) is not None or shares_lines(lines[first - 1 : last])
+                ):
                     raise Unchanged("it is labelled or shares its line with another statement")
             except Unchanged as reason:
                 numbers.taken = taken
-                if _outermost_reductions(statement.items[2]) or nested and any(
-                        kind_of(item) == "Subscript_Triplet" and any(item.items) for item in walk(statement)):
+                if (
+                    _outermost_reductions(statement.items[2])
+                    or nested
+                    and any(kind_of(item) == "Subscript_Triplet" and any(item.items) for item in walk(statement))
+                ):
                     records.append({"procedure": scope.qualified, "line": first, "reason": str(reason)})
                 continue
             if written is None:

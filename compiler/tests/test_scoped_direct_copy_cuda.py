@@ -1,4 +1,5 @@
 """DIRECT uses exact DMA operations and preserves sparse mirrors and host holes."""
+
 import os
 import shutil
 import subprocess
@@ -6,8 +7,8 @@ from pathlib import Path
 
 import pytest
 
-RUNTIME = Path(__file__).resolve().parents[1] / 'runtime'
-CLIENT = r'''
+RUNTIME = Path(__file__).resolve().parents[1] / "runtime"
+CLIENT = r"""
 #include "scoped_runtime.h"
 #include <cuda_runtime.h>
 #include <cassert>
@@ -83,32 +84,53 @@ int main(int argc,char **argv){
   ck(cudaMemcpy(got.data(),device,N*sizeof(double),cudaMemcpyDeviceToHost));assert(got==host);
   check(fort_scope_gpu_leave(c,previous));check(fort_scope_close(c));std::puts("exact direct copies accepted");
 }
-'''
+"""
 
 
-@pytest.fixture(scope='module')
+@pytest.fixture(scope="module")
 def direct_executable(tmp_path_factory):
-    nvcc = shutil.which('nvcc')
-    host = shutil.which('g++-14') or shutil.which('g++')
+    nvcc = shutil.which("nvcc")
+    host = shutil.which("g++-14") or shutil.which("g++")
     if not nvcc or not host:
-        pytest.skip('CUDA toolkit unavailable')
-    directory = tmp_path_factory.mktemp('scoped_direct_copy')
-    client = directory / 'client.cu'
+        pytest.skip("CUDA toolkit unavailable")
+    directory = tmp_path_factory.mktemp("scoped_direct_copy")
+    client = directory / "client.cu"
     client.write_text(CLIENT)
-    target = directory / 'run'
-    result = subprocess.run([nvcc, '-O3', '-std=c++17', '-ccbin', host, '-arch=sm_86',
-                             '-DFORT_SCOPE_TEST_FAULTS', '-I', str(RUNTIME), str(client),
-                             str(RUNTIME / 'scoped_runtime.cu'), '-o', str(target)],
-                            capture_output=True, text=True, timeout=180)
+    target = directory / "run"
+    result = subprocess.run(
+        [
+            nvcc,
+            "-O3",
+            "-std=c++17",
+            "-ccbin",
+            host,
+            "-arch=sm_86",
+            "-DFORT_SCOPE_TEST_FAULTS",
+            "-I",
+            str(RUNTIME),
+            str(client),
+            str(RUNTIME / "scoped_runtime.cu"),
+            "-o",
+            str(target),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=180,
+    )
     assert result.returncode == 0, result.stdout + result.stderr
     return target
 
 
 @pytest.mark.cuda
-@pytest.mark.parametrize('mode', ['normal', 'bytes', 'budget'])
+@pytest.mark.parametrize("mode", ["normal", "bytes", "budget"])
 def test_direct_transport_exact_mirrors_without_staging(direct_executable, mode):
-    result = subprocess.run([str(direct_executable), mode], capture_output=True, text=True,
-                            env={**os.environ, 'FORT_RUNTIME_TRACE': '1'}, timeout=30)
+    result = subprocess.run(
+        [str(direct_executable), mode],
+        capture_output=True,
+        text=True,
+        env={**os.environ, "FORT_RUNTIME_TRACE": "1"},
+        timeout=30,
+    )
     if result.returncode == 77:
-        pytest.skip('CUDA device unavailable')
+        pytest.skip("CUDA device unavailable")
     assert result.returncode == 0, result.stdout + result.stderr

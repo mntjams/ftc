@@ -1,4 +1,5 @@
 """What one export works out once about the sources and then asks for again and again."""
+
 from __future__ import annotations
 
 import re
@@ -101,7 +102,8 @@ def _bound_procedures(analysis: SourceEffects) -> BoundProcedures:
                 if kind_of(binding) == "Generic_Binding":
                     names = binding.items[2]
                     generics.setdefault((owner, str(binding.items[1]).lower()), set()).update(
-                        str(item).lower() for item in (children_of(names) if kind_of(names) != "Name" else (names,)))
+                        str(item).lower() for item in (children_of(names) if kind_of(names) != "Name" else (names,))
+                    )
                     continue
                 if kind_of(binding) != "Specific_Binding":
                     continue

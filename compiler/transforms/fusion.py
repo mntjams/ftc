@@ -241,8 +241,9 @@ def optimize_function(
             # private scalar is defined before every per-iteration read and
             # has no escaping value. Reusing such a temporary's source name
             # does not carry a value between passes.
-            if (block_writes(left.body) & block_reads(right.body)
-                    - {s for s in function.symbols if s.rank} - set(right.private_symbols)):
+            if block_writes(left.body) & block_reads(right.body) - {s for s in function.symbols if s.rank} - set(
+                right.private_symbols
+            ):
                 reports.append(f"{label}: skipped (scalar lifetime crosses source passes)")
                 continue
             fused = _merge(left, right, bindings)

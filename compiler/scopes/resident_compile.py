@@ -1,4 +1,5 @@
 """Compile exported entries for the device, and settle which of them are used."""
+
 from __future__ import annotations
 
 import json
@@ -27,9 +28,15 @@ REPORT_FILE = "compiler-report.json"
 DEVICE_ENTRIES_FILE = "device-entries.json"
 
 
-def compile_resident_entry(source: str, entry: str, directory: Path, *, host_threads: int = HOST_THREADS,
-                           injective: tuple[str, ...] = (), independent: tuple[IndependentLoop, ...] = ()
-                           ) -> dict[str, Any]:
+def compile_resident_entry(
+    source: str,
+    entry: str,
+    directory: Path,
+    *,
+    host_threads: int = HOST_THREADS,
+    injective: tuple[str, ...] = (),
+    independent: tuple[IndependentLoop, ...] = (),
+) -> dict[str, Any]:
     """Compile one entry for forced device placement and write its sources.
 
     The directory receives the entry's sources, the common header they
@@ -48,8 +55,15 @@ def compile_resident_entry(source: str, entry: str, directory: Path, *, host_thr
     except ValueError as error:
         raise CompilationError(str(error)) from error
     options = CompilerOptions(opt_level=_OPT_LEVEL, injective_arrays=injective, independent_loops=independent)
-    report = emit_kernel_entry(Path(source).resolve(), entry, directory, options=options, offload_config=config,
-                               common_header=_COMMON_HEADER, runtime=False)
+    report = emit_kernel_entry(
+        Path(source).resolve(),
+        entry,
+        directory,
+        options=options,
+        offload_config=config,
+        common_header=_COMMON_HEADER,
+        runtime=False,
+    )
     (directory / REPORT_FILE).write_text(json.dumps(report, indent=2) + "\n")
     return report
 
@@ -74,8 +88,14 @@ _Outcome = tuple[dict[str, Any] | None, str | None]
 def _attempt(job: _Job) -> _Outcome:
     """Compile one entry: its report and None, or None and why it does not compile."""
     try:
-        return compile_resident_entry(job.source, job.entry, job.directory, host_threads=job.host_threads,
-                                      injective=job.injective, independent=job.independent), None
+        return compile_resident_entry(
+            job.source,
+            job.entry,
+            job.directory,
+            host_threads=job.host_threads,
+            injective=job.injective,
+            independent=job.independent,
+        ), None
     except CompilationError as error:
         return None, str(error)
 
@@ -168,11 +188,21 @@ def _job(region: Mapping[str, Any], directory: Path, host_threads: int) -> _Job:
     from compiler.driver.options import IndependentLoop
 
     checked = {requirement["resource"] for requirement in region.get("injective", ())}
-    return _Job(region["input_path"], region["entry"], directory / region["source_identity"][:ID_LENGTH], host_threads,
-                tuple(parameter["name"] for parameter in region["parameters"]
-                      if parameter["rank"] and parameter["resource"] in checked),
-                tuple(IndependentLoop(item["first_line"], item["last_line"], item["loops"], tuple(item["private"]))
-                      for item in region.get("independent", ())))
+    return _Job(
+        region["input_path"],
+        region["entry"],
+        directory / region["source_identity"][:ID_LENGTH],
+        host_threads,
+        tuple(
+            parameter["name"]
+            for parameter in region["parameters"]
+            if parameter["rank"] and parameter["resource"] in checked
+        ),
+        tuple(
+            IndependentLoop(item["first_line"], item["last_line"], item["loops"], tuple(item["private"]))
+            for item in region.get("independent", ())
+        ),
+    )
 
 
 def _judge(report: dict[str, Any] | None, reason: str | None) -> dict[str, Any] | None:
@@ -185,8 +215,13 @@ def _judge(report: dict[str, Any] | None, reason: str | None) -> dict[str, Any] 
     return {"reason": "Resident GPU entry contains native-only regions", "regions": unavailable}
 
 
-def _compile_pending(extracted: Mapping[str, Any], directory: Path, host_threads: int,
-                     expand: Callable[[dict[str, Any]], Mapping[str, Any]] | None, attempts: _Attempts) -> _Compiled:
+def _compile_pending(
+    extracted: Mapping[str, Any],
+    directory: Path,
+    host_threads: int,
+    expand: Callable[[dict[str, Any]], Mapping[str, Any]] | None,
+    attempts: _Attempts,
+) -> _Compiled:
     """Compile the exported entries in their order, each unless a span it is an alternative of compiled.
 
     An entry that fails and holds others goes to ``tried`` for what was
@@ -202,9 +237,13 @@ def _compile_pending(extracted: Mapping[str, Any], directory: Path, host_threads
         if not _counts(region, compiled.tried):
             continue
         job = _job(region, directory, host_threads)
-        span = {"procedure": region["procedure"], "source": region["source"], "first_line": region["first_line"],
-                "last_line": region["last_line"],
-                **({"alternative_of": region["alternative_of"]} if "alternative_of" in region else {})}
+        span = {
+            "procedure": region["procedure"],
+            "source": region["source"],
+            "first_line": region["first_line"],
+            "last_line": region["last_line"],
+            **({"alternative_of": region["alternative_of"]} if "alternative_of" in region else {}),
+        }
         key = _Span(region["procedure"], region["first_line"], region["last_line"])
         report, reason = attempts.result(job)
         failure = _judge(report, reason)
@@ -229,10 +268,15 @@ def _compile_pending(extracted: Mapping[str, Any], directory: Path, host_threads
 
 def _why_inside(key: _Span, records: Iterable[Mapping[str, Any]]) -> list[str]:
     """Why what a span holds did not compile either, for the report."""
-    return sorted({": ".join([item["reason"], *(region["reason"] for region in item.get("regions", ())
-                                                if region.get("reason"))])
-                   for item in records if item["procedure"] == key.procedure
-                   and [key.first_line, key.last_line] in item.get("alternative_of", ())})
+    return sorted(
+        {
+            ": ".join(
+                [item["reason"], *(region["reason"] for region in item.get("regions", ()) if region.get("reason"))]
+            )
+            for item in records
+            if item["procedure"] == key.procedure and [key.first_line, key.last_line] in item.get("alternative_of", ())
+        }
+    )
 
 
 def _settle(extracted: Mapping[str, Any], compiled: _Compiled) -> dict[str, Any]:
@@ -243,27 +287,49 @@ def _settle(extracted: Mapping[str, Any], compiled: _Compiled) -> dict[str, Any]
     compile.
     """
     tried = compiled.tried
-    fruitful = {(item["region"]["procedure"], *span) for item in compiled.entries
-                for span in item["region"].get("alternative_of", ())}
+    fruitful = {
+        (item["region"]["procedure"], *span)
+        for item in compiled.entries
+        for span in item["region"].get("alternative_of", ())
+    }
     opened = {key for key in tried if key in fruitful}
     failed = [*extracted["rejected"], *compiled.expanded_rejected, *compiled.rejected]
     unexplained = (*failed, *(item.rejection for item in tried.values()))
     rejected = [item for item in failed if _counts(item, opened)]
-    rejected += [{**item.rejection, **item.host_code, "inside": _why_inside(key, unexplained)}
-                 for key, item in tried.items() if key not in opened and _counts(item.rejection, opened)]
+    rejected += [
+        {**item.rejection, **item.host_code, "inside": _why_inside(key, unexplained)}
+        for key, item in tried.items()
+        if key not in opened and _counts(item.rejection, opened)
+    ]
     rejected.sort(key=lambda item: (item["source"], item["first_line"], item["last_line"]))
-    descended = [{name: value for name, value in item.rejection.items() if name != "alternative_of"}
-                 for key, item in tried.items() if key in opened]
-    return {"version": 1, "kind": "resident_device_entries", "source_inputs": extracted["source_inputs"],
-            "entries": compiled.entries, "rejected": rejected, "descended": descended,
-            "host_statements": [item for item in (*extracted.get("host_statements", ()),
-                                                  *compiled.expanded_host_statements)
-                                if item.get("alternative_of") and _counts(item, opened)]}
+    descended = [
+        {name: value for name, value in item.rejection.items() if name != "alternative_of"}
+        for key, item in tried.items()
+        if key in opened
+    ]
+    return {
+        "version": 1,
+        "kind": "resident_device_entries",
+        "source_inputs": extracted["source_inputs"],
+        "entries": compiled.entries,
+        "rejected": rejected,
+        "descended": descended,
+        "host_statements": [
+            item
+            for item in (*extracted.get("host_statements", ()), *compiled.expanded_host_statements)
+            if item.get("alternative_of") and _counts(item, opened)
+        ],
+    }
 
 
-def compile_resident_entries(extracted: Mapping[str, Any], directory: Path, *, host_threads: int = HOST_THREADS,
-                             expand: Callable[[dict[str, Any]], Mapping[str, Any]] | None = None,
-                             pool: ProcessPoolExecutor | None = None) -> dict[str, Any]:
+def compile_resident_entries(
+    extracted: Mapping[str, Any],
+    directory: Path,
+    *,
+    host_threads: int = HOST_THREADS,
+    expand: Callable[[dict[str, Any]], Mapping[str, Any]] | None = None,
+    pool: ProcessPoolExecutor | None = None,
+) -> dict[str, Any]:
     """Compile every exported entry; keep those whose regions all run on the device.
 
     An entry that the compiler rejects, or that would leave a region on the

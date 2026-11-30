@@ -1,4 +1,5 @@
 """Exported resident entries are compiled in process, exactly as the command line compiles them."""
+
 import json
 import os
 import re
@@ -55,23 +56,30 @@ def test_supported_entries_are_written_and_a_rejected_span_stays_with_the_caller
     exported = export(tmp_path)
     record = compile_resident_entries(exported, tmp_path / "entries")
     assert json.loads((tmp_path / "entries/device-entries.json").read_text()) == json.loads(json.dumps(record))
-    item, = record["entries"]
+    (item,) = record["entries"]
     assert item["region"]["procedure"] == "fields::step"
     directory = Path(item["directory"])
     assert directory.name == item["region"]["source_identity"][:16]
     # The entry's own files: the scoped runtime they include is the one the application builds once.
     assert {path.name for path in directory.iterdir()} == {
-        "shared_entry.cu", "shared_interface.f90", "runtime.hpp", "compiler-report.json"}
+        "shared_entry.cu",
+        "shared_interface.f90",
+        "runtime.hpp",
+        "compiler-report.json",
+    }
     report = json.loads((directory / "compiler-report.json").read_text())
     assert report["supported"]
     assert report["scoped"] == json.loads(json.dumps(item["entry"]))
     assert all(region["gpu_available"] for region in item["entry"]["region_execution"])
     assert item["entry"]["argument_order"][:2] == ["context", "mode"]
     # The loop-carried nest is the compiler's rejection, with the span the caller keeps native.
-    rejection, = record["rejected"]
+    (rejection,) = record["rejected"]
     original = next(entry for entry in exported["entries"] if entry["procedure"] == "fields::carried")
     assert (rejection["procedure"], rejection["first_line"], rejection["last_line"]) == (
-        "fields::carried", original["first_line"], original["last_line"])
+        "fields::carried",
+        original["first_line"],
+        original["last_line"],
+    )
     assert "Cannot parallelize" in rejection["reason"]
     assert not (tmp_path / "entries" / original["source_identity"][:16]).exists()
 
@@ -80,25 +88,52 @@ def test_entries_compiled_at_the_same_time_are_those_compiled_one_by_one(tmp_pat
     exported = export(tmp_path)
     pool = compiling_pool(2)
     try:
-        records = [compile_resident_entries(exported, tmp_path / name, pool=using)
-                   for name, using in (("one", None), ("two", pool))]
+        records = [
+            compile_resident_entries(exported, tmp_path / name, pool=using)
+            for name, using in (("one", None), ("two", pool))
+        ]
     finally:
         pool.shutdown()
-    one, two = (json.dumps(record).replace(str(tmp_path / name), "@") for record, name in zip(records, ("one", "two"), strict=True))
+    one, two = (
+        json.dumps(record).replace(str(tmp_path / name), "@")
+        for record, name in zip(records, ("one", "two"), strict=True)
+    )
     assert one == two
-    files = [sorted((path.relative_to(tmp_path / name), path.read_bytes()) for path in (tmp_path / name).rglob("*")
-                    if path.is_file() and path.name != "device-entries.json") for name in ("one", "two")]
+    files = [
+        sorted(
+            (path.relative_to(tmp_path / name), path.read_bytes())
+            for path in (tmp_path / name).rglob("*")
+            if path.is_file() and path.name != "device-entries.json"
+        )
+        for name in ("one", "two")
+    ]
     assert files[0] == files[1]
 
 
 def test_in_process_compilation_writes_the_entry_as_the_command_line_writes_it(tmp_path):
-    entry, = export(tmp_path, ("fields::step",))["entries"]
+    (entry,) = export(tmp_path, ("fields::step",))["entries"]
     report = compile_resident_entry(entry["input_path"], entry["entry"], tmp_path / "direct")
-    command = [sys.executable, "-m", "compiler", "--input", entry["input_path"], "--kernel", entry["entry"],
-               "--opt-level", "1", "--json", "--output-dir", str(tmp_path / "cli"),
-               "--common-header", "runtime.hpp", "--host-threads", "4"]
-    result = subprocess.run(command, cwd=ROOT, env={**os.environ, "PYTHONPATH": str(ROOT)},
-                            capture_output=True, text=True, check=True)
+    command = [
+        sys.executable,
+        "-m",
+        "compiler",
+        "--input",
+        entry["input_path"],
+        "--kernel",
+        entry["entry"],
+        "--opt-level",
+        "1",
+        "--json",
+        "--output-dir",
+        str(tmp_path / "cli"),
+        "--common-header",
+        "runtime.hpp",
+        "--host-threads",
+        "4",
+    ]
+    result = subprocess.run(
+        command, cwd=ROOT, env={**os.environ, "PYTHONPATH": str(ROOT)}, capture_output=True, text=True, check=True
+    )
     # The command line writes the scoped runtime beside the entry as well, for a consumer that does not have it.
     standalone = json.loads(result.stdout)
     assert set(standalone.pop("outputs")) >= set(report.pop("outputs"))
@@ -109,14 +144,14 @@ def test_in_process_compilation_writes_the_entry_as_the_command_line_writes_it(t
 
 
 def test_an_entry_needs_a_positive_thread_budget(tmp_path):
-    entry, = export(tmp_path, ("fields::step",))["entries"]
+    (entry,) = export(tmp_path, ("fields::step",))["entries"]
     with pytest.raises(CompilationError, match="thread budget"):
         compile_resident_entry(entry["input_path"], entry["entry"], tmp_path / "invalid", host_threads=0)
     assert not (tmp_path / "invalid").exists()
 
 
 def test_lower_bounds_and_scalars_that_are_always_there_are_value_arguments(tmp_path):
-    entry, = export(tmp_path, ("fields::step",))["entries"]
+    (entry,) = export(tmp_path, ("fields::step",))["entries"]
     text = Path(entry["input_path"]).read_text()
     assert "integer, value, intent(in) :: fort_region_lb_a_1" in text
     assert "integer, value, intent(in) :: nx" in text
@@ -166,9 +201,9 @@ def test_a_helper_whose_array_argument_has_a_lower_bound_is_copied_from_position
     source.write_text(LOWERED)
     exported = export_resident_entries([source], ["stencil::slope"], tmp_path / "exported")
     assert not exported["rejected"]
-    entry, = exported["entries"]
+    (entry,) = exported["entries"]
     text = Path(entry["input_path"]).read_text()
-    helper = text[text.index("contains", text.index("contains") + 1):]
+    helper = text[text.index("contains", text.index("contains") + 1) :]
     # The copied helper declares the array from one and shifts every element by the original lower bound.
     assert "a(:)" in helper.replace(" ", "").lower()
     assert "-2:" not in helper.replace(" ", "")
@@ -178,7 +213,7 @@ def test_a_helper_whose_array_argument_has_a_lower_bound_is_copied_from_position
     report = compile_resident_entry(entry["input_path"], entry["entry"], tmp_path / "entry")
     assert report["supported"]
     # A helper that uses such an array as a whole is not copied: its bounds would differ.
-    rejection, = export_resident_entries([source], ["stencil::scaled"], tmp_path / "whole")["rejected"]
+    (rejection,) = export_resident_entries([source], ["stencil::scaled"], tmp_path / "whole")["rejected"]
     assert "require element references" in rejection["reason"]
 
 
@@ -205,15 +240,19 @@ def test_an_element_that_bounds_a_loop_is_passed_as_a_scalar(tmp_path):
     source.write_text(BOUNDED)
     exported = export_resident_entries([source], ["m::s"], tmp_path / "exported")
     assert not exported["rejected"]
-    entry, = exported["entries"]
+    (entry,) = exported["entries"]
     # Each bound, which the DO statement's control holds, is a scalar input that stands for its element.
-    assert entry["spelled"] == {"m::s::fort_fixed_1": "n(3)", "m::s::fort_fixed_2": "n(2)", "m::s::fort_fixed_3": "n(1)"}
+    assert entry["spelled"] == {
+        "m::s::fort_fixed_1": "n(3)",
+        "m::s::fort_fixed_2": "n(2)",
+        "m::s::fort_fixed_3": "n(1)",
+    }
     text = Path(entry["input_path"]).read_text().lower()
     assert "do k = 1, fort_fixed_1" in text
     assert "n(3)" not in text
     assert compile_resident_entry(entry["input_path"], entry["entry"], tmp_path / "entry")["supported"]
     # The procedure's tree is as it was: a second export finds the same elements.
-    again, = export_resident_entries([source], ["m::s"], tmp_path / "again")["entries"]
+    (again,) = export_resident_entries([source], ["m::s"], tmp_path / "again")["entries"]
     assert again["spelled"] == entry["spelled"]
 
 
@@ -246,10 +285,12 @@ def test_a_constant_of_a_called_procedure_is_evaluated_where_the_entry_is_called
     source.write_text(CONSTANTS)
     exported = export_resident_entries([source], ["sgs::model"], tmp_path / "exported")
     assert not exported["rejected"]
-    entry, = exported["entries"]
+    (entry,) = exported["entries"]
     # Only Fortran evaluates ACOS: the call passes each constant as its initializer, in the constant's type.
-    assert entry["spelled"] == {"sgs::third::pi_s": "real(ACOS(- 1._8), 8)",
-                                "sgs::third::third_pi": "real(real(ACOS(- 1._8), 8) / 3, 8)"}
+    assert entry["spelled"] == {
+        "sgs::third::pi_s": "real(ACOS(- 1._8), 8)",
+        "sgs::third::third_pi": "real(real(ACOS(- 1._8), 8) / 3, 8)",
+    }
     text = Path(entry["input_path"]).read_text()
     assert "acos" not in text.lower()
     assert "pi_s" not in text
@@ -258,9 +299,8 @@ def test_a_constant_of_a_called_procedure_is_evaluated_where_the_entry_is_called
     # A name that may not be the intrinsic where the entry is called keeps the nest on the host.
     shadowed = tmp_path / "shadowed.f90"
     shadowed.write_text(CONSTANTS.replace("integer :: i\n", "integer :: i\nreal(knd) :: acos(2)\n", 1))
-    rejection, = export_resident_entries([shadowed], ["sgs::model"], tmp_path / "shadowed")["rejected"]
+    (rejection,) = export_resident_entries([shadowed], ["sgs::model"], tmp_path / "shadowed")["rejected"]
     assert "not surely intrinsic" in rejection["reason"]
-
 
 
 BRANCHES = """module sgs
@@ -294,7 +334,7 @@ def test_a_private_scalar_that_every_branch_sets_needs_no_first_value(tmp_path):
     source.write_text(BRANCHES)
     exported = export_resident_entries([source], ["sgs::model"], tmp_path / "exported")
     assert not exported["rejected"]
-    entry, = exported["entries"]
+    (entry,) = exported["entries"]
     text = Path(entry["input_path"]).read_text()
     # Nothing stands between the two loops, so both of them run in parallel.
     assert "DO j = 1, m\n  !$fort private(i, j, d)\n  DO i = 1, n\n" in text
@@ -305,7 +345,7 @@ def test_a_private_scalar_that_every_branch_sets_needs_no_first_value(tmp_path):
     partly = tmp_path / "partly.f90"
     partly.write_text(BRANCHES.replace("    else\n      d = 0\n", ""))
     exported = export_resident_entries([partly], ["sgs::model"], tmp_path / "partly")
-    entry, = exported["entries"]
+    (entry,) = exported["entries"]
     assert "DO j = 1, m\nd = 0\n  !$fort private(i, j, d)\n  DO i = 1, n\n" in Path(entry["input_path"]).read_text()
     report = compile_resident_entry(entry["input_path"], entry["entry"], tmp_path / "partly-entry")
     assert "schedule fastest-first [j]" in report["execution_plan"]
@@ -314,27 +354,35 @@ def test_a_private_scalar_that_every_branch_sets_needs_no_first_value(tmp_path):
 def test_a_scalar_that_one_loop_makes_private_keeps_the_value_another_loop_leaves(tmp_path):
     # The second loop shares d, and the statement after it reads what its last iteration left there.
     source = tmp_path / "sgs.f90"
-    source.write_text(BRANCHES.replace("end do\nend subroutine", """end do
+    source.write_text(
+        BRANCHES.replace(
+            "end do\nend subroutine",
+            """end do
 do j = 1, m
   d = strain(1, j)
   visc(1, j) = 2 * d
 end do
 visc(1, 1) = d
-end subroutine"""))
+end subroutine""",
+        )
+    )
     exported = export_resident_entries([source], ["sgs::model"], tmp_path / "exported")
     # The loop that makes d private is an entry; the one that shares it stays on the host.
     assert [(item["first_line"], item["last_line"]) for item in exported["entries"]] == [(11, 21)]
     assert [(item["first_line"], item["reason"]) for item in exported["rejected"]] == [
-        (22, "inline loop-written scalar is live after the region")]
+        (22, "inline loop-written scalar is live after the region")
+    ]
 
 
 def test_a_named_loop_gives_its_private_scalars_their_first_values(tmp_path):
     source = tmp_path / "named.f90"
-    source.write_text("module m\ncontains\nsubroutine s(a, n)\ninteger :: n, i\nreal :: a(n), t\n"
-                      "outer: do i = 1, n  !$fort private(t)\n  if (a(i) > 0) t = a(i)\n  a(i) = t\n"
-                      "end do outer\nend subroutine\nend module\n")
+    source.write_text(
+        "module m\ncontains\nsubroutine s(a, n)\ninteger :: n, i\nreal :: a(n), t\n"
+        "outer: do i = 1, n  !$fort private(t)\n  if (a(i) > 0) t = a(i)\n  a(i) = t\n"
+        "end do outer\nend subroutine\nend module\n"
+    )
     exported = export_resident_entries([source], ["m::s"], tmp_path / "exported")
-    entry, = exported["entries"]
+    (entry,) = exported["entries"]
     assert "outer:DO i = 1, n\nt = 0\n" in Path(entry["input_path"]).read_text()
 
 
@@ -343,14 +391,18 @@ def test_a_nest_that_sets_the_result_of_its_function_stays_with_the_function(tmp
     # The caller reads the result where the function returns: a nest that leaves it there gives it back.
     value = "r" if result else "f"
     source = tmp_path / "f.f90"
-    source.write_text(f"module m\ncontains\nfunction f(a, n){result}\ninteger :: n, i\nreal :: a(n), {value}\n"
-                      f"{value} = 0\ndo i = 1, n\n  {value} = a(i) * 2\nend do\nend function\nend module\n")
+    source.write_text(
+        f"module m\ncontains\nfunction f(a, n){result}\ninteger :: n, i\nreal :: a(n), {value}\n"
+        f"{value} = 0\ndo i = 1, n\n  {value} = a(i) * 2\nend do\nend function\nend module\n"
+    )
     exported = export_resident_entries([source], ["m::f"], tmp_path / "exported")
     assert exported["entries"] == []
     assert [item["reason"] for item in exported["rejected"]] == ["inline loop-written scalar is live after the region"]
     # One that only reads the result is an entry like any other.
-    source.write_text(f"module m\ncontains\nfunction f(a, n){result}\ninteger :: n, i\nreal :: a(n), {value}\n"
-                      f"{value} = 2\ndo i = 1, n\n  a(i) = a(i) * {value}\nend do\nend function\nend module\n")
+    source.write_text(
+        f"module m\ncontains\nfunction f(a, n){result}\ninteger :: n, i\nreal :: a(n), {value}\n"
+        f"{value} = 2\ndo i = 1, n\n  a(i) = a(i) * {value}\nend do\nend function\nend module\n"
+    )
     exported = export_resident_entries([source], ["m::f"], tmp_path / "reading")
     assert [(item["first_line"], item["last_line"]) for item in exported["entries"]] == [(7, 9)]
 
@@ -388,22 +440,28 @@ def test_a_short_array_of_limits_that_nests_only_read_reaches_them_whatever_read
         source.write_text(LIMITS.format(then=then))
         exported = export_resident_entries([source], ["limits::sweep"], directory / "exported")
         assert not exported["rejected"]
-        entry, = exported["entries"]
+        (entry,) = exported["entries"]
         report = compile_resident_entry(entry["input_path"], entry["entry"], directory / "entry")
-        return Path(entry["input_path"]).read_text(), re.findall(r"schedule fastest-first \[(.*?)\]",
-                                                                 report["execution_plan"])
+        return Path(entry["input_path"]).read_text(), re.findall(
+            r"schedule fastest-first \[(.*?)\]", report["execution_plan"]
+        )
 
     # A host statement reads the array after the nest. The nest only reads it too, so it takes the values: the
     # bounds of the loops ahead of where its own copy is filled are the values themselves.
     text, schedules = entries("one", "a(1, 1, 1) = n(1)\n")
-    assert ("DO k = 1, fort_region_value_5\n  DO j = 1, fort_region_value_4\nn(1) = fort_region_value_3\n"
-            "n(2) = fort_region_value_4\nn(3) = fort_region_value_5\n    IF (closed) THEN\n"
-            "      DO i = n(dir) + 1, ") in text
+    assert (
+        "DO k = 1, fort_region_value_5\n  DO j = 1, fort_region_value_4\nn(1) = fort_region_value_3\n"
+        "n(2) = fort_region_value_4\nn(3) = fort_region_value_5\n    IF (closed) THEN\n"
+        "      DO i = n(dir) + 1, "
+    ) in text
     assert schedules == ["j,k"]
     # A second nest reads the element n(dir) in every iteration, so the one under the condition may be read
     # ahead of the nests like it: each element is a scalar of the entry, and nothing stands between the loops.
-    text, schedules = entries("both", "do k = 1, n(3)\n  do j = 1, n(2)\n    do i = 1, n(dir)\n"
-                                      "      a(i, j, k) = 2 * a(i, j, k)\n    end do\n  end do\nend do\n")
+    text, schedules = entries(
+        "both",
+        "do k = 1, n(3)\n  do j = 1, n(2)\n    do i = 1, n(dir)\n"
+        "      a(i, j, k) = 2 * a(i, j, k)\n    end do\n  end do\nend do\n",
+    )
     assert " n(" not in text
     assert "      DO i = fort_fixed_3 + 1, " in text
     assert "    DO i = 1, fort_fixed_3\n" in text
@@ -411,7 +469,7 @@ def test_a_short_array_of_limits_that_nests_only_read_reaches_them_whatever_read
 
 
 def test_the_trace_ids_of_an_entry_are_the_same_wherever_it_stands(tmp_path):
-    entry, = export(tmp_path, ("fields::step",))["entries"]
+    (entry,) = export(tmp_path, ("fields::step",))["entries"]
     ids = []
     for place in ("one", "two"):
         (tmp_path / place).mkdir()

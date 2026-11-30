@@ -1,4 +1,5 @@
 """The helpers that the source-to-source passes share: edits of lines, text of a line, and the model of a loop."""
+
 import pytest
 from fparser.two.utils import walk
 
@@ -55,8 +56,11 @@ def test_edits_of_one_span_can_be_ordered_by_their_text():
 
 def test_edits_that_would_lose_one_another_are_refused():
     # Two edits of one line, or lines put in among those an edit replaces: the one applied first would be lost.
-    for edits in ([Edit(1, 1, ["x\n"]), Edit(1, 1, ["y\n"])], [Edit(1, 2, ["x\n"]), Edit(2, 3, ["y\n"])],
-                  [Edit(1, 3, ["x\n"]), Edit.before(2, ["y\n"])]):
+    for edits in (
+        [Edit(1, 1, ["x\n"]), Edit(1, 1, ["y\n"])],
+        [Edit(1, 2, ["x\n"]), Edit(2, 3, ["y\n"])],
+        [Edit(1, 3, ["x\n"]), Edit.before(2, ["y\n"])],
+    ):
         with pytest.raises(ValueError, match="replace"):
             apply_edits(["a\n", "b\n", "c\n"], edits)
     # Before and after the lines an edit replaces is no place among them.
@@ -65,20 +69,19 @@ def test_edits_that_would_lose_one_another_are_refused():
 
 
 def test_statements_that_share_a_line_are_put_on_lines_of_their_own():
-    text = ("  a = 1; b = 'x;y'   ! c; d\n"
-            "  s = 'ab&\n"
-            "  &c;d'; e = 1\n"
-            "10 f = 2;\n"
-            "  ! g = 1; h = 2\n"
-            "  t = 'don''t; stop'\n")
-    assert separate_statements(text) == ("  a = 1\n"
-                                         "  b = 'x;y'   ! c; d\n"
-                                         "  s = 'ab&\n"
-                                         "  &c;d'\n"
-                                         "  e = 1\n"
-                                         "10 f = 2\n"
-                                         "  ! g = 1; h = 2\n"
-                                         "  t = 'don''t; stop'\n")
+    text = (
+        "  a = 1; b = 'x;y'   ! c; d\n  s = 'ab&\n  &c;d'; e = 1\n10 f = 2;\n  ! g = 1; h = 2\n  t = 'don''t; stop'\n"
+    )
+    assert separate_statements(text) == (
+        "  a = 1\n"
+        "  b = 'x;y'   ! c; d\n"
+        "  s = 'ab&\n"
+        "  &c;d'\n"
+        "  e = 1\n"
+        "10 f = 2\n"
+        "  ! g = 1; h = 2\n"
+        "  t = 'don''t; stop'\n"
+    )
     assert [shares_lines([line]) for line in text.splitlines()] == [True, False, True, True, False, False]
     # A character constant that goes on in the next line holds its semicolons there too.
     assert not shares_lines(["  s = 'ab&\n", "  &c;d'\n"])

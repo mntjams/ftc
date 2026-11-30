@@ -6,6 +6,7 @@ counts as equal to another with the same text. A strict form has names and
 integer constants for its parts and nothing else, as the front end takes the
 bounds of a section.
 """
+
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
@@ -27,9 +28,13 @@ _KEPT_FORMS = 1024
 class Form:
     """An integer expression as a sum of whole multiples of its parts, and a constant."""
 
-    def __init__(self, terms: Mapping[str, int] | None = None, constant: int = 0,
-                 inside: Mapping[str, frozenset[str]] | None = None,
-                 choices: Mapping[str, tuple[str, tuple[Form, ...]]] | None = None) -> None:
+    def __init__(
+        self,
+        terms: Mapping[str, int] | None = None,
+        constant: int = 0,
+        inside: Mapping[str, frozenset[str]] | None = None,
+        choices: Mapping[str, tuple[str, tuple[Form, ...]]] | None = None,
+    ) -> None:
         self.terms = {part: factor for part, factor in (terms or {}).items() if factor}
         self.constant = constant
         # The names in each part, and what a part is the least or the greatest of.
@@ -40,12 +45,20 @@ class Form:
         terms = dict(self.terms)
         for part, count in other.terms.items():
             terms[part] = terms.get(part, 0) + factor * count
-        return Form(terms, self.constant + factor * other.constant, {**self.inside, **other.inside},
-                    {**self.choices, **other.choices})
+        return Form(
+            terms,
+            self.constant + factor * other.constant,
+            {**self.inside, **other.inside},
+            {**self.choices, **other.choices},
+        )
 
     def times(self, factor: int) -> Form:
-        return Form({part: factor * count for part, count in self.terms.items()}, factor * self.constant,
-                    self.inside, self.choices)
+        return Form(
+            {part: factor * count for part, count in self.terms.items()},
+            factor * self.constant,
+            self.inside,
+            self.choices,
+        )
 
     def names(self) -> set[str]:
         return {name for names in self.inside.values() for name in names}
@@ -69,9 +82,12 @@ class Form:
         return result
 
     def text(self) -> str:
-        pieces = [("-" if factor < 0 else "+") + ("" if abs(factor) == 1 else f"{abs(factor)}*")
-                  + (f"({part})" if abs(factor) != 1 and _divides(part) else part)
-                  for part, factor in sorted(self.terms.items())]
+        pieces = [
+            ("-" if factor < 0 else "+")
+            + ("" if abs(factor) == 1 else f"{abs(factor)}*")
+            + (f"({part})" if abs(factor) != 1 and _divides(part) else part)
+            for part, factor in sorted(self.terms.items())
+        ]
         if self.constant or not pieces:
             pieces.append(("-" if self.constant < 0 else "+") + str(abs(self.constant)))
         return "".join(pieces).lstrip("+")
@@ -90,8 +106,9 @@ def _divides(part: str) -> bool:
 def choice(kind: str, forms: Sequence[Form]) -> Form:
     """The least (``min``) or the greatest (``max``) of ``forms``, as a part of its own."""
     part = kind + "(" + ",".join(sorted(form.text() for form in forms)) + ")"
-    return Form({part: 1}, 0, {part: frozenset(name for form in forms for name in form.names())},
-                {part: (kind, tuple(forms))})
+    return Form(
+        {part: 1}, 0, {part: frozenset(name for form in forms for name in form.names())}, {part: (kind, tuple(forms))}
+    )
 
 
 def form_of(node: Base, strict: bool = False) -> Form:
@@ -119,8 +136,11 @@ def form_of(node: Base, strict: bool = False) -> Form:
             return left.times(right.constant)
     if strict:
         raise Unchanged(f"{node} is no sum of whole multiples of names and integer constants")
-    if kind == "Intrinsic_Function_Reference" and str(node.items[0]).lower() in {"min", "max"} \
-            and kind_of(node.items[1]) == "Actual_Arg_Spec_List":
+    if (
+        kind == "Intrinsic_Function_Reference"
+        and str(node.items[0]).lower() in {"min", "max"}
+        and kind_of(node.items[1]) == "Actual_Arg_Spec_List"
+    ):
         return choice(str(node.items[0]).lower(), [form_of(item) for item in node.items[1].items])
     part = normalized(node)
     return Form({part: 1}, 0, {part: frozenset(names_in(node))})
@@ -152,8 +172,10 @@ def never_above(low: Form, high: Form, depth: int = 0) -> bool:
             if form.terms[part] != 1:
                 continue
             rest = form.plus(form.only(part), -1)
-            each = [never_above(low, rest.plus(item), depth + 1) if upper else
-                    never_above(rest.plus(item), high, depth + 1) for item in forms]
+            each = [
+                never_above(low, rest.plus(item), depth + 1) if upper else never_above(rest.plus(item), high, depth + 1)
+                for item in forms
+            ]
             return all(each) if (kind == "min") == upper else any(each)
     return False
 

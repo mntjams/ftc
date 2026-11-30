@@ -401,8 +401,10 @@ def test_the_rank_of_a_component_is_the_number_of_its_dimensions(tmp_path: Path)
     from compiler.frontend.component_bindings import member_of
 
     source = tmp_path / "m.f90"
-    source.write_text("module m\ntype t\n  real :: w(max(2,3))\n  real, dimension(2, 3) :: v\n"
-                      "  real, allocatable :: a(:,:,:)\n  real :: s\nend type\nend module\n")
+    source.write_text(
+        "module m\ntype t\n  real :: w(max(2,3))\n  real, dimension(2, 3) :: v\n"
+        "  real, allocatable :: a(:,:,:)\n  real :: s\nend type\nend module\n"
+    )
     analysis = SourceEffects([source])
     assert [member_of(analysis, analysis.modules["m"], "type(t)", name)[2] for name in "wvas"] == [1, 2, 3, 0]
 
@@ -424,7 +426,7 @@ contains
 end module
 """
     out = specialize(src, ["m::s"], ("flag == 1",), {})
-    then_part = out[out.index("if ((flag == 1)) then"):out.index("else\n")]
+    then_part = out[out.index("if ((flag == 1)) then") : out.index("else\n")]
     assert then_part.count("x = x + 1.0") == 1
     assert then_part.count("x = x + 2.0; x = x + 3.0") == 1
     assert "if (flag == 1) then ! comment on if" not in then_part
@@ -451,7 +453,7 @@ end module
 """
     constants = integer_parameters([src])
     out = specialize(src, ["m2::step"], ("flag == 1",), constants)
-    then_part = out[out.index("if ((flag == 1)) then"):out.index("\n    else\n")]
+    then_part = out[out.index("if ((flag == 1)) then") : out.index("\n    else\n")]
     assert "if (mode == 1) then" in then_part
     assert "x = 2.0" in then_part
 
@@ -481,7 +483,9 @@ def test_renamed_lines_renames_names_next_to_dotted_operators_and_keeps_numbers(
     # A name touches an operator written without spaces; an exponent and a kind are parts of their numbers.
     lines = ["  if (n.eq.1.and.k.lt.n) x = 1.e+5 * e + 2.5d-3 + 1_k\n", "  if (k.and..not.n) n = s%n\n"]
     assert renamed_lines(lines, {"n": "nx", "k": "kk", "e": "ee"}) == [
-        "  if (nx.eq.1.and.kk.lt.nx) x = 1.e+5 * ee + 2.5d-3 + 1_k\n", "  if (kk.and..not.nx) nx = s%n\n"]
+        "  if (nx.eq.1.and.kk.lt.nx) x = 1.e+5 * ee + 2.5d-3 + 1_k\n",
+        "  if (kk.and..not.nx) nx = s%n\n",
+    ]
 
 
 def test_an_inlined_callee_reads_its_argument_where_it_compares_without_spaces():
@@ -748,15 +752,19 @@ contains
 end module
 """
     out = specialize(src, ["m::s"], ("flag == 1",), {})
-    version = out[out.index("if ((flag == 1)) then"):out.index("\n    else\n")]
+    version = out[out.index("if ((flag == 1)) then") : out.index("\n    else\n")]
     # The second statement of a line in a loop, the comment after a folded END IF and the last line of a
     # continued statement are written with what they belong to, once.
     assert version.count("x = x + 2.0; y = y * 3.0") == 1
     assert "end if" not in version
     assert version.count("1.0 ! continued") == 1
     with pytest.raises(ValueError, match="shares a line"):
-        specialize(src.replace("    if (flag == 1) then\n      x = x + 1.0\n", "    if (flag == 1) then; x = x + 1.0\n"),
-                   ["m::s"], ("flag == 1",), {})
+        specialize(
+            src.replace("    if (flag == 1) then\n      x = x + 1.0\n", "    if (flag == 1) then; x = x + 1.0\n"),
+            ["m::s"],
+            ("flag == 1",),
+            {},
+        )
 
 
 def test_select_case_writes_a_continued_statement_once_and_leaves_a_case_that_shares_its_line():
@@ -797,7 +805,7 @@ contains
 end module
 """
     out = specialize(src, ["m2::step"], ("flag == 1",), {"mode": 1})
-    assert "if (mode == 1) then" in out[out.index("if ((flag == 1)) then"):out.index("\n    else\n")]
+    assert "if (mode == 1) then" in out[out.index("if ((flag == 1)) then") : out.index("\n    else\n")]
 
 
 def test_inlining_keeps_an_integer_local_whose_value_the_assignment_converts():
@@ -894,7 +902,9 @@ end module
 
 
 def test_a_copied_element_goes_back_to_the_element_the_call_was_given(tmp_path: Path):
-    fn = _lower(tmp_path, """module m
+    fn = _lower(
+        tmp_path,
+        """module m
 contains
   pure subroutine set2(j, x)
     integer, intent(inout) :: j
@@ -908,7 +918,8 @@ contains
     call set2(idx(1), a(idx(1)))
   end subroutine
 end module
-""")
+""",
+    )
     ir = format_ir(fn)
     # idx(1) goes back first; a's element is the one idx(1) selected before the call.
     taken = re.search(r"(fort_v\d+_fort_idx_\d+) = fort_v\d+_idx\(1\)", ir)
@@ -917,7 +928,9 @@ end module
 
 
 def test_scoped_footprints_do_not_take_a_loop_variable_from_before_the_loop(tmp_path: Path):
-    fn = _lower(tmp_path, """module m
+    fn = _lower(
+        tmp_path,
+        """module m
   integer, parameter :: knd = kind(1.0d0)
 contains
   subroutine k(a, b, n)
@@ -932,7 +945,8 @@ contains
     end do
   end subroutine
 end module
-""")
+""",
+    )
     entry = generate_scoped(fn, build_execution_plan(fn), OffloadConfig(), "common.cuh")
     # The region reads and writes elements 1 to n, not the element i = 3 the host left.
     assert not re.search(r"offload::index\(offload::Wide\(fort_v\d+_i\)", entry.cuda)
@@ -960,7 +974,6 @@ end module
     assert len(exported["rejected"]) == 1
 
 
-
 def test_a_subscript_divided_by_a_literal_is_one_value_the_entry_checks(tmp_path: Path):
     source = """module m
 contains
@@ -977,11 +990,14 @@ end module
     # m / 2 cannot trap: the nest is independent where it reads no element it writes, and checks that.
     fn = _lower(tmp_path, source)
     plan = build_execution_plan(fn)
-    region, = plan.regions
+    (region,) = plan.regions
     assert region.assumptions
     # The entry checks it in 64-bit arithmetic, with the division Fortran's.
-    condition = next(line for line in generate_scoped(fn, plan, OffloadConfig(), "common.cuh").cuda.splitlines()
-                     if "return FORT_SCOPE_DECLINED;" in line and "if (!" in line)
+    condition = next(
+        line
+        for line in generate_scoped(fn, plan, OffloadConfig(), "common.cuh").cuda.splitlines()
+        if "return FORT_SCOPE_DECLINED;" in line and "if (!" in line
+    )
     assert re.search(r"static_cast<long long>\(fort_v\d+_m\) / 2LL", condition)
     # A divisor that may be zero stays a value the analysis does not know.
     with pytest.raises(ParallelizationError):
@@ -1015,10 +1031,9 @@ end module
 """)
     exported = export_resident_entries([source], ["flows::step"], tmp_path / "out")
     assert len(exported["entries"]) == 2
-    call, = (item for item in exported["host_statements"] if item["kind"] == "Call_Stmt")
+    (call,) = (item for item in exported["host_statements"] if item["kind"] == "Call_Stmt")
     # fill does not take its argument INTENT(IN): the device copy of flow%u must not outlive the call.
     assert [(row["name"], row["access"]) for row in call["arrays"]] == [("flow%u", "write")]
-
 
 
 def test_a_character_length_is_no_kind(tmp_path: Path):
@@ -1040,9 +1055,13 @@ end subroutine
 end module
 """)
     bindings = SourceEffects([source]).routines["m::s"].scope.bindings
-    assert {name: (bindings[name].dtype, bindings[name].kind) for name in ("label", "name", "short", "both", "z")} \
-        == {"label": ("character", 1), "name": ("character", 1), "short": ("character", 1),
-            "both": ("character", 1), "z": ("complex", 8)}
+    assert {name: (bindings[name].dtype, bindings[name].kind) for name in ("label", "name", "short", "both", "z")} == {
+        "label": ("character", 1),
+        "name": ("character", 1),
+        "short": ("character", 1),
+        "both": ("character", 1),
+        "z": ("complex", 8),
+    }
 
 
 def test_a_long_procedure_exports_its_nests_whichever_comes_first(tmp_path: Path):
@@ -1104,4 +1123,6 @@ end module
     analysis = SourceEffects([source])
     # The call under the name a USE gives the procedure hands it touch_b.
     assert given_procedures(ExportFacts(analysis), analysis.routines["work::apply"], "f") == (
-        "work::touch_a", "work::touch_b")
+        "work::touch_a",
+        "work::touch_b",
+    )

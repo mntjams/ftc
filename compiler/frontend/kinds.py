@@ -14,8 +14,10 @@ from compiler.ir.integers import constant_integer, integer_of
 from compiler.ir.kinds import DEFAULT_KIND, DOUBLE_KIND, REAL_OF_KIND
 
 # The kind constants that the intrinsic modules export, by module.
-INTRINSIC_KINDS = {"iso_fortran_env": {"int32": 4, "int64": 8, "real32": 4, "real64": 8},
-                   "iso_c_binding": {"c_float": 4, "c_double": 8}}
+INTRINSIC_KINDS = {
+    "iso_fortran_env": {"int32": 4, "int64": 8, "real32": 4, "real64": 8},
+    "iso_c_binding": {"c_float": 4, "c_double": 8},
+}
 # The scalar types of INTEGER and LOGICAL declarations, by type and kind: those of the default kind.
 _SCALAR_TYPES = {("integer", DEFAULT_KIND): ScalarType.INTEGER, ("logical", DEFAULT_KIND): ScalarType.LOGICAL}
 # The names of the types of numbers and truth values, as the bindings of the sources have them.
@@ -141,7 +143,9 @@ class KindScope:
         value, selector = argument.items
         if selector is not None:
             return self.integer(selector, location, active)
-        return DOUBLE_KIND if kind_of(argument) == "Real_Literal_Constant" and is_double_literal(value) else DEFAULT_KIND
+        return (
+            DOUBLE_KIND if kind_of(argument) == "Real_Literal_Constant" and is_double_literal(value) else DEFAULT_KIND
+        )
 
     def real_type(self, selector: KindValue, location: SourceLocation) -> ScalarType:
         value = self.integer(selector, location)

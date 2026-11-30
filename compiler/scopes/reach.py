@@ -1,4 +1,5 @@
 """What a relation reaches from given items, in turn: the calls of procedures, the parents of types."""
+
 from __future__ import annotations
 
 from collections.abc import Callable, Hashable, Iterable, Mapping

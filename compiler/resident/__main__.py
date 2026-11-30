@@ -5,6 +5,7 @@
 
 See ``compiler.resident.application`` for the description.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -23,8 +24,13 @@ from compiler.resident.project import PREPARED
 def main(argv: Sequence[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="python -m compiler.resident", description=__doc__.split("\n\n")[0])
     parser.add_argument("application", type=Path, help="The application's TOML description")
-    parser.add_argument("--input", action="append", default=[], metavar="NAME=PATH",
-                        help="A source tree the description names; repeat for each")
+    parser.add_argument(
+        "--input",
+        action="append",
+        default=[],
+        metavar="NAME=PATH",
+        help="A source tree the description names; repeat for each",
+    )
     parser.add_argument("--output", type=Path, required=True, help="A new directory for the build")
     parser.add_argument("--variant", help="A variant of the description; its first by default")
     # A string keeps "./g++" apart from "g++", which Path would make one name.
@@ -32,16 +38,22 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser.add_argument("--fortran", required=True, help=path_help)
     parser.add_argument("--prepare-only", action="store_true", help="Write the resident sources, compile nothing")
     parser.add_argument("--build-prepared", action="store_true", help="Compile what an earlier run prepared")
-    parser.add_argument("--compare", type=Path, metavar="DIRECTORY",
-                        help="An earlier preparation: say what this one yields better, and fail on what it "
-                             "yields worse")
+    parser.add_argument(
+        "--compare",
+        type=Path,
+        metavar="DIRECTORY",
+        help="An earlier preparation: say what this one yields better, and fail on what it yields worse",
+    )
     parser.add_argument("--cxx", help=path_help)
     parser.add_argument("--nvcc", help=path_help)
     parser.add_argument("--architecture", help="The CUDA architecture, such as 86")
     parser.add_argument("--jobs", type=int, default=2, help="Entries compiled and build steps run at a time")
-    parser.add_argument("--fast-fp", action="store_true",
-                        help="FMA contraction and fast CUDA division and square root instead of strict options, "
-                             "and the native build with the options of the description's [build.native]")
+    parser.add_argument(
+        "--fast-fp",
+        action="store_true",
+        help="FMA contraction and fast CUDA division and square root instead of strict options, "
+        "and the native build with the options of the description's [build.native]",
+    )
     args = parser.parse_args(argv)
     try:
         if args.jobs < 1:
@@ -72,11 +84,28 @@ def main(argv: Sequence[str] | None = None) -> None:
             variant = args.variant or next(iter(application.variants), None)
             if variant is None:
                 raise ValueError("The description names no variant")
-            prepared = prepare(application, given, args.output, variant=variant, fortran=args.fortran, jobs=args.jobs,
-                               earlier=args.compare)
+            prepared = prepare(
+                application,
+                given,
+                args.output,
+                variant=variant,
+                fortran=args.fortran,
+                jobs=args.jobs,
+                earlier=args.compare,
+            )
         if not args.prepare_only:
-            build(application, prepared, given, args.output, fortran=args.fortran, cxx=args.cxx, nvcc=args.nvcc,
-                  architecture=args.architecture, jobs=args.jobs, strict_fp=not args.fast_fp)
+            build(
+                application,
+                prepared,
+                given,
+                args.output,
+                fortran=args.fortran,
+                cxx=args.cxx,
+                nvcc=args.nvcc,
+                architecture=args.architecture,
+                jobs=args.jobs,
+                strict_fp=not args.fast_fp,
+            )
     except (CompilationError, ValueError, RuntimeError, OSError, subprocess.TimeoutExpired) as error:
         print(f"error: {error}", file=sys.stderr)
         raise SystemExit(1) from error

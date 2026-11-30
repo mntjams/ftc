@@ -55,7 +55,8 @@ def test_independent_regions_of_different_extent_share_one_launch():
     kernel = cuda.split("static __global__ void kernel_group_0_1_2_device(", 1)[1].split(") {", 1)
     parameters = [line.strip().rstrip(",") for line in kernel[0].strip().splitlines()]
     assert [name.rsplit(" ", 1)[1].split("_")[1] for name in parameters] == sorted(
-        name.rsplit(" ", 1)[1].split("_")[1] for name in parameters)
+        name.rsplit(" ", 1)[1].split("_")[1] for name in parameters
+    )
     count = int(re.search(r"fort_graph_kernel\.argument_count = (\d+);", cuda).group(1))
     assert count == len(parameters)
     # Every thread walks each member from the same starting point.
@@ -63,17 +64,21 @@ def test_independent_regions_of_different_extent_share_one_launch():
     assert calls == ["0", "1", "2"]
 
 
-@pytest.mark.parametrize("body", [
-    # The second region reads what the first writes.
-    "\n".join((loop("u", "x(i)", "n"), loop("v", "u(i)", "n-1"))),
-    # Both write the same array, and the second section lies inside the first whenever both loops run.
-    "\n".join((loop("u", "x(i)", "n"), "do i=2,n-1\nu(i)=0\nenddo")),
-    # The second region writes what the first reads.
-    "\n".join((loop("u", "v(i)", "n"), loop("v", "x(i)", "n-1"))),
-    # A condition does not help sections whose bounds do meet.
-    "\n".join(("do i=1,n\nif (n>=3) then\nu(i)=x(i)\nendif\nenddo",
-               "do i=2,n-1\nif (n>=3) then\nu(i)=0\nendif\nenddo")),
-])
+@pytest.mark.parametrize(
+    "body",
+    [
+        # The second region reads what the first writes.
+        "\n".join((loop("u", "x(i)", "n"), loop("v", "u(i)", "n-1"))),
+        # Both write the same array, and the second section lies inside the first whenever both loops run.
+        "\n".join((loop("u", "x(i)", "n"), "do i=2,n-1\nu(i)=0\nenddo")),
+        # The second region writes what the first reads.
+        "\n".join((loop("u", "v(i)", "n"), loop("v", "x(i)", "n-1"))),
+        # A condition does not help sections whose bounds do meet.
+        "\n".join(
+            ("do i=1,n\nif (n>=3) then\nu(i)=x(i)\nendif\nenddo", "do i=2,n-1\nif (n>=3) then\nu(i)=0\nendif\nenddo")
+        ),
+    ],
+)
 def test_regions_that_may_depend_on_each_other_keep_their_own_launches(body):
     plan, emitted = emit(body)
     assert len(plan.regions) == 2
@@ -83,16 +88,20 @@ def test_regions_that_may_depend_on_each_other_keep_their_own_launches(body):
     assert emitted.cuda.count("fort_scope_graph_enqueue_v1(") == 2
 
 
-@pytest.mark.parametrize("body", [
-    # The sections never meet: the ghost layers of two opposite faces are like this.
-    "\n".join((loop("u", "x(i)", "n-2"), "do i=n-1,n\nu(i)=0\nenddo")),
-    # Whether they meet depends on n; the runtime decides on the actual sections.
-    "\n".join((loop("u", "x(i)", "3"), "do i=n-1,n\nu(i)=0\nenddo")),
-    # Under a condition the sections are upper bounds, and bounds that never meet are enough: this
-    # is what a selection's guard makes of the ghost layers of two opposite faces.
-    "\n".join(("do i=1,n-2\nif (n>=3) then\nu(i)=x(i)\nendif\nenddo",
-               "do i=n-1,n\nif (n>=3) then\nu(i)=0\nendif\nenddo")),
-])
+@pytest.mark.parametrize(
+    "body",
+    [
+        # The sections never meet: the ghost layers of two opposite faces are like this.
+        "\n".join((loop("u", "x(i)", "n-2"), "do i=n-1,n\nu(i)=0\nenddo")),
+        # Whether they meet depends on n; the runtime decides on the actual sections.
+        "\n".join((loop("u", "x(i)", "3"), "do i=n-1,n\nu(i)=0\nenddo")),
+        # Under a condition the sections are upper bounds, and bounds that never meet are enough: this
+        # is what a selection's guard makes of the ghost layers of two opposite faces.
+        "\n".join(
+            ("do i=1,n-2\nif (n>=3) then\nu(i)=x(i)\nendif\nenddo", "do i=n-1,n\nif (n>=3) then\nu(i)=0\nendif\nenddo")
+        ),
+    ],
+)
 def test_regions_that_write_sections_of_one_array_not_known_to_meet_share_a_launch(body):
     plan, emitted = emit(body)
     assert len(plan.regions) == 2

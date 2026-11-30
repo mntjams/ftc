@@ -15,8 +15,12 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = Path(__file__).parent / "fixtures"
 OUTPUT_FILES = (
-    "shared_entry.cu", "shared_interface.f90", "common_functions.cuh",
-    "scoped_runtime.cu", "fort_scoped_memory.f90", "scoped-runtime.json",
+    "shared_entry.cu",
+    "shared_interface.f90",
+    "common_functions.cuh",
+    "scoped_runtime.cu",
+    "fort_scoped_memory.f90",
+    "scoped-runtime.json",
 )
 
 LONG_PROCEDURE = "native_long_procedure_" + "x" * 41
@@ -149,7 +153,9 @@ CASES = [
 ]
 
 
-def _run(command: list[str | Path], cwd: Path, *, timeout: int = 120, threads: int = 2) -> subprocess.CompletedProcess[str]:
+def _run(
+    command: list[str | Path], cwd: Path, *, timeout: int = 120, threads: int = 2
+) -> subprocess.CompletedProcess[str]:
     result = subprocess.run(
         [str(arg) for arg in command],
         cwd=cwd,
@@ -308,7 +314,10 @@ def cuda_object(generated: Generated) -> Path:
             compiler,
             "-std=c++17",
             "-O0",
-            "--fmad=false", "--ftz=false", "--prec-div=true", "--prec-sqrt=true",
+            "--fmad=false",
+            "--ftz=false",
+            "--prec-div=true",
+            "--prec-sqrt=true",
             "-Xcompiler=-ffp-contract=off,-fopenmp",
             "-I",
             generated.directory,

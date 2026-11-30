@@ -226,13 +226,28 @@ from compiler.resident.project import ResidentProject, Selection, prepare
 from compiler.resident.build import build
 
 project = ResidentProject(
-    sources=(src / "params.f90", src / "fields.f90", src / "boundaries.f90",
-             src / "stepper.f90", src / "diagnostics.f90", src / "main.f90"),
+    sources=(
+        src / "params.f90",
+        src / "fields.f90",
+        src / "boundaries.f90",
+        src / "stepper.f90",
+        src / "diagnostics.f90",
+        src / "main.f90",
+    ),
     selection=Selection(("stepper::diffuse", "stepper::store", "boundaries::*"), minimum_nests=2),
-    defines=("DOUBLE",))
+    defines=("DOUBLE",),
+)
 prepared = prepare(project, out / "prepared", fortran="gfortran")
-build(prepared, out / "built", name="box", programs={"box": src / "main.f90"},
-      fortran="gfortran", cxx="g++-14", nvcc="nvcc", architecture="86")
+build(
+    prepared,
+    out / "built",
+    name="box",
+    programs={"box": src / "main.f90"},
+    fortran="gfortran",
+    cxx="g++-14",
+    nvcc="nvcc",
+    architecture="86",
+)
 ```
 
 The selection names procedures as `module::name` or by a glob over such names.

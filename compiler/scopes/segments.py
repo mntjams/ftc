@@ -27,8 +27,9 @@ _OPENMP = "!$omp"
 # The constructs whose statements are gone into, by what goes into them: the check that a selection takes OpenMP
 # groups whole, and the search for what stands beside, before and after a selection.
 GROUP_CONSTRUCTS = frozenset({"If_Construct", "Associate_Construct"})
-SEQUENCE_CONSTRUCTS = frozenset({"If_Construct", "Associate_Construct", "Block_Construct",
-                                 "Block_Nonlabel_Do_Construct"})
+SEQUENCE_CONSTRUCTS = frozenset(
+    {"If_Construct", "Associate_Construct", "Block_Construct", "Block_Nonlabel_Do_Construct"}
+)
 # The statements that open the branches of an IF construct, and those with the one that ends it.
 IF_BRANCHES = frozenset({"If_Then_Stmt", "Else_If_Stmt", "Else_Stmt"})
 IF_PARTS = IF_BRANCHES | {"End_If_Stmt"}
@@ -65,7 +66,7 @@ def directive(node: Group) -> str | None:
     if kind_of(node) != "Comment":
         return None
     text = str(node).lstrip().lower()
-    return text[len(_OPENMP):].strip() if text.startswith(_OPENMP) else None
+    return text[len(_OPENMP) :].strip() if text.startswith(_OPENMP) else None
 
 
 # A ``!$fort`` line of the compiler's: a residency directive, or what the preparation keeps of an OpenMP directive.
@@ -126,7 +127,7 @@ def collapsed_loops(text: str) -> int:
     match = PRIVATE_MARKER.search(text)
     if match is None:
         return 0
-    stated = _COLLAPSE.match(text[match.end():].lstrip())
+    stated = _COLLAPSE.match(text[match.end() :].lstrip())
     return int(stated.group(1)) if stated else 1
 
 
@@ -172,14 +173,14 @@ def grouped_nodes(nodes: Sequence[Base]) -> list[Group]:
                 while end < len(nodes) and kind_of(nodes[end]) == "Comment" and directive(nodes[end]) is None:
                     end += 1
                 if end < len(nodes) and directive(nodes[end]) == ending:
-                    result.append(tuple(nodes[index:end + 1]))
+                    result.append(tuple(nodes[index : end + 1]))
                     index = end + 1
                 else:
                     if end < len(nodes) and (directive(nodes[end]) or "").startswith("end parallel"):
                         raise CompilationError("combined PARALLEL DO has a mismatched original join")
                     # Fortran's END PARALLEL DO is optional. The complete DO
                     # itself supplies the join; never absorb following work.
-                    result.append(tuple(nodes[index:loop + 1]))
+                    result.append(tuple(nodes[index : loop + 1]))
                     index = loop + 1
                 continue
             end = index + 1
@@ -187,7 +188,7 @@ def grouped_nodes(nodes: Sequence[Base]) -> list[Group]:
                 end += 1
             if end == len(nodes):
                 raise CompilationError("native PARALLEL group has no proven join")
-            result.append(tuple(nodes[index:end + 1]))
+            result.append(tuple(nodes[index : end + 1]))
             index = end + 1
         else:
             result.append(nodes[index])
@@ -197,8 +198,11 @@ def grouped_nodes(nodes: Sequence[Base]) -> list[Group]:
 
 def loop_body(loop: Base, *, comments: bool = False) -> list[Base]:
     """The statements and constructs of the body of a DO construct, and with ``comments`` its comments."""
-    return [child for child in children_of(loop)
-            if kind_of(child) not in _LOOP_FRAME and (comments or kind_of(child) != "Comment")]
+    return [
+        child
+        for child in children_of(loop)
+        if kind_of(child) not in _LOOP_FRAME and (comments or kind_of(child) != "Comment")
+    ]
 
 
 def loop_iterator(node: Base) -> tuple[str, tuple[Base, ...]]:

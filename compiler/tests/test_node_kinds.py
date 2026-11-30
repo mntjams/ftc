@@ -1,4 +1,5 @@
 """The compiler names the kinds of syntax nodes by the names of the parser's classes, as strings."""
+
 import ast
 import re
 from pathlib import Path
@@ -21,7 +22,11 @@ def test_every_node_kind_the_compiler_names_is_one_the_parser_has():
         if relative.parts[0] in {"tests", "_local", "_legacy", "memory"}:
             continue
         for node in ast.walk(ast.parse(path.read_text())):
-            if isinstance(node, ast.Constant) and isinstance(node.value, str) and _KIND.fullmatch(node.value) \
-                    and node.value not in known:
+            if (
+                isinstance(node, ast.Constant)
+                and isinstance(node.value, str)
+                and _KIND.fullmatch(node.value)
+                and node.value not in known
+            ):
                 unknown.setdefault(node.value, []).append(f"{relative}:{node.lineno}")
     assert unknown == {}

@@ -3,6 +3,7 @@
 Each is a plain dict when the program runs, written to JSON as it is; the
 types say which keys a record has and who adds them.
 """
+
 from __future__ import annotations
 
 from typing import Any, NotRequired, TypedDict

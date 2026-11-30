@@ -50,8 +50,9 @@ def _named(procedure: str) -> str:
     return procedure.split("::", 1)[-1]
 
 
-def yield_of(packages: Iterable[Mapping[str, Any]], summary: Mapping[str, Any],
-             audit: Iterable[Mapping[str, Any]]) -> Yield:
+def yield_of(
+    packages: Iterable[Mapping[str, Any]], summary: Mapping[str, Any], audit: Iterable[Mapping[str, Any]]
+) -> Yield:
     """The yield of a preparation: of its packages of entries, its selection's summary and its audit."""
     compiled: Counter[str] = Counter()
     host: Counter[str] = Counter()
@@ -61,7 +62,8 @@ def yield_of(packages: Iterable[Mapping[str, Any]], summary: Mapping[str, Any],
         for item in package["entries"]:
             compiled[_named(item["region"]["procedure"])] += len(item["region"]["source_loop_spans"])
             sequential[_named(item["region"]["procedure"])] += sum(
-                region["sequential_loops"] for region in item["entry"]["region_execution"])
+                region["sequential_loops"] for region in item["entry"]["region_execution"]
+            )
     for region in summary["rejected"]:
         host[_named(region["procedure"])] += 1
         for access in found:
@@ -73,10 +75,14 @@ def yield_of(packages: Iterable[Mapping[str, Any]], summary: Mapping[str, Any],
             found[finding["access"]].append(f"{_named(finding['procedure'])}: {' '.join(finding['text'].split())}")
         else:
             accesses[_named(finding["procedure"])] += 1
-    return {"compiled": dict(sorted(compiled.items())), "host": dict(sorted(host.items())),
-            "sequential": {procedure: loops for procedure, loops in sorted(sequential.items()) if loops},
-            "accesses": dict(sorted(accesses.items())),
-            "leaves": sorted(found["leave"]), "publishes": sorted(found["publish"])}
+    return {
+        "compiled": dict(sorted(compiled.items())),
+        "host": dict(sorted(host.items())),
+        "sequential": {procedure: loops for procedure, loops in sorted(sequential.items()) if loops},
+        "accesses": dict(sorted(accesses.items())),
+        "leaves": sorted(found["leave"]),
+        "publishes": sorted(found["publish"]),
+    }
 
 
 def reasons_of(summary: Mapping[str, Any]) -> dict[str, list[str]]:
@@ -100,8 +106,12 @@ def statements_of(audit: Iterable[Mapping[str, Any]]) -> dict[str, list[str]]:
     return statements
 
 
-def compare(before: Yield, found: Yield, reasons: Mapping[str, list[str]],
-            statements: Mapping[str, list[str]] = MappingProxyType({})) -> tuple[list[str], list[str]]:
+def compare(
+    before: Yield,
+    found: Yield,
+    reasons: Mapping[str, list[str]],
+    statements: Mapping[str, list[str]] = MappingProxyType({}),
+) -> tuple[list[str], list[str]]:
     """What a yield has worse than the one ``before`` it, and what it has better, each as sentences.
 
     Worse is a procedure with more loop nests on the host, more loops that
@@ -117,15 +127,18 @@ def compare(before: Yield, found: Yield, reasons: Mapping[str, list[str]],
     worse: list[str] = []
     better: list[str] = []
 
-    def counted(now: Mapping[str, int], earlier: Mapping[str, int], sentence: str, detail: Callable[[str], str]
-                ) -> None:
+    def counted(
+        now: Mapping[str, int], earlier: Mapping[str, int], sentence: str, detail: Callable[[str], str]
+    ) -> None:
         """A ``sentence`` for each procedure whose count differs, and its ``detail`` where the count grew."""
         for procedure in sorted({*now, *earlier}):
             count, before_count = now.get(procedure, 0), earlier.get(procedure, 0)
             if count != before_count:
                 (worse if count > before_count else better).append(
-                    f"{procedure}: " + sentence.format(now=count, earlier=before_count)
-                    + (detail(procedure) if count > before_count else ""))
+                    f"{procedure}: "
+                    + sentence.format(now=count, earlier=before_count)
+                    + (detail(procedure) if count > before_count else "")
+                )
 
     def why(procedure: str) -> str:
         listed = "; ".join(reasons.get(procedure, ())[:3])
@@ -137,18 +150,33 @@ def compare(before: Yield, found: Yield, reasons: Mapping[str, list[str]],
 
     counted(found["host"], before["host"], "{now} loop nests stay on the host, {earlier} before", why)
     # A loop that no longer runs its iterations at once costs time and nothing else: no nest is lost.
-    counted(found["sequential"], before["sequential"],
-            "entries run {now} loops one iteration after another, {earlier} before", lambda _procedure: "")
-    counted(found["accesses"], before["accesses"],
-            "{now} host statements take arrays from the device, {earlier} before", shown)
+    counted(
+        found["sequential"],
+        before["sequential"],
+        "entries run {now} loops one iteration after another, {earlier} before",
+        lambda _procedure: "",
+    )
+    counted(
+        found["accesses"],
+        before["accesses"],
+        "{now} host statements take arrays from the device, {earlier} before",
+        shown,
+    )
     for key, effect in (("leaves", "end the stay on the device"), ("publishes", "bring every value back")):
         # By procedure and number, like the others: a statement whose text changed, such as a call with one
         # more argument, is the statement it was. Where there are more, those not seen before are shown.
-        now, earlier = (Counter(statement.split(": ", 1)[0] for statement in yielded[key])
-                        for yielded in (found, before))
+        now, earlier = (
+            Counter(statement.split(": ", 1)[0] for statement in yielded[key]) for yielded in (found, before)
+        )
         unseen = sorted((Counter(found[key]) - Counter(before[key])).elements())
-        counted(now, earlier, "{now} host statements " + effect + ", {earlier} before",
-                lambda procedure, unseen=unseen: "".join(
-                    f"\n      {statement.split(': ', 1)[1]}" for statement in unseen
-                    if statement.split(": ", 1)[0] == procedure))
+        counted(
+            now,
+            earlier,
+            "{now} host statements " + effect + ", {earlier} before",
+            lambda procedure, unseen=unseen: "".join(
+                f"\n      {statement.split(': ', 1)[1]}"
+                for statement in unseen
+                if statement.split(": ", 1)[0] == procedure
+            ),
+        )
     return worse, better

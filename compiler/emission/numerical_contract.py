@@ -31,9 +31,12 @@ class NumericalContract(_ContractPayload):
 
 
 def _payload() -> _ContractPayload:
-    return {"schema_version": 1, "id": CONTRACT_ID,
-            "required_cuda_options": list(CUDA_OPTIONS),
-            "required_host_options": list(HOST_OPTIONS)}
+    return {
+        "schema_version": 1,
+        "id": CONTRACT_ID,
+        "required_cuda_options": list(CUDA_OPTIONS),
+        "required_host_options": list(HOST_OPTIONS),
+    }
 
 
 @cache
@@ -55,6 +58,8 @@ def cuda_compile_options() -> tuple[str, ...]:
 def numerical_source_prologue() -> str:
     """Bind requirements into source/artifact identity without a false guard."""
     contract = numerical_build_contract()
-    return ("// Compiler numerical build contract: " + contract["id"] + " " + contract["identity"] + "\n"
-            "// Required NVCC options: " + " ".join(cuda_compile_options()) + "\n"
-            "// Consumers must enforce the public contract in the actual compile command.\n")
+    return (
+        "// Compiler numerical build contract: " + contract["id"] + " " + contract["identity"] + "\n"
+        "// Required NVCC options: " + " ".join(cuda_compile_options()) + "\n"
+        "// Consumers must enforce the public contract in the actual compile command.\n"
+    )

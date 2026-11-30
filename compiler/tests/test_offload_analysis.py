@@ -20,8 +20,14 @@ def analyze(tmp_path, declarations, body):
     parameters = ",".join(["a", "b", *scalars])
     scalar_declarations = "integer, intent(in) :: " + ",".join(scalars) + "\n" if scalars else ""
     source.write_text(
-        "module physical\ncontains\nsubroutine work(" + parameters + ")\n"
-        + scalar_declarations + declarations + "\n" + body + "\nend subroutine\nend module\n"
+        "module physical\ncontains\nsubroutine work("
+        + parameters
+        + ")\n"
+        + scalar_declarations
+        + declarations
+        + "\n"
+        + body
+        + "\nend subroutine\nend module\n"
     )
     function = lower_file(source, "work")
     plan = build_execution_plan(function, options=CompilerOptions(opt_level=0))
@@ -67,12 +73,15 @@ RANK1 = "real, intent(inout) :: a(:)\nreal, intent(in) :: b(:)\ninteger :: i,j,t
 RANK2 = "real, intent(inout) :: a(:,:)\nreal, intent(in) :: b(:,:)\ninteger :: i,j,k,t"
 
 
-@pytest.mark.parametrize(("body", "incoming"), [
-    ("a(i)=b(i)\na(i)=a(i)*2", False),
-    ("a(i)=a(i)+b(i)\na(i)=a(i)*2", True),
-    ("if (b(i)>0) then\na(i)=b(i)\nendif\na(i)=a(i)*2", True),
-    ("a(i)=b(i)\nt=i\na(t)=a(t)*2", False),
-])
+@pytest.mark.parametrize(
+    ("body", "incoming"),
+    [
+        ("a(i)=b(i)\na(i)=a(i)*2", False),
+        ("a(i)=a(i)+b(i)\na(i)=a(i)*2", True),
+        ("if (b(i)>0) then\na(i)=b(i)\nendif\na(i)=a(i)*2", True),
+        ("a(i)=b(i)\nt=i\na(t)=a(t)*2", False),
+    ],
+)
 def test_same_iteration_definition_does_not_require_an_incoming_replica(tmp_path, body, incoming):
     analysis = analyze(tmp_path, RANK1, "do i=1,n\n" + body + "\nend do")
     result = footprint(analysis, "a")

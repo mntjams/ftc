@@ -107,8 +107,9 @@ class ExecutionPlan:
         reports = list(self.reports)
         for step in self.steps:
             if isinstance(step, ConditionalRegion):
-                step = replace(step, then_plan=step.then_plan.map_regions(change),
-                               else_plan=step.else_plan.map_regions(change))
+                step = replace(
+                    step, then_plan=step.then_plan.map_regions(change), else_plan=step.else_plan.map_regions(change)
+                )
             elif isinstance(step, ParallelRegion):
                 step, notes = change(step)
                 reports.extend(notes)

@@ -379,8 +379,15 @@ class Application:
     @property
     def clocked(self) -> bool:
         """Whether an edit calls the phase clock."""
-        return any(edit.clock for edit in (*self.patches, *self.source_rewrites, *self.edits,
-                                           *(edit for edits in self.option_edits.values() for edit in edits)))
+        return any(
+            edit.clock
+            for edit in (
+                *self.patches,
+                *self.source_rewrites,
+                *self.edits,
+                *(edit for edits in self.option_edits.values() for edit in edits),
+            )
+        )
 
     def inputs_of(self, names: Iterable[str]) -> set[str]:
         """The inputs that the ``input:path`` names refer to."""
@@ -443,8 +450,9 @@ def _string(table: Mapping[str, Any], key: str, where: str) -> str:
 _KINDS = {str: "a string", bool: "true or false", int: "a whole number"}
 
 
-def _optional(table: Mapping[str, Any], key: str, kind: type[_Value], default: _Default, where: str
-              ) -> _Value | _Default:
+def _optional(
+    table: Mapping[str, Any], key: str, kind: type[_Value], default: _Default, where: str
+) -> _Value | _Default:
     """The value under a key, which is of ``kind``, or ``default`` where the key is absent."""
     if key not in table:
         return default
@@ -468,16 +476,17 @@ def _dump(names: Sequence[str]) -> tuple[str, ...]:
         local = f"fort_dump_{name}" if module else name
         if module:
             uses.append(f"  use {module}, only: {local} => {name}")
-        writes += [f"  if (allocated({local})) then",
-                   f"    open(newunit=fort_dump_unit, file='fields-{name}.bin', access='stream', form='unformatted', &",
-                   "         status='new')",
-                   f"    write(fort_dump_unit) {local}",
-                   "    close(fort_dump_unit)",
-                   f"    open(newunit=fort_dump_unit, file='fields-{name}.shape', status='new')",
-                   f"    write(fort_dump_unit, *) storage_size({local}), shape({local}), lbound({local}), "
-                   f"ubound({local})",
-                   "    close(fort_dump_unit)",
-                   "  end if"]
+        writes += [
+            f"  if (allocated({local})) then",
+            f"    open(newunit=fort_dump_unit, file='fields-{name}.bin', access='stream', form='unformatted', &",
+            "         status='new')",
+            f"    write(fort_dump_unit) {local}",
+            "    close(fort_dump_unit)",
+            f"    open(newunit=fort_dump_unit, file='fields-{name}.shape', status='new')",
+            f"    write(fort_dump_unit, *) storage_size({local}), shape({local}), lbound({local}), ubound({local})",
+            "    close(fort_dump_unit)",
+            "  end if",
+        ]
     return ("block", *uses, "  integer :: fort_dump_unit", *writes, "end block")
 
 
@@ -505,8 +514,10 @@ def _written(table: Mapping[str, Any], where: str) -> tuple[str, ...]:
         return _clock("fort_phase_report()")
     if "dump" in table:
         return _dump(_strings(table, "dump", where))
-    return tuple(f"write(*, '(a, es24.16)') 'checksum {name.lower()}: ', sum([real({name}, kind=8)])"
-                 for name in _strings(table, "checksum", where))
+    return tuple(
+        f"write(*, '(a, es24.16)') 'checksum {name.lower()}: ', sum([real({name}, kind=8)])"
+        for name in _strings(table, "checksum", where)
+    )
 
 
 def _edit(table: Mapping[str, Any], root: Path, where: str) -> Edit:
@@ -515,8 +526,10 @@ def _edit(table: Mapping[str, Any], root: Path, where: str) -> Edit:
         raise ValueError(f"{where} needs one of " + ", ".join(_CONTENTS))
     if sum(key in table for key in _LOCATORS) > 1:
         raise ValueError(f"{where} locates its place in more than one way")
-    located = {key: _optional(table, key, str, None, where)
-               for key in ("procedure", "at", "call", "module_end", "procedure_end")}
+    located = {
+        key: _optional(table, key, str, None, where)
+        for key in ("procedure", "at", "call", "module_end", "procedure_end")
+    }
     file, function = _optional(table, "file", str, "", where), _optional(table, "function", bool, False, where)
     if "serial_reductions" in table:
         if "action" in table or any(key in table for key in _LOCATORS):
@@ -534,10 +547,16 @@ def _edit(table: Mapping[str, Any], root: Path, where: str) -> Edit:
     between = _strings(table, "between", where) if "between" in table else None
     if between is not None and len(between) != 2:
         raise ValueError(f"{where}: between names two pieces of text")
-    return Edit(file, table["action"], "" if written else (root / _string(table, "template", where)).read_text(),
-                function=function, between=(between[0], between[1]) if between else None, **located,
-                lines=_written(table, where) if written else (),
-                clock="phase" in table or "report" in table)
+    return Edit(
+        file,
+        table["action"],
+        "" if written else (root / _string(table, "template", where)).read_text(),
+        function=function,
+        between=(between[0], between[1]) if between else None,
+        **located,
+        lines=_written(table, where) if written else (),
+        clock="phase" in table or "report" in table,
+    )
 
 
 def _of_both_builds(table: Mapping[str, Any]) -> bool:
@@ -551,8 +570,12 @@ def _of_both_builds(table: Mapping[str, Any]) -> bool:
     named = _strings(table, "builds", "edit")
     stray = [pattern for pattern in named if not any(fnmatchcase(build, pattern) for build in _BUILDS)]
     if stray or not named:
-        raise ValueError("edit: builds lists " + " and ".join(_BUILDS) + ", or patterns of them"
-                         + (": " + ", ".join(stray) if stray else ""))
+        raise ValueError(
+            "edit: builds lists "
+            + " and ".join(_BUILDS)
+            + ", or patterns of them"
+            + (": " + ", ".join(stray) if stray else "")
+        )
     if not any(fnmatchcase(GPU, pattern) for pattern in named):
         raise ValueError("edit: an edit of the native build is one of both builds, which share their sources")
     return any(fnmatchcase(NATIVE, pattern) for pattern in named)
@@ -566,20 +589,30 @@ def _edits(tables: Sequence[Mapping[str, Any]], root: Path) -> tuple[Edit, ...]:
     """The edits of a description: a stay that an edit opens in a procedure ends with the procedure, unless an
     edit ends it there."""
     edits = [_edit(table, root, "edit") for table in tables]
-    ended = {(table.get("file", ""), (table.get("procedure") or table.get("procedure_end") or "").lower())
-             for table in tables if _END_STAY.match(table.get("directive", ""))}
+    ended = {
+        (table.get("file", ""), (table.get("procedure") or table.get("procedure_end") or "").lower())
+        for table in tables
+        if _END_STAY.match(table.get("directive", ""))
+    }
     for table in tables:
         if not _STAY.match(table.get("directive", "")):
             continue
         procedure = table.get("procedure")
         if procedure is None:
             if not ended:
-                raise ValueError(f"edit: the stay {table['directive']!r} names no procedure for it to end with, "
-                                 "and no edit ends it")
+                raise ValueError(
+                    f"edit: the stay {table['directive']!r} names no procedure for it to end with, and no edit ends it"
+                )
             continue
         if (table.get("file", ""), procedure.lower()) not in ended:
-            edits.append(_edit({key: value for key, value in table.items() if key in {"file", "function"}}
-                               | {"procedure_end": procedure, "directive": "end stay"}, root, "edit"))
+            edits.append(
+                _edit(
+                    {key: value for key, value in table.items() if key in {"file", "function"}}
+                    | {"procedure_end": procedure, "directive": "end stay"},
+                    root,
+                    "edit",
+                )
+            )
     return tuple(edits)
 
 
@@ -588,19 +621,42 @@ def load(path: Path) -> Application:
     path = path.resolve(strict=True)
     root = path.parent
     value = tomllib.loads(path.read_text(encoding="utf-8"))
-    _keys(value, {"name", "inputs", "variants", "sources", "program", "addressable", "selection", "assume",
-                  "rewrite", "edit", "build", "executable", "exclude", "generated"}, path.name)
+    _keys(
+        value,
+        {
+            "name",
+            "inputs",
+            "variants",
+            "sources",
+            "program",
+            "addressable",
+            "selection",
+            "assume",
+            "rewrite",
+            "edit",
+            "build",
+            "executable",
+            "exclude",
+            "generated",
+        },
+        path.name,
+    )
     inputs: dict[str, Input] = {}
     for name, table in value.get("inputs", {}).items():
         _keys(table, {"url", "revision", "copy", "suffixes", "names", "clean", "sha256"}, f"inputs.{name}")
         if "sha256" in table and ("revision" in table or "clean" in table):
             raise ValueError(f"inputs.{name}: an archive has a digest, not a revision")
         where = f"inputs.{name}"
-        inputs[name] = Input(name, _optional(table, "url", str, None, where),
-                             _optional(table, "revision", str, None, where),
-                             _strings(table, "copy", where) if "copy" in table else None,
-                             _strings(table, "suffixes", where), _strings(table, "names", where),
-                             _optional(table, "clean", bool, False, where), _optional(table, "sha256", str, None, where))
+        inputs[name] = Input(
+            name,
+            _optional(table, "url", str, None, where),
+            _optional(table, "revision", str, None, where),
+            _strings(table, "copy", where) if "copy" in table else None,
+            _strings(table, "suffixes", where),
+            _strings(table, "names", where),
+            _optional(table, "clean", bool, False, where),
+            _optional(table, "sha256", str, None, where),
+        )
     variants: dict[str, tuple[str, ...]] = {}
     for name, table in value.get("variants", {}).items():
         _keys(table, {"defines"}, f"variants.{name}")
@@ -614,24 +670,35 @@ def load(path: Path) -> Application:
         if not table.get("procedures") or not table.get("conditions"):
             raise ValueError("assume names procedures and the conditions that usually hold when they run")
         assumptions.append(Assumption(_strings(table, "procedures", "assume"), _strings(table, "conditions", "assume")))
-    selection = Selection(_strings(selected, "procedures", "selection"), inline, tuple(assumptions),
-                          _optional(selected, "minimum_nests", int, 0, "selection"),
-                          reach=_strings(selected, "reach", "selection"),
-                          reorder_sums=_strings(selected, "reorder_sums", "selection"))
+    selection = Selection(
+        _strings(selected, "procedures", "selection"),
+        inline,
+        tuple(assumptions),
+        _optional(selected, "minimum_nests", int, 0, "selection"),
+        reach=_strings(selected, "reach", "selection"),
+        reorder_sums=_strings(selected, "reorder_sums", "selection"),
+    )
     build = value.get("build", {})
-    _keys(build, {"fortran_options", "include", "extra_sources", "libraries", "link", "cmake", "source_options", GPU,
-                  NATIVE}, "build")
-    fields: dict[str, Any] = {key: _strings(build, key, "build") for key in build
-                              if key not in {"cmake", "source_options", GPU, NATIVE}}
+    _keys(
+        build,
+        {"fortran_options", "include", "extra_sources", "libraries", "link", "cmake", "source_options", GPU, NATIVE},
+        "build",
+    )
+    fields: dict[str, Any] = {
+        key: _strings(build, key, "build") for key in build if key not in {"cmake", "source_options", GPU, NATIVE}
+    }
     if NATIVE in build:
         release = build[NATIVE]
         options = ("fortran_options", "c_options", "link_options")
         if not isinstance(release, dict):
             raise ValueError("build.native is a table: the options of the native build where the build is not strict")
         if set(release) - set(options):
-            raise ValueError("Unknown keys in build.native: " + ", ".join(sorted(set(release) - set(options)))
-                             + "; [build] is of both builds and [build.gpu] adds to it for the GPU build: "
-                             "the native build has nothing of its own but the options of its release build")
+            raise ValueError(
+                "Unknown keys in build.native: "
+                + ", ".join(sorted(set(release) - set(options)))
+                + "; [build] is of both builds and [build.gpu] adds to it for the GPU build: "
+                "the native build has nothing of its own but the options of its release build"
+            )
         fields["native"] = NativeBuild(*(_strings(release, key, "build.native") for key in options))
     if GPU in build:
         added = build[GPU]
@@ -642,8 +709,9 @@ def load(path: Path) -> Application:
     if "cmake" in build:
         fields["cmake"] = (root / _string(build, "cmake", "build")).read_text(encoding="utf-8")
     if "source_options" in build:
-        fields["source_options"] = {name: _strings(build["source_options"], name, "build.source_options")
-                                    for name in build["source_options"]}
+        fields["source_options"] = {
+            name: _strings(build["source_options"], name, "build.source_options") for name in build["source_options"]
+        }
     build = Build(**fields)
     executables: list[Executable] = []
     for table in value.get("executable", ()):
@@ -673,21 +741,44 @@ def load(path: Path) -> Application:
     if unknown:
         raise ValueError("Executables list options that no edit is of: " + ", ".join(sorted(unknown)))
     application = Application(
-        root, _string(value, "name", path.name), inputs, variants, _strings(value, "sources", path.name),
+        root,
+        _string(value, "name", path.name),
+        inputs,
+        variants,
+        _strings(value, "sources", path.name),
         _string(value, "program", path.name),
-        _strings(value, "addressable", path.name) if "addressable" in value else None, selection,
+        _strings(value, "addressable", path.name) if "addressable" in value else None,
+        selection,
         tuple(_edit(table, root, "edit") for table in shared),
         tuple(_edit(table, root, "rewrite") for table in value.get("rewrite", ())),
-        _edits(own, root), build, tuple(executables), option_edits,
-        _strings(value, "exclude", path.name), _strings(value, "generated", path.name))
+        _edits(own, root),
+        build,
+        tuple(executables),
+        option_edits,
+        _strings(value, "exclude", path.name),
+        _strings(value, "generated", path.name),
+    )
     # Where patterns stand for sources, the files they stand for are known when the inputs are.
     if application.program not in application.sources and not any(map(_is_pattern, application.sources)):
         raise ValueError("The program is one of the sources: " + application.program)
-    edited = (edit.file for edits in (application.patches, application.source_rewrites, application.edits)
-              for edit in edits if edit.file)
-    unknown = application.inputs_of((*application.sources, application.program, *(application.addressable or ()),
-                                     *build.include, *build.extra_sources, *build.gpu.extra_sources,
-                                     *build.source_options, *edited)) - set(inputs)
+    edited = (
+        edit.file
+        for edits in (application.patches, application.source_rewrites, application.edits)
+        for edit in edits
+        if edit.file
+    )
+    unknown = application.inputs_of(
+        (
+            *application.sources,
+            application.program,
+            *(application.addressable or ()),
+            *build.include,
+            *build.extra_sources,
+            *build.gpu.extra_sources,
+            *build.source_options,
+            *edited,
+        )
+    ) - set(inputs)
     if unknown:
         raise ValueError("Paths name inputs that are not described: " + ", ".join(sorted(unknown)))
     return application
@@ -710,10 +801,16 @@ def _sources(application: Application, paths: Mapping[str, Path]) -> list[Path]:
         base = paths[prefix[:-1]] if prefix else application.root
         if _is_pattern(str(pattern.parent)):
             raise ValueError("A pattern of sources is one of file names in a directory: " + name)
-        found = [path for path in sorted(pattern.parent.glob(pattern.name)) if path.is_file()
-                 and path not in named and path not in sources
-                 and not any(fnmatchcase(prefix + path.relative_to(base).as_posix(), excluded)
-                             for excluded in application.exclude)]
+        found = [
+            path
+            for path in sorted(pattern.parent.glob(pattern.name))
+            if path.is_file()
+            and path not in named
+            and path not in sources
+            and not any(
+                fnmatchcase(prefix + path.relative_to(base).as_posix(), excluded) for excluded in application.exclude
+            )
+        ]
         if not found and not any(path.is_file() for path in pattern.parent.glob(pattern.name)):
             raise ValueError("A pattern of sources matches no file: " + name)
         sources += found
@@ -740,11 +837,18 @@ def serial_reductions(text: str, names: Sequence[str], where: str) -> str:
         if opening is None or clause is None or not summed & wanted:
             index += 1
             continue
-        if (opening.group(2)[:clause.start()] + opening.group(2)[clause.end():]).strip():
-            raise ValueError(f"{where}: a loop with more clauses than its reduction is not made serial: "
-                             + lines[index].strip())
-        end = next((later for later in range(index + 1, len(lines))
-                    if _OMP_END_DO.match(lines[later]) or _OMP_DO.match(lines[later].rstrip("\r\n"))), None)
+        if (opening.group(2)[: clause.start()] + opening.group(2)[clause.end() :]).strip():
+            raise ValueError(
+                f"{where}: a loop with more clauses than its reduction is not made serial: " + lines[index].strip()
+            )
+        end = next(
+            (
+                later
+                for later in range(index + 1, len(lines))
+                if _OMP_END_DO.match(lines[later]) or _OMP_DO.match(lines[later].rstrip("\r\n"))
+            ),
+            None,
+        )
         if end is None or not _OMP_END_DO.match(lines[end]):
             raise ValueError(f"{where}: no END DO directive ends the loop of " + lines[index].strip())
         indent = opening.group(1)
@@ -798,10 +902,13 @@ def without_generated(text: str, modules: Iterable[str], where: str) -> str:
         for call in find_all_calls(text, name):
             first = bisect_right(starts, call.start) - 1
             last = bisect_right(starts, call.end - 1) - 1
-            before = text[starts[first]:call.start]
+            before = text[starts[first] : call.start]
             leading = code_of(lines[first - 1]).rstrip().endswith("&") if first else False
-            if leading or (before.strip() and not _LOGICAL_IF.match(before)) \
-                    or code_of(text[call.end:starts[last + 1] if last + 1 < len(starts) else len(text)]).strip():
+            if (
+                leading
+                or (before.strip() and not _LOGICAL_IF.match(before))
+                or code_of(text[call.end : starts[last + 1] if last + 1 < len(starts) else len(text)]).strip()
+            ):
                 raise ValueError(f"{where}: a call of {name} of the generated module {module} shares its statement")
             gone.update(range(first, last + 1))
     kept = [line for number, line in enumerate(lines) if number not in gone]
@@ -810,8 +917,10 @@ def without_generated(text: str, modules: Iterable[str], where: str) -> str:
         for line in kept:
             used = pattern.search(CHARACTER_LITERAL.sub("", code_of(line)))
             if used is not None:
-                raise ValueError(f"{where}: {used.group(0)} of the generated module {imported[used.group(0).lower()]} "
-                                 "stands elsewhere than in a CALL statement")
+                raise ValueError(
+                    f"{where}: {used.group(0)} of the generated module {imported[used.group(0).lower()]} "
+                    "stands elsewhere than in a CALL statement"
+                )
     return "".join(kept)
 
 
@@ -821,14 +930,18 @@ def _beside(text: str, start: int, end: int, edit: Edit) -> str:
     indent = re.match(r"[ \t]*", text[first:]).group()
     block = "".join(f"{indent}{line}\n" for line in edit.lines)
     if edit.action == "before":
-        if first and strip_inline_comment(text[text.rfind("\n", 0, first - 1) + 1:first - 1])[0].rstrip().endswith("&"):
-            raise ValueError(f"{edit.file or 'The program'}: the place of an edit begins in a statement that "
-                             "goes on from the line before")
+        if first and strip_inline_comment(text[text.rfind("\n", 0, first - 1) + 1 : first - 1])[0].rstrip().endswith(
+            "&"
+        ):
+            raise ValueError(
+                f"{edit.file or 'The program'}: the place of an edit begins in a statement that "
+                "goes on from the line before"
+            )
         return text[:first] + block + text[first:]
     last = end if end > start and text[end - 1] == "\n" else text.find("\n", end) + 1
     if not last:
         text, last = text + "\n", len(text) + 1
-    if strip_inline_comment(text[text.rfind("\n", 0, last - 1) + 1:last - 1])[0].rstrip().endswith("&"):
+    if strip_inline_comment(text[text.rfind("\n", 0, last - 1) + 1 : last - 1])[0].rstrip().endswith("&"):
         raise ValueError(f"{edit.file or 'The program'}: the place of an edit ends in a statement that goes on")
     return text[:last] + block + text[last:]
 
@@ -846,14 +959,17 @@ def apply_edit(text: str, edit: Edit) -> str:
         start, end = low + start, low + end
     elif edit.between is not None:
         start = find_unique_span(region, edit.between[0], message=f"{edit.file}: expected one {edit.between[0]!r}")[0]
-        tail = find_unique_span(region[start:], edit.between[1],
-                                message=f"{edit.file}: expected one {edit.between[1]!r}")[1]
+        tail = find_unique_span(
+            region[start:], edit.between[1], message=f"{edit.file}: expected one {edit.between[1]!r}"
+        )[1]
         start, end = low + start, low + start + tail
     elif edit.call is not None:
         calls = find_all_calls(region, edit.call)
         if len(calls) != 1:
-            raise ValueError(f"{edit.file or 'The program'}: expected one call to {edit.call}"
-                             + (f" in {edit.procedure}" if edit.procedure is not None else ""))
+            raise ValueError(
+                f"{edit.file or 'The program'}: expected one call to {edit.call}"
+                + (f" in {edit.procedure}" if edit.procedure is not None else "")
+            )
         start, end = low + calls[0].start, low + calls[0].end
     elif edit.module_end is not None:
         match = re.search(rf"(?im)^[ \t]*end[ \t]*module[ \t]+{re.escape(edit.module_end)}\b", text)
@@ -896,8 +1012,11 @@ def _edited(texts: Mapping[Path, str], edits: Iterable[Edit], locate: Callable[[
 
 def placed_in(texts: Mapping[Path, str], edit: Edit) -> Path:
     """The one of the texts in which an edit finds its place."""
-    names = [re.compile(rf"(?i)\b{re.escape(name)}\b")
-             for name in (edit.procedure, edit.procedure_end, edit.module_end, edit.call) if name]
+    names = [
+        re.compile(rf"(?i)\b{re.escape(name)}\b")
+        for name in (edit.procedure, edit.procedure_end, edit.module_end, edit.call)
+        if name
+    ]
     found: list[Path] = []
     for path, text in texts.items():
         # Finding a procedure parses its source: only the sources that name what the place names are tried.
@@ -910,22 +1029,31 @@ def placed_in(texts: Mapping[Path, str], edit: Edit) -> Path:
         found.append(path)
     if len(found) != 1:
         place = edit.procedure or edit.procedure_end or edit.module_end or edit.call or edit.at or edit.between
-        raise ValueError(f"An edit that names no file finds its place ({place}) in {len(found)} sources"
-                         + (": " + ", ".join(path.name for path in found) if found else ""))
+        raise ValueError(
+            f"An edit that names no file finds its place ({place}) in {len(found)} sources"
+            + (": " + ", ".join(path.name for path in found) if found else "")
+        )
     return found[0]
 
 
 def _git(directory: Path, *arguments: str) -> str:
-    return subprocess.run(["git", "-C", str(directory), *arguments], capture_output=True, text=True,
-                          check=True).stdout.strip()
+    return subprocess.run(
+        ["git", "-C", str(directory), *arguments], capture_output=True, text=True, check=True
+    ).stdout.strip()
 
 
 def _check_revision(name: str, source: Path, revision: str, clean: bool) -> None:
     """An input is a git checkout of its revision or of a descendant; a ``clean`` one is exactly that revision."""
     try:
         head = _git(source, "rev-parse", "HEAD")
-        based = subprocess.run(["git", "-C", str(source), "merge-base", "--is-ancestor", revision, head],
-                               capture_output=True, check=False).returncode == 0
+        based = (
+            subprocess.run(
+                ["git", "-C", str(source), "merge-base", "--is-ancestor", revision, head],
+                capture_output=True,
+                check=False,
+            ).returncode
+            == 0
+        )
         changed = clean and _git(source, "status", "--porcelain", "--untracked-files=all")
     except subprocess.CalledProcessError:
         raise ValueError(f"Input {name} must be a git checkout based on {revision}: {source}") from None
@@ -944,8 +1072,9 @@ def _copy_tree(source: Path, spec: Input, target: Path, origin: Path | None = No
     for part in spec.copy if spec.copy is not None else (".",):
         root = source / part
         for path in sorted(root.rglob("*")) if root.is_dir() else [root]:
-            if path.is_file() and (not spec.suffixes or path.suffix.lower() in spec.suffixes
-                                   or path.name in spec.names):
+            if path.is_file() and (
+                not spec.suffixes or path.suffix.lower() in spec.suffixes or path.name in spec.names
+            ):
                 files.append(path)
     records: list[dict[str, Identity]] = []
     for path in files:
@@ -980,8 +1109,9 @@ def _unpack(name: str, archive: Path, spec: Input, target: Path) -> list[dict[st
         return _copy_tree(root, spec, target, origin=archive)
 
 
-def snapshot_inputs(application: Application, given: Mapping[str, Path], directory: Path, names: Iterable[str]
-                    ) -> tuple[dict[str, Path], dict[str, list[dict[str, Identity]]]]:
+def snapshot_inputs(
+    application: Application, given: Mapping[str, Path], directory: Path, names: Iterable[str]
+) -> tuple[dict[str, Path], dict[str, list[dict[str, Identity]]]]:
     """Copy the named inputs that have a ``copy`` list into ``directory``; return the path of each input.
 
     An input without one is used in place. An input with a ``revision`` is checked against it first. An input with
@@ -1057,21 +1187,32 @@ def _earlier_yield(earlier: Path) -> Yield:
     return before
 
 
-def _compare_yield(found: Yield, earlier: Path, before: Yield, reasons: Mapping[str, list[str]],
-                   statements: Mapping[str, list[str]]) -> None:
+def _compare_yield(
+    found: Yield, earlier: Path, before: Yield, reasons: Mapping[str, list[str]], statements: Mapping[str, list[str]]
+) -> None:
     """Say what a preparation yields better than an earlier one, and fail with what it yields worse."""
     worse, better = compare(before, found, reasons, statements)
     for line in better:
         print(f"Better than in {earlier}:", line, flush=True)
     if worse:
-        raise ValueError(f"The preparation yields less than the one in {earlier}:\n"
-                         + "".join(f"  {line}\n" for line in worse).rstrip("\n"))
+        raise ValueError(
+            f"The preparation yields less than the one in {earlier}:\n"
+            + "".join(f"  {line}\n" for line in worse).rstrip("\n")
+        )
     if not better:
         print("The preparation yields what the one in", earlier, "does", flush=True)
 
 
-def prepare(application: Application, given: Mapping[str, Path], directory: Path, *, variant: str, fortran: str,
-            jobs: int = 1, earlier: Path | None = None) -> PreparedApplication:
+def prepare(
+    application: Application,
+    given: Mapping[str, Path],
+    directory: Path,
+    *,
+    variant: str,
+    fortran: str,
+    jobs: int = 1,
+    earlier: Path | None = None,
+) -> PreparedApplication:
     """Snapshot the inputs and write the resident sources and entries into ``directory``; return the record.
 
     The record says what the preparation yields. With ``earlier``, the
@@ -1084,8 +1225,7 @@ def prepare(application: Application, given: Mapping[str, Path], directory: Path
     before = _earlier_yield(earlier) if earlier is not None else None
     directory = directory.resolve()
     directory.mkdir(parents=True, exist_ok=False)
-    needed = application.inputs_of((*application.sources, *(application.addressable or ()),
-                                    *application.build.include))
+    needed = application.inputs_of((*application.sources, *(application.addressable or ()), *application.build.include))
     paths, records = snapshot_inputs(application, given, directory / APPLICATION, needed)
     places = _Places(paths, application.root)
     # Each source by one path, however the description spells it: the compiler names a source by where it is.
@@ -1104,20 +1244,28 @@ def prepare(application: Application, given: Mapping[str, Path], directory: Path
     packages = json.loads((directory / RESIDENT / PACKAGES).read_text())
     shutil.copyfile(directory / RESIDENT / PACKAGES, directory / PACKAGES)
     # Where host statements of the selected procedures get arrays back from the device, for reading.
-    write_record(directory / HOST_ACCESSES, [{key: item[key] for key in ("procedure", "arrays", "text", "access")}
-                                             for item in prepared["audit"]])
+    write_record(
+        directory / HOST_ACCESSES,
+        [{key: item[key] for key in ("procedure", "arrays", "text", "access")} for item in prepared["audit"]],
+    )
     result: PreparedApplication
-    result = {"version": 3, "application": application.name, "variant": variant,
-              "inputs": {name: str(path) for name, path in paths.items()},
-              "sources": [{**row, "sha256": identity(row["resident"])["sha256"]} for row in prepared["sources"]],
-              "program": str(program), "entry_directories": prepared["entries"],
-              "packages": str(directory / PACKAGES),
-              "yields": yield_of(packages, prepared["selection"], prepared["audit"])}
+    result = {
+        "version": 3,
+        "application": application.name,
+        "variant": variant,
+        "inputs": {name: str(path) for name, path in paths.items()},
+        "sources": [{**row, "sha256": identity(row["resident"])["sha256"]} for row in prepared["sources"]],
+        "program": str(program),
+        "entry_directories": prepared["entries"],
+        "packages": str(directory / PACKAGES),
+        "yields": yield_of(packages, prepared["selection"], prepared["audit"]),
+    }
     write_record(directory / PREPARED, result)
     print("Prepared", len(result["entry_directories"]), "GPU entries covering", nests, "source loop nests", flush=True)
     if earlier is not None and before is not None:
-        _compare_yield(result["yields"], earlier, before, reasons_of(prepared["selection"]),
-                       statements_of(prepared["audit"]))
+        _compare_yield(
+            result["yields"], earlier, before, reasons_of(prepared["selection"]), statements_of(prepared["audit"])
+        )
     return result
 
 
@@ -1147,8 +1295,11 @@ def _rewrite(edit: Edit) -> Callable[[str], str]:
 def _project(application: Application, names: _SourceNames, variant: str) -> ResidentProject:
     """The project that the compiler prepares for an application."""
     rewrites: dict[Path, tuple[Callable[[str], str], ...]] = {}
-    texts = {path: path.read_text() for path in names.sources} \
-        if any(not rewritten.file for rewritten in application.source_rewrites) else {}
+    texts = (
+        {path: path.read_text() for path in names.sources}
+        if any(not rewritten.file for rewritten in application.source_rewrites)
+        else {}
+    )
     for rewritten in application.source_rewrites:
         source = names.locate(rewritten.file) if rewritten.file else placed_in(texts, rewritten)
         rewrites[source] = (*rewrites.get(source, ()), _rewrite(rewritten))
@@ -1159,10 +1310,14 @@ def _project(application: Application, names: _SourceNames, variant: str) -> Res
 
     places = names.places
     return ResidentProject(
-        sources=tuple(names.sources), selection=application.selection, defines=application.variants[variant],
-        include=tuple(places.each(application.build.include)), rewrites=rewrites,
+        sources=tuple(names.sources),
+        selection=application.selection,
+        defines=application.variants[variant],
+        include=tuple(places.each(application.build.include)),
+        rewrites=rewrites,
         edit=edit if application.edits else None,
-        addressable=None if application.addressable is None else tuple(places.each(application.addressable)))
+        addressable=None if application.addressable is None else tuple(places.each(application.addressable)),
+    )
 
 
 def buildable_in(application: Application, directory: Path) -> None:
@@ -1171,8 +1326,19 @@ def buildable_in(application: Application, directory: Path) -> None:
         raise ValueError(f"The build's directory lies in the description's, which the build copies: {directory}")
 
 
-def build(application: Application, prepared: PreparedApplication, given: Mapping[str, Path], directory: Path, *,
-          fortran: str, cxx: str, nvcc: str, architecture: str, jobs: int, strict_fp: bool = True) -> Built:
+def build(
+    application: Application,
+    prepared: PreparedApplication,
+    given: Mapping[str, Path],
+    directory: Path,
+    *,
+    fortran: str,
+    cxx: str,
+    nvcc: str,
+    architecture: str,
+    jobs: int,
+    strict_fp: bool = True,
+) -> Built:
     """Compile the native and resident libraries and the executables of a prepared application."""
     from compiler.resident.build import Executable as CMakeExecutable
     from compiler.resident.build import (
@@ -1204,8 +1370,11 @@ def build(application: Application, prepared: PreparedApplication, given: Mappin
         raise ValueError("The build names extra sources that do not exist: " + ", ".join(missing))
     if application.clocked:
         extra.append(runtime / PHASE_CLOCK)
-    native = [Path(row["original"]) for row in prepared["sources"]
-              if row["original"] is not None and Path(row["original"]) != program] + extra
+    native = [
+        Path(row["original"])
+        for row in prepared["sources"]
+        if row["original"] is not None and Path(row["original"]) != program
+    ] + extra
     compiled: PreparedProject = json.loads((directory / RESIDENT / PREPARED).read_text())
     resident = resident_sources(compiled, runtime, programs=(program,)) + extra
     resident += places.each(application.build.gpu.extra_sources)
@@ -1217,26 +1386,37 @@ def build(application: Application, prepared: PreparedApplication, given: Mappin
         include.append(program.parent)
     text = cmake_lists(
         application.name,
-        [ObjectLibrary(NATIVE, tuple(native), link=(NATIVE_LIBRARIES,),
-                       **native_options(application.build, strict_fp)),
-         ObjectLibrary(RESIDENT_OBJECTS, tuple(resident), link=(NATIVE_LIBRARIES, *application.build.gpu.link))],
-        [CMakeExecutable(name, source, application.executables[index].library)
-         for index, (name, source) in enumerate(mains.items())],
+        [
+            ObjectLibrary(
+                NATIVE, tuple(native), link=(NATIVE_LIBRARIES,), **native_options(application.build, strict_fp)
+            ),
+            ObjectLibrary(RESIDENT_OBJECTS, tuple(resident), link=(NATIVE_LIBRARIES, *application.build.gpu.link)),
+        ],
+        [
+            CMakeExecutable(name, source, application.executables[index].library)
+            for index, (name, source) in enumerate(mains.items())
+        ],
         include_directories=(*include, runtime),
         definitions=application.variants[prepared["variant"]],
-        fortran_options=application.build.fortran_options, prologue=_prologue(application, paths, cmake_path),
+        fortran_options=application.build.fortran_options,
+        prologue=_prologue(application, paths, cmake_path),
         source_options=_source_options(application, prepared, places),
-        strict_fp=strict_fp)
+        strict_fp=strict_fp,
+    )
     (directory / "CMakeLists.txt").write_text(text)
     inputs = {str(path): identity(path)["sha256"] for path in {*native, *resident, *mains.values()}}
     output = configure_and_compile(directory, fortran=fortran, cxx=cxx, nvcc=nvcc, architecture=architecture, jobs=jobs)
     if any(identity(path)["sha256"] != digest for path, digest in inputs.items()):
         raise ValueError("Build source changed during compilation")
     result: Built
-    result = {"status": "PASS", "strict_fp": strict_fp,
-              "binaries": {name: identity(output / name) for name in mains},
-              "libraries": {path.name: identity(path) for path in sorted((output / "lib").glob("*.so"))}
-              if (output / "lib").is_dir() else {}}
+    result = {
+        "status": "PASS",
+        "strict_fp": strict_fp,
+        "binaries": {name: identity(output / name) for name in mains},
+        "libraries": {path.name: identity(path) for path in sorted((output / "lib").glob("*.so"))}
+        if (output / "lib").is_dir()
+        else {},
+    }
     write_record(directory / BUILT, result)
     print("Built native and resident executables:", output, flush=True)
     return result
@@ -1251,8 +1431,11 @@ def native_options(build: Build, strict_fp: bool) -> dict[str, Any]:
     if strict_fp:
         return {}
     release = build.native
-    return {"fortran_options": release.fortran_options or None, "c_options": release.c_options or None,
-            "link_options": release.link_options}
+    return {
+        "fortran_options": release.fortran_options or None,
+        "c_options": release.c_options or None,
+        "link_options": release.link_options,
+    }
 
 
 def _mains(application: Application, prepared: PreparedApplication, directory: Path) -> dict[str, Path]:
@@ -1284,17 +1467,24 @@ def _prologue(application: Application, paths: Mapping[str, Path], cmake_path: C
     libraries = application.build.libraries
     versions = "".join(f" lib{{lib}}.so.{version}" for version in _LIBRARY_VERSIONS)
     prologue += [f"find_library(LIB_{lib} NAMES {lib}{versions.format(lib=lib)} REQUIRED)" for lib in libraries]
-    prologue += [f"add_library({NATIVE_LIBRARIES} INTERFACE)",
-                 f"target_link_libraries({NATIVE_LIBRARIES} INTERFACE "
-                 + " ".join([*application.build.link, *("${LIB_" + lib + "}" for lib in libraries)]) + ")"]
+    prologue += [
+        f"add_library({NATIVE_LIBRARIES} INTERFACE)",
+        f"target_link_libraries({NATIVE_LIBRARIES} INTERFACE "
+        + " ".join([*application.build.link, *("${LIB_" + lib + "}" for lib in libraries)])
+        + ")",
+    ]
     return prologue
 
 
-def _source_options(application: Application, prepared: PreparedApplication, places: _Places
-                    ) -> dict[Path, tuple[str, ...]]:
+def _source_options(
+    application: Application, prepared: PreparedApplication, places: _Places
+) -> dict[Path, tuple[str, ...]]:
     """The compile options of single sources, for each such source and for its resident version."""
-    resident_by_original = {Path(row["original"]).resolve(): Path(row["resident"]).resolve()
-                            for row in prepared["sources"] if row["original"] is not None}
+    resident_by_original = {
+        Path(row["original"]).resolve(): Path(row["resident"]).resolve()
+        for row in prepared["sources"]
+        if row["original"] is not None
+    }
     options: dict[Path, tuple[str, ...]] = {}
     for name, values in application.build.source_options.items():
         resolved = places.of(name).resolve()

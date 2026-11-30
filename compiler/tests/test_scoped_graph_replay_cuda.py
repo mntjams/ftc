@@ -1,4 +1,5 @@
 """Queued tasks on CUDA: ordered effects, graph replay, parameter updates and cleanup."""
+
 from __future__ import annotations
 
 import json
@@ -11,7 +12,7 @@ import pytest
 
 from compiler.tests.test_scoped_runtime import RUNTIME
 
-CLIENT = r'''
+CLIENT = r"""
 #include "scoped_runtime.h"
 #include <cuda_runtime.h>
 #include <cassert>
@@ -213,7 +214,7 @@ int main(int argc,char **argv) {
     check(fort_scope_close(f.context));
     std::puts("CUDA graph replay accepted");
 }
-'''
+"""
 
 
 @pytest.fixture(scope="module")
@@ -231,29 +232,69 @@ def cuda_graph_executable(tmp_path_factory):
     objects = []
     for name, path in [("runtime", RUNTIME / "scoped_runtime.cu"), ("client", source)]:
         target = directory / (name + ".o")
-        result = subprocess.run([nvcc, "-std=c++17", "-ccbin", host, "-arch=sm_86", "-I", str(RUNTIME),
-                                 "-DFORT_SCOPE_TEST_FAULTS", "-c", str(path), "-o", str(target)],
-                                capture_output=True, text=True, timeout=120)
+        result = subprocess.run(
+            [
+                nvcc,
+                "-std=c++17",
+                "-ccbin",
+                host,
+                "-arch=sm_86",
+                "-I",
+                str(RUNTIME),
+                "-DFORT_SCOPE_TEST_FAULTS",
+                "-c",
+                str(path),
+                "-o",
+                str(target),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
         assert result.returncode == 0, result.stdout + result.stderr
         objects.append(str(target))
     target = directory / "run"
-    result = subprocess.run([nvcc, "-ccbin", host, *objects, "-o", str(target)],
-                            capture_output=True, text=True, timeout=60)
+    result = subprocess.run(
+        [nvcc, "-ccbin", host, *objects, "-o", str(target)], capture_output=True, text=True, timeout=60
+    )
     assert result.returncode == 0, result.stderr
     return target
 
 
 @pytest.mark.cuda
-@pytest.mark.parametrize("mode", ["replay", "rebind", "topology", "partial", "invalid", "create_failure",
-                                 "update_failure", "launch_failure", "direct_failure", "one_shot", "long_group", "forget"])
+@pytest.mark.parametrize(
+    "mode",
+    [
+        "replay",
+        "rebind",
+        "topology",
+        "partial",
+        "invalid",
+        "create_failure",
+        "update_failure",
+        "launch_failure",
+        "direct_failure",
+        "one_shot",
+        "long_group",
+        "forget",
+    ],
+)
 def test_real_cuda_graph_execution(cuda_graph_executable, mode):
-    result = subprocess.run([str(cuda_graph_executable), mode], capture_output=True, text=True,
-                            env={**os.environ, "FORT_RUNTIME_TRACE": "1"}, timeout=30)
+    result = subprocess.run(
+        [str(cuda_graph_executable), mode],
+        capture_output=True,
+        text=True,
+        env={**os.environ, "FORT_RUNTIME_TRACE": "1"},
+        timeout=30,
+    )
     if result.returncode == 77:
         pytest.skip("CUDA device unavailable")
     assert result.returncode == 0, result.stdout + result.stderr
-    records = [json.loads(line.removeprefix("FORT_SCOPED evidence ")) for line in result.stderr.splitlines()
-               if line.startswith("FORT_SCOPED evidence ")]
+    records = [
+        json.loads(line.removeprefix("FORT_SCOPED evidence "))
+        for line in result.stderr.splitlines()
+        if line.startswith("FORT_SCOPED evidence ")
+    ]
     graphs = [record for record in records if record["event"] == "graph_statistics"]
     if mode in {"launch_failure", "direct_failure"}:
         assert graphs == []  # A failed context does not close.
@@ -266,7 +307,7 @@ def test_real_cuda_graph_execution(cuda_graph_executable, mode):
         assert "FORT_SCOPED graph_warmup_direct bytes=2 " in result.stderr
         assert "FORT_SCOPED graph_submit " not in result.stderr
         assert graphs[0]["creations"] == graphs[0]["instantiations"] == 0
-        queue, = [record for record in records if record["event"] == "command_queue_statistics"]
+        (queue,) = [record for record in records if record["event"] == "command_queue_statistics"]
         assert queue["direct_submissions"] == 1
         assert queue["direct_kernels"] == 2
         assert queue["graph_resource_fallbacks"] == 0
@@ -274,7 +315,12 @@ def test_real_cuda_graph_execution(cuda_graph_executable, mode):
 
 @pytest.mark.cuda
 def test_graph_noop_and_metadata_queries_need_no_device(cuda_graph_executable):
-    result = subprocess.run([str(cuda_graph_executable), "no_device"], capture_output=True, text=True,
-                            env={**os.environ, "CUDA_VISIBLE_DEVICES": "", "FORT_RUNTIME_TRACE": "1"}, timeout=30)
+    result = subprocess.run(
+        [str(cuda_graph_executable), "no_device"],
+        capture_output=True,
+        text=True,
+        env={**os.environ, "CUDA_VISIBLE_DEVICES": "", "FORT_RUNTIME_TRACE": "1"},
+        timeout=30,
+    )
     assert result.returncode == 0, result.stdout + result.stderr
     assert "FORT_SCOPED initialize" not in result.stderr

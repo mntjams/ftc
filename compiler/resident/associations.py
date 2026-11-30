@@ -26,6 +26,7 @@ section, an expression) stays as it is. The procedures that the selected
 ones call get the same rewrite of every construct, in a loop or not
 (``written_out``, see ``compiler.resident.helpers``).
 """
+
 from __future__ import annotations
 
 import re
@@ -97,8 +98,13 @@ def expand_associations(text: str, procedures: Iterable[str]) -> tuple[str, list
                     records.append({"procedure": scope.qualified, "line": first + removed, "reason": reason})
                     continue
                 edit = Edit(*line_span(construct), _written_out(construct, lines))
-                records.append({"procedure": scope.qualified, "line": first + removed,
-                                "names": [str(name).lower() for name, _ in _associations(construct)]})
+                records.append(
+                    {
+                        "procedure": scope.qualified,
+                        "line": first + removed,
+                        "names": [str(name).lower() for name, _ in _associations(construct)],
+                    }
+                )
                 break
             if edit is not None:
                 break
@@ -142,18 +148,24 @@ def _why_kept(construct: Base) -> str | None:
     for name, selector in _associations(construct):
         if not _variable(selector):
             return f"the selector of {name} is no variable with scalar subscripts: {spaced(selector)}"
-        subscripted.update(str(item).lower() for subscripts in walk(selector, Section_Subscript_List)
-                           for item in walk(subscripts, Name))
+        subscripted.update(
+            str(item).lower()
+            for subscripts in walk(selector, Section_Subscript_List)
+            for item in walk(subscripts, Name)
+        )
         bases.add(_base(selector))
     # What a statement changes through an associate name, it changes in the variable the selector starts from.
     selected_bases = {str(name).lower(): _base(selector) for name, selector in _associations(construct)}
-    for statement in construct.content[index_of(construct.content, _opening(construct)) + 1:-1]:
+    for statement in construct.content[index_of(construct.content, _opening(construct)) + 1 : -1]:
         changed = {name for item in walk(statement, _CHANGING) for name in _changed_names(item)}
         changed = (changed | {selected_bases[name] for name in changed if name in selected_bases}) & subscripted
         if changed:
             return f"the construct changes {', '.join(sorted(changed))}, which a selector's subscripts read"
-        moved = {_base(item.items[0]) if kind_of(item) == "Pointer_Assignment_Stmt" else name
-                 for item in walk(statement, _REASSOCIATING) for name in _changed_names(item)} & bases
+        moved = {
+            _base(item.items[0]) if kind_of(item) == "Pointer_Assignment_Stmt" else name
+            for item in walk(statement, _REASSOCIATING)
+            for name in _changed_names(item)
+        } & bases
         if moved:
             return f"the construct gives {', '.join(sorted(moved))} other storage"
     return None
@@ -166,7 +178,8 @@ def _variable(selector: Base) -> bool:
         return True
     if kind == "Part_Ref":
         return kind_of(selector.items[0]) == "Name" and all(
-            kind_of(item) not in {"Subscript_Triplet", "Array_Constructor"} for item in children_of(selector.items[1]))
+            kind_of(item) not in {"Subscript_Triplet", "Array_Constructor"} for item in children_of(selector.items[1])
+        )
     if kind == "Data_Ref":
         return all(_variable(part) for part in selector.items)
     return False
@@ -199,17 +212,21 @@ def _written_out(construct: Base, lines: Sequence[str]) -> list[str]:
     body_first = line_span(_opening(construct))[1] + 1
     body_last = line_span(construct.content[-1])[0] - 1
     # A selector is a variable, without strings: its components are spelled together.
-    replacements = {str(name).lower(): re.sub(r"\s*%\s*", "%", spaced(selector))
-                    for name, selector in _associations(construct)}
+    replacements = {
+        str(name).lower(): re.sub(r"\s*%\s*", "%", spaced(selector)) for name, selector in _associations(construct)
+    }
     # A name of its own: not a component (after ``%``, with blanks or without), nor the associate name of an inner
     # construct.
-    pattern = re.compile(r"(%\s*)?(?<![%\w])(" + "|".join(map(re.escape, replacements)) + r")(?!\w)(?!\s*=>)",
-                         re.IGNORECASE)
+    pattern = re.compile(
+        r"(%\s*)?(?<![%\w])(" + "|".join(map(re.escape, replacements)) + r")(?!\w)(?!\s*=>)", re.IGNORECASE
+    )
 
     def replaced(match: re.Match[str]) -> str:
         # The keyword of an argument (``f(x, p = 1)``) is no use of the name.
-        before, after = match.string[:match.start()].rstrip(), match.string[match.end():].lstrip()
+        before, after = match.string[: match.start()].rstrip(), match.string[match.end() :].lstrip()
         keyword = before.endswith(("(", ",")) and after.startswith("=") and not after.startswith("==")
         return match.group(0) if match.group(1) or keyword else replacements[match.group(2).lower()]
 
-    return [outside_literals(line, lambda code: pattern.sub(replaced, code)) for line in lines[body_first - 1:body_last]]
+    return [
+        outside_literals(line, lambda code: pattern.sub(replaced, code)) for line in lines[body_first - 1 : body_last]
+    ]

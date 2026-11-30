@@ -75,16 +75,19 @@ class LinearTerms(NamedTuple):
 
 
 def _scaled(value: LinearTerms, factor: int) -> LinearTerms:
-    return LinearTerms({term: coefficient * factor for term, coefficient in value.terms.items() if coefficient * factor},
-                       value.constant * factor)
+    return LinearTerms(
+        {term: coefficient * factor for term, coefficient in value.terms.items() if coefficient * factor},
+        value.constant * factor,
+    )
 
 
 def _sum(left: LinearTerms, right: LinearTerms) -> LinearTerms:
     terms = dict(left.terms)
     for term, coefficient in right.terms.items():
         terms[term] = terms.get(term, 0) + coefficient
-    return LinearTerms({term: coefficient for term, coefficient in terms.items() if coefficient},
-                       left.constant + right.constant)
+    return LinearTerms(
+        {term: coefficient for term, coefficient in terms.items() if coefficient}, left.constant + right.constant
+    )
 
 
 def linear_terms(expression: Expr, leaf: Callable[[Expr], LinearTerms | None]) -> LinearTerms | None:

@@ -1,4 +1,5 @@
 """Array assignments outside loops are written as the loop nests they stand for."""
+
 import pytest
 
 from compiler.resident.array_statements import lower_array_statements
@@ -31,8 +32,16 @@ def lowered(statement):
 
 def test_a_whole_array_statement_becomes_a_nest_over_the_assigned_array():
     body, records = lowered("a = a + b * w")
-    assert records == [{"procedure": "work::step", "line": 13, "lowered": True, "tag": "fort_arr1_",
-                        "arrays": ["a", "b"], "text": "a = a + b * w"}]
+    assert records == [
+        {
+            "procedure": "work::step",
+            "line": 13,
+            "lowered": True,
+            "tag": "fort_arr1_",
+            "arrays": ["a", "b"],
+            "text": "a = a + b * w",
+        }
+    ]
     # One loop per dimension, the last outermost; the other array is read at the same position of its own bounds.
     assert body == (
         "    integer :: fort_arr1_1, fort_arr1_2\n"
@@ -41,7 +50,8 @@ def test_a_whole_array_statement_becomes_a_nest_over_the_assigned_array():
         "        a(fort_arr1_1, fort_arr1_2) = a(fort_arr1_1, fort_arr1_2) + b(fort_arr1_1 - (lbound(a,1)) + &\n"
         "          (lbound(b,1)), fort_arr1_2 - (lbound(a,2)) + (lbound(b,2))) * w\n"
         "      end do\n"
-        "    end do\n")
+        "    end do\n"
+    )
 
 
 def test_sections_run_over_their_own_bounds_and_scalar_subscripts_stay():
@@ -50,7 +60,8 @@ def test_sections_run_over_their_own_bounds_and_scalar_subscripts_stay():
         "    integer :: fort_arr1_1\n"
         "    do fort_arr1_1 = 2, n\n"
         "      a(fort_arr1_1, j) = SQRT(b(fort_arr1_1 - (2) + (1), j)) + a(fort_arr1_1, j) - MAX(b(0, 0), w)\n"
-        "    end do\n")
+        "    end do\n"
+    )
     # A step is the loop's step; a section with another step is read at the matching element.
     body, _records = lowered("a(n:1:-1, 1) = b(1:2*n:2, 1)")
     assert "do fort_arr1_1 = n, 1, - 1\n" in body
@@ -69,7 +80,8 @@ def test_a_one_line_if_keeps_its_condition_around_the_nest():
         "      do fort_arr1_1 = lbound(a,1), ubound(a,1)\n"
         "        a(fort_arr1_1, 1) = b(fort_arr1_1 - (lbound(a,1)) + (lbound(b,1)), 1)\n"
         "      end do\n"
-        "    end if\n")
+        "    end if\n"
+    )
 
 
 def test_a_where_statement_asks_its_mask_of_each_element():
@@ -82,24 +94,28 @@ def test_a_where_statement_asks_its_mask_of_each_element():
         "        if (b(fort_arr1_1 - (3) + (1), fort_arr1_2 - (lbound(a,2)) + (lbound(b,2))) > w) a(fort_arr1_1, &\n"
         "          fort_arr1_2) = 2 * a(fort_arr1_1, fort_arr1_2)\n"
         "      end do\n"
-        "    end do\n")
+        "    end do\n"
+    )
     # An allocatable array keeps its shape under a mask: none is given anew.
     assert lowered("where (total > 0) total = other")[1][0].get("lowered")
 
 
-@pytest.mark.parametrize(("statement", "reason"), [
-    # The statement evaluates its right-hand side first; a nest would read what it has just assigned.
-    ("a(2:n, 1) = a(1:n-1, 1)", "it reads other elements of a than it assigns"),
-    ("a = view", "view is a pointer and may share storage with another array"),
-    ("view = 0", "view is a pointer and may share storage with another array"),
-    ("total = total(n:1:-1, :)", "it reads other elements of total than it assigns"),
-    ("a = scale * b", "scale is not declared in the project's sources with all its attributes"),
-    ("a(:, 1) = a(list, 1)", "an array is used as a subscript: list"),
-    ("a = spread(w, 1, n)", "the intrinsic spread is not applied element by element"),
-    ("a(:, 1) = b(:, 1); j = 1", "it is labelled or shares its line with another statement"),
-    # The mask is evaluated before any element is assigned.
-    ("where (a(1:n-1, 1) > 0) a(2:n, 1) = 0", "it reads other elements of a than it assigns"),
-])
+@pytest.mark.parametrize(
+    ("statement", "reason"),
+    [
+        # The statement evaluates its right-hand side first; a nest would read what it has just assigned.
+        ("a(2:n, 1) = a(1:n-1, 1)", "it reads other elements of a than it assigns"),
+        ("a = view", "view is a pointer and may share storage with another array"),
+        ("view = 0", "view is a pointer and may share storage with another array"),
+        ("total = total(n:1:-1, :)", "it reads other elements of total than it assigns"),
+        ("a = scale * b", "scale is not declared in the project's sources with all its attributes"),
+        ("a(:, 1) = a(list, 1)", "an array is used as a subscript: list"),
+        ("a = spread(w, 1, n)", "the intrinsic spread is not applied element by element"),
+        ("a(:, 1) = b(:, 1); j = 1", "it is labelled or shares its line with another statement"),
+        # The mask is evaluated before any element is assigned.
+        ("where (a(1:n-1, 1) > 0) a(2:n, 1) = 0", "it reads other elements of a than it assigns"),
+    ],
+)
 def test_a_statement_that_a_nest_would_not_repeat_exactly_stays(statement, reason):
     body, records = lowered(statement)
     assert body == "    " + statement + "\n"
@@ -114,16 +130,26 @@ def test_an_allocatable_array_that_the_source_declares_with_its_bounds_keeps_its
     text, records = lower_array_statements(source, ["work::step"], shaped={("work::step", "total")})
     assert records[0]["arrays"] == ["other", "total"]
     assert "fort_arr1_fit" not in text
-    assert ("        total(fort_arr1_1, fort_arr1_2) = other(fort_arr1_1 - (lbound(total,1)) + (lbound(other,1)), &\n"
-            "          fort_arr1_2 - (lbound(total,2)) + (lbound(other,2))) * w\n") in text
+    assert (
+        "        total(fort_arr1_1, fort_arr1_2) = other(fort_arr1_1 - (lbound(total,1)) + (lbound(other,1)), &\n"
+        "          fort_arr1_2 - (lbound(total,2)) + (lbound(other,2))) * w\n"
+    ) in text
 
 
 def test_an_allocatable_array_assigned_as_a_whole_is_a_nest_where_it_has_the_shape_it_gets():
     # Assigned as a whole, an allocatable array gets the shape of the right-hand side, allocated anew where it has
     # another or none. The nest runs where it is allocated with that shape; the statement as it stands elsewhere.
     body, records = lowered("total = other * w")
-    assert records == [{"procedure": "work::step", "line": 13, "lowered": True, "tag": "fort_arr1_",
-                        "arrays": ["other", "total"], "text": "total = other * w"}]
+    assert records == [
+        {
+            "procedure": "work::step",
+            "line": 13,
+            "lowered": True,
+            "tag": "fort_arr1_",
+            "arrays": ["other", "total"],
+            "text": "total = other * w",
+        }
+    ]
     assert body == (
         "    integer :: fort_arr1_1, fort_arr1_2, fort_arr1_fit\n"
         "    fort_arr1_fit = 0\n"
@@ -139,11 +165,13 @@ def test_an_allocatable_array_assigned_as_a_whole_is_a_nest_where_it_has_the_sha
         "      end do\n"
         "    else\n"
         "      total = other * w\n"
-        "    end if\n")
+        "    end if\n"
+    )
     # A section has the extents its bounds give, and a one-line IF holds the whole of it.
     body, records = lowered("if (w > 0) total = b(1:n, :)")
-    assert ("      if (size(total,1) == max(0, (n) - (1) + 1) .and. size(total,2) == size(b,2)) fort_arr1_fit = 1\n"
-            in body)
+    assert (
+        "      if (size(total,1) == max(0, (n) - (1) + 1) .and. size(total,2) == size(b,2)) fort_arr1_fit = 1\n" in body
+    )
     assert body.startswith("    integer :: fort_arr1_1, fort_arr1_2, fort_arr1_fit\n    if (w > 0) then\n")
     assert body.endswith("    else\n        total = b(1 : n, :)\n      end if\n    end if\n")
     # Under a mask, or with itself on the right as a whole, the array keeps its shape: no question is asked.
@@ -151,9 +179,11 @@ def test_an_allocatable_array_assigned_as_a_whole_is_a_nest_where_it_has_the_sha
     assert "fort_arr1_fit" not in lowered("total = total + other")[0]
     assert "fort_arr1_fit" not in lowered("total = 0")[0]
     # Where the statement runs only while the array is not allocated, it allocates it every time: it stays.
-    for statement in ("if (.not. allocated(total)) total = other",
-                      "if (.not. (allocated(total) .or. w > 0)) then\n      total = b(1:n, :)\n    end if",
-                      "if (w > 0) then\n    else if (.not. allocated(total)) then\n      total = other\n    end if"):
+    for statement in (
+        "if (.not. allocated(total)) total = other",
+        "if (.not. (allocated(total) .or. w > 0)) then\n      total = b(1:n, :)\n    end if",
+        "if (w > 0) then\n    else if (.not. allocated(total)) then\n      total = other\n    end if",
+    ):
         body, records = lowered(statement)
         assert body == "    " + statement + "\n"
         assert [record["reason"] for record in records] == ["it may give total a new shape"]
@@ -279,4 +309,6 @@ def test_an_assignment_that_may_allocate_its_array_anew_is_an_entry_where_the_sh
     assert [record.get("lowered") for record in prepared["array_statements"]] == [True, True]
     # Where the array gets a new shape, the statement runs as it stands: host code there, and only there.
     assert [(finding["text"], finding["arrays"]) for finding in prepared["audit"]] == [
-        ("p = z", ["p", "z"]), ("phi = stages(:, :, :, stage)", ["phi", "stages"])]
+        ("p = z", ["p", "z"]),
+        ("phi = stages(:, :, :, stage)", ["phi", "stages"]),
+    ]

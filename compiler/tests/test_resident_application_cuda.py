@@ -1,4 +1,5 @@
 """The box application runs resident on the device and writes what its native build writes."""
+
 import os
 import re
 import subprocess
@@ -17,8 +18,17 @@ def binaries(tmp_path_factory):
     nvcc, host, fortran, architecture = cuda_toolchain()
     root = tmp_path_factory.mktemp("box")
     prepared = prepare(box_project(), root / "prepared", fortran=fortran)
-    return build(prepared, root / "built", name="box", programs={"box": BOX / "main.f90"}, fortran=fortran,
-                 cxx=host, nvcc=nvcc, architecture=architecture, jobs=min(8, os.cpu_count() or 2))
+    return build(
+        prepared,
+        root / "built",
+        name="box",
+        programs={"box": BOX / "main.f90"},
+        fortran=fortran,
+        cxx=host,
+        nvcc=nvcc,
+        architecture=architecture,
+        jobs=min(8, os.cpu_count() or 2),
+    )
 
 
 def run(binary, directory, *arguments, trace=False, **variables):
@@ -27,8 +37,15 @@ def run(binary, directory, *arguments, trace=False, **variables):
     environment.update(OMP_NUM_THREADS="4", OMP_DYNAMIC="FALSE", **variables)
     if trace:
         environment["FORT_RUNTIME_TRACE"] = "1"
-    result = subprocess.run([str(binary), *map(str, arguments)], cwd=directory, env=environment,
-                            capture_output=True, text=True, timeout=300, check=False)
+    result = subprocess.run(
+        [str(binary), *map(str, arguments)],
+        cwd=directory,
+        env=environment,
+        capture_output=True,
+        text=True,
+        timeout=300,
+        check=False,
+    )
     assert result.returncode == 0, result.stderr[-4000:]
     return result.stdout, result.stderr, (directory / "field.bin").read_bytes()
 
@@ -117,18 +134,22 @@ def test_an_empty_source_list_leaves_its_entries_out(binaries, tmp_path):
     assert events(trace).count("queue_enqueue") == 12 * 5 + 6
 
 
-@pytest.mark.parametrize(("budget", "consequence", "launches"), [
-    # Both fields and nothing else: the source lists and a field take turns on the device.
-    ("1317988", "the least recently used ones now move back to the host", 219),
-    # One field: the two nests that need both fields at once run on the host.
-    ("700K", "loop nests whose arrays do not fit together run on the host", 159),
-    ("600K", "loop nests whose arrays do not fit together run on the host", 3),
-])
+@pytest.mark.parametrize(
+    ("budget", "consequence", "launches"),
+    [
+        # Both fields and nothing else: the source lists and a field take turns on the device.
+        ("1317988", "the least recently used ones now move back to the host", 219),
+        # One field: the two nests that need both fields at once run on the host.
+        ("700K", "loop nests whose arrays do not fit together run on the host", 159),
+        ("600K", "loop nests whose arrays do not fit together run on the host", 3),
+    ],
+)
 def test_a_budget_that_is_too_small_costs_time_and_says_so_once(binaries, tmp_path, budget, consequence, launches):
     arguments = (48, 40, 32, 30, 10)
     output, _, field = run(binaries["box"], tmp_path / "roomy", *arguments)
-    tight_output, trace, tight_field = run(binaries["box"], tmp_path / "tight", *arguments, trace=True,
-                                           FORT_RESIDENT_DEVICE_BUDGET=budget)
+    tight_output, trace, tight_field = run(
+        binaries["box"], tmp_path / "tight", *arguments, trace=True, FORT_RESIDENT_DEVICE_BUDGET=budget
+    )
     assert (tight_field, tight_output) == (field, output)
     assert events(trace).count("queue_enqueue") == launches
     assert trace.count("Resident domain: the arrays in use exceed the device budget") == 1

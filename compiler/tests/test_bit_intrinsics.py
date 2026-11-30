@@ -32,46 +32,53 @@ def call_in(tmp_path, statement):
     """The intrinsic call that the one statement of an entry lowers to."""
     source = tmp_path / "bits.f90"
     source.write_text(ENTRY.format(statement=statement))
-    assignment, = lower_file(source, "entry").body.statements
-    return next(node for node in walk_expr(assignment.value) if isinstance(node, IntrinsicCall)
-                and node.name not in {"merge"})
+    (assignment,) = lower_file(source, "entry").body.statements
+    return next(
+        node for node in walk_expr(assignment.value) if isinstance(node, IntrinsicCall) and node.name not in {"merge"}
+    )
 
 
-@pytest.mark.parametrize(("statement", "name", "dtype"), [
-    ("a(1) = merge(1, 0, btest(n, m))", "btest", ScalarType.LOGICAL),
-    ("a(1) = merge(1, 0, btest(pos=31, i=n))", "btest", ScalarType.LOGICAL),
-    ("a(1) = ibset(n, 31)", "ibset", ScalarType.INTEGER),
-    ("a(1) = ibclr(n, 0)", "ibclr", ScalarType.INTEGER),
-    ("a(1) = iand(n, m)", "iand", ScalarType.INTEGER),
-    ("a(1) = ior(n, 12)", "ior", ScalarType.INTEGER),
-    ("a(1) = ieor(n, m)", "ieor", ScalarType.INTEGER),
-    ("a(1) = not(n)", "not", ScalarType.INTEGER),
-    ("a(1) = ishft(n, -32)", "ishft", ScalarType.INTEGER),
-    ("a(1) = ishft(n, m)", "ishft", ScalarType.INTEGER),
-    ("r(1) = hypot(x, 2 * x)", "hypot", ScalarType.REAL32),
-    ("d(1) = hypot(y, y)", "hypot", ScalarType.REAL),
-])
+@pytest.mark.parametrize(
+    ("statement", "name", "dtype"),
+    [
+        ("a(1) = merge(1, 0, btest(n, m))", "btest", ScalarType.LOGICAL),
+        ("a(1) = merge(1, 0, btest(pos=31, i=n))", "btest", ScalarType.LOGICAL),
+        ("a(1) = ibset(n, 31)", "ibset", ScalarType.INTEGER),
+        ("a(1) = ibclr(n, 0)", "ibclr", ScalarType.INTEGER),
+        ("a(1) = iand(n, m)", "iand", ScalarType.INTEGER),
+        ("a(1) = ior(n, 12)", "ior", ScalarType.INTEGER),
+        ("a(1) = ieor(n, m)", "ieor", ScalarType.INTEGER),
+        ("a(1) = not(n)", "not", ScalarType.INTEGER),
+        ("a(1) = ishft(n, -32)", "ishft", ScalarType.INTEGER),
+        ("a(1) = ishft(n, m)", "ishft", ScalarType.INTEGER),
+        ("r(1) = hypot(x, 2 * x)", "hypot", ScalarType.REAL32),
+        ("d(1) = hypot(y, y)", "hypot", ScalarType.REAL),
+    ],
+)
 def test_bit_intrinsics_and_hypot_lower_to_calls_of_their_result_type(tmp_path, statement, name, dtype):
     call = call_in(tmp_path, statement)
     assert (call.name, call.dtype) == (name, dtype)
 
 
-@pytest.mark.parametrize(("statement", "message"), [
-    # Fortran allows a bit of a default INTEGER at the positions 0..31, and a shift by at most 32 places.
-    ("a(1) = merge(1, 0, btest(n, 32))", "BTEST bit position 32 is outside 0..31"),
-    ("a(1) = ibset(n, -1)", "IBSET bit position -1 is outside 0..31"),
-    ("a(1) = ibclr(n, 16 * 2)", "IBCLR bit position 32 is outside 0..31"),
-    ("a(1) = ishft(n, 33)", "ISHFT shift 33 is outside -32..32"),
-    ("a(1) = ishft(n, -33)", "ISHFT shift -33 is outside -32..32"),
-    # The bits are those of INTEGER values; HYPOT takes REAL values of one kind.
-    ("a(1) = merge(1, 0, btest(x, 1))", "invalid argument types for intrinsic BTEST"),
-    ("a(1) = iand(n, x)", "invalid argument types for intrinsic IAND"),
-    ("r(1) = hypot(x, y)", "invalid argument types for intrinsic HYPOT"),
-    ("r(1) = hypot(n, n)", "invalid argument types for intrinsic HYPOT"),
-    # Of the family, these are not supported.
-    ("a(1) = ibits(n, 0, 2)", "unsupported intrinsic ibits"),
-    ("a(1) = ishftc(n, 2)", "unsupported intrinsic ishftc"),
-])
+@pytest.mark.parametrize(
+    ("statement", "message"),
+    [
+        # Fortran allows a bit of a default INTEGER at the positions 0..31, and a shift by at most 32 places.
+        ("a(1) = merge(1, 0, btest(n, 32))", "BTEST bit position 32 is outside 0..31"),
+        ("a(1) = ibset(n, -1)", "IBSET bit position -1 is outside 0..31"),
+        ("a(1) = ibclr(n, 16 * 2)", "IBCLR bit position 32 is outside 0..31"),
+        ("a(1) = ishft(n, 33)", "ISHFT shift 33 is outside -32..32"),
+        ("a(1) = ishft(n, -33)", "ISHFT shift -33 is outside -32..32"),
+        # The bits are those of INTEGER values; HYPOT takes REAL values of one kind.
+        ("a(1) = merge(1, 0, btest(x, 1))", "invalid argument types for intrinsic BTEST"),
+        ("a(1) = iand(n, x)", "invalid argument types for intrinsic IAND"),
+        ("r(1) = hypot(x, y)", "invalid argument types for intrinsic HYPOT"),
+        ("r(1) = hypot(n, n)", "invalid argument types for intrinsic HYPOT"),
+        # Of the family, these are not supported.
+        ("a(1) = ibits(n, 0, 2)", "unsupported intrinsic ibits"),
+        ("a(1) = ishftc(n, 2)", "unsupported intrinsic ishftc"),
+    ],
+)
 def test_what_fortran_does_not_allow_or_the_compiler_does_not_take_is_refused(tmp_path, statement, message):
     source = tmp_path / "bits.f90"
     source.write_text(ENTRY.format(statement=statement))
@@ -79,13 +86,16 @@ def test_what_fortran_does_not_allow_or_the_compiler_does_not_take_is_refused(tm
         lower_file(source, "entry")
 
 
-@pytest.mark.parametrize(("statement", "rendered"), [
-    ("a(1) = merge(1, 0, btest(n, m))", "::generated_kernels::numeric::btest(fort_v3_n, fort_v4_m)"),
-    ("a(1) = not(n)", "::generated_kernels::numeric::complement(fort_v3_n)"),
-    ("a(1) = ishft(n, m)", "::generated_kernels::numeric::ishft(fort_v3_n, fort_v4_m)"),
-    ("r(1) = hypot(x, x)", "::hypotf(fort_v5_x, fort_v5_x)"),
-    ("d(1) = hypot(y, y)", "::hypot(fort_v6_y, fort_v6_y)"),
-])
+@pytest.mark.parametrize(
+    ("statement", "rendered"),
+    [
+        ("a(1) = merge(1, 0, btest(n, m))", "::generated_kernels::numeric::btest(fort_v3_n, fort_v4_m)"),
+        ("a(1) = not(n)", "::generated_kernels::numeric::complement(fort_v3_n)"),
+        ("a(1) = ishft(n, m)", "::generated_kernels::numeric::ishft(fort_v3_n, fort_v4_m)"),
+        ("r(1) = hypot(x, x)", "::hypotf(fort_v5_x, fort_v5_x)"),
+        ("d(1) = hypot(y, y)", "::hypot(fort_v6_y, fort_v6_y)"),
+    ],
+)
 def test_the_bits_are_the_runtime_helpers_and_hypot_is_the_math_library_s(tmp_path, statement, rendered):
     # HYPOT is the library's hypot, which does not overflow where the squares of the arguments would.
     assert render_expression(call_in(tmp_path, statement)) == rendered
@@ -141,8 +151,10 @@ def test_the_runtime_bits_are_gnu_fortran_s_also_beyond_the_allowed_positions(tm
     values = (-5, 0, 1, 12, 2147483647, -2147483648)
     places = (0, 1, 5, 31, 32, 33, 40, 64, -1, -5, -31, -32, -33)
     pairs = "".join(f"{value} {place}\n" for value in values for place in places)
-    results = [subprocess.run([f"./{name}"], cwd=tmp_path, input=pairs, text=True, capture_output=True, timeout=30)
-               for name in ("cpp", "f90")]
+    results = [
+        subprocess.run([f"./{name}"], cwd=tmp_path, input=pairs, text=True, capture_output=True, timeout=30)
+        for name in ("cpp", "f90")
+    ]
     assert all(result.returncode == 0 for result in results), [result.stderr for result in results]
     cpp, f90 = (result.stdout.splitlines() for result in results)
     assert cpp[:-1] == f90[:-1]
@@ -289,4 +301,5 @@ def test_the_nests_of_elmm_s_filter_eligibility_become_entries(tmp_path):
     # The loop that asks which boundaries are open stays: its LOGICAL arrays are the procedure's, which the host
     # reads after it.
     assert [(item["procedure"], item["reason"]) for item in prepared["selection"]["rejected"]] == [
-        ("filters::filtereligibility", "unsupported inline private array type: filters::filtereligibility::open_hi")]
+        ("filters::filtereligibility", "unsupported inline private array type: filters::filtereligibility::open_hi")
+    ]

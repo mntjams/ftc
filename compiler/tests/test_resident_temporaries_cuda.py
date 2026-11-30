@@ -1,4 +1,5 @@
 """Lent storage at run time: the same results as the native build, and no device allocation per call."""
+
 import os
 import subprocess
 
@@ -48,15 +49,30 @@ def test_a_temporary_keeps_its_device_storage_from_call_to_call(tmp_path):
     project = ResidentProject((module, source), Selection(("smooth::twice",), minimum_nests=2))
     prepared = prepare(project, tmp_path / "prepared", fortran=fortran)
     assert prepared["temporaries"] == [{"procedure": "smooth::twice", "name": "old"}]
-    binaries = build(prepared, tmp_path / "built", name="smoother", programs={"smoother": source}, fortran=fortran,
-                     cxx=host, nvcc=nvcc, architecture=architecture,
-                     jobs=min(8, os.cpu_count() or 2))
+    binaries = build(
+        prepared,
+        tmp_path / "built",
+        name="smoother",
+        programs={"smoother": source},
+        fortran=fortran,
+        cxx=host,
+        nvcc=nvcc,
+        architecture=architecture,
+        jobs=min(8, os.cpu_count() or 2),
+    )
 
     def run(name, calls, **variables):
         environment = {key: value for key, value in os.environ.items() if not key.startswith("FORT_")}
         environment.update(OMP_NUM_THREADS="2", OMP_DYNAMIC="FALSE", **variables)
-        result = subprocess.run([str(binaries[name]), str(calls)], cwd=tmp_path, env=environment,
-                                capture_output=True, text=True, timeout=300, check=False)
+        result = subprocess.run(
+            [str(binaries[name]), str(calls)],
+            cwd=tmp_path,
+            env=environment,
+            capture_output=True,
+            text=True,
+            timeout=300,
+            check=False,
+        )
         assert result.returncode == 0, result.stderr[-4000:]
         return result.stdout, result.stderr
 
@@ -78,18 +94,40 @@ def test_host_code_may_write_a_lent_temporary_before_any_entry_does(tmp_path):
     # defined yet: it runs, and the results are the native build's.
     nvcc, host, fortran, architecture = cuda_toolchain()
     module, source = tmp_path / "smooth.f90", tmp_path / "smoother.f90"
-    module.write_text(SOURCE.format(use="", more="").replace(
-        "allocate(old(0:n+1, n, n))\n", "allocate(old(0:n+1, n, n))\nold(0,1,1) = 0\n"))
+    module.write_text(
+        SOURCE.format(use="", more="").replace(
+            "allocate(old(0:n+1, n, n))\n", "allocate(old(0:n+1, n, n))\nold(0,1,1) = 0\n"
+        )
+    )
     source.write_text(MAIN)
     project = ResidentProject((module, source), Selection(("smooth::twice",), minimum_nests=2))
     prepared = prepare(project, tmp_path / "prepared", fortran=fortran)
     assert prepared["temporaries"] == [{"procedure": "smooth::twice", "name": "old"}]
     assert [(finding["text"], finding["access"]) for finding in prepared["audit"]] == [("old(0, 1, 1) = 0", "arrays")]
-    binaries = build(prepared, tmp_path / "built", name="smoother", programs={"smoother": source}, fortran=fortran,
-                     cxx=host, nvcc=nvcc, architecture=architecture, jobs=min(8, os.cpu_count() or 2))
+    binaries = build(
+        prepared,
+        tmp_path / "built",
+        name="smoother",
+        programs={"smoother": source},
+        fortran=fortran,
+        cxx=host,
+        nvcc=nvcc,
+        architecture=architecture,
+        jobs=min(8, os.cpu_count() or 2),
+    )
     environment = {key: value for key, value in os.environ.items() if not key.startswith("FORT_")}
     environment.update(OMP_NUM_THREADS="2", OMP_DYNAMIC="FALSE")
-    results = [subprocess.run([str(binaries[name]), "3"], cwd=tmp_path, env=environment, capture_output=True,
-                              text=True, timeout=300, check=False) for name in ("smoother", "smoother-native")]
+    results = [
+        subprocess.run(
+            [str(binaries[name]), "3"],
+            cwd=tmp_path,
+            env=environment,
+            capture_output=True,
+            text=True,
+            timeout=300,
+            check=False,
+        )
+        for name in ("smoother", "smoother-native")
+    ]
     assert [result.returncode for result in results] == [0, 0], results[0].stderr[-4000:]
     assert results[0].stdout == results[1].stdout

@@ -4,6 +4,7 @@ The host runs a loop around nests, around calls that come to entries, and
 from part to part of an array; a loop over the elements of arrays is a nest,
 or one piece of host code.
 """
+
 from __future__ import annotations
 
 from collections.abc import Collection, Iterable, Sequence
@@ -101,9 +102,13 @@ def _around_nests(loop: Base, conditional: bool) -> bool:
     body = loop_body(loop)
 
     def nests(items: Iterable[Base]) -> bool:
-        return any(kind_of(item) == DO_CONSTRUCT
-                   or conditional and kind_of(item) in {"If_Construct", "Block_Construct"} and nests(children_of(item))
-                   for item in items)
+        return any(
+            kind_of(item) == DO_CONSTRUCT
+            or conditional
+            and kind_of(item) in {"If_Construct", "Block_Construct"}
+            and nests(children_of(item))
+            for item in items
+        )
 
     if not nests(body):
         return False
@@ -136,18 +141,28 @@ def runs_condition(analysis: SourceEffects, routine: Routine, nodes: Sequence[Ba
         for bound in bounds:
             inquired = inquired_arguments(bound)
             # The list of a table's element that is asked for its size: no value of an array is read for that.
-            inquired |= {id(reference.items[0].items[0]) for reference in walk(bound, Data_Ref)
-                         if id(reference) in inquired and kind_of(reference.items[0]) == "Part_Ref"
-                         and all(kind_of(item) in {"Name", "Int_Literal_Constant"}
-                                 for item in children_of(reference.items[0].items[1]))}
+            inquired |= {
+                id(reference.items[0].items[0])
+                for reference in walk(bound, Data_Ref)
+                if id(reference) in inquired
+                and kind_of(reference.items[0]) == "Part_Ref"
+                and all(
+                    kind_of(item) in {"Name", "Int_Literal_Constant"}
+                    for item in children_of(reference.items[0].items[1])
+                )
+            }
             for name in walk(bound, Name):
                 binding = analysis._binding(routine.scope, name)
                 if binding is not None and binding.rank and id(name) not in inquired:
                     return None
             # Nor are bounds that read an array component of an object, nor ones that call a procedure of the
             # sources, which asking would call once more.
-            if any(kind_of(item) == "Function_Reference" or kind_of(item) == "Part_Ref"
-                   and analysis._binding(routine.scope, item.items[0]) is None for item in walk(bound)):
+            if any(
+                kind_of(item) == "Function_Reference"
+                or kind_of(item) == "Part_Ref"
+                and analysis._binding(routine.scope, item.items[0]) is None
+                for item in walk(bound)
+            ):
                 return None
             for reference in walk(bound, Data_Ref):
                 if id(reference) in inquired:
@@ -214,15 +229,19 @@ def _over_points(facts: ExportFacts, routine: Routine, loop: Base) -> bool:
     if over_parts(facts, routine, loop):
         return False
     for reference in walk(loop, Part_Ref):
-        binding = analysis._binding(routine.scope, reference.items[0]) \
-            if kind_of(reference.items[0]) == "Name" else None
+        binding = (
+            analysis._binding(routine.scope, reference.items[0]) if kind_of(reference.items[0]) == "Name" else None
+        )
         if binding is None or not binding.rank or _bound_object(reference):
             continue
         subscripts = subscripts_of(reference)
         if any(kind_of(item) == "Subscript_Triplet" for item in subscripts) and is_handed(analysis, routine, reference):
             continue
-        if any(str(name).lower() == variable and not _table(binding, dimension)
-               for dimension, subscript in enumerate(subscripts) for name in walk(subscript, Name)):
+        if any(
+            str(name).lower() == variable and not _table(binding, dimension)
+            for dimension, subscript in enumerate(subscripts)
+            for name in walk(subscript, Name)
+        ):
             return True
     return False
 
@@ -265,14 +284,19 @@ def _over_parts(facts: ExportFacts, routine: Routine, loop: Base, variable: str)
 
     found = False
     for reference in walk(loop, Part_Ref):
-        binding = analysis._binding(routine.scope, reference.items[0]) \
-            if kind_of(reference.items[0]) == "Name" else None
+        binding = (
+            analysis._binding(routine.scope, reference.items[0]) if kind_of(reference.items[0]) == "Name" else None
+        )
         if binding is None or binding.rank < 2 or kind_of(reference.items[1]) != SUBSCRIPTS:
             continue
         subscripts = children_of(reference.items[1])
-        if kind_of(subscripts[0]) == "Subscript_Triplet" and kind_of(subscripts[-1]) != "Subscript_Triplet" \
-                and named(subscripts[-1]) and whole_part(analysis, routine.scope, binding, reference) \
-                and is_handed(analysis, routine, reference):
+        if (
+            kind_of(subscripts[0]) == "Subscript_Triplet"
+            and kind_of(subscripts[-1]) != "Subscript_Triplet"
+            and named(subscripts[-1])
+            and whole_part(analysis, routine.scope, binding, reference)
+            and is_handed(analysis, routine, reference)
+        ):
             found = True
             break
     if not found:
@@ -283,8 +307,7 @@ def _over_parts(facts: ExportFacts, routine: Routine, loop: Base, variable: str)
     return found
 
 
-def holds_entries(facts: ExportFacts, routine: Routine, loop: Base, launching: Collection[str],
-                  nests: bool) -> bool:
+def holds_entries(facts: ExportFacts, routine: Routine, loop: Base, launching: Collection[str], nests: bool) -> bool:
     """Whether a loop is one that the host runs while entries run in it, so that its statements are looked at.
 
     Such a loop works on no points, and a call in it comes to an entry (see
@@ -295,11 +318,17 @@ def holds_entries(facts: ExportFacts, routine: Routine, loop: Base, launching: C
     """
     if over_points(facts, routine, loop):
         return False
-    return nests and (around_nests(facts, loop) or parts_of_nests(facts, routine, loop)) or any(
-        name in launching for call in walk(loop, (Call_Stmt, Part_Ref)) for name in callees(facts, routine, call))
+    return (
+        nests
+        and (around_nests(facts, loop) or parts_of_nests(facts, routine, loop))
+        or any(
+            name in launching for call in walk(loop, (Call_Stmt, Part_Ref)) for name in callees(facts, routine, call)
+        )
+    )
 
 
 def parts_of_nests(facts: ExportFacts, routine: Routine, loop: Base) -> bool:
     """Whether a loop goes from part to part of an array (see ``over_parts``) around loops."""
     return over_parts(facts, routine, loop) and any(
-        kind_of(item) == DO_CONSTRUCT for item in walk(loop) if item is not loop)
+        kind_of(item) == DO_CONSTRUCT for item in walk(loop) if item is not loop
+    )

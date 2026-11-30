@@ -1,4 +1,5 @@
 """Observation and retirement of the CPU reference backend, and the graph cache on a simulated CUDA backend."""
+
 # ruff: noqa: F811 - imported pytest fixture.
 from __future__ import annotations
 
@@ -13,15 +14,33 @@ from compiler.tests.test_scoped_runtime import RUNTIME, SIZE, TOKEN, Scope, acce
 
 
 class Kernel(c.Structure):
-    _fields_ = [("version", c.c_uint32), ("reserved", c.c_uint32), ("function", c.c_void_p),
-               ("grid", c.c_uint32 * 3), ("block", c.c_uint32 * 3), ("shared_bytes", SIZE),
-               ("arguments", c.POINTER(c.c_void_p)), ("argument_count", SIZE)]
+    _fields_ = [
+        ("version", c.c_uint32),
+        ("reserved", c.c_uint32),
+        ("function", c.c_void_p),
+        ("grid", c.c_uint32 * 3),
+        ("block", c.c_uint32 * 3),
+        ("shared_bytes", SIZE),
+        ("arguments", c.POINTER(c.c_void_p)),
+        ("argument_count", SIZE),
+    ]
 
 
 class GraphStats(c.Structure):
-    _fields_ = [("version", c.c_uint32), ("reserved", c.c_uint32)] + [(name, TOKEN) for name in (
-        "creations", "instantiations", "rebuilds", "submissions", "replays", "parameter_updates",
-        "logical_kernels", "live_graphs", "destructions")]
+    _fields_ = [("version", c.c_uint32), ("reserved", c.c_uint32)] + [
+        (name, TOKEN)
+        for name in (
+            "creations",
+            "instantiations",
+            "rebuilds",
+            "submissions",
+            "replays",
+            "parameter_updates",
+            "logical_kernels",
+            "live_graphs",
+            "destructions",
+        )
+    ]
 
 
 class Task(c.Structure):
@@ -172,7 +191,7 @@ def test_reservation_changes_only_storage(graphs):
     scope.close()
 
 
-FAKE_CUDA = r'''
+FAKE_CUDA = r"""
 #pragma once
 #include <vector>
 #include <string>
@@ -240,9 +259,9 @@ inline cudaError_t cudaGraphExecDestroy(cudaGraphExec_t exec) {
 inline cudaError_t cudaGraphDestroy(cudaGraph_t graph) {
     events.push_back("destroy_graph"); for(auto node:graph->nodes) delete node; delete graph; --live_graphs; return 0;
 }
-'''
+"""
 
-CLIENT = r'''
+CLIENT = r"""
 #include "scoped_graphs.hpp"
 #include <cstring>
 #include <iostream>
@@ -367,7 +386,7 @@ int main(int argc,char **argv) {
     assert(events.size()>=2 && events[events.size()-2]=="destroy_exec" && events.back()=="destroy_graph");
     std::cout << "simulated CUDA graph cache accepted: " << mode << '\n';
 }
-'''
+"""
 
 
 @pytest.fixture(scope="module")
@@ -380,16 +399,46 @@ def simulated_cuda(tmp_path_factory):
     source = directory / "client.cpp"
     source.write_text(CLIENT)
     target = directory / "run"
-    result = subprocess.run([compiler, "-std=c++17", "-Wall", "-Wextra", "-Werror", "-I", str(directory),
-                             "-I", str(RUNTIME), str(source), "-o", str(target)],
-                            capture_output=True, text=True, timeout=60)
+    result = subprocess.run(
+        [
+            compiler,
+            "-std=c++17",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-I",
+            str(directory),
+            "-I",
+            str(RUNTIME),
+            str(source),
+            "-o",
+            str(target),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
     assert result.returncode == 0, result.stderr
     return target
 
 
 @pytest.mark.native
-@pytest.mark.parametrize("mode", ["replay", "topology", "observe", "keys", "create", "node", "instantiate", "update", "launch",
-                                 "parameter_cache", "parameter_cache_failure"])
+@pytest.mark.parametrize(
+    "mode",
+    [
+        "replay",
+        "topology",
+        "observe",
+        "keys",
+        "create",
+        "node",
+        "instantiate",
+        "update",
+        "launch",
+        "parameter_cache",
+        "parameter_cache_failure",
+    ],
+)
 def test_simulated_cuda_graph_cache(simulated_cuda, mode):
     result = subprocess.run([str(simulated_cuda), mode], capture_output=True, text=True, timeout=10)
     assert result.returncode == 0, result.stdout + result.stderr

@@ -87,8 +87,10 @@ def read_scoped_runtime() -> tuple[dict[str, str], RuntimeManifest]:
 @cache
 def _scoped_runtime() -> tuple[dict[str, str], RuntimeManifest]:
     """The runtime's files and manifest, read and hashed once in a process: every entry carries them."""
-    outputs = {published: (numerical_source_prologue() if file.contract else "") + _runtime_file(file.name)
-               for published, file in _RUNTIME_FILES.items()}
+    outputs = {
+        published: (numerical_source_prologue() if file.contract else "") + _runtime_file(file.name)
+        for published, file in _RUNTIME_FILES.items()
+    }
     hashes = {name: sha256(content.encode()).hexdigest() for name, content in outputs.items()}
     identity = sha256("\n".join(f"{name}:{digest}" for name, digest in sorted(hashes.items())).encode()).hexdigest()
     manifest: RuntimeManifest = {
@@ -99,8 +101,13 @@ def _scoped_runtime() -> tuple[dict[str, str], RuntimeManifest]:
         "numerical_contract": numerical_build_contract(),
         "headers": sorted(name for name in outputs if name.endswith((".h", ".hpp", ".cuh"))),
         "sources": [
-            {"path": "scoped_runtime.cu", "language": "cuda", "standard": "c++17", "host_openmp": True,
-             "numerical_contract": numerical_build_contract()},
+            {
+                "path": "scoped_runtime.cu",
+                "language": "cuda",
+                "standard": "c++17",
+                "host_openmp": True,
+                "numerical_contract": numerical_build_contract(),
+            },
             {"path": "fort_scoped_memory.f90", "language": "fortran", "module": "fort_scoped_memory"},
         ],
         "source_sha256": hashes,

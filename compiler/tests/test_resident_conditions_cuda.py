@@ -1,4 +1,5 @@
 """An entry runs on the device where what it was compiled for holds when it is called, and the host runs the rest."""
+
 import os
 import subprocess
 
@@ -80,15 +81,30 @@ def test_the_entry_runs_for_the_values_it_was_compiled_for_and_the_host_for_the_
     source.write_text(MAIN)
     project = ResidentProject((module, source), Selection(("levels::*",), minimum_nests=2))
     prepared = prepare(project, tmp_path / "prepared", fortran=fortran)
-    binaries = build(prepared, tmp_path / "built", name="march", programs={"march": source}, fortran=fortran,
-                     cxx=host, nvcc=nvcc, architecture=architecture,
-                     jobs=min(8, os.cpu_count() or 2))
+    binaries = build(
+        prepared,
+        tmp_path / "built",
+        name="march",
+        programs={"march": source},
+        fortran=fortran,
+        cxx=host,
+        nvcc=nvcc,
+        architecture=architecture,
+        jobs=min(8, os.cpu_count() or 2),
+    )
 
     def run(name, **variables):
         environment = {key: value for key, value in os.environ.items() if not key.startswith("FORT_")}
         environment.update(OMP_NUM_THREADS="2", OMP_DYNAMIC="FALSE", **variables)
-        result = subprocess.run([str(binaries[name])], cwd=tmp_path, env=environment,
-                                capture_output=True, text=True, timeout=300, check=False)
+        result = subprocess.run(
+            [str(binaries[name])],
+            cwd=tmp_path,
+            env=environment,
+            capture_output=True,
+            text=True,
+            timeout=300,
+            check=False,
+        )
         assert result.returncode == 0, result.stderr[-4000:]
         return result.stdout, result.stderr
 

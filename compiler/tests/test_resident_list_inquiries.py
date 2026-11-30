@@ -1,4 +1,5 @@
 """A nest over a list may ask for the list's extent and bounds: SIZE, LBOUND and UBOUND along its one axis."""
+
 import os
 import subprocess
 
@@ -54,8 +55,9 @@ end program
 def test_a_nest_over_a_list_that_asks_for_its_bounds_is_an_entry(tmp_path, bounds):
     source = tmp_path / "scatter.f90"
     source.write_text(SCATTER.replace("lbound(up, 1), ubound(up, 1)", bounds))
-    result = prepare(ResidentProject((source,), Selection(("work::scatter",))), tmp_path / "prepared",
-                     fortran=required_fortran())
+    result = prepare(
+        ResidentProject((source,), Selection(("work::scatter",))), tmp_path / "prepared", fortran=required_fortran()
+    )
     assert (result["selection"]["entries"], result["selection"]["rejected"]) == (1, [])
 
 
@@ -67,13 +69,36 @@ def test_the_bounds_of_a_list_that_starts_at_zero_reach_the_device(tmp_path):
     source.write_text(MAIN)
     project = ResidentProject((module, source), Selection(("work::scatter",), minimum_nests=1))
     prepared = prepare(project, tmp_path / "prepared", fortran=fortran)
-    binaries = build(prepared, tmp_path / "built", name="main", programs={"main": source}, fortran=fortran,
-                     cxx=host, nvcc=nvcc, architecture=architecture, jobs=min(8, os.cpu_count() or 2))
+    binaries = build(
+        prepared,
+        tmp_path / "built",
+        name="main",
+        programs={"main": source},
+        fortran=fortran,
+        cxx=host,
+        nvcc=nvcc,
+        architecture=architecture,
+        jobs=min(8, os.cpu_count() or 2),
+    )
     environment = {key: value for key, value in os.environ.items() if not key.startswith("FORT_")}
     environment.update(OMP_NUM_THREADS="2", OMP_DYNAMIC="FALSE")
-    outputs = [subprocess.run([str(binaries[name])], cwd=tmp_path, env={**environment, **extra}, capture_output=True,
-                              text=True, timeout=300, check=True)
-               for name, extra in (("main", {"FORT_RUNTIME_TRACE": "1"}), ("main-native", {}))]
+    outputs = [
+        subprocess.run(
+            [str(binaries[name])],
+            cwd=tmp_path,
+            env={**environment, **extra},
+            capture_output=True,
+            text=True,
+            timeout=300,
+            check=True,
+        )
+        for name, extra in (("main", {"FORT_RUNTIME_TRACE": "1"}), ("main-native", {}))
+    ]
     assert outputs[0].stdout == outputs[1].stdout
-    assert sum(line.startswith(("FORT_SCOPED launch ", "FORT_SCOPED graph_kernel "))
-               for line in outputs[0].stderr.splitlines()) == 1
+    assert (
+        sum(
+            line.startswith(("FORT_SCOPED launch ", "FORT_SCOPED graph_kernel "))
+            for line in outputs[0].stderr.splitlines()
+        )
+        == 1
+    )

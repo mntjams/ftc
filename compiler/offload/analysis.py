@@ -116,8 +116,7 @@ def _safe_query(expression: Expr, parameters: frozenset[Symbol]) -> bool:
     if isinstance(expression, Binary):
         if expression.operator == "/":
             denominator = _constant(expression.right)
-            return (denominator is not None and denominator > 0
-                    and _safe_query(expression.left, parameters))
+            return denominator is not None and denominator > 0 and _safe_query(expression.left, parameters)
         return expression.operator in {"+", "-", "*"} and all(
             _safe_query(value, parameters) for value in (expression.left, expression.right)
         )
@@ -169,8 +168,10 @@ def _index_terms(
         value = _index_terms(expression.operand, iterators, parameters)
         if value is not None:
             sign = -1 if expression.operator == "-" else 1
-            return _IndexTerms({axis: sign * coefficient for axis, coefficient in value.coefficients.items()},
-                               _scale(value.offset, sign))
+            return _IndexTerms(
+                {axis: sign * coefficient for axis, coefficient in value.coefficients.items()},
+                _scale(value.offset, sign),
+            )
     if isinstance(expression, Binary) and expression.operator in {"+", "-", "*"}:
         left = _index_terms(expression.left, iterators, parameters)
         right = _index_terms(expression.right, iterators, parameters)
@@ -181,16 +182,22 @@ def _index_terms(
                 factor = _constant(scalar)
                 if factor is not None:
                     return _IndexTerms(
-                        {axis: factor * coefficient for axis, coefficient in value.coefficients.items()
-                         if factor * coefficient},
-                        _scale(value.offset, factor))
+                        {
+                            axis: factor * coefficient
+                            for axis, coefficient in value.coefficients.items()
+                            if factor * coefficient
+                        },
+                        _scale(value.offset, factor),
+                    )
             return None
         sign = -1 if expression.operator == "-" else 1
         coefficients = dict(left.coefficients)
         for axis, coefficient in right.coefficients.items():
             coefficients[axis] = coefficients.get(axis, 0) + sign * coefficient
-        return _IndexTerms({axis: coefficient for axis, coefficient in coefficients.items() if coefficient},
-                           _canonical(_add(left.offset, _scale(right.offset, sign)), parameters))
+        return _IndexTerms(
+            {axis: coefficient for axis, coefficient in coefficients.items() if coefficient},
+            _canonical(_add(left.offset, _scale(right.offset, sign)), parameters),
+        )
     return None
 
 
@@ -295,8 +302,7 @@ def _unit_footprints(region: ParallelRegion, parameters: frozenset[Symbol]) -> U
                     # Retire only points whose resolved coordinates depend on
                     # the changed scalar. Unrelated numerical temporaries do
                     # not erase an earlier same-iteration array definition.
-                    defined_points[:] = [point for point in defined_points
-                                         if symbol not in referenced_symbols(point)]
+                    defined_points[:] = [point for point in defined_points if symbol not in referenced_symbols(point)]
                     value = resolve_definitions(statement.value, definitions)
                     # Only scalar integer expressions can affect physical maps.
                     if (
@@ -340,10 +346,15 @@ def protected_scalar_inputs(region: ParallelRegion, parameters: frozenset[Symbol
     original native guards. This intentionally avoids reasoning about predicates
     or proving that a retained loop executes at least once.
     """
+
     def inputs(statements: Iterable[Statement]) -> set[Symbol]:
-        return {node.symbol for statement in statements for expression in read_expressions(statement)
-                for node in walk_expr(expression)
-                if isinstance(node, Reference) and node.symbol in parameters and not node.symbol.rank}
+        return {
+            node.symbol
+            for statement in statements
+            for expression in read_expressions(statement)
+            for node in walk_expr(expression)
+            if isinstance(node, Reference) and node.symbol in parameters and not node.symbol.rank
+        }
 
     top = region.body.statements
     # The statements inside the IF branches and loops of the top level: each walk starts at its top statement.

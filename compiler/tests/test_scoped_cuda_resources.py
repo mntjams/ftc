@@ -1,4 +1,5 @@
 """The stream and memory pool of a context are created and destroyed whole, also after a failure."""
+
 from __future__ import annotations
 
 import shutil
@@ -10,7 +11,7 @@ import pytest
 from compiler.emission.common.resources import read_scoped_runtime
 
 RUNTIME = Path(__file__).resolve().parents[1] / "runtime"
-MOCK = r'''
+MOCK = r"""
 #pragma once
 #include <cassert>
 #include <cstdint>
@@ -49,8 +50,8 @@ inline int cudaMemPoolSetAttribute(cudaMemPool_t pool,int,const void *value) {
 inline int cudaMemPoolDestroy(cudaMemPool_t pool) {
     assert(pool && pool->device==fake::device);--fake::pools;delete pool;return 0;
 }
-'''
-PROGRAM = r'''
+"""
+PROGRAM = r"""
 #include "scoped_cuda_resources.hpp"
 #include <cstring>
 int main(int argc,char **argv) {
@@ -74,7 +75,7 @@ int main(int argc,char **argv) {
     if(a.pool)assert(a.pool->threshold==retained_limit);
     assert(destroy(a)==0 && !a.stream && !a.pool && !fake::streams && !fake::pools);
 }
-'''
+"""
 
 
 @pytest.fixture(scope="module")
@@ -86,9 +87,25 @@ def resource_program(tmp_path_factory):
     (directory / "cuda_runtime.h").write_text(MOCK)
     (directory / "main.cpp").write_text(PROGRAM)
     binary = directory / "resources"
-    result = subprocess.run([compiler, "-std=c++17", "-Wall", "-Wextra", "-Werror", "-I", str(directory),
-                             "-I", str(RUNTIME), str(directory / "main.cpp"), "-o", str(binary)],
-                            capture_output=True, text=True, timeout=60)
+    result = subprocess.run(
+        [
+            compiler,
+            "-std=c++17",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-I",
+            str(directory),
+            "-I",
+            str(RUNTIME),
+            str(directory / "main.cpp"),
+            "-o",
+            str(binary),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
     assert result.returncode == 0, result.stderr
     return binary
 

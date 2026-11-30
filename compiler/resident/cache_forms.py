@@ -45,6 +45,7 @@ a step below one.
 Both leave an array or a loop as it is where one of these things cannot be
 shown, and say so in their records.
 """
+
 from __future__ import annotations
 
 import re
@@ -130,8 +131,18 @@ def _assigned(nodes: Iterable[Base]) -> set[str]:
 
 
 # The statements that open a part of a construct: what stands before one is not always run before what follows.
-_PARTS = frozenset({"If_Then_Stmt", "Else_If_Stmt", "Else_Stmt", "Select_Case_Stmt", "Case_Stmt", "Where_Construct_Stmt",
-                    "Elsewhere_Stmt", "Masked_Elsewhere_Stmt"})
+_PARTS = frozenset(
+    {
+        "If_Then_Stmt",
+        "Else_If_Stmt",
+        "Else_Stmt",
+        "Select_Case_Stmt",
+        "Case_Stmt",
+        "Where_Construct_Stmt",
+        "Elsewhere_Stmt",
+        "Masked_Elsewhere_Stmt",
+    }
+)
 
 
 def _before(node: Base, top: Base) -> Iterator[Base]:
@@ -152,16 +163,21 @@ def _has_value(reference: Base, top: Base) -> bool:
     statement = statement_of(reference)
     if kind_of(statement) == "Assignment_Stmt" and statement.items[0] is reference:
         return True
-    if kind_of(statement) == "Nonlabel_Do_Stmt" and kind_of(statement.items[1]) == "Loop_Control" \
-            and statement.items[1].items[1] and statement.items[1].items[1][0] is reference:
+    if (
+        kind_of(statement) == "Nonlabel_Do_Stmt"
+        and kind_of(statement.items[1]) == "Loop_Control"
+        and statement.items[1].items[1]
+        and statement.items[1].items[1][0] is reference
+    ):
         return True
     node = statement
     while node is not top and node.parent is not None:
         node = node.parent
         if kind_of(node) == LOOP and _counted(node).variable == name:
             return True
-    return any(kind_of(item) == "Assignment_Stmt" and normalized(item.items[0]) == name
-               for item in _before(statement, top))
+    return any(
+        kind_of(item) == "Assignment_Stmt" and normalized(item.items[0]) == name for item in _before(statement, top)
+    )
 
 
 # What may follow a nest that assigns a scratch array, in its block.
@@ -169,8 +185,9 @@ _ACTIONS = NEST_STATEMENTS | {"Continue_Stmt", "Cycle_Stmt", "Comment"}
 
 
 def _name_pattern(names: Iterable[str]) -> re.Pattern[str]:
-    return re.compile(r"(?<![\w%])(?<!\d\.)(" + "|".join(re.escape(name) for name in sorted(names)) + r")(?!\w)",
-                      re.IGNORECASE)
+    return re.compile(
+        r"(?<![\w%])(?<!\d\.)(" + "|".join(re.escape(name) for name in sorted(names)) + r")(?!\w)", re.IGNORECASE
+    )
 
 
 class _Range(NamedTuple):
@@ -290,8 +307,9 @@ def _reads(producer: _Producer, array: str, reference: Base, top: Base, block: S
         """The form in the variables of the loops, with each scalar as the one statement before ``place`` gives it."""
         known: dict[str, Form] = {}
         for name in sorted(form.names() & changed - set(loops)):
-            given = [item for item in walk(top) if kind_of(item) == "Assignment_Stmt"
-                     and normalized(item.items[0]) == name]
+            given = [
+                item for item in walk(top) if kind_of(item) == "Assignment_Stmt" and normalized(item.items[0]) == name
+            ]
             before = [item for item in _before(place, top) if any(item is other for other in given)]
             if len(given) != 1 or len(before) != 1 or depth > _SCALARS_FOLLOWED:
                 raise Unchanged(f"{name}, in a subscript of {array}, has no one value where it is read")
@@ -333,8 +351,12 @@ def _scratch(scope: Procedure, lines: Sequence[str], names: Names) -> dict[str, 
         first = line_span(Loop(node).statement)[1]
         for name in sorted(private_names(comment_of(lines[first - 1]))):
             declared = names.own.get(name)
-            if declared is not None and declared.bounds is not None and names.private(name) \
-                    and re.search(r"[a-z]", declared.bounds):
+            if (
+                declared is not None
+                and declared.bounds is not None
+                and names.private(name)
+                and re.search(r"[a-z]", declared.bounds)
+            ):
                 found.setdefault(name, first)
     return found
 
@@ -343,7 +365,7 @@ def _block(nest: Base) -> tuple[list[Base], list[Base]]:
     """The statements that one pass runs through with a nest, and those of them after it."""
     # A loop's own statement is none of them.
     block = [item for item in nest.parent.content if kind_of(item) not in {"Nonlabel_Do_Stmt", "End_Do_Stmt"}]
-    return block, block[index_of(block, nest) + 1:]
+    return block, block[index_of(block, nest) + 1 :]
 
 
 class _Assigning(NamedTuple):
@@ -442,7 +464,8 @@ class _Forwarding:
                 raise Unchanged(f"{array} is used beyond the elements that the block reads after assigning them")
             statement = statement_of(name)
             if kind_of(statement) == "Assignment_Stmt" and any(
-                    part is statement.items[0] for part in (*ancestors(name), name)):
+                part is statement.items[0] for part in (*ancestors(name), name)
+            ):
                 raise Unchanged(f"{array} is assigned again")
             expression = _reads(producer, array, name.parent, top, block)
             if (id(statement), str(name.parent)) in done:
@@ -453,11 +476,16 @@ class _Forwarding:
             if not found.search(text):
                 raise Unchanged(f"a read of {array} is not found in its statement")
             rewritten[id(statement)] = _Rewritten(
-                statement, found.sub(lambda _match, new=expression: "(" + new + ")", text))
+                statement, found.sub(lambda _match, new=expression: "(" + new + ")", text)
+            )
         # Nothing else may depend on the nest: its scalars and variables get their values anew where they are read.
         for name in walk(self.execution):
-            if kind_of(name) == "Name" and str(name).lower() in {*producer.scalars, *producer.variables} \
-                    and not any(part is nest for part in ancestors(name)) and not _has_value(name, self.execution):
+            if (
+                kind_of(name) == "Name"
+                and str(name).lower() in {*producer.scalars, *producer.variables}
+                and not any(part is nest for part in ancestors(name))
+                and not _has_value(name, self.execution)
+            ):
                 raise Unchanged(f"{str(name).lower()} keeps its value from the nest that assigns it")
         return rewritten
 
@@ -479,8 +507,9 @@ class _Forwarding:
                     self.reasons.setdefault(array, "another array of the nest that assigns it stays")
 
 
-def _forward(scope: Procedure, execution: Base, lines: Sequence[str], names: Names
-             ) -> tuple[list[Edit], list[ScratchRecord], set[str]]:
+def _forward(
+    scope: Procedure, execution: Base, lines: Sequence[str], names: Names
+) -> tuple[list[Edit], list[ScratchRecord], set[str]]:
     """The edits that forward the scratch arrays of a procedure, a record for each array, and the arrays forwarded."""
     changes: list[Edit] = []
     scratch = _scratch(scope, lines, names)
@@ -494,13 +523,16 @@ def _forward(scope: Procedure, execution: Base, lines: Sequence[str], names: Nam
         forwarded.update(plan.arrays)
     records: list[ScratchRecord] = [
         {"procedure": scope.qualified, "array": array, "line": scratch[array], "forwarded": True}
-        if array in forwarded else {"procedure": scope.qualified, "array": array, "reason": forwarding.reasons[array]}
-        for array in sorted(scratch)]
+        if array in forwarded
+        else {"procedure": scope.qualified, "array": array, "reason": forwarding.reasons[array]}
+        for array in sorted(scratch)
+    ]
     return changes, records, forwarded
 
 
-def forward_scratch_arrays(text: str, procedures: Iterable[str], sources: Sequence[str] = ()
-                           ) -> tuple[str, list[ScratchRecord]]:
+def forward_scratch_arrays(
+    text: str, procedures: Iterable[str], sources: Sequence[str] = ()
+) -> tuple[str, list[ScratchRecord]]:
     """Read the private scratch arrays of the selected procedures of one source as what defines them.
 
     ``procedures`` are ``module::name`` values or globs, as in a selection;
@@ -524,8 +556,13 @@ def forward_scratch_arrays(text: str, procedures: Iterable[str], sources: Sequen
             for number in range(first, last + 1):
                 if number not in taken and PRIVATE_MARKER.search(lines[number - 1]):
                     kept = private_names(lines[number - 1]) - forwarded
-                    changes.append(Edit(number, number, [PRIVATE_MARKER.sub(
-                        lambda _match, kept=kept: private_marker(kept), lines[number - 1])]))
+                    changes.append(
+                        Edit(
+                            number,
+                            number,
+                            [PRIVATE_MARKER.sub(lambda _match, kept=kept: private_marker(kept), lines[number - 1])],
+                        )
+                    )
     return rewrite.result(ties_by_text=True), records
 
 
@@ -560,8 +597,13 @@ def _strips(top: Base, lines: Sequence[str]) -> tuple[list[_Strip], list[Base], 
             return None
         counted = _counted(node)
         begin = form_of(counted.lower)
-        if counted.step is not None or len(begin.terms) != 1 or begin.constant \
-                or next(iter(begin.terms)) not in open_strips or begin.terms[next(iter(begin.terms))] != 1:
+        if (
+            counted.step is not None
+            or len(begin.terms) != 1
+            or begin.constant
+            or next(iter(begin.terms)) not in open_strips
+            or begin.terms[next(iter(begin.terms))] != 1
+        ):
             return None
         strip = open_strips.pop(next(iter(begin.terms)))
         # The last point of the strip: min(strip + step - 1, the last point of all).
@@ -579,11 +621,21 @@ def _strips(top: Base, lines: Sequence[str]) -> tuple[list[_Strip], list[Base], 
 
 def _unread(top: Base, execution: Base, private: set[str], names: Names) -> list[Base]:
     """The statements of a nest that give a private scalar a value nothing reads."""
-    read = {str(name).lower() for name in walk(execution) if kind_of(name) == "Name"
-            and not (kind_of(statement_of(name)) == "Assignment_Stmt" and statement_of(name).items[0] is name)}
-    return [item for item in walk(top) if kind_of(item) == "Assignment_Stmt" and kind_of(item.items[0]) == "Name"
-            and str(item.items[0]).lower() in private - read and names.own_scalar(str(item.items[0]).lower())
-            and all(names.array(str(part.items[0])) for part in walk(item.items[2]) if kind_of(part) == "Part_Ref")]
+    read = {
+        str(name).lower()
+        for name in walk(execution)
+        if kind_of(name) == "Name"
+        and not (kind_of(statement_of(name)) == "Assignment_Stmt" and statement_of(name).items[0] is name)
+    }
+    return [
+        item
+        for item in walk(top)
+        if kind_of(item) == "Assignment_Stmt"
+        and kind_of(item.items[0]) == "Name"
+        and str(item.items[0]).lower() in private - read
+        and names.own_scalar(str(item.items[0]).lower())
+        and all(names.array(str(part.items[0])) for part in walk(item.items[2]) if kind_of(part) == "Part_Ref")
+    ]
 
 
 def _names_of(statement: Base) -> set[int]:
@@ -591,8 +643,9 @@ def _names_of(statement: Base) -> set[int]:
     return {id(name) for name in walk(statement) if kind_of(name) == "Name"}
 
 
-def _join(scope: Procedure, execution: Base, lines: Sequence[str], names: Names
-          ) -> tuple[list[Edit], list[StripRecord]]:
+def _join(
+    scope: Procedure, execution: Base, lines: Sequence[str], names: Names
+) -> tuple[list[Edit], list[StripRecord]]:
     """The edits that join the loops over strips of a procedure with the loops over their points, and their records."""
     changes: list[Edit] = []
     records: list[StripRecord] = []
@@ -614,9 +667,13 @@ def _join(scope: Procedure, execution: Base, lines: Sequence[str], names: Names
             # Nothing but the bounds of the loops over the points may name a strip.
             bounds = set().union(*(_names_of(Loop(node).statement) for node in points))
             own = set().union(*(_names_of(Loop(strip.node).statement) for strip in strips))
-            if any(kind_of(name) == "Name" and str(name).lower() in variables and id(name) not in bounds | own | gone
-                   and (any(part is top for part in ancestors(name)) or not _has_value(name, execution))
-                   for name in walk(execution)):
+            if any(
+                kind_of(name) == "Name"
+                and str(name).lower() in variables
+                and id(name) not in bounds | own | gone
+                and (any(part is top for part in ancestors(name)) or not _has_value(name, execution))
+                for name in walk(execution)
+            ):
                 continue
         except Unchanged:
             continue
@@ -624,7 +681,9 @@ def _join(scope: Procedure, execution: Base, lines: Sequence[str], names: Names
         changes += [Edit(*line_span(statement), []) for statement in unread]
         indent = indent_of(lines[first - 1])
         private = private_names(lines[opening - 1]) - variables
-        before = [item for item in top.parent.content[:index_of(top.parent.content, top)] if kind_of(item) != "Comment"]
+        before = [
+            item for item in top.parent.content[: index_of(top.parent.content, top)] if kind_of(item) != "Comment"
+        ]
         joins = opened is not None and condition and opened[1] == condition and before and before[-1] is opened[0]
         for place, strip in enumerate(strips):
             start, end = line_span(Loop(strip.node).statement), line_span(Loop(strip.node).end)
@@ -639,11 +698,14 @@ def _join(scope: Procedure, execution: Base, lines: Sequence[str], names: Names
         opened = (top, condition) if condition else None
         for place, node in enumerate(points):
             counted = _counted(node)
-            strip = next(item for item in strips
-                         if form_of(counted.lower).terms.get(_counted(item.node).variable) == 1)
+            strip = next(item for item in strips if form_of(counted.lower).terms.get(_counted(item.node).variable) == 1)
             marker = "  " + private_marker(private, len(points)) if place == 0 else ""
-            changes.append(Edit(*line_span(Loop(node).statement), [
-                f"{indent}do {counted.variable} = {strip.lower.text()}, {strip.upper.text()}{marker}\n"]))
+            changes.append(
+                Edit(
+                    *line_span(Loop(node).statement),
+                    [f"{indent}do {counted.variable} = {strip.lower.text()}, {strip.upper.text()}{marker}\n"],
+                )
+            )
         records.append({"procedure": scope.qualified, "line": first, "loops": len(strips)})
     return changes, records
 

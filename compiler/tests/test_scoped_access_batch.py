@@ -22,7 +22,7 @@ def acquisition(tmp_path_factory):
     if not compiler:
         pytest.skip("g++ unavailable")
     glue = directory / "entry.cpp"
-    glue.write_text('''#include "scoped_entry.hpp"
+    glue.write_text("""#include "scoped_entry.hpp"
 extern "C" int entry_read(fort_scope_t context, const fort_buffer_t *handles, size_t count) {
     fort_scoped::AccessBatch<128> task(context);
     fort_scope_access reads{}; reads.flags=FORT_SCOPE_READ_ALL;
@@ -59,13 +59,33 @@ extern "C" int entry_export(fort_scope_t context, fort_buffer_t handle, fort_sco
     status=task.add(handle,reads); if(status) return status;
     return task.export_bindings(out,capacity,count);
 }
-''')
+""")
     target = directory / "runtime.so"
-    result = subprocess.run([
-        compiler, "-std=c++17", "-Wall", "-Wextra", "-Werror", "-fPIC", "-shared", "-pthread",
-        "-DFORT_SCOPE_CPU_TEST", "-DFORT_SCOPE_TEST_FAULTS", "-I", str(RUNTIME),
-        "-x", "c++", str(RUNTIME / "scoped_runtime.cu"), str(glue), "-o", str(target),
-    ], capture_output=True, text=True, timeout=120)
+    result = subprocess.run(
+        [
+            compiler,
+            "-std=c++17",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-fPIC",
+            "-shared",
+            "-pthread",
+            "-DFORT_SCOPE_CPU_TEST",
+            "-DFORT_SCOPE_TEST_FAULTS",
+            "-I",
+            str(RUNTIME),
+            "-x",
+            "c++",
+            str(RUNTIME / "scoped_runtime.cu"),
+            str(glue),
+            "-o",
+            str(target),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
     assert result.returncode == 0, result.stderr
     lib = c.CDLL(str(target))
     lib.fort_scope_error.restype = c.c_char_p
@@ -75,9 +95,12 @@ extern "C" int entry_export(fort_scope_t context, fort_buffer_t handle, fort_sco
         "set_device_budget": [TOKEN, SIZE],
         "device_begin": [TOKEN, TOKEN, c.POINTER(Access), c.POINTER(c.c_void_p)],
         "host_begin": [TOKEN, TOKEN, c.POINTER(Access)],
-        "device_end": [TOKEN, TOKEN], "host_end": [TOKEN, TOKEN],
-        "cancel_access": [TOKEN, TOKEN], "unregister": [TOKEN, TOKEN],
-        "close": [TOKEN], "wait": [TOKEN],
+        "device_end": [TOKEN, TOKEN],
+        "host_end": [TOKEN, TOKEN],
+        "cancel_access": [TOKEN, TOKEN],
+        "unregister": [TOKEN, TOKEN],
+        "close": [TOKEN],
+        "wait": [TOKEN],
         "stats_get": [TOKEN, c.POINTER(Stats)],
         "access_begin_v1": [TOKEN, c.POINTER(Binding), SIZE, c.c_int, c.POINTER(c.c_void_p)],
     }
@@ -122,8 +145,9 @@ def test_entry_downloads_all_resources_before_one_host_wait(acquisition):
     after = scope.stats()
     assert after.downloads - before.downloads == len(arrays)
     assert after.waits - before.waits == 1
-    assert [list(values) for values, _ in arrays] == [[identity * 100 + i for i in range(8)]
-                                                     for identity in range(1, 6)]
+    assert [list(values) for values, _ in arrays] == [
+        [identity * 100 + i for i in range(8)] for identity in range(1, 6)
+    ]
     scope.close()
 
 
@@ -190,8 +214,7 @@ def test_aggregate_budget_failure_allocates_nothing(acquisition):
     _, second = register(scope, 2)
     scope.check(acquisition.fort_scope_set_device_budget(scope.handle, 64))
     outputs = (c.c_void_p * 2)(123, 456)
-    assert begin(scope, pack((first, access(flags=1)), (second, access(flags=1))),
-                 device=True, outputs=outputs) == 4
+    assert begin(scope, pack((first, access(flags=1)), (second, access(flags=1))), device=True, outputs=outputs) == 4
     assert list(outputs) == [123, 456]
     assert scope.stats().allocations == scope.stats().upload_bytes == 0
     scope.close()
@@ -296,11 +319,9 @@ def test_retired_generation_is_rejected_before_any_transfer(acquisition):
     scope.check(status)
     before = bytes(scope.stats())
     outputs = (c.c_void_p * 2)()
-    assert begin(scope, pack((first, access(flags=1)), (old, access(flags=1))),
-                 device=True, outputs=outputs) == 2
+    assert begin(scope, pack((first, access(flags=1)), (old, access(flags=1))), device=True, outputs=outputs) == 2
     assert bytes(scope.stats()) == before
-    scope.check(begin(scope, pack((first, access(flags=1)), (current, access(flags=1))),
-                      device=True, outputs=outputs))
+    scope.check(begin(scope, pack((first, access(flags=1)), (current, access(flags=1))), device=True, outputs=outputs))
     scope.gpu_end(first)
     scope.gpu_end(current)
     scope.close()

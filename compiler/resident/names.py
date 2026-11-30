@@ -5,6 +5,7 @@ of which rank, and with which attributes. ``Names`` answers for one procedure
 from the project's sources; ``Unchanged`` says why something cannot be told,
 and with it why a statement stays as it is.
 """
+
 from __future__ import annotations
 
 import re
@@ -26,13 +27,56 @@ from compiler.resident.procedures import (
 )
 
 # Intrinsic functions whose result for arrays is the function of each element.
-ELEMENTAL = frozenset({
-    "abs", "sqrt", "exp", "log", "log10", "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "sinh", "cosh", "tanh",
-    "min", "max", "mod", "modulo", "sign", "real", "dble", "int", "nint", "floor", "ceiling", "aint", "anint", "dim",
-    "merge", "conjg", "aimag", "cmplx", "btest", "iand", "ior", "ieor", "not", "ishft", "ibset", "ibclr", "ibits"})
+ELEMENTAL = frozenset(
+    {
+        "abs",
+        "sqrt",
+        "exp",
+        "log",
+        "log10",
+        "sin",
+        "cos",
+        "tan",
+        "asin",
+        "acos",
+        "atan",
+        "atan2",
+        "sinh",
+        "cosh",
+        "tanh",
+        "min",
+        "max",
+        "mod",
+        "modulo",
+        "sign",
+        "real",
+        "dble",
+        "int",
+        "nint",
+        "floor",
+        "ceiling",
+        "aint",
+        "anint",
+        "dim",
+        "merge",
+        "conjg",
+        "aimag",
+        "cmplx",
+        "btest",
+        "iand",
+        "ior",
+        "ieor",
+        "not",
+        "ishft",
+        "ibset",
+        "ibclr",
+        "ibits",
+    }
+)
 # Statements that give a name a shape or storage outside its type declaration.
-ELSEWHERE = frozenset({"Dimension_Stmt", "Allocatable_Stmt", "Pointer_Stmt", "Target_Stmt", "Common_Stmt",
-                        "Equivalence_Stmt"})
+ELSEWHERE = frozenset(
+    {"Dimension_Stmt", "Allocatable_Stmt", "Pointer_Stmt", "Target_Stmt", "Common_Stmt", "Equivalence_Stmt"}
+)
 # The line that opens a module, with the module's name.
 _MODULE_LINE = re.compile(r"(?im)^[ \t]*module[ \t]+(\w+)[ \t]*(?:!.*)?$")
 # What makes a variable more than storage of one call of its procedure.
@@ -84,8 +128,13 @@ def subscripts_of(reference: Base) -> list[Base]:
 
 def _shaped_elsewhere(node: Base) -> set[str]:
     """The lower-case names that statements of a scope give a shape or storage outside a type declaration."""
-    return {str(name).lower() for statement in children_of(part_of(node, "Specification_Part"))
-            if kind_of(statement) in ELSEWHERE for name in walk(statement) if kind_of(name) == "Name"}
+    return {
+        str(name).lower()
+        for statement in children_of(part_of(node, "Specification_Part"))
+        if kind_of(statement) in ELSEWHERE
+        for name in walk(statement)
+        if kind_of(name) == "Name"
+    }
 
 
 def types_of(node: Base) -> dict[str, DerivedType]:
@@ -96,8 +145,9 @@ def types_of(node: Base) -> dict[str, DerivedType]:
             continue
         statement = required_part(definition, "Derived_Type_Stmt")
         extended = re.search(r"(?i)\bextends\s*\(\s*(\w+)\s*\)", str(statement.items[0] or ""))
-        found[str(statement.items[1]).lower()] = DerivedType(declarations_of(definition),
-                                                             extended[1].lower() if extended else None)
+        found[str(statement.items[1]).lower()] = DerivedType(
+            declarations_of(definition), extended[1].lower() if extended else None
+        )
     return found
 
 
@@ -109,10 +159,11 @@ def imports_of(node: Base) -> list[_Import]:
             continue
         _nature, _colons, module, only, listed = statement.items
         names: dict[str, str] = {}
-        for item in (listed.items if listed is not None else ()):
+        for item in listed.items if listed is not None else ():
             # Operators and assignments are no names of variables.
-            local, there = ((str(item.items[1]), str(item.items[2])) if kind_of(item) == "Rename"
-                            else (str(item), str(item)))
+            local, there = (
+                (str(item.items[1]), str(item.items[2])) if kind_of(item) == "Rename" else (str(item), str(item))
+            )
             if re.fullmatch(r"\w+", local) and re.fullmatch(r"\w+", there):
                 names[local.lower()] = there.lower()
         found.append(_Import(str(module).lower(), "ONLY" in str(only or "").upper(), names))
@@ -146,17 +197,28 @@ class Modules:
             self.read[module] = None
             for text in self._opened.get(module, ()):
                 # The whole source: the tree of a text that the passes read is parsed once.
-                node = next((item for item in parse_fortran(text).content if kind_of(item) == "Module"
-                             and str(required_part(item, "Module_Stmt").items[1]).lower() == module), None)
+                node = next(
+                    (
+                        item
+                        for item in parse_fortran(text).content
+                        if kind_of(item) == "Module"
+                        and str(required_part(item, "Module_Stmt").items[1]).lower() == module
+                    ),
+                    None,
+                )
                 if node is None:
                     continue
-                self.read[module] = _Module({**declarations_of(node), **dict.fromkeys(_shaped_elsewhere(node))},
-                                            imports_of(node), types_of(node))
+                self.read[module] = _Module(
+                    {**declarations_of(node), **dict.fromkeys(_shaped_elsewhere(node))},
+                    imports_of(node),
+                    types_of(node),
+                )
                 break
         return self.read[module]
 
-    def offered(self, module: str, name: str, table: _Table[_Offered], seen: tuple[str, ...] = ()
-                ) -> tuple[str, _Offered] | None:
+    def offered(
+        self, module: str, name: str, table: _Table[_Offered], seen: tuple[str, ...] = ()
+    ) -> tuple[str, _Offered] | None:
         """What ``module`` offers as ``name`` in ``table``, its own or what it passes on, with the module that
         holds it; None if unknown."""
         entry = self._module(module)
@@ -167,8 +229,9 @@ class Modules:
             return None if found is None else (module, found)
         return self.brought(entry.imports, name, table, (*seen, module))
 
-    def brought(self, imports: Iterable[_Import], name: str, table: _Table[_Offered], seen: tuple[str, ...] = ()
-                ) -> tuple[str, _Offered] | None:
+    def brought(
+        self, imports: Iterable[_Import], name: str, table: _Table[_Offered], seen: tuple[str, ...] = ()
+    ) -> tuple[str, _Offered] | None:
         """``offered`` of ``name`` in the modules that USE statements bring it from."""
         for module, there in _sources(imports, name):
             found = self.offered(module, there, table, seen)
@@ -283,8 +346,13 @@ class Names:
     def _of_one_call(self, name: str) -> Declaration | None:
         """The declaration of a variable of the procedure's own with no life beyond one call, or None."""
         found = self.own.get(name)
-        lasting = found is None or name in self.dummies or self.program or _LASTING.search(found.attributes) \
+        lasting = (
+            found is None
+            or name in self.dummies
+            or self.program
+            or _LASTING.search(found.attributes)
             or found.initialized
+        )
         return None if lasting else found
 
     def private(self, name: str) -> bool:

@@ -82,8 +82,9 @@ def _whole_flags(reads: bool, writes: bool) -> int:
 
 
 def _expression_reads(expressions: Iterable[Expr]) -> set[Symbol]:
-    return {node.symbol for expression in expressions for node in walk_expr(expression)
-            if isinstance(node, ArrayAccess)}
+    return {
+        node.symbol for expression in expressions for node in walk_expr(expression) if isinstance(node, ArrayAccess)
+    }
 
 
 def _exact_section(base: str, axis: int, lower: Expr, upper: Expr, extent: str, valid: str) -> list[str]:
@@ -138,11 +139,16 @@ def _sections(
         result += _declared(f"std::size_t {base}_lower[{symbol.rank}]{{}}, {base}_upper[{symbol.rank}]{{}};")
         for axis, (lower, upper) in enumerate(zip(box.lower, box.upper, strict=True)):
             extent = dimension_name(symbol, axis + 1)
-            result += _computed(*(
-                _exact_section(base, axis, lower, upper, extent, valid) if footprint.exact
-                else _bounding_section(base, axis, lower, upper, extent, valid, fallback)))
-    items = ", ".join(f"{{{effect}_{label}_{index}_lower, {effect}_{label}_{index}_upper}}"
-                      for index in range(len(boxes)))
+            result += _computed(
+                *(
+                    _exact_section(base, axis, lower, upper, extent, valid)
+                    if footprint.exact
+                    else _bounding_section(base, axis, lower, upper, extent, valid, fallback)
+                )
+            )
+    items = ", ".join(
+        f"{{{effect}_{label}_{index}_lower, {effect}_{label}_{index}_upper}}" for index in range(len(boxes))
+    )
     result += _declared(f"fort_scope_section {effect}_{label}s[] = {{{items}}};")
     given = f"{effect}.{label}_count = {len(boxes)}; {effect}.{label}s = {effect}_{label}s;"
     if not footprint.exact:
@@ -160,8 +166,9 @@ class EntryBody:
     every launch it queues for the entry's report.
     """
 
-    def __init__(self, function: FunctionIR, config: OffloadConfig, identity: EntryIdentity,
-                 analysis: EntryAnalysis) -> None:
+    def __init__(
+        self, function: FunctionIR, config: OffloadConfig, identity: EntryIdentity, analysis: EntryAnalysis
+    ) -> None:
         self.function, self.config, self.identity, self.analysis = function, config, identity, analysis
         self.arrays = analysis.arrays
         self.capacity = max(len(analysis.arrays), 1)
@@ -175,12 +182,19 @@ class EntryBody:
         ordered = [symbol for symbol in self.arrays if symbol in symbols]
         if not ordered:
             return []
-        result = ["{", f"    fort_scoped::AccessBatch<{self.capacity}> fort_metadata(fort_context);",
-                  "    fort_scope_access fort_read{}; fort_read.flags = FORT_SCOPE_READ_ALL;"]
+        result = [
+            "{",
+            f"    fort_scoped::AccessBatch<{self.capacity}> fort_metadata(fort_context);",
+            "    fort_scope_access fort_read{}; fort_read.flags = FORT_SCOPE_READ_ALL;",
+        ]
         for symbol in ordered:
             result += [f"    FORT_SHARED_CHECK(fort_metadata.add({handle_name(symbol)}, fort_read));"]
-        return [*result, "    FORT_SHARED_CHECK(fort_metadata.begin(false));",
-                "    FORT_SHARED_CHECK(fort_metadata.finish());", "}"]
+        return [
+            *result,
+            "    FORT_SHARED_CHECK(fort_metadata.begin(false));",
+            "    FORT_SHARED_CHECK(fort_metadata.finish());",
+            "}",
+        ]
 
     def bounds(self, region: ParallelRegion) -> list[str]:
         """Evaluate the bounds of the region's loops and count its points, as ``fort_internal_total``."""
@@ -197,8 +211,9 @@ class EntryBody:
     def descriptors(self, region: ParallelRegion, names: EffectNames = DIRECT_EFFECTS) -> list[EffectLine]:
         """Declare the region's effects on its arrays under the names, and collect them in an access batch."""
         unit = self.analysis.units[region.id]
-        result = _declared(f"fort_scoped::AccessBatch<{self.capacity}> {names.access}(fort_context);",
-                           f"bool {names.valid} = true;")
+        result = _declared(
+            f"fort_scoped::AccessBatch<{self.capacity}> {names.access}(fort_context);", f"bool {names.valid} = true;"
+        )
         for footprint in unit.footprints:
             effect = names.effect + footprint.symbol.cpp_name
             result += _declared(f"fort_scope_access {effect}{{}};")
@@ -206,18 +221,20 @@ class EntryBody:
                 # Evaluating a section's affine offset can itself read the
                 # protected scalar. Conservative native effects need no such
                 # evaluation; preserve the payload and its original IF guard.
-                flags = _whole_flags(bool(footprint.reads or footprint.full_read),
-                                     bool(footprint.writes or footprint.full_write))
+                flags = _whole_flags(
+                    bool(footprint.reads or footprint.full_read), bool(footprint.writes or footprint.full_write)
+                )
                 result += _computed(f"{effect}.flags = {flags};")
             else:
-                for kind, boxes, whole in ((_READ, footprint.reads, footprint.full_read),
-                                           (_WRITE, footprint.writes, footprint.full_write)):
+                for kind, boxes, whole in (
+                    (_READ, footprint.reads, footprint.full_read),
+                    (_WRITE, footprint.writes, footprint.full_write),
+                ):
                     if whole:
                         result += _computed(f"{effect}.flags |= {kind.whole};")
                     elif boxes:
                         result += _sections(effect, kind, footprint, boxes, names.valid)
-            result += _computed(
-                f"FORT_SHARED_CHECK({names.access}.add({handle_name(footprint.symbol)}, {effect}));")
+            result += _computed(f"FORT_SHARED_CHECK({names.access}.add({handle_name(footprint.symbol)}, {effect}));")
         return result
 
     def host(self, step: HostBlock) -> list[str]:
@@ -231,11 +248,19 @@ class EntryBody:
             if symbol in touched:
                 flags = _whole_flags(symbol in step.read_symbols, symbol in step.write_symbols)
                 effect = f"fort_effect_{symbol.id}"
-                result += [f"    fort_scope_access {effect}{{}}; {effect}.flags = {flags};",
-                           f"    FORT_SHARED_CHECK(fort_host.add({handle_name(symbol)}, {effect}));"]
-        return [*result, "    FORT_SHARED_CHECK(fort_host.begin(false));", "    fort_host.executing();",
-                "    fort_entry_work_started=true;",
-                *indent(executable), "    FORT_SHARED_CHECK(fort_host.finish());", "}"]
+                result += [
+                    f"    fort_scope_access {effect}{{}}; {effect}.flags = {flags};",
+                    f"    FORT_SHARED_CHECK(fort_host.add({handle_name(symbol)}, {effect}));",
+                ]
+        return [
+            *result,
+            "    FORT_SHARED_CHECK(fort_host.begin(false));",
+            "    fort_host.executing();",
+            "    fort_entry_work_started=true;",
+            *indent(executable),
+            "    FORT_SHARED_CHECK(fort_host.finish());",
+            "}",
+        ]
 
     def _local_setup(self, step: HostBlock, touched: Set[Symbol]) -> bool:
         """Whether the block only gives local integers and logicals values made of such.
@@ -249,12 +274,13 @@ class EntryBody:
             return False
         for assignment in step.assignments:
             target = assignment.target
-            if (not isinstance(target, Reference) or target.symbol.parameter
-                    or target.symbol.dtype not in _SETUP_TYPES):
+            if not isinstance(target, Reference) or target.symbol.parameter or target.symbol.dtype not in _SETUP_TYPES:
                 return False
-            if any((isinstance(node, Reference) and node.symbol.dtype not in _SETUP_TYPES)
-                   or (isinstance(node, (Literal, IntrinsicCall)) and node.dtype not in _SETUP_TYPES)
-                   for node in walk_expr(assignment.value)):
+            if any(
+                (isinstance(node, Reference) and node.symbol.dtype not in _SETUP_TYPES)
+                or (isinstance(node, (Literal, IntrinsicCall)) and node.dtype not in _SETUP_TYPES)
+                for node in walk_expr(assignment.value)
+            ):
                 return False
         return True
 
@@ -264,53 +290,93 @@ class EntryBody:
             return []
         key = self.identity.graph_key("graph", (step,))
         self.launches[key] = {"key": key, "regions": [step.id]}
-        return generate_queued_task(step, arrays=self.arrays, capacity=self.capacity,
-                                    access=DIRECT_EFFECTS.access, group_key=key, accepted=accepted)
+        return generate_queued_task(
+            step,
+            arrays=self.arrays,
+            capacity=self.capacity,
+            access=DIRECT_EFFECTS.access,
+            group_key=key,
+            accepted=accepted,
+        )
 
     def merged_launch(self, group: Sequence[ParallelRegion], fallback: Sequence[str]) -> list[str]:
         """The attempt to queue the group as one launch, around the members' own code as its fallback."""
         key = self.identity.graph_key("group", group)
         self.launches[key] = {"key": key, "regions": [region.id for region in group]}
         return generate_merged_launch(
-            group, site=self, group_key=key, fallback=fallback,
-            accepted=("fort_entry_work_started = true;",), prologue=(self.identity.trace_device(group[0]),))
+            group,
+            site=self,
+            group_key=key,
+            fallback=fallback,
+            accepted=("fort_entry_work_started = true;",),
+            prologue=(self.identity.trace_device(group[0]),),
+        )
 
     def _cpu_call(self, step: ParallelRegion) -> list[str]:
         """Run the region's host worker, on a team of threads unless one is running already."""
-        bounds = "".join(
-            f", {lower_name(a)}, {stride_name(a)}, {extent_name(a)}"
-            for a in range(len(step.loops))
-        ) + ", fort_internal_total"
+        bounds = (
+            "".join(f", {lower_name(a)}, {stride_name(a)}, {extent_name(a)}" for a in range(len(step.loops)))
+            + ", fort_internal_total"
+        )
         captures = "".join(f", {symbol.cpp_name}" for symbol in self.analysis.captures[step.id])
         arguments = self._worker_arguments + captures + bounds
-        return ["#ifdef _OPENMP", "if (omp_in_parallel()) {",
-                f"    {worker_name(step)}({arguments}, 0, 1);", "} else {",
-                f"    #pragma omp parallel num_threads({self.config.host_threads})", "    {",
-                f"        {worker_name(step)}({arguments}, omp_get_thread_num(), omp_get_num_threads());",
-                "    }", "}", "#else", f"{worker_name(step)}({arguments}, 0, 1);", "#endif"]
+        return [
+            "#ifdef _OPENMP",
+            "if (omp_in_parallel()) {",
+            f"    {worker_name(step)}({arguments}, 0, 1);",
+            "} else {",
+            f"    #pragma omp parallel num_threads({self.config.host_threads})",
+            "    {",
+            f"        {worker_name(step)}({arguments}, omp_get_thread_num(), omp_get_num_threads());",
+            "    }",
+            "}",
+            "#else",
+            f"{worker_name(step)}({arguments}, 0, 1);",
+            "#endif",
+        ]
 
     def _direct(self, step: ParallelRegion) -> list[str]:
         """Take the access the region's effects ask for and run it now: its kernel, or its host worker where
         the device or the access to it cannot be had."""
-        body = ["int fort_status = fort_access.begin(fort_gpu);",
-                "if (fort_gpu && (fort_status == FORT_SCOPE_RESOURCE || fort_status == FORT_SCOPE_BOUNDARY)) {",
-                "    fort_gpu = false;", "    " + self.identity.trace_cpu(step),
-                "    fort_status = fort_access.begin(false);", "}",
-                "FORT_SHARED_CHECK(fort_status);", "fort_scoped::GPUCall fort_gpu_call(fort_context);",
-                "if (fort_gpu) {", "    fort_status = fort_gpu_call.begin();",
-                "    if (fort_status == FORT_SCOPE_RESOURCE) {", "        fort_access.cancel(); fort_gpu = false;",
-                "        " + self.identity.trace_cpu(step),
-                "        fort_status = fort_access.begin(false);", "    }", "    FORT_SHARED_CHECK(fort_status);", "}"]
+        body = [
+            "int fort_status = fort_access.begin(fort_gpu);",
+            "if (fort_gpu && (fort_status == FORT_SCOPE_RESOURCE || fort_status == FORT_SCOPE_BOUNDARY)) {",
+            "    fort_gpu = false;",
+            "    " + self.identity.trace_cpu(step),
+            "    fort_status = fort_access.begin(false);",
+            "}",
+            "FORT_SHARED_CHECK(fort_status);",
+            "fort_scoped::GPUCall fort_gpu_call(fort_context);",
+            "if (fort_gpu) {",
+            "    fort_status = fort_gpu_call.begin();",
+            "    if (fort_status == FORT_SCOPE_RESOURCE) {",
+            "        fort_access.cancel(); fort_gpu = false;",
+            "        " + self.identity.trace_cpu(step),
+            "        fort_status = fort_access.begin(false);",
+            "    }",
+            "    FORT_SHARED_CHECK(fort_status);",
+            "}",
+        ]
         for symbol in self.arrays:
             pointer = f"static_cast<{cpp_type(symbol)} *>(fort_access.device({handle_name(symbol)}))"
             body += [f"if (fort_gpu) {device_name(symbol)} = {pointer};"]
         launch = generate_launch(
-            step, stream="static_cast<cudaStream_t>(fort_gpu_call.stream)",
-            error_check='if (const auto error = cudaGetLastError(); error != cudaSuccess) return fort_scope_execution_error(fort_context, cudaGetErrorString(error));',
-            launch_record="FORT_SHARED_CHECK(fort_scope_note_launch(fort_context));")
-        return [*body, "fort_access.executing();", "fort_entry_work_started=true;", "if (fort_gpu) {",
-                *indent(launch), "} else {", *indent(self._cpu_call(step)), "}",
-                "FORT_SHARED_CHECK(fort_access.finish());"]
+            step,
+            stream="static_cast<cudaStream_t>(fort_gpu_call.stream)",
+            error_check="if (const auto error = cudaGetLastError(); error != cudaSuccess) return fort_scope_execution_error(fort_context, cudaGetErrorString(error));",
+            launch_record="FORT_SHARED_CHECK(fort_scope_note_launch(fort_context));",
+        )
+        return [
+            *body,
+            "fort_access.executing();",
+            "fort_entry_work_started=true;",
+            "if (fort_gpu) {",
+            *indent(launch),
+            "} else {",
+            *indent(self._cpu_call(step)),
+            "}",
+            "FORT_SHARED_CHECK(fort_access.finish());",
+        ]
 
     def region(self, step: ParallelRegion) -> list[str]:
         """Run the region where it has a point: queue its launch, or failing that run it now."""
@@ -320,8 +386,11 @@ class EntryBody:
         # lazy. Keep only the affected worker native; subsequent safe
         # workers can still use the same coherent device allocations.
         protected = self.analysis.protected[step.id]
-        body = [*(line.text for line in self.descriptors(step)),
-                f"bool fort_gpu = {'false' if protected else 'fort_gpu_requested'};", self.identity.trace_worker(step)]
+        body = [
+            *(line.text for line in self.descriptors(step)),
+            f"bool fort_gpu = {'false' if protected else 'fort_gpu_requested'};",
+            self.identity.trace_worker(step),
+        ]
         enqueue = self.queued_task(step, accepted=("fort_task_queued = true;", "fort_entry_work_started = true;"))
         if enqueue:
             body += ["bool fort_task_queued = false;", *enqueue, "if (!fort_task_queued) {"]
@@ -337,8 +406,13 @@ class EntryBody:
         for step in plan.steps:
             if isinstance(step, ConditionalRegion):
                 result += self.prefetch(_expression_reads((step.condition,)))
-                result += [f"if ({render_expression(step.condition)}) {{", *indent(self.execution(step.then_plan)),
-                           "} else {", *indent(self.execution(step.else_plan)), "}"]
+                result += [
+                    f"if ({render_expression(step.condition)}) {{",
+                    *indent(self.execution(step.then_plan)),
+                    "} else {",
+                    *indent(self.execution(step.else_plan)),
+                    "}",
+                ]
             elif isinstance(step, HostBlock):
                 result += self.host(step)
             elif isinstance(step, ParallelRegion):

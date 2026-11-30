@@ -239,13 +239,20 @@ def block_reads(block: Block) -> frozenset[Symbol]:
 
 def block_sized(block: Block) -> frozenset[Symbol]:
     """The arrays of whose extents the statements make a value: a loop bound, a count, a condition."""
-    return frozenset(node.symbol for expression in block_read_expressions(block) for node in walk_expr(expression)
-                     if isinstance(node, Size))
+    return frozenset(
+        node.symbol
+        for expression in block_read_expressions(block)
+        for node in walk_expr(expression)
+        if isinstance(node, Size)
+    )
 
 
 def block_writes(block: Block) -> frozenset[Symbol]:
-    return frozenset(statement.target.symbol if isinstance(statement, Assignment) else statement.iterator
-                     for statement in walk_statements(block) if not isinstance(statement, If))
+    return frozenset(
+        statement.target.symbol if isinstance(statement, Assignment) else statement.iterator
+        for statement in walk_statements(block)
+        if not isinstance(statement, If)
+    )
 
 
 def format_expr(expression: Expr, name: Callable[[Symbol], str] = attrgetter("cpp_name")) -> str:

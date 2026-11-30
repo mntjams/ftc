@@ -76,8 +76,11 @@ def _statement(
         else_body, else_live = _block(statement.else_body, live, looped=looped)
         if looped and not then_body.statements and not else_body.statements:
             return None, live
-        rewritten = statement if then_body is statement.then_body and else_body is statement.else_body \
+        rewritten = (
+            statement
+            if then_body is statement.then_body and else_body is statement.else_body
             else replace(statement, then_body=then_body, else_body=else_body)
+        )
         return rewritten, then_live | else_live | referenced_symbols(statement.condition)
     return _loop(statement, live)
 

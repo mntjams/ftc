@@ -1,5 +1,6 @@
 """MOVE_ALLOC moves the allocation of an array component as it moves that of an array: what is kept of it goes
 with it, and what the receiving component held before is released first."""
+
 import os
 import subprocess
 
@@ -58,19 +59,24 @@ end program
 def test_moving_the_allocation_of_a_component_releases_only_what_the_receiving_one_held(tmp_path):
     source = tmp_path / "faces.f90"
     source.write_text(FACES)
-    result = prepare(ResidentProject((source,), Selection(("faces::smooth", "faces::step"))), tmp_path / "prepared",
-                     fortran=required_fortran())
+    result = prepare(
+        ResidentProject((source,), Selection(("faces::smooth", "faces::step"))),
+        tmp_path / "prepared",
+        fortran=required_fortran(),
+    )
     text = (tmp_path / "prepared/sources/faces.f90").read_text()
     assert result["followed"] == ["faces::swap"]
-    swap = text[text.index("subroutine swap"):]
+    swap = text[text.index("subroutine swap") :]
     # The allocations change their names; the values on the device stay with them. What a receiving component
     # held before goes, and is released where the statement stands.
     assert "host_modify" not in swap
     assert "observe" not in swap
     assert [(finding["text"], finding["arrays"]) for finding in result["audit"]] == [
-        ("CALL move_alloc(f % next, f % flux)", ["f%flux"]), ("CALL move_alloc(from = tmp, to = f % next)", ["f%next"])]
+        ("CALL move_alloc(f % next, f % flux)", ["f%flux"]),
+        ("CALL move_alloc(from = tmp, to = f % next)", ["f%next"]),
+    ]
     assert swap.index("call resident%release(f%flux)") < swap.index("call move_alloc(f % next, f % flux)")
-    assert "resident" not in swap[:swap.index("call move_alloc(f % flux, tmp)")]
+    assert "resident" not in swap[: swap.index("call move_alloc(f % flux, tmp)")]
 
 
 @pytest.mark.cuda
@@ -81,18 +87,36 @@ def test_moved_components_keep_their_values_on_the_device(tmp_path):
     source.write_text(MAIN)
     project = ResidentProject((module, source), Selection(("faces::smooth", "faces::step"), minimum_nests=1))
     prepared = prepare(project, tmp_path / "prepared", fortran=fortran)
-    binaries = build(prepared, tmp_path / "built", name="main", programs={"main": source}, fortran=fortran,
-                     cxx=host, nvcc=nvcc, architecture=architecture, jobs=min(8, os.cpu_count() or 2))
+    binaries = build(
+        prepared,
+        tmp_path / "built",
+        name="main",
+        programs={"main": source},
+        fortran=fortran,
+        cxx=host,
+        nvcc=nvcc,
+        architecture=architecture,
+        jobs=min(8, os.cpu_count() or 2),
+    )
 
     def run(name, **variables):
         environment = {key: value for key, value in os.environ.items() if not key.startswith("FORT_")}
         environment.update(OMP_NUM_THREADS="2", OMP_DYNAMIC="FALSE", **variables)
-        result = subprocess.run([str(binaries[name])], cwd=tmp_path, env=environment,
-                                capture_output=True, text=True, timeout=300, check=False)
+        result = subprocess.run(
+            [str(binaries[name])],
+            cwd=tmp_path,
+            env=environment,
+            capture_output=True,
+            text=True,
+            timeout=300,
+            check=False,
+        )
         assert result.returncode == 0, result.stderr[-4000:]
         return result.stdout, result.stderr
 
     output, trace = run("main", FORT_RUNTIME_TRACE="1")
     assert output == run("main-native")[0]
     # Every step runs on the device: the swap hands nothing back.
-    assert sum(line.startswith(("FORT_SCOPED launch ", "FORT_SCOPED graph_kernel ")) for line in trace.splitlines()) == 5
+    assert (
+        sum(line.startswith(("FORT_SCOPED launch ", "FORT_SCOPED graph_kernel ")) for line in trace.splitlines()) == 5
+    )

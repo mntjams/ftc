@@ -232,7 +232,11 @@ def test_real_literal_precision_is_preserved(tmp_path: Path) -> None:
         ("real(knd), intent(out) :: a(:)\ninteger, intent(in) :: n", "a(1)=erf(1.0_knd)", "unsupported intrinsic"),
         ("real(knd), intent(out) :: a(:)\ninteger, intent(in) :: n", "a(1)=2.0_knd**n", "INTEGER constant exponent"),
         ("real(knd), intent(out) :: a(:)\ninteger, intent(in) :: n", "a(1)=2_knd", "integer literal kinds"),
-        ("real(knd), intent(out) :: a(:)\ninteger, intent(in) :: n", "a(1)=a(1:2)", "scalar assignment requires a scalar expression"),
+        (
+            "real(knd), intent(out) :: a(:)\ninteger, intent(in) :: n",
+            "a(1)=a(1:2)",
+            "scalar assignment requires a scalar expression",
+        ),
         ("real(knd), intent(out) :: a(:)\ninteger, intent(in) :: n", "a(1)=size(a,1.0)", "dimension must be INTEGER"),
         ("real(knd), intent(out) :: a(:)\ninteger, intent(in) :: n", "a(1)=size(a,2)", "outside rank"),
         ("real(knd), intent(out) :: a(:)\ninteger, intent(in) :: n", "a(1)=missing", "undeclared"),
@@ -429,8 +433,14 @@ def test_integer_strides_are_preserved_as_typed_expressions(tmp_path: Path, stri
 
 @pytest.mark.parametrize(
     ("stride", "message"),
-    [("0", "must not be zero"), ("-0", "must not be zero"), ("+0", "must not be zero"), ("2-2", "must not be zero"),
-     ("-(3*2-6)", "must not be zero"), ("t", "INTEGER expressions")],
+    [
+        ("0", "must not be zero"),
+        ("-0", "must not be zero"),
+        ("+0", "must not be zero"),
+        ("2-2", "must not be zero"),
+        ("-(3*2-6)", "must not be zero"),
+        ("t", "INTEGER expressions"),
+    ],
 )
 def test_invalid_loop_strides_have_source_locations(tmp_path: Path, stride: str, message: str) -> None:
     path = source_file(

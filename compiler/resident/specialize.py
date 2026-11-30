@@ -13,6 +13,7 @@ each other. The original body stays for every other case::
       <original body>
     end if
 """
+
 from __future__ import annotations
 
 import operator
@@ -48,9 +49,19 @@ from compiler.scopes.segments import statement_span
 _PARAMETER = re.compile(r"(?i)\bparameter\b")
 # Every comparison of two known integers is decided, not only the equalities a condition may state.
 _RELATIONS: dict[str, Callable[[int, int], bool]] = {
-    "==": operator.eq, ".EQ.": operator.eq, "/=": operator.ne, ".NE.": operator.ne,
-    "<": operator.lt, ".LT.": operator.lt, "<=": operator.le, ".LE.": operator.le,
-    ">": operator.gt, ".GT.": operator.gt, ">=": operator.ge, ".GE.": operator.ge}
+    "==": operator.eq,
+    ".EQ.": operator.eq,
+    "/=": operator.ne,
+    ".NE.": operator.ne,
+    "<": operator.lt,
+    ".LT.": operator.lt,
+    "<=": operator.le,
+    ".LE.": operator.le,
+    ">": operator.gt,
+    ".GT.": operator.gt,
+    ">=": operator.ge,
+    ".GE.": operator.ge,
+}
 
 
 def integer_parameters(texts: Iterable[str]) -> dict[str, int]:
@@ -66,13 +77,17 @@ def integer_parameters(texts: Iterable[str]) -> dict[str, int]:
             continue
         for statement in walk(parse_fortran(text), Fortran2003.Type_Declaration_Stmt):
             declaration = TypeDeclaration.of(statement)
-            if not declaration.dtype.lower().startswith("integer") \
-                    or "parameter" not in (attribute.lower() for attribute in declaration.attributes):
+            if not declaration.dtype.lower().startswith("integer") or "parameter" not in (
+                attribute.lower() for attribute in declaration.attributes
+            ):
                 continue
             for entity in declaration.entities:
                 value = "" if entity.items[3] is None else str(entity.items[3].items[1]).replace(" ", "")
-                if entity.items[1] is None and INTEGER_LITERAL.match(value) \
-                        and values.setdefault(entity_name(entity), int(value)) != int(value):
+                if (
+                    entity.items[1] is None
+                    and INTEGER_LITERAL.match(value)
+                    and values.setdefault(entity_name(entity), int(value)) != int(value)
+                ):
                     conflicting.add(entity_name(entity))
     return {name: value for name, value in values.items() if name not in conflicting}
 
@@ -129,10 +144,15 @@ class Conditions(Decider):
                 self.truths[normalized(variable)] = not negated
                 self.names |= {str(name).lower() for name in walk(variable, Fortran2003.Name)}
                 continue
-            relation = _SYMBOLS.get(str(node.items[1]).upper(), str(node.items[1])) \
-                if kind_of(node) == "Level_4_Expr" else None
+            relation = (
+                _SYMBOLS.get(str(node.items[1]).upper(), str(node.items[1]))
+                if kind_of(node) == "Level_4_Expr"
+                else None
+            )
             if relation not in _MIRRORED or relation == "/=":
-                raise ValueError("An assumed condition has the form <expression> <relation> <integer constant>: " + text)
+                raise ValueError(
+                    "An assumed condition has the form <expression> <relation> <integer constant>: " + text
+                )
             value = self._value(node.items[2])
             if value is None:
                 raise ValueError("The constant of an assumed condition has no known integer value: " + text)
@@ -148,16 +168,26 @@ class Conditions(Decider):
         """Whether the bounds known for ``key`` make ``key <relation> value`` true or false; None if neither."""
         lower, upper = (None, False), (None, False)
         for bound, constant in self.bounds.get(key, ()):
-            if bound in {">", ">="} and (lower[0] is None or constant > lower[0] or (constant == lower[0] and bound == ">")):
+            if bound in {">", ">="} and (
+                lower[0] is None or constant > lower[0] or (constant == lower[0] and bound == ">")
+            ):
                 lower = (constant, bound == ">")
-            if bound in {"<", "<="} and (upper[0] is None or constant < upper[0] or (constant == upper[0] and bound == "<")):
+            if bound in {"<", "<="} and (
+                upper[0] is None or constant < upper[0] or (constant == upper[0] and bound == "<")
+            ):
                 upper = (constant, bound == "<")
-        above = lower[0] is not None and (lower[0] > value or (lower[0] == value and lower[1]))   # every x > value
-        at_least = lower[0] is not None and lower[0] >= value                                  # every x >= value
+        above = lower[0] is not None and (lower[0] > value or (lower[0] == value and lower[1]))  # every x > value
+        at_least = lower[0] is not None and lower[0] >= value  # every x >= value
         below = upper[0] is not None and (upper[0] < value or (upper[0] == value and upper[1]))  # every x < value
-        at_most = upper[0] is not None and upper[0] <= value                                   # every x <= value
-        truth = {">": (above, at_most), ">=": (at_least, below), "<": (below, at_least), "<=": (at_most, above),
-                 "==": (False, above or below), "/=": (above or below, False)}[relation]
+        at_most = upper[0] is not None and upper[0] <= value  # every x <= value
+        truth = {
+            ">": (above, at_most),
+            ">=": (at_least, below),
+            "<": (below, at_least),
+            "<=": (at_most, above),
+            "==": (False, above or below),
+            "/=": (above or below, False),
+        }[relation]
         return True if truth[0] else False if truth[1] else None
 
     def _value(self, node: Base) -> int | None:
@@ -203,7 +233,7 @@ def _leading(comments: Iterable[Base], lines: Sequence[str]) -> list[str]:
     for item in comments:
         if getattr(item, "item", None) is None:
             continue
-        text = lines[item_span(item)[0] - 1:item_span(item)[1]]
+        text = lines[item_span(item)[0] - 1 : item_span(item)[1]]
         if all(not line.strip() or line.lstrip().startswith("!") for line in text):
             found += text
     return found
@@ -259,12 +289,12 @@ class Folder:
         """Those of the lines ``first`` to ``last`` that are neither written nor folded away; they count as written."""
         if last <= self.covered:
             return []
-        lines = list(self.lines[max(first, self.covered + 1) - 1:last])
+        lines = list(self.lines[max(first, self.covered + 1) - 1 : last])
         self.covered = last
         return lines
 
     def _alone(self, first: int, last: int) -> None:
-        if shares_lines(self.lines[first - 1:first]) or shares_lines(self.lines[last - 1:last]):
+        if shares_lines(self.lines[first - 1 : first]) or shares_lines(self.lines[last - 1 : last]):
             raise ValueError("A decided IF shares a line with another statement: " + self.lines[first - 1].strip())
 
     def _loop(self, node: Base) -> list[str]:
@@ -276,7 +306,7 @@ class Folder:
         opening, ending = node.content[position], node.content[-1]
         output = _leading(node.content[:position], self.lines)
         output += self._unwritten(*item_span(opening))
-        for item in node.content[position + 1:-1]:
+        for item in node.content[position + 1 : -1]:
             if kind_of(item) == "Comment":
                 continue
             output += self._unwritten(self.covered + 1, statement_span(item)[0] - 1)
@@ -314,7 +344,7 @@ class Folder:
         elif kept:
             for position, branch in enumerate(kept):
                 start, stop = item_span(branch.header)
-                text = list(self.lines[start - 1:stop])
+                text = list(self.lines[start - 1 : stop])
                 if branch.value:
                     text = [indent_of(text[0]) + "else\n"]
                 elif position == 0 and kind_of(branch.header) == "Else_If_Stmt":
@@ -323,7 +353,7 @@ class Folder:
                 self.covered = max(self.covered, stop)
                 output += self.fold(branch.body)
             end = item_span(node.content[-1])
-            output += self.lines[end[0] - 1:end[1]]
+            output += self.lines[end[0] - 1 : end[1]]
         # The construct's lines are written or folded away, the comment after its END IF with them.
         self.covered = max(self.covered, last)
         return output
@@ -364,8 +394,9 @@ def specialize(text: str, procedures: Iterable[str], conditions: Sequence[str], 
     return "".join(apply_edits(lines, edits, ties_by_text=True))
 
 
-def _specialized(procedure: Base, name: str, lines: Sequence[str], conditions: Iterable[str],
-                 known: Conditions) -> Edit:
+def _specialized(
+    procedure: Base, name: str, lines: Sequence[str], conditions: Iterable[str], known: Conditions
+) -> Edit:
     """The edit that gives one procedure its version for the case that ``known`` holds."""
     execution = part_of(procedure, "Execution_Part")
     if execution is None:
@@ -390,8 +421,9 @@ def _specialized(procedure: Base, name: str, lines: Sequence[str], conditions: I
     folded = folder.fold(execution.content)
     if not folder.decided:
         raise ValueError(f"The assumed conditions decide no branch of {name}")
-    original = list(lines[first - 1:last])
+    original = list(lines[first - 1 : last])
     indent = indent_of(original[0])
     test = (" .and. &\n" + indent + "    ").join("(" + condition.strip() + ")" for condition in conditions)
-    return Edit(first, last,
-                [f"{indent}if ({test}) then\n", *folded, f"{indent}else\n", *original, f"{indent}end if\n"])
+    return Edit(
+        first, last, [f"{indent}if ({test}) then\n", *folded, f"{indent}else\n", *original, f"{indent}end if\n"]
+    )
