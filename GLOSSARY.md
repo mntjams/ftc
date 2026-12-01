@@ -1,0 +1,51 @@
+# Fortran on the GPU
+
+A source-to-source compiler that moves the loop nests of a Fortran application to a GPU. These are the words it
+uses for what it reads and what it makes of it.
+
+## Procedures
+
+**Entry**:
+A Fortran module subroutine that the compiler replaces with generated code. The application calls the generated
+code in place of the original, from the host, and the loop nests of the entry run on the GPU.
+_Avoid_: kernel (a CUDA kernel is one device function that an **Entry** launches)
+
+**Helper**:
+A procedure of the same module that an **Entry** calls, directly or through other **Helpers**. It is never called in
+the generated code: **Inlining** puts its body in the **Entry**.
+_Avoid_: callee, subprocedure
+
+**Inlining**:
+Replacing a call to a **Helper** with the helper's statements. Inside them, each argument name of the helper means
+the caller's own variable, not a copy of it, except where **Copy-back** applies.
+_Avoid_: expansion
+
+**Inlined-through chain**:
+The calls through which **Inlining** reached a statement, such as `CDU at cdu.f90:128 -> CDUadv`. A diagnostic about
+the statement names it after "inlined through".
+_Avoid_: provenance (the runtime trace records of generated code), stack trace (that is recorded while a program runs)
+
+## Arrays of constant size
+
+**Private array**:
+An array of constant bounds that an **Entry** or a **Helper** declares locally. A **Helper**'s argument of constant
+bounds is one too: the caller gives it a **Private array**, or an array expression that the compiler first copies into
+a new one. The compiler keeps it as one scalar variable per element, so each GPU thread has its own copy.
+_Avoid_: local array, fixed array
+
+**Fixed vector**:
+The value of an array expression whose length is known when the compiler runs, such as `a(i, 1:3)`, `(/ x, y, z /)`
+or `w + 1.0` for a **Private array** `w`. It is one scalar expression per element and has no storage of its own:
+each element is a variable, an array element or a computed value. It exists only while the compiler reads one
+statement.
+_Avoid_: array value, short array
+
+**Scalarization**:
+Writing a **Private array** or a **Fixed vector** as separate scalars, and writing a loop that indexes a **Private
+array** as one copy of its body per iteration. Each has a size limit.
+_Avoid_: unrolling (only the loop part of it), flattening
+
+**Copy-back**:
+How an array element, or a section of an array, goes to a **Helper** that may change it: the helper works on a
+scalar copy, and after the call each copy is assigned back to the element it came from.
+_Avoid_: copy-in/copy-out, write-back
