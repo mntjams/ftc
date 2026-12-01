@@ -1,0 +1,110 @@
+# Coding standards
+
+How the Python code of the compiler, under `compiler/`, is written. These rules are for a reviewer and for whoever
+writes the code.
+
+## Formatting and lint
+
+`compiler/pyproject.toml` holds the formatting and lint rules, under `[tool.ruff]`. Run them from `compiler/`, with
+`python -m ruff format .` and `python -m ruff check .`. The rules ruff checks are not repeated here.
+
+## Named types over nested data
+
+Use a `NamedTuple` or a frozen `@dataclass` where a tuple, or a dict of tuples of functions, would hold values whose
+meaning depends on their position.
+
+Why: a field name says what a value is, while a position has to be looked up every time the value is read.
+
+```python
+# Not this: what is the third element?
+TYPES = [("real(8)", REAL, REAL, REAL)]
+
+
+# This:
+class Row(NamedTuple):
+    """A Fortran type spec, and what each place returns for it."""
+
+    type_spec: str
+    declaration: ScalarType | Rejected
+    function_result: ScalarType | Rejected
+    array_constructor: ScalarType | Rejected
+
+
+TYPES = [Row("real(8)", REAL, REAL, REAL)]
+```
+
+## Docstrings: a brief description and an example
+
+A function's docstring opens with one short sentence that describes it. Then, where it helps, it shows a small
+concrete example, such as what a construct lowers to or the Fortran a function writes.
+
+Why: the sentence says what the function is for, and the example shows what it does faster than more prose would.
+
+```python
+def write_declaration_source(type_spec: str) -> Source:
+    """Write a subroutine that declares a local scalar `x` with the type spec.
+
+    For `real(8)`:
+
+    subroutine entry(a)
+    real(8), intent(out) :: a(:)
+    real(8) :: x
+    a(1) = 1
+    end subroutine entry
+    """
+```
+
+## Function names contain a verb
+
+A function does something, so its name starts with or contains a verb that says what it does, such as
+`write_declaration_source` or `lower_assignment`. This applies to every function and method.
+
+Why: a verb tells the reader what calling the function does, where a noun such as `assignment` could name a value.
+
+## Fortran built in Python reads like the file
+
+Code that builds Fortran source writes it as a multi-line `dedent(f"""...""")` string whose lines are the lines of
+the file, not as pieces joined with `\n`.
+
+Why: the reader sees the Fortran as it will appear in the file, without assembling it in their head.
+
+```python
+# Not this:
+routines = "\n".join(
+    ["subroutine entry(a)", "real(8), intent(out) :: a(:)", type_line, "a(1) = 1", "end subroutine entry", ""]
+)
+
+# This:
+routines = dedent(f"""\
+    subroutine entry(a)
+    real(8), intent(out) :: a(:)
+    {type_line}
+    a(1) = 1
+    end subroutine entry
+    """)
+```
+
+## Glossary terms
+
+Docstrings, comments and names use the terms of `GLOSSARY.md`, for example **Entry** and **Helper**, and not the
+words it lists under _Avoid_. If no term fits, introduce one in `GLOSSARY.md`.
+
+Why: one word for one idea lets a reader trust that two places with the same word mean the same thing.
+
+For example, a Fortran type as written is a **Type spec**, so a variable that holds one is `type_spec`, not
+`spelling`.
+
+## Comments above the code
+
+A comment goes on its own line above the code it explains, never at the end of a line of code.
+
+Why: a comment at the end of a line makes a long line longer.
+
+```python
+# Not this:
+NOT_A_RESULT_TYPE = Rejected("unsupported function result type")  # raised when reading a function's header
+
+# This:
+# Raised when reading a function's header.
+NOT_A_RESULT_TYPE = Rejected("unsupported function result type")
+```
