@@ -25,6 +25,13 @@ The calls through which **Inlining** reached a statement, such as `CDU at cdu.f9
 the statement names it after "inlined through".
 _Avoid_: provenance (the runtime trace records of generated code), stack trace (that is recorded while a program runs)
 
+## Fortran source
+
+**Type spec**:
+A type as the Fortran source writes it, such as `integer`, `real(kind=8)` or `double precision`. Several type specs
+can mean one type: `real(8)`, `real*8` and `double precision` all mean a REAL of kind 8.
+_Avoid_: spelling
+
 ## Arrays of constant size
 
 **Private array**:
