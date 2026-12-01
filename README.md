@@ -1,3 +1,40 @@
+# FTC
+This is the current top-level README.
+Some information may be duplicated but it will settle as I restructure the repo.
+
+## Development setup
+
+Get started with
+```bash
+git submodule update --init -- poisson-solver
+python -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade "pip>=25.1"
+python -m pip install -r requirements.txt --group ./compiler/pyproject.toml:dev
+```
+`ruff` is used as a formatter and linter and is run in a pre-commit hook.
+Activate it
+```bash
+git config core.hooksPath scripts
+```
+If you wish to skip the hook for the current commit (not recommended), use
+```bash
+git commit --no-verify
+```
+
+To invoke the linter and formatter manually use
+```bash
+python -m ruff check compiler
+python -m ruff format --check compiler
+```
+
+Test the compiler with
+```bash
+python -m pytest compiler/tests -n auto
+```
+
+Below follows the old top-level README.
+
 # Fortran applications on the GPU, from their own source
 
 A source-to-source compiler that moves the loop nests of a Fortran application

@@ -1,0 +1,29 @@
+#!/bin/sh
+# Stops a commit when ruff finds a lint error or an unformatted file
+# in compiler/.
+# Enable it once per clone with `git config core.hooksPath scripts`;
+# `git commit --no-verify` skips it.
+
+root=$(git rev-parse --show-toplevel) || exit 1
+python="$root/.venv/bin/python"
+
+if [ ! -x "$python" ]; then
+    echo "pre-commit: $python not found; create the virtual environment as compiler/README.md describes." >&2
+    exit 1
+fi
+
+cd "$root" || exit 1
+
+status=0
+
+if ! "$python" -m ruff check compiler; then
+    echo "pre-commit: 'ruff check compiler' failed." >&2
+    status=1
+fi
+
+if ! "$python" -m ruff format --check compiler; then
+    echo "pre-commit: 'ruff format --check compiler' failed." >&2
+    status=1
+fi
+
+exit $status
