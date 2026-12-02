@@ -15,7 +15,9 @@ dev = [
 
 [tool.pytest.ini_options]
 minversion = "8.3"
-testpaths = ["tests"]
+testpaths = ["compiler/tests", "containers/tests"]
+# Python looks for imported modules here
+pythonpath = ["."]
 addopts = ["--import-mode=importlib", "--strict-config", "--strict-markers", "-ra"]
 markers = ["native: requires native Fortran and C++ compilers", "cuda: requires CUDA toolkit or device"]
 

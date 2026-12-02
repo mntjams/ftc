@@ -10,7 +10,7 @@ git submodule update --init -- poisson-solver
 python -m venv .venv
 source .venv/bin/activate
 python -m pip install --upgrade "pip>=25.1"
-python -m pip install -r requirements.txt --group ./compiler/pyproject.toml:dev
+python -m pip install -r requirements.txt --group ./pyproject.toml:dev
 ```
 `ruff` is used as a formatter and linter and is run in a pre-commit hook.
 Activate it

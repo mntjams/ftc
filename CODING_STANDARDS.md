@@ -5,7 +5,7 @@ writes the code.
 
 ## Formatting and lint
 
-`compiler/pyproject.toml` holds the formatting and lint rules, under `[tool.ruff]`. Code passes them when
+`pyproject.toml` holds the formatting and lint rules, under `[tool.ruff]`. Code passes them when
 `python -m ruff check compiler` and `python -m ruff format --check compiler`, run from the repository root, both pass.
 The pre-commit hook `scripts/pre-commit` runs them.
 The rules ruff checks are not repeated here.
