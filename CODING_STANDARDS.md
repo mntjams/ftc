@@ -44,7 +44,7 @@ Why: the sentence says what the function is for, and the example shows what it d
 
 ```python
 def write_declaration_source(type_spec: str) -> Source:
-    """Write a subroutine that declares a local scalar `x` with the type spec.
+    """Write a subroutine that declares a local scalar `x` of type `type_spec`.
 
     For `real(8)`:
 
