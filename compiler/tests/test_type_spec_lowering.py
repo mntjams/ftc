@@ -65,8 +65,9 @@ class Row(NamedTuple):
 
 
 # `source_file` puts every test's routines in a module that declares
-# `integer, parameter :: knd = kind(1.0d0)`. `1.0d0` is a double precision
-# literal, whose kind is 8, so there `real(knd)` means `real(8)`.
+# `integer, parameter :: knd = kind(1.0d0)`.
+# `1.0d0` is a double precision literal, whose kind is 8,
+# so there `real(knd)` means `real(8)`.
 TYPES = [
     Row("integer", INTEGER, INTEGER, INTEGER),
     Row(
@@ -116,8 +117,10 @@ class Source(NamedTuple):
     type_line: str
 
 
-def declaration(type_spec: str) -> Source:
-    """A local scalar `x` declared with the type. For `real(8)`:
+def write_declaration_source(type_spec: str) -> Source:
+    """Write an entry that declares a local scalar `x` of type `type_spec`.
+
+    For `real(8)`:
 
     subroutine entry(a)
     real(8), intent(out) :: a(:)
@@ -136,8 +139,13 @@ def declaration(type_spec: str) -> Source:
     return Source(routines, type_line)
 
 
-def function_result(type_spec: str) -> Source:
-    """A function `f` whose header gives its result type, called by the entry. For `real(8)`:
+def write_function_result_source(type_spec: str) -> Source:
+    """Write a helper `f` with its result type in its header.
+
+    The source also has an entry that calls `f`, because lowering reads a
+    helper only when it inlines a call to it.
+
+    For `real(8)`:
 
     pure real(8) function f(i)
     integer, intent(in) :: i
@@ -170,20 +178,23 @@ def function_result(type_spec: str) -> Source:
     return Source(routines, header)
 
 
-def array_constructor(type_spec: str) -> Source:
-    """An array constructor of the type with two elements, assigned to a section. For `real(4)`:
+def write_array_constructor_source(type_spec: str) -> Source:
+    """Write an entry that assigns a two-element array constructor of the type.
+
+    For `real(4)`:
 
     subroutine entry(a)
     real(8), intent(out) :: a(:)
     a(1:2) = [real(4) :: 1, 2]
     end subroutine entry
 
-    `a` is REAL(8) whatever the constructor's type; Fortran converts each element again when it is assigned to `a`.
-    An INTEGER constructor gets REAL elements instead: `[integer :: 1.5, 2.5]`.
+    `a` is REAL(8) whatever the constructor's type; Fortran converts each
+    element again when it is assigned to `a`. An INTEGER constructor gets REAL
+    elements instead: `[integer :: 1.5, 2.5]`.
     """
     # Fortran names a derived type in a constructor as `[pair :: ...]`,
     # without TYPE( ).
-    written = (
+    constructor_type_spec = (
         type_spec.removeprefix("type(").removesuffix(")")
         if type_spec.startswith("type(")
         else type_spec
@@ -192,7 +203,7 @@ def array_constructor(type_spec: str) -> Source:
     # row passes even when lowering ignores the type the constructor names,
     # because an untyped `[1, 2]` takes its type from its elements: INTEGER.
     elements = "1.5, 2.5" if type_spec.startswith("integer") else "1, 2"
-    type_line = f"a(1:2) = [{written} :: {elements}]"
+    type_line = f"a(1:2) = [{constructor_type_spec} :: {elements}]"
     routines = dedent(f"""\
         subroutine entry(a)
         real(8), intent(out) :: a(:)
@@ -202,17 +213,22 @@ def array_constructor(type_spec: str) -> Source:
     return Source(routines, type_line)
 
 
-def symbol_type(function: FunctionIR, name: str) -> ScalarType:
+def find_symbol_type(function: FunctionIR, name: str) -> ScalarType:
+    """Find the compiler type of the symbol `name` in the lowered entry.
+
+    For example, if the entry declares `real(8) :: x`, the type of `x` is REAL.
+    """
     return next(
         symbol.dtype for symbol in function.symbols if symbol.name == name
     )
 
 
-def first_assigned_value_type(function: FunctionIR) -> ScalarType:
-    """The compiler type of the value that the entry's first statement assigns.
+def find_first_assigned_value_type(function: FunctionIR) -> ScalarType:
+    """Find the compiler type of the value the entry's first statement assigns.
 
-    For an array constructor, that is the type the constructor gives its elements. Lowering does not keep the
-    constructor. It turns it into one value per element, each converted to the type the constructor names. With names
+    For an array constructor, that is the type the constructor gives its
+    elements. Lowering does not keep the constructor. It turns it into one value
+    per element, each converted to the type the constructor names. With names
     shortened, `a(1:2) = [real(4) :: 1, 2]` lowers to:
 
     snapshot_1 = real(1, 4)
@@ -220,8 +236,9 @@ def first_assigned_value_type(function: FunctionIR) -> ScalarType:
     a(1) = snapshot_1
     a(2) = snapshot_2
 
-    Value of `real(1, 4)`, has the compiler type REAL32.
-    `[integer :: 1.5, 2.5]` would have `int(1.5)` as the first value and the compiler type INTEGER.
+    The first value, `real(1, 4)`, has the compiler type REAL32. For
+    `[integer :: 1.5, 2.5]`, the first value would be `int(1.5)`, which has the
+    compiler type INTEGER.
     """
     first = function.body.statements[0]
     # If lowering no longer starts with the first element's assignment,
@@ -234,55 +251,69 @@ def first_assigned_value_type(function: FunctionIR) -> ScalarType:
 class Place:
     """One place where lowering reads a type."""
 
-    # The field of Row that holds the expected results for this place, such
-    # as "declaration".
+    # Names the place in the test ids, such as "declaration".
     name: str
+    # Reads, from a row of TYPES, the result expected in this place.
+    get_expected: Callable[[Row], ScalarType | Rejected]
     # Writes Fortran that uses a type spec in this place.
-    write: Callable[[str], Source]
+    write_source: Callable[[str], Source]
     # Finds, in the lowered entry, the compiler type that this place gave.
-    compiler_type: Callable[[FunctionIR], ScalarType]
+    find_compiler_type: Callable[[FunctionIR], ScalarType]
 
     def __str__(self) -> str:
         return self.name
 
 
 DECLARATION = Place(
-    "declaration", declaration, lambda function: symbol_type(function, "x")
+    name="declaration",
+    get_expected=lambda row: row.declaration,
+    write_source=write_declaration_source,
+    find_compiler_type=lambda function: find_symbol_type(function, "x"),
 )
 # Lowering inlines `f` into the entry; its result becomes a symbol named `f`.
 FUNCTION_RESULT = Place(
-    "function_result",
-    function_result,
-    lambda function: symbol_type(function, "f"),
+    name="function_result",
+    get_expected=lambda row: row.function_result,
+    write_source=write_function_result_source,
+    find_compiler_type=lambda function: find_symbol_type(function, "f"),
 )
 ARRAY_CONSTRUCTOR = Place(
-    "array_constructor", array_constructor, first_assigned_value_type
+    name="array_constructor",
+    get_expected=lambda row: row.array_constructor,
+    write_source=write_array_constructor_source,
+    find_compiler_type=find_first_assigned_value_type,
 )
 PLACES = (DECLARATION, FUNCTION_RESULT, ARRAY_CONSTRUCTOR)
 
 
-def cases(outcome: type) -> list:
-    """One test case for each type in each place where the type gives this kind of outcome."""
+def make_cases_expecting(outcome: type) -> list:
+    """Make the test cases whose expected result is an instance of `outcome`.
+
+    For `ScalarType`, one case is `real(8)` in a declaration, which expects
+    REAL. Its id is `declaration-real(8)`.
+    """
     return [
         pytest.param(
             place,
             row.type_spec,
-            getattr(row, place.name),
+            place.get_expected(row),
             id=f"{place}-{row.type_spec}",
         )
         for row in TYPES
         for place in PLACES
-        if isinstance(getattr(row, place.name), outcome)
+        if isinstance(place.get_expected(row), outcome)
     ]
 
 
-@pytest.mark.parametrize(("place", "type_spec", "expected"), cases(ScalarType))
+@pytest.mark.parametrize(
+    ("place", "type_spec", "expected"), make_cases_expecting(ScalarType)
+)
 def test_accepted_type_gives_expected_compiler_type(
     tmp_path: Path, place: Place, type_spec: str, expected: ScalarType
 ) -> None:
-    source = place.write(type_spec)
+    source = place.write_source(type_spec)
     assert (
-        place.compiler_type(
+        place.find_compiler_type(
             lower_file(source_file(tmp_path, source.routines), "entry")
         )
         is expected
@@ -292,9 +323,10 @@ def test_accepted_type_gives_expected_compiler_type(
 @pytest.mark.parametrize(
     ("place", "type_spec", "expected"),
     [
-        *cases(Rejected),
-        # A function header with no type, and no declaration of the result in
-        # the body.
+        # Unpacks rejected combinations
+        *make_cases_expecting(Rejected),
+        # Add another param:
+        # A function header with no type, and no declaration of the result in the body
         pytest.param(
             FUNCTION_RESULT,
             "",
@@ -306,7 +338,7 @@ def test_accepted_type_gives_expected_compiler_type(
 def test_rejected_type_raises_expected_message(
     tmp_path: Path, place: Place, type_spec: str, expected: Rejected
 ) -> None:
-    source = place.write(type_spec)
+    source = place.write_source(type_spec)
     path = source_file(tmp_path, source.routines)
     with pytest.raises(CompilationError) as failure:
         lower_file(path, "entry")
