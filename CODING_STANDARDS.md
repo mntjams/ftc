@@ -40,18 +40,22 @@ TYPES = [Row("real(8)", REAL, REAL, REAL)]
 A function's docstring opens with one short sentence that describes it. Then, where it helps, it shows a small
 concrete example, such as what a construct lowers to or the Fortran a function writes.
 
+A docstring covers what the caller needs. How other code works is documented at that code. Each fact appears once, in
+the docstring or in a comment.
+
 Why: the sentence says what the function is for, and the example shows what it does faster than more prose would.
 
 ```python
 def write_declaration_source(type_spec: str) -> Source:
-    """Write a subroutine that declares a local scalar `x` of type `type_spec`.
+    """
+    Write an entry routine that declares a local scalar of type `type_spec`.
 
     For `real(8)`:
 
     subroutine entry(a)
-    real(8), intent(out) :: a(:)
-    real(8) :: x
-    a(1) = 1
+        real(8), intent(out) :: a(:)
+        real(8) :: x
+        a(1) = 1
     end subroutine entry
     """
 ```
