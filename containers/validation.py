@@ -1,4 +1,5 @@
 """Validate application completion and numeric outputs without NumPy."""
+
 from __future__ import annotations
 
 from array import array
@@ -15,6 +16,7 @@ VTK: TypeAlias = "tuple[tuple[int, ...], dict[str, array[float]]]"
 
 class VTKComparison(TypedDict):
     """How two VTK files compare: whether every value agrees within the tolerances, and each field's errors."""
+
     passed: bool
     atol: float
     rtol: float
@@ -22,10 +24,18 @@ class VTKComparison(TypedDict):
     note: str
 
 
-def validate_log(text: str, expected_max_steps: int | None = None, *,
-                 expected_completed_steps: int | None = None) -> dict[str, Any]:
-    failures = ["ELMM Abort:", "Solution diverged.", "Maximum clock time exceeded.",
-                "Fortran runtime error", "ERROR STOP", "SIGSEGV", "Floating point exception"]
+def validate_log(
+    text: str, expected_max_steps: int | None = None, *, expected_completed_steps: int | None = None
+) -> dict[str, Any]:
+    failures = [
+        "ELMM Abort:",
+        "Solution diverged.",
+        "Maximum clock time exceeded.",
+        "Fortran runtime error",
+        "ERROR STOP",
+        "SIGSEGV",
+        "Floating point exception",
+    ]
     for marker in failures:
         if marker.lower() in text.lower():
             raise ValueError(f"Application reported failure: {marker}")
@@ -36,14 +46,17 @@ def validate_log(text: str, expected_max_steps: int | None = None, *,
     if not natural_end and (expected_max_steps is None or max(steps) != expected_max_steps):
         raise ValueError("Application stopped before the requested step/time limit")
     if expected_completed_steps is not None and max(steps) != expected_completed_steps:
-        raise ValueError(f"Workload differs from baseline: completed {max(steps)} timesteps, "
-                         f"expected {expected_completed_steps}")
+        raise ValueError(
+            f"Workload differs from baseline: completed {max(steps)} timesteps, expected {expected_completed_steps}"
+        )
     times: dict[str, float | None] = {}
-    for name, label in (("time_steps_seconds", "Total wall clock time for time steps"),
-                        ("poisson_seconds", "Wall clock time for Poisson solver"),
-                        ("initialization_seconds", "Wall clock time for initialization"),
-                        ("loop_seconds", "Wall clock time for loop"),
-                        ("finalization_seconds", "Wall clock time for finalization")):
+    for name, label in (
+        ("time_steps_seconds", "Total wall clock time for time steps"),
+        ("poisson_seconds", "Wall clock time for Poisson solver"),
+        ("initialization_seconds", "Wall clock time for initialization"),
+        ("loop_seconds", "Wall clock time for loop"),
+        ("finalization_seconds", "Wall clock time for finalization"),
+    ):
         match = re.search(re.escape(label) + r":\s*([\d.]+)", text)
         times[name] = float(match[1]) if match else None
     if times["time_steps_seconds"] is None:
@@ -54,6 +67,7 @@ def validate_log(text: str, expected_max_steps: int | None = None, *,
 def read_vtk(path: Path, *, require_flow_fields: bool = True) -> VTK:
     fields: dict[str, array[float]] = {}
     with path.open("rb") as stream:
+
         def line() -> str:
             return stream.readline().decode("ascii").strip()
 
@@ -116,9 +130,13 @@ def read_vtk(path: Path, *, require_flow_fields: bool = True) -> VTK:
     return shape, fields
 
 
-def compare_vtk(reference: tuple[tuple[int, ...], Mapping[str, Sequence[float]]],
-                candidate: tuple[tuple[int, ...], Mapping[str, Sequence[float]]], *,
-                atol: float = 1e-6, rtol: float = 1e-5) -> VTKComparison:
+def compare_vtk(
+    reference: tuple[tuple[int, ...], Mapping[str, Sequence[float]]],
+    candidate: tuple[tuple[int, ...], Mapping[str, Sequence[float]]],
+    *,
+    atol: float = 1e-6,
+    rtol: float = 1e-5,
+) -> VTKComparison:
     if any(not math.isfinite(t) or t < 0 for t in (atol, rtol)):
         raise ValueError("Validation tolerances must be finite and nonnegative")
     ref_shape, ref_fields = reference
@@ -138,8 +156,11 @@ def compare_vtk(reference: tuple[tuple[int, ...], Mapping[str, Sequence[float]]]
             worst = max(worst, error)
             if error > atol + rtol * abs(a):
                 failures += 1
-        checks[name] = {"max_absolute_error": worst, "failed_values": failures,
-                        "values": len(expected)}
-    return {"passed": all(c["failed_values"] == 0 for c in checks.values()),
-            "atol": atol, "rtol": rtol, "fields": checks,
-            "note": "ELMM final VTK values are float32, including double-precision builds."}
+        checks[name] = {"max_absolute_error": worst, "failed_values": failures, "values": len(expected)}
+    return {
+        "passed": all(c["failed_values"] == 0 for c in checks.values()),
+        "atol": atol,
+        "rtol": rtol,
+        "fields": checks,
+        "note": "ELMM final VTK values are float32, including double-precision builds.",
+    }

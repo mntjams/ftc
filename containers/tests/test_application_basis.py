@@ -1,4 +1,5 @@
 """Check clean source preparation with real, small Git repositories."""
+
 import hashlib
 import importlib.util
 import json
@@ -17,13 +18,23 @@ spec.loader.exec_module(basis)
 
 @pytest.fixture
 def sources(tmp_path):
-    environment = {**os.environ, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_SYSTEM": "/dev/null",
-                   "GIT_AUTHOR_NAME": "basis test", "GIT_COMMITTER_NAME": "basis test",
-                   "GIT_AUTHOR_EMAIL": "basis@example.invalid", "GIT_COMMITTER_EMAIL": "basis@example.invalid"}
+    environment = {
+        **os.environ,
+        "GIT_CONFIG_GLOBAL": "/dev/null",
+        "GIT_CONFIG_SYSTEM": "/dev/null",
+        "GIT_AUTHOR_NAME": "basis test",
+        "GIT_COMMITTER_NAME": "basis test",
+        "GIT_AUTHOR_EMAIL": "basis@example.invalid",
+        "GIT_COMMITTER_EMAIL": "basis@example.invalid",
+    }
 
     def git(root, *args):
-        return subprocess.check_output(["git", "-c", "commit.gpgsign=false", "-C", str(root), *args],
-                                       env=environment, text=True, stderr=subprocess.DEVNULL).strip()
+        return subprocess.check_output(
+            ["git", "-c", "commit.gpgsign=false", "-C", str(root), *args],
+            env=environment,
+            text=True,
+            stderr=subprocess.DEVNULL,
+        ).strip()
 
     upstream = tmp_path / "upstream"
     for name in ("elmm", "PoisFFT"):
@@ -44,7 +55,8 @@ def sources(tmp_path):
     description = tmp_path / "elmm.toml"
     description.write_text(
         f'[inputs.elmm]\nurl = "example.invalid/elmm"\nrevision = "{described}"\n'
-        f'[inputs.PoisFFT]\nurl = "example.invalid/PoisFFT"\nrevision = "{git(upstream / "PoisFFT", "rev-parse", "HEAD")}"\n')
+        f'[inputs.PoisFFT]\nurl = "example.invalid/PoisFFT"\nrevision = "{git(upstream / "PoisFFT", "rev-parse", "HEAD")}"\n'
+    )
     return upstream, tmp_path / "prepared", description, git
 
 
@@ -111,8 +123,9 @@ def test_existing_unrelated_directory_is_not_reset_or_overwritten(sources):
 def test_the_revisions_are_those_of_the_description_of_elmm():
     described = basis.revisions()
     inputs = tomllib.loads((CONTAINERS.parent / "benchmarks/elmm/elmm.toml").read_text())["inputs"]
-    assert described == {name: {"url": inputs[name]["url"], "revision": inputs[name]["revision"]}
-                         for name in ("elmm", "PoisFFT")}
+    assert described == {
+        name: {"url": inputs[name]["url"], "revision": inputs[name]["revision"]} for name in ("elmm", "PoisFFT")
+    }
 
 
 def test_a_source_name_cannot_escape_its_checkout(tmp_path):
@@ -126,15 +139,17 @@ def test_whole_checkout_rejects_another_history_dirty_or_untracked_inputs(tmp_pa
     source.write_text("outside the reviewed source closure\n")
     described = {"elmm": {"url": "example.invalid/elmm", "revision": "described"}}
     status_key = ("status", "--porcelain=v1", "--untracked-files=no", "--ignore-submodules=none")
-    answers = {("rev-parse", "--show-toplevel"): str(tmp_path),
-               ("rev-parse", "--verify", "HEAD"): "later",
-               ("merge-base", "described", "HEAD"): "described",
-               status_key: "",
-               ("ls-files", "--others", "-z"): "scratch.o\0",
-               ("ls-files", "-z"): "src/native_only.f90\0"}
+    answers = {
+        ("rev-parse", "--show-toplevel"): str(tmp_path),
+        ("rev-parse", "--verify", "HEAD"): "later",
+        ("merge-base", "described", "HEAD"): "described",
+        status_key: "",
+        ("ls-files", "--others", "-z"): "scratch.o\0",
+        ("ls-files", "-z"): "src/native_only.f90\0",
+    }
 
     def command(argv, **_kwargs):
-        return answers[tuple(argv[3:])], 0.
+        return answers[tuple(argv[3:])], 0.0
 
     provenance = basis.repository_provenance({"elmm": tmp_path}, described, command)
     recorded = provenance["repositories"]["elmm"]

@@ -5,6 +5,7 @@ checkout of that revision or of a descendant is taken as it is: the basis is
 a clean clone of the commit it stands at, and the receipt records that commit
 and the digest of every file, so that a result can be traced to its sources.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -54,11 +55,13 @@ def revisions(description: Path = DESCRIPTION) -> dict[str, dict[str, str]]:
     return {name: {"url": inputs[name]["url"], "revision": inputs[name]["revision"]} for name in ("elmm", "PoisFFT")}
 
 
-def repository_provenance(paths: Mapping[str, Path], described: Mapping[str, Mapping[str, str]],
-                          command: Callable[..., tuple[str, float]]) -> dict[str, Any]:
+def repository_provenance(
+    paths: Mapping[str, Path], described: Mapping[str, Mapping[str, str]], command: Callable[..., tuple[str, float]]
+) -> dict[str, Any]:
     """Require clean checkouts based on the described revisions; record what they hold."""
     repositories: dict[str, dict[str, Any]] = {}
     for name, root in paths.items():
+
         def git(*arguments: str) -> str:
             text, _elapsed = command(["git", "-C", root, *arguments], timeout=30)
             return text.rstrip("\n")
@@ -80,8 +83,11 @@ def repository_provenance(paths: Mapping[str, Path], described: Mapping[str, Map
         omitted: list[str] = []
         for relative in filter(None, git("ls-files", "--others", "-z").split("\0")):
             path = Path(relative)
-            if (path.suffix not in {".o", ".mod", ".pyc"}
-                    and "__pycache__" not in path.parts and not path.name.startswith(".sconsign")):
+            if (
+                path.suffix not in {".o", ".mod", ".pyc"}
+                and "__pycache__" not in path.parts
+                and not path.name.startswith(".sconsign")
+            ):
                 raise ValueError("application repository has untracked input: " + name + "/" + relative)
             omitted.append(relative)
         hashes: dict[str, str] = {}
@@ -90,9 +96,14 @@ def repository_provenance(paths: Mapping[str, Path], described: Mapping[str, Map
             if not path.is_file():
                 raise ValueError("unsupported tracked application input: " + name + "/" + relative)
             hashes[relative] = digest(path)
-        repositories[name] = {**described[name], "head": revision, "at_revision": revision == base,
-                              "tracked_clean": True, "tracked_sha256": hashes,
-                              "omitted_untracked_artifacts": sorted(omitted)}
+        repositories[name] = {
+            **described[name],
+            "head": revision,
+            "at_revision": revision == base,
+            "tracked_clean": True,
+            "tracked_sha256": hashes,
+            "omitted_untracked_artifacts": sorted(omitted),
+        }
     return {"schema_version": 2, "repositories": repositories}
 
 
@@ -119,8 +130,9 @@ def prepare_application_basis(upstream_root: Path, destination: Path, *, descrip
         started = time.monotonic()
         result = subprocess.run(argv, text=True, capture_output=True, env=environment, timeout=timeout, check=False)
         elapsed = time.monotonic() - started
-        commands.append({"argv": argv, "returncode": result.returncode,
-                         "stdout": result.stdout, "stderr": result.stderr})
+        commands.append(
+            {"argv": argv, "returncode": result.returncode, "stdout": result.stdout, "stderr": result.stderr}
+        )
         if result.returncode:
             raise RuntimeError("application source preparation failed: " + result.stderr)
         return result.stdout, elapsed
@@ -143,15 +155,32 @@ def prepare_application_basis(upstream_root: Path, destination: Path, *, descrip
         raise ValueError("prior application preparation evidence exists; choose a new destination")
     destination.mkdir(parents=True)
     receipt: dict[str, Any]
-    receipt = {"schema_version": 2, "status": "in_progress", "no_builds_or_applications": True,
-               "recipe_sha256": digest(__file__), "description_sha256": digest(description), "commands": commands}
+    receipt = {
+        "schema_version": 2,
+        "status": "in_progress",
+        "no_builds_or_applications": True,
+        "recipe_sha256": digest(__file__),
+        "description_sha256": digest(description),
+        "commands": commands,
+    }
     try:
         for name, origin in upstream.items():
             if git(origin, "status", "--porcelain=v1", "--untracked-files=no", "--ignore-submodules=none"):
                 raise ValueError("application repository has changes that are not committed: " + name)
             target = destination / name
-            command(["git", "-c", "core.hooksPath=/dev/null", "clone", "--no-checkout", "--no-hardlinks",
-                     "--", origin, target])
+            command(
+                [
+                    "git",
+                    "-c",
+                    "core.hooksPath=/dev/null",
+                    "clone",
+                    "--no-checkout",
+                    "--no-hardlinks",
+                    "--",
+                    origin,
+                    target,
+                ]
+            )
             git(target, "checkout", "--detach", git(origin, "rev-parse", "--verify", "HEAD"))
             if git(target, "status", "--porcelain=v1", "--untracked-files=all"):
                 raise ValueError("upstream checkout is not clean")
@@ -168,10 +197,15 @@ def prepare_application_basis(upstream_root: Path, destination: Path, *, descrip
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--upstream-root", type=Path, required=True,
-                        help="Prepared upstream elmm/PoisFFT siblings; neither repository is changed")
-    parser.add_argument("--output", type=Path, required=True,
-                        help="New clean comparison checkouts, or an existing basis to validate")
+    parser.add_argument(
+        "--upstream-root",
+        type=Path,
+        required=True,
+        help="Prepared upstream elmm/PoisFFT siblings; neither repository is changed",
+    )
+    parser.add_argument(
+        "--output", type=Path, required=True, help="New clean comparison checkouts, or an existing basis to validate"
+    )
     args = parser.parse_args()
     print(prepare_application_basis(args.upstream_root, args.output))
 

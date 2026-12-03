@@ -1,4 +1,5 @@
 """The maintained ELMM comparison cases and the outputs each run is compared on."""
+
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
@@ -15,8 +16,10 @@ _Compared = TypeVar("_Compared", contravariant=True)
 
 class Comparison(Protocol[_Compared]):
     """Compares the native and the observed value of one output file within the given tolerances."""
-    def __call__(self, expected: _Compared, observed: _Compared, /, *, atol: float, rtol: float) -> Mapping[str, Any]:
-        ...
+
+    def __call__(
+        self, expected: _Compared, observed: _Compared, /, *, atol: float, rtol: float
+    ) -> Mapping[str, Any]: ...
 
 
 def select_configuration(originals: Mapping[str, Path], case: str, config: Path | None = None) -> Path:
@@ -44,12 +47,17 @@ def read_outputs(directory: Path, reader: Callable[[Path], _Output]) -> dict[str
     return {path.name: reader(path) for path in paths}
 
 
-def compare_outputs(reference: Mapping[str, _Output], observed: Mapping[str, _Output],
-                    compare: Comparison[_Output]) -> dict[str, Any]:
+def compare_outputs(
+    reference: Mapping[str, _Output], observed: Mapping[str, _Output], compare: Comparison[_Output]
+) -> dict[str, Any]:
     if reference.keys() != observed.keys():
         raise ValueError("Final/averaged VTK output files differ from the native reference")
-    files = {name: compare(expected, observed[name], atol=1e-6, rtol=1e-5)
-             for name, expected in reference.items()}
-    return {"schema_version": 2, "passed": all(row["passed"] for row in files.values()),
-            "atol": 1e-6, "rtol": 1e-5, "files": files,
-            "note": "Final and available averaged VTK fields; float32 output, no float64 halo claim."}
+    files = {name: compare(expected, observed[name], atol=1e-6, rtol=1e-5) for name, expected in reference.items()}
+    return {
+        "schema_version": 2,
+        "passed": all(row["passed"] for row in files.values()),
+        "atol": 1e-6,
+        "rtol": 1e-5,
+        "files": files,
+        "note": "Final and available averaged VTK fields; float32 output, no float64 halo claim.",
+    }

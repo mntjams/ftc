@@ -10,13 +10,13 @@ from typing import Any, Protocol
 
 class ConfigProfile(Protocol):
     """How an application takes its configuration, and the arguments it runs with."""
+
     config_mode: str
     runtime_arguments: Sequence[str]
 
 
 def data_lines(path: Path) -> list[str]:
-    return [s for line in path.read_text().splitlines()
-            if (s := re.split(r"[!#]", line)[0].strip())]
+    return [s for line in path.read_text().splitlines() if (s := re.split(r"[!#]", line)[0].strip())]
 
 
 def parse_grid_spec(value: str) -> tuple[int, ...]:
@@ -76,23 +76,32 @@ def _replace_time_stepping_option(path: Path, key: str, value: int | str) -> Non
     if len(assignments) > 1:
         raise ValueError(f"Duplicate active {key} assignments")
     if assignments:
-        match = re.match(r"\s*[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eEdD][+-]?\d+)?", active[assignments[0].end():])
+        match = re.match(r"\s*[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eEdD][+-]?\d+)?", active[assignments[0].end() :])
         if not match:
             raise ValueError(f"Cannot parse existing {key} value")
         start = assignments[0].end()
-        text = text[:start] + f" {value}" + text[start + match.end():]
+        text = text[:start] + f" {value}" + text[start + match.end() :]
     else:
         block = re.search(r"(?i)time_stepping\s*\(", active)
         if not block:
             raise ValueError(f"Cannot locate time_stepping(...) to apply {key}")
-        text = text[:block.end()] + f"\n  {key} = {value}," + text[block.end():]
+        text = text[: block.end()] + f"\n  {key} = {value}," + text[block.end() :]
     path.write_text(text)
 
 
-def prepare_config(source: Path, destination: Path, *, steps: int | None = None, advection: int | None = None,
-                   grid: str | None = None, domain_size: str | None = None, end_time: float | None = None,
-                   cfl: float | None = None, re_number: float | None = None,
-                   profile: ConfigProfile | None = None) -> dict[str, Any]:
+def prepare_config(
+    source: Path,
+    destination: Path,
+    *,
+    steps: int | None = None,
+    advection: int | None = None,
+    grid: str | None = None,
+    domain_size: str | None = None,
+    end_time: float | None = None,
+    cfl: float | None = None,
+    re_number: float | None = None,
+    profile: ConfigProfile | None = None,
+) -> dict[str, Any]:
     source = source.resolve()
     if source.is_file() and (profile is None or profile.config_mode == "elmm-conf"):
         source = source.parent
@@ -174,6 +183,10 @@ def prepare_config(source: Path, destination: Path, *, steps: int | None = None,
     text = (destination / "time_stepping.conf").read_text()
     text = "\n".join(re.split(r"[!#]", s)[0] for s in text.splitlines())
     maximum = re.search(r"(?i)max_number_of_time_steps\s*=\s*(\d+)", text)
-    return {"source": str(source), "overrides": overrides, "advection_method": method,
-            "expected_max_steps": int(maximum[1]) if maximum else None,
-            "runtime_arguments": ["output_dir='output/'"]}
+    return {
+        "source": str(source),
+        "overrides": overrides,
+        "advection_method": method,
+        "expected_max_steps": int(maximum[1]) if maximum else None,
+        "runtime_arguments": ["output_dir='output/'"],
+    }

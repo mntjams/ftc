@@ -28,7 +28,8 @@ class ConfigurationTests(unittest.TestCase):
         (self.source / "main.conf").write_text("! chosen scheme\n4 ! fourth order\nother setting\n")
         (self.source / "grid.conf").write_text("F\nF\nF\n128\n64\n64\n")
         (self.source / "time_stepping.conf").write_text(
-            "time_stepping(\n  end_time = 50,\n! max_number_of_time_steps = 3000,\n)\n")
+            "time_stepping(\n  end_time = 50,\n! max_number_of_time_steps = 3000,\n)\n"
+        )
         self.destination = self.root / "snapshot"
 
     def test_custom_configuration_file_path_copies_all_assets_and_dereferences_links(self):
@@ -81,8 +82,9 @@ class ConfigurationTests(unittest.TestCase):
 
     def test_disabled_step_limits_are_not_treated_as_active(self):
         path = self.source / "time_stepping.conf"
-        path.write_text("time_stepping(\n! max_number_of_time_steps = 3000,\n"
-                        "# max_number_of_time_steps = 10,\n end_time = 50,\n)\n")
+        path.write_text(
+            "time_stepping(\n! max_number_of_time_steps = 3000,\n# max_number_of_time_steps = 10,\n end_time = 50,\n)\n"
+        )
         metadata = prepare_config(self.source, self.destination)
         self.assertIsNone(metadata["expected_max_steps"])
 
@@ -104,7 +106,8 @@ class ConfigurationTests(unittest.TestCase):
 
     def test_duplicate_active_step_limits_are_rejected(self):
         (self.source / "time_stepping.conf").write_text(
-            "time_stepping(max_number_of_time_steps=99, max_number_of_time_steps=6)\n")
+            "time_stepping(max_number_of_time_steps=99, max_number_of_time_steps=6)\n"
+        )
         with self.assertRaisesRegex(ValueError, "Duplicate active"):
             prepare_config(self.source, self.destination, steps=7)
 
@@ -132,9 +135,7 @@ class ConfigurationTests(unittest.TestCase):
             prepare_config(self.source, self.source / "results" / "config")
 
     def test_grid_domain_time_stepping_and_re_overrides(self):
-        (self.source / "grid.conf").write_text(
-            "F\nF\nF\n-6\n-2\n0\n12\n4\n2\n128\n64\n64\n"
-        )
+        (self.source / "grid.conf").write_text("F\nF\nF\n-6\n-2\n0\n12\n4\n2\n128\n64\n64\n")
         (self.source / "main.conf").write_text(
             "\n".join(["4", "3", "1.5", "1", "0", "0", "0", "40", "50", "70000", "1E-7", "8", "1E-9", "0.0001"]) + "\n"
         )
@@ -152,11 +153,17 @@ class ConfigurationTests(unittest.TestCase):
         self.assertEqual(metadata["overrides"]["end_time"], 1.5)
         self.assertEqual(metadata["overrides"]["cfl"], 0.25)
         self.assertEqual(metadata["overrides"]["re"], 10000.0)
-        grid_lines = [line.split("!")[0].strip() for line in (self.destination / "grid.conf").read_text().splitlines()
-                      if line.split("!")[0].strip()]
+        grid_lines = [
+            line.split("!")[0].strip()
+            for line in (self.destination / "grid.conf").read_text().splitlines()
+            if line.split("!")[0].strip()
+        ]
         self.assertEqual(grid_lines[6:12], ["6", "2", "1", "64", "32", "32"])
-        main_lines = [line.split("!")[0].strip() for line in (self.destination / "main.conf").read_text().splitlines()
-                      if line.split("!")[0].strip()]
+        main_lines = [
+            line.split("!")[0].strip()
+            for line in (self.destination / "main.conf").read_text().splitlines()
+            if line.split("!")[0].strip()
+        ]
         self.assertEqual(main_lines[9], "10000")
         ts_text = (self.destination / "time_stepping.conf").read_text()
         self.assertIn("end_time = 1.5", ts_text)
@@ -164,9 +171,11 @@ class ConfigurationTests(unittest.TestCase):
 
 
 def successful_log(steps=7, ending=""):
-    return (f"tstep: 1\ntstep: {steps}\n{ending}\n"
-            "Total wall clock time for time steps: 1.23\n"
-            "Wall clock time for Poisson solver: 0.41\nsaved.\n")
+    return (
+        f"tstep: 1\ntstep: {steps}\n{ending}\n"
+        "Total wall clock time for time steps: 1.23\n"
+        "Wall clock time for Poisson solver: 0.41\nsaved.\n"
+    )
 
 
 class ApplicationLogTests(unittest.TestCase):
@@ -178,8 +187,13 @@ class ApplicationLogTests(unittest.TestCase):
         self.assertFalse(record["natural_end"])
 
     def test_abort_markers_fail_even_if_process_returned_zero_and_saved(self):
-        for marker in ("ELMM Abort: bad configuration", "Solution diverged.",
-                       "Maximum clock time exceeded.", "Fortran runtime error: bounds", "ERROR STOP 1"):
+        for marker in (
+            "ELMM Abort: bad configuration",
+            "Solution diverged.",
+            "Maximum clock time exceeded.",
+            "Fortran runtime error: bounds",
+            "ERROR STOP 1",
+        ):
             with self.subTest(marker=marker):
                 with self.assertRaises(ValueError):
                     validate_log(successful_log() + marker, expected_max_steps=7)
@@ -189,9 +203,11 @@ class ApplicationLogTests(unittest.TestCase):
             validate_log(successful_log(3) + "STOP\n", expected_max_steps=7)
 
     def test_missing_final_save_or_timing_is_rejected(self):
-        for text in (successful_log().replace("saved.", ""),
-                     successful_log().replace("saved.", "stagframes.conf not found, no staggered frames will be saved."),
-                     successful_log().replace("Total wall clock time for time steps: 1.23", "")):
+        for text in (
+            successful_log().replace("saved.", ""),
+            successful_log().replace("saved.", "stagframes.conf not found, no staggered frames will be saved."),
+            successful_log().replace("Total wall clock time for time steps: 1.23", ""),
+        ):
             with self.subTest(text=text):
                 with self.assertRaises(ValueError):
                     validate_log(text, expected_max_steps=7)
@@ -203,10 +219,13 @@ class ApplicationLogTests(unittest.TestCase):
 
     def test_natural_end_must_still_match_baseline_workload(self):
         with self.assertRaisesRegex(ValueError, "Workload differs from baseline"):
-            validate_log(successful_log(3, "Time limit reached."), expected_max_steps=7,
-                         expected_completed_steps=7)
-        self.assertEqual(validate_log(successful_log(3, "Time limit reached."),
-                                     expected_max_steps=7, expected_completed_steps=3)["completed_steps"], 3)
+            validate_log(successful_log(3, "Time limit reached."), expected_max_steps=7, expected_completed_steps=7)
+        self.assertEqual(
+            validate_log(successful_log(3, "Time limit reached."), expected_max_steps=7, expected_completed_steps=3)[
+                "completed_steps"
+            ],
+            3,
+        )
 
     def test_no_positive_timestep_is_rejected(self):
         text = successful_log(0, "Time limit reached.").replace("tstep: 1\n", "")
@@ -234,14 +253,22 @@ class ApplicationLogTests(unittest.TestCase):
 def vtk_bytes(*, pressure=(2.0, -3.0), velocity=(1.0, 2.0, 3.0, 4.0, 5.0, 6.0)):
     def values(items):
         return struct.pack(">" + "f" * len(items), *items) + b"\n"
-    return b"".join([
-        b"# vtk DataFile Version 2.0\nportable fixture\nBINARY\nDATASET RECTILINEAR_GRID\n",
-        b"DIMENSIONS 2 1 1\nX_COORDINATES 2 float\n", values((0.0, 1.0)),
-        b"Y_COORDINATES 1 float\n", values((0.0,)),
-        b"Z_COORDINATES 1 float\n", values((0.0,)),
-        b"POINT_DATA 2\nSCALARS p float\nLOOKUP_TABLE default\n", values(pressure),
-        b"VECTORS u float\n", values(velocity),
-    ])
+
+    return b"".join(
+        [
+            b"# vtk DataFile Version 2.0\nportable fixture\nBINARY\nDATASET RECTILINEAR_GRID\n",
+            b"DIMENSIONS 2 1 1\nX_COORDINATES 2 float\n",
+            values((0.0, 1.0)),
+            b"Y_COORDINATES 1 float\n",
+            values((0.0,)),
+            b"Z_COORDINATES 1 float\n",
+            values((0.0,)),
+            b"POINT_DATA 2\nSCALARS p float\nLOOKUP_TABLE default\n",
+            values(pressure),
+            b"VECTORS u float\n",
+            values(velocity),
+        ]
+    )
 
 
 class VTKTests(unittest.TestCase):
@@ -308,9 +335,9 @@ class VTKTests(unittest.TestCase):
                     self.read(content=vtk_bytes(pressure=(value, -3.0)))
 
     def test_direct_comparison_rejects_nonfinite_reference_and_candidate(self):
-        reference = ((1, 1, 1), {"p": [1.], "u": [1., 2., 3.]})
+        reference = ((1, 1, 1), {"p": [1.0], "u": [1.0, 2.0, 3.0]})
         for value in (math.nan, math.inf, -math.inf):
-            invalid = ((1, 1, 1), {"p": [value], "u": [1., 2., 3.]})
+            invalid = ((1, 1, 1), {"p": [value], "u": [1.0, 2.0, 3.0]})
             for left, right in ((reference, invalid), (invalid, reference), (invalid, invalid)):
                 with self.subTest(value=value, left=left, right=right):
                     with self.assertRaisesRegex(ValueError, "Non-finite comparison field"):
@@ -325,8 +352,7 @@ class VTKTests(unittest.TestCase):
             self.read(content=vtk_bytes()[:-1])
 
     def test_missing_velocity_and_wrong_point_count_are_rejected(self):
-        variants = [vtk_bytes().split(b"VECTORS u float\n")[0],
-                    vtk_bytes().replace(b"POINT_DATA 2", b"POINT_DATA 3")]
+        variants = [vtk_bytes().split(b"VECTORS u float\n")[0], vtk_bytes().replace(b"POINT_DATA 2", b"POINT_DATA 3")]
         for content in variants:
             with self.subTest(content=content):
                 with self.assertRaises(ValueError):

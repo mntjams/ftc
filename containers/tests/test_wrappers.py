@@ -1,4 +1,5 @@
 """Exercise wrapper command boundaries without Docker, SLURM, or a GPU."""
+
 from __future__ import annotations
 
 import json
@@ -24,10 +25,24 @@ def sandbox(tmp_path):
         (commands / name).symlink_to(shutil.which(name))
     (commands / "python3.12").symlink_to(sys.executable)
     capture = tmp_path / "capture.json"
-    env = {key: value for key, value in os.environ.items()
-           if key not in {"WORKSPACE_ROOT", "COMPILER_ROOT", "SOLVER_ROOT", "DEPS_ROOT", "OUTPUT_DIR", "WORK_DIR",
-                          "SIF_FILE", "IMAGE_TAG", "GPU_DEVICES", "CUDA_VISIBLE_DEVICES"}
-           and not key.startswith(("APPTAINER", "SINGULARITY", "SLURM_"))}
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if key
+        not in {
+            "WORKSPACE_ROOT",
+            "COMPILER_ROOT",
+            "SOLVER_ROOT",
+            "DEPS_ROOT",
+            "OUTPUT_DIR",
+            "WORK_DIR",
+            "SIF_FILE",
+            "IMAGE_TAG",
+            "GPU_DEVICES",
+            "CUDA_VISIBLE_DEVICES",
+        }
+        and not key.startswith(("APPTAINER", "SINGULARITY", "SLURM_"))
+    }
     env.update(PATH=str(commands), CAPTURE=str(capture), OUTPUT_DIR=str(tmp_path / "output"))
 
     def stub(name, *, directory=commands):
@@ -49,8 +64,14 @@ def sandbox(tmp_path):
 
     def invoke(script, *args, overrides=None):
         selected = {**env, **(overrides or {})}
-        return subprocess.run(["/bin/bash", str(CONTAINERS / script), *map(str, args)],
-                              cwd=tmp_path, env=selected, text=True, capture_output=True, timeout=10)
+        return subprocess.run(
+            ["/bin/bash", str(CONTAINERS / script), *map(str, args)],
+            cwd=tmp_path,
+            env=selected,
+            text=True,
+            capture_output=True,
+            timeout=10,
+        )
 
     return tmp_path, env, capture, stub, invoke
 
@@ -64,8 +85,12 @@ def fake_workspace(sandbox):
     workspace = tmp / "workspace & literal$"
     stub("entrypoint.sh", directory=workspace / "containers")
     stub("run-apptainer.sh", directory=workspace / "containers")
-    for relative in ("CMakeLists.txt", "dependencies.lock.json", "src/device_api.cpp",
-                     "include/poisson-solver/device_api.h"):
+    for relative in (
+        "CMakeLists.txt",
+        "dependencies.lock.json",
+        "src/device_api.cpp",
+        "include/poisson-solver/device_api.h",
+    ):
         path = workspace / "poisson-solver" / relative
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("")
@@ -76,14 +101,16 @@ def fake_workspace(sandbox):
 def execute_payload(sandbox, node="hopper01"):
     _, env, _, _, _ = sandbox
     script = Path(env["OUTPUT_DIR"]) / f"submit-{node}.sh"
-    return subprocess.run(["/bin/bash", str(script)], env=env, text=True,
-                          capture_output=True, timeout=10)
+    return subprocess.run(["/bin/bash", str(script)], env=env, text=True, capture_output=True, timeout=10)
 
 
 def batch_request(sandbox, node="hopper01"):
     script = Path(sandbox[1]["OUTPUT_DIR"]) / f"submit-{node}.sh"
-    return dict(shlex.split(line.removeprefix("#SBATCH "))[0].removeprefix("--").split("=", 1)
-                for line in script.read_text().splitlines() if line.startswith("#SBATCH "))
+    return dict(
+        shlex.split(line.removeprefix("#SBATCH "))[0].removeprefix("--").split("=", 1)
+        for line in script.read_text().splitlines()
+        if line.startswith("#SBATCH ")
+    )
 
 
 def fake_resident_sources(deps, solver):
@@ -91,8 +118,12 @@ def fake_resident_sources(deps, solver):
         path = deps / relative
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("")
-    for relative in ("CMakeLists.txt", "dependencies.lock.json", "src/device_api.cpp",
-                     "include/poisson-solver/device_api.h"):
+    for relative in (
+        "CMakeLists.txt",
+        "dependencies.lock.json",
+        "src/device_api.cpp",
+        "include/poisson-solver/device_api.h",
+    ):
         path = solver / relative
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("")
@@ -111,7 +142,9 @@ def test_node_default_submission_and_full_case(sandbox):
     assert request["cpus-per-task"] == "8"
     assert request["mem"] == "32G" and request["gpus"] == "1"
     assert request["time"] == "01:30:00"
-    assert not any(arg.startswith(("--partition", "--cpus-per-task", "--mem", "--gpus", "--time")) for arg in submission)
+    assert not any(
+        arg.startswith(("--partition", "--cpus-per-task", "--mem", "--gpus", "--time")) for arg in submission
+    )
     assert execute_payload(sandbox).returncode == 0
     argv = json.loads(capture.read_text())["argv"]
     assert argv[0] == "resident"
@@ -127,12 +160,15 @@ def test_node_default_submission_and_full_case(sandbox):
     assert values(argv, "--output-dir") == [env["OUTPUT_DIR"]]
 
 
-@pytest.mark.parametrize(("options", "expected"), [
-    (("--case", "channel"), "02:00:00"),
-    (("--case", "channel", "--steps", "2"), "01:30:00"),
-    (("--case", "channel", "--grid", "64x32x32"), "01:30:00"),
-    (("--case", "channel", "--time", "08:00:00"), "08:00:00"),
-])
+@pytest.mark.parametrize(
+    ("options", "expected"),
+    [
+        (("--case", "channel"), "02:00:00"),
+        (("--case", "channel", "--steps", "2"), "01:30:00"),
+        (("--case", "channel", "--grid", "64x32x32"), "01:30:00"),
+        (("--case", "channel", "--time", "08:00:00"), "08:00:00"),
+    ],
+)
 def test_node_natural_channel_time_limit(sandbox, options, expected):
     fake_workspace(sandbox)
     result = sandbox[4]("run_node.sh", "hopper01", "--dry-run", *options)
@@ -145,10 +181,26 @@ def test_node_forwards_simple_config_overrides(sandbox):
     stub = sandbox[3]
     stub("sbatch")
     result = sandbox[4](
-        "run_node.sh", "hopper01", "--case", "channel-simple",
-        "--grid", "64x32x32", "--domain-size", "6,2,1",
-        "--end-time", "1.0", "--cfl", "0.25", "--advection", "4",
-        "--re", "10000", "--timeout", "1200", "--build-timeout", "1800",
+        "run_node.sh",
+        "hopper01",
+        "--case",
+        "channel-simple",
+        "--grid",
+        "64x32x32",
+        "--domain-size",
+        "6,2,1",
+        "--end-time",
+        "1.0",
+        "--cfl",
+        "0.25",
+        "--advection",
+        "4",
+        "--re",
+        "10000",
+        "--timeout",
+        "1200",
+        "--build-timeout",
+        "1800",
     )
     assert result.returncode == 0, result.stderr
     assert execute_payload(sandbox).returncode == 0
@@ -193,9 +245,23 @@ def test_node_resident_mode_forwards_sources_and_resources(sandbox):
     deps.mkdir()
     solver.mkdir()
     fake_resident_sources(deps, solver)
-    result = invoke("run_node.sh", "hopper01", "--dry-run", "--runtime", "native",
-                    "--experiment", "resident", "--deps", deps, "--solver", solver,
-                    "--steps", "2", "--repeats", "1")
+    result = invoke(
+        "run_node.sh",
+        "hopper01",
+        "--dry-run",
+        "--runtime",
+        "native",
+        "--experiment",
+        "resident",
+        "--deps",
+        deps,
+        "--solver",
+        solver,
+        "--steps",
+        "2",
+        "--repeats",
+        "1",
+    )
     assert result.returncode == 0, result.stderr
     assert execute_payload(sandbox).returncode == 0
     record = json.loads(capture.read_text())
@@ -252,8 +318,19 @@ def test_node_resident_apptainer_receives_checkout_paths(sandbox):
     solver.mkdir()
     fake_resident_sources(deps, solver)
     env["SIF_FILE"] = str(tmp / "image.sif")
-    result = invoke("run_node.sh", "hopper01", "--dry-run", "--runtime", "apptainer",
-                    "--experiment", "resident", "--deps", deps, "--solver", solver)
+    result = invoke(
+        "run_node.sh",
+        "hopper01",
+        "--dry-run",
+        "--runtime",
+        "apptainer",
+        "--experiment",
+        "resident",
+        "--deps",
+        deps,
+        "--solver",
+        solver,
+    )
     assert result.returncode == 0, result.stderr
     assert execute_payload(sandbox).returncode == 0
     record = json.loads(capture.read_text())
@@ -293,8 +370,19 @@ def test_node_resident_missing_solver_source_fails_before_submission(sandbox):
 def test_root_launcher_forwards_each_named_preset_without_a_step_cap(sandbox, case_name):
     _, _, capture, _, invoke = sandbox
     fake_workspace(sandbox)
-    result = invoke("../run_on_node.sh", "-p", "gpu-short", "-A", "kdss", "bw01",
-                    "--dry-run", "--case", case_name, "--runtime", "native")
+    result = invoke(
+        "../run_on_node.sh",
+        "-p",
+        "gpu-short",
+        "-A",
+        "kdss",
+        "bw01",
+        "--dry-run",
+        "--case",
+        case_name,
+        "--runtime",
+        "native",
+    )
     assert result.returncode == 0, result.stderr
     assert execute_payload(sandbox, "bw01").returncode == 0
     argv = json.loads(capture.read_text())["argv"]
@@ -309,18 +397,57 @@ def test_node_dry_run_quotes_and_forwards_every_option(sandbox):
     config.mkdir()
     marker = tmp / "must-not-exist"
     literal = f"$(touch {marker})"
-    result = invoke("run_node.sh", "bw01", "--dry-run", "--runtime", "native",
-                    "--case", "channel", "--config", config, "--steps", "50",
-                    "--threads", "6", "--gpu-threads", "2", "--gpu-budget", "16G", "--jobs", "10", "--cpus", "10",
-                    "--repeats", "5", "--warmups", "0", "--arch", "sm_120",
-                    "--", "--target-reduction", "0.20", "--label", literal)
+    result = invoke(
+        "run_node.sh",
+        "bw01",
+        "--dry-run",
+        "--runtime",
+        "native",
+        "--case",
+        "channel",
+        "--config",
+        config,
+        "--steps",
+        "50",
+        "--threads",
+        "6",
+        "--gpu-threads",
+        "2",
+        "--gpu-budget",
+        "16G",
+        "--jobs",
+        "10",
+        "--cpus",
+        "10",
+        "--repeats",
+        "5",
+        "--warmups",
+        "0",
+        "--arch",
+        "sm_120",
+        "--",
+        "--target-reduction",
+        "0.20",
+        "--label",
+        literal,
+    )
     assert result.returncode == 0, result.stderr
     assert not capture.exists() and not marker.exists()
     assert execute_payload(sandbox, "bw01").returncode == 0
     argv = json.loads(capture.read_text())["argv"]
-    for option, expected in {"--case": "channel", "--config": str(config), "--steps": "50",
-                             "--threads": "6", "--gpu-threads": "2", "--gpu-budget": "16G", "--jobs": "10", "--repeats": "5",
-                             "--warmups": "0", "--arch": "sm_120", "--label": literal}.items():
+    for option, expected in {
+        "--case": "channel",
+        "--config": str(config),
+        "--steps": "50",
+        "--threads": "6",
+        "--gpu-threads": "2",
+        "--gpu-budget": "16G",
+        "--jobs": "10",
+        "--repeats": "5",
+        "--warmups": "0",
+        "--arch": "sm_120",
+        "--label": literal,
+    }.items():
         assert values(argv, option) == [expected]
     assert not marker.exists()
 
@@ -344,10 +471,25 @@ def test_node_job_script_is_immutable(sandbox):
     assert script.read_bytes() == before
 
 
-@pytest.mark.parametrize("args", [
-    ["--cpus", "3"], ["--threads", "9"], ["--gpu-threads", "9"], ["--gpu-threads", "0"], ["--gpu-budget", "lots"], ["--gpu-budget", "0"], ["--jobs", "9"], ["--warmups", "-1"],
-    ["--repeats", "0"], ["--case", "wrong"], ["--case", "second-order"], ["--runtime", "wrong"], ["--steps"], ["--nsys-steps", "0"],
-])
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["--cpus", "3"],
+        ["--threads", "9"],
+        ["--gpu-threads", "9"],
+        ["--gpu-threads", "0"],
+        ["--gpu-budget", "lots"],
+        ["--gpu-budget", "0"],
+        ["--jobs", "9"],
+        ["--warmups", "-1"],
+        ["--repeats", "0"],
+        ["--case", "wrong"],
+        ["--case", "second-order"],
+        ["--runtime", "wrong"],
+        ["--steps"],
+        ["--nsys-steps", "0"],
+    ],
+)
 def test_node_rejects_invalid_resources_before_dispatch(sandbox, args):
     _, _, capture, _, invoke = sandbox
     fake_workspace(sandbox)
@@ -355,11 +497,22 @@ def test_node_rejects_invalid_resources_before_dispatch(sandbox, args):
     assert result.returncode != 0 and not capture.exists()
 
 
-@pytest.mark.parametrize("args", [
-    ["--threads", "99"], ["--jobs=99"], ["--config", "/host/config"],
-    ["--output-dir=/host/results"], ["--work-dir", "/host/work"],
-    ["--arch", "100"], ["--case", "channel"], ["--steps", "10"], ["--fast-fp"], ["--nsys"], ["--nsys-steps", "25"],
-])
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["--threads", "99"],
+        ["--jobs=99"],
+        ["--config", "/host/config"],
+        ["--output-dir=/host/results"],
+        ["--work-dir", "/host/work"],
+        ["--arch", "100"],
+        ["--case", "channel"],
+        ["--steps", "10"],
+        ["--fast-fp"],
+        ["--nsys"],
+        ["--nsys-steps", "25"],
+    ],
+)
 def test_node_extra_arguments_cannot_override_checked_options(sandbox, args):
     _, _, capture, _, invoke = sandbox
     fake_workspace(sandbox)
@@ -372,8 +525,7 @@ def test_node_scheduler_status_and_no_wait(sandbox):
     _, _, capture, stub, invoke = sandbox
     fake_workspace(sandbox)
     stub("sbatch")
-    result = invoke("run_node.sh", "bw01", "--no-wait", "--account", "account & literal",
-                    overrides={"STUB_EXIT": "37"})
+    result = invoke("run_node.sh", "bw01", "--no-wait", "--account", "account & literal", overrides={"STUB_EXIT": "37"})
     assert result.returncode == 37
     argv = json.loads(capture.read_text())["argv"]
     assert "--parsable" in argv and "--wait" not in argv
@@ -384,20 +536,41 @@ def test_original_top_level_command_preserves_site_defaults_and_prints_paths(san
     _, env, capture, stub, invoke = sandbox
     fake_workspace(sandbox)
     stub("sbatch")
-    result = invoke("../run_on_node.sh", "-p", "gpu-short", "-A", "kdss", "bw01", overrides={
-        "STUB_STDOUT": "12345;cluster", "SBATCH_MEM_PER_NODE": "16000", "SBATCH_CPUS_PER_TASK": "4",
-    })
+    result = invoke(
+        "../run_on_node.sh",
+        "-p",
+        "gpu-short",
+        "-A",
+        "kdss",
+        "bw01",
+        overrides={
+            "STUB_STDOUT": "12345;cluster",
+            "SBATCH_MEM_PER_NODE": "16000",
+            "SBATCH_CPUS_PER_TASK": "4",
+        },
+    )
     assert result.returncode == 0, result.stderr
     request = batch_request(sandbox, "bw01")
-    assert {key:request[key] for key in ("partition", "account", "nodelist")} == {
-        "partition":"gpu-short", "account":"kdss", "nodelist":"bw01"}
+    assert {key: request[key] for key in ("partition", "account", "nodelist")} == {
+        "partition": "gpu-short",
+        "account": "kdss",
+        "nodelist": "bw01",
+    }
     record = json.loads(capture.read_text())
     # Slurm retains its original environment-over-directive precedence.
     assert record["env"]["SBATCH_MEM_PER_NODE"] == "16000"
     assert record["env"]["SBATCH_CPUS_PER_TASK"] == "4"
     assert record["argv"] == ["--parsable", "--wait", str(Path(env["OUTPUT_DIR"]) / "submit-bw01.sh")]
-    for expected in (env["OUTPUT_DIR"], "resident/report.json", "resident/build.log",
-                     "Job ID: 12345", "slurm-12345.out", "slurm-12345.err", "squeue -j 12345", "scancel 12345"):
+    for expected in (
+        env["OUTPUT_DIR"],
+        "resident/report.json",
+        "resident/build.log",
+        "Job ID: 12345",
+        "slurm-12345.out",
+        "slurm-12345.err",
+        "squeue -j 12345",
+        "scancel 12345",
+    ):
         assert expected in result.stdout
     assert execute_payload(sandbox, "bw01").returncode == 0
     payload = json.loads(capture.read_text())
@@ -437,9 +610,9 @@ def test_modules_are_loaded_before_automatic_apptainer_selection(sandbox):
     sif.touch()
     module_log = tmp / "modules.log"
     env.update(SIF_FILE=str(sif), MODULE_BIN=str(module_bin), MODULE_LOG=str(module_log))
-    env["BASH_FUNC_module%%"] = '''() { printf '%s\\n' "$*" >> "$MODULE_LOG";
+    env["BASH_FUNC_module%%"] = """() { printf '%s\\n' "$*" >> "$MODULE_LOG";
 if [[ "$*" == "load apptainer" ]]; then export PATH="$MODULE_BIN:$PATH"; fi
-}'''
+}"""
     result = invoke("run_node.sh", "bw01", "--dry-run")
     assert result.returncode == 0, result.stderr
     result = execute_payload(sandbox, "bw01")
@@ -453,14 +626,14 @@ if [[ "$*" == "load apptainer" ]]; then export PATH="$MODULE_BIN:$PATH"; fi
 def test_missing_optional_modules_are_logged_and_cuda_environment_is_retained(sandbox):
     _, env, capture, _, invoke = sandbox
     fake_workspace(sandbox)
-    env["BASH_FUNC_module%%"] = '''() {
+    env["BASH_FUNC_module%%"] = """() {
 case "$*" in
  "load cuda") export CUDA_HOME=/usr/local/cuda-13.4; export LD_LIBRARY_PATH=/usr/local/cuda-13.4/lib64; return 0 ;;
  "load python/3.12") return 0 ;;
  "list") printf 'Loaded: cuda, python/3.12\\n'; return 0 ;;
  *) printf 'Lmod error: unknown module %s\\n' "$*" >&2; return 1 ;;
 esac
-}'''
+}"""
     assert invoke("run_node.sh", "bw01", "--dry-run").returncode == 0
     result = execute_payload(sandbox, "bw01")
     assert result.returncode == 0, result.stderr
@@ -535,8 +708,7 @@ def test_node_container_maps_external_config_and_scratch(sandbox):
     config = tmp / "outside config"
     config.mkdir()
     scratch = tmp / "outside scratch"
-    result = invoke("run_node.sh", "bw01", "--dry-run", "--config", config,
-                    "--work-dir", scratch)
+    result = invoke("run_node.sh", "bw01", "--dry-run", "--config", config, "--work-dir", scratch)
     assert result.returncode == 0, result.stderr
     assert execute_payload(sandbox, "bw01").returncode == 0
     record = json.loads(capture.read_text())
@@ -564,7 +736,7 @@ def test_node_payload_reaches_actual_apptainer_wrapper(sandbox):
     assert result.returncode == 0, result.stderr
     record = json.loads(capture.read_text())
     argv = record["argv"]
-    command = argv[argv.index(str(sif)) + 1:]
+    command = argv[argv.index(str(sif)) + 1 :]
     assert values(command, "--output-dir") == ["/output"]
     assert values(command, "--work-dir") == ["/output/work"]
     assert values(command, "--config") == ["/container-config/external config"]
@@ -585,13 +757,14 @@ def test_docker_cpu_command_has_writable_output_without_tty(sandbox):
     assert values(argv, "--volume") == [f"{env['OUTPUT_DIR']}:/output"]
     assert "WORK_DIR=/output/work" in values(argv, "--env")
     assert "NVIDIA_VISIBLE_DEVICES=void" in values(argv, "--env")
-    assert argv[-len(command):] == command
+    assert argv[-len(command) :] == command
     assert "Container runtime: docker (docker)" in result.stdout
     assert "Image: fortran-abomination:latest" in result.stdout
     assert f"Output directory: {env['OUTPUT_DIR']} -> /output" in result.stdout
     assert f"User ID: {os.getuid()}:{os.getgid()}" in result.stdout
-    announced = next(line.removeprefix("Command:") for line in result.stdout.splitlines()
-                     if line.startswith("Command:"))
+    announced = next(
+        line.removeprefix("Command:") for line in result.stdout.splitlines() if line.startswith("Command:")
+    )
     assert shlex.split(announced) == command
     assert not marker.exists()
 
@@ -664,9 +837,15 @@ def test_docker_compatibility_command_uses_podman_flags(sandbox):
     _, _, capture, stub, invoke = sandbox
     stub("docker")
     stub("podman")
-    result = invoke("run-docker.sh", "resident", overrides={
-        "STUB_VERSION": "podman version 5.4.0", "CUDA_VISIBLE_DEVICES": "GPU-one,GPU-two", "SLURM_JOB_ID": "123",
-    })
+    result = invoke(
+        "run-docker.sh",
+        "resident",
+        overrides={
+            "STUB_VERSION": "podman version 5.4.0",
+            "CUDA_VISIBLE_DEVICES": "GPU-one,GPU-two",
+            "SLURM_JOB_ID": "123",
+        },
+    )
     assert result.returncode == 0, result.stderr
     record = json.loads(capture.read_text())
     assert Path(record["executable"]).name == "docker"
@@ -676,10 +855,14 @@ def test_docker_compatibility_command_uses_podman_flags(sandbox):
     assert values(record["argv"], "--userns") == (["keep-id"] if os.getuid() else [])
 
 
-@pytest.mark.parametrize("engine,version", [
-    ("docker", "Docker version 28.0.0"), ("podman", "podman version 5.4.0"),
-    ("docker", "podman version 5.4.0"),
-])
+@pytest.mark.parametrize(
+    "engine,version",
+    [
+        ("docker", "Docker version 28.0.0"),
+        ("podman", "podman version 5.4.0"),
+        ("docker", "podman version 5.4.0"),
+    ],
+)
 @pytest.mark.parametrize("stdin_tty,stdout_tty", [(True, True), (True, False), (False, True), (False, False)])
 def test_interactive_flags_require_both_input_and_output_terminals(sandbox, engine, version, stdin_tty, stdout_tty):
     tmp, env, capture, stub, _ = sandbox
@@ -687,11 +870,13 @@ def test_interactive_flags_require_both_input_and_output_terminals(sandbox, engi
     master, slave = pty.openpty()
     try:
         result = subprocess.run(
-            ["/bin/bash", str(CONTAINERS / "run-docker.sh"), "bash"], cwd=tmp,
+            ["/bin/bash", str(CONTAINERS / "run-docker.sh"), "bash"],
+            cwd=tmp,
             env={**env, "STUB_VERSION": version},
             stdin=slave if stdin_tty else subprocess.DEVNULL,
             stdout=slave if stdout_tty else subprocess.PIPE,
-            stderr=subprocess.PIPE, timeout=10,
+            stderr=subprocess.PIPE,
+            timeout=10,
         )
     finally:
         os.close(slave)
@@ -716,34 +901,59 @@ def test_rootful_podman_keeps_existing_user_namespace_behavior(sandbox):
     assert "--userns" not in argv
 
 
-@pytest.mark.parametrize("engine,version", [
-    ("docker", "Docker version 28.0.0"), ("podman", "podman version 5.4.0"),
-    ("docker", "podman version 5.4.0"),
-])
-@pytest.mark.parametrize("job_variable,selection", [
-    ("SLURM_JOB_ID", "0"), ("SLURM_JOBID", "0,1"), ("SLURM_JOB_ID", "GPU-selected,1"),
-])
+@pytest.mark.parametrize(
+    "engine,version",
+    [
+        ("docker", "Docker version 28.0.0"),
+        ("podman", "podman version 5.4.0"),
+        ("docker", "podman version 5.4.0"),
+    ],
+)
+@pytest.mark.parametrize(
+    "job_variable,selection",
+    [
+        ("SLURM_JOB_ID", "0"),
+        ("SLURM_JOBID", "0,1"),
+        ("SLURM_JOB_ID", "GPU-selected,1"),
+    ],
+)
 def test_container_engine_rejects_ambiguous_slurm_gpu_ordinals(sandbox, engine, version, job_variable, selection):
     _, _, capture, stub, invoke = sandbox
     stub(engine)
-    result = invoke("run-docker.sh", "resident", overrides={
-        job_variable: "123", "CUDA_VISIBLE_DEVICES": selection, "STUB_VERSION": version,
-    })
+    result = invoke(
+        "run-docker.sh",
+        "resident",
+        overrides={
+            job_variable: "123",
+            "CUDA_VISIBLE_DEVICES": selection,
+            "STUB_VERSION": version,
+        },
+    )
     assert result.returncode != 0 and "GPU_DEVICES=GPU-UUID" in result.stderr
     assert not capture.exists()
 
 
-@pytest.mark.parametrize("engine,version", [
-    ("docker", "Docker version 28.0.0"), ("podman", "podman version 5.4.0"),
-    ("docker", "podman version 5.4.0"),
-])
+@pytest.mark.parametrize(
+    "engine,version",
+    [
+        ("docker", "Docker version 28.0.0"),
+        ("podman", "podman version 5.4.0"),
+        ("docker", "podman version 5.4.0"),
+    ],
+)
 def test_container_engine_slurm_accepts_explicit_gpu_uuid(sandbox, engine, version):
     _, _, capture, stub, invoke = sandbox
     stub(engine)
-    result = invoke("run-docker.sh", "resident", overrides={
-        "SLURM_JOB_ID": "123", "CUDA_VISIBLE_DEVICES": "0", "GPU_DEVICES": "GPU-selected",
-        "STUB_VERSION": version,
-    })
+    result = invoke(
+        "run-docker.sh",
+        "resident",
+        overrides={
+            "SLURM_JOB_ID": "123",
+            "CUDA_VISIBLE_DEVICES": "0",
+            "GPU_DEVICES": "GPU-selected",
+            "STUB_VERSION": version,
+        },
+    )
     assert result.returncode == 0, result.stderr
     argv = json.loads(capture.read_text())["argv"]
     if "podman" in version:
@@ -757,9 +967,15 @@ def test_build_preserves_docker_compatibility_launcher(sandbox):
     _, _, capture, stub, invoke = sandbox
     stub("docker")
     stub("podman")
-    result = invoke("build-docker.sh", "--tag", "local-image:test", "--no-cache", overrides={
-        "STUB_VERSION": "podman version 5.4.0",
-    })
+    result = invoke(
+        "build-docker.sh",
+        "--tag",
+        "local-image:test",
+        "--no-cache",
+        overrides={
+            "STUB_VERSION": "podman version 5.4.0",
+        },
+    )
     assert result.returncode == 0, result.stderr
     assert "Engine:     docker (podman)" in result.stdout
     record = json.loads(capture.read_text())
@@ -781,8 +997,9 @@ def sif_env(sandbox):
 def test_apptainer_cpu_command_and_environment_isolation(sandbox, sif_env):
     _, env, capture, stub, invoke = sandbox
     stub("apptainer")
-    result = invoke("run-apptainer.sh", "doctor", overrides={"APPTAINERENV_LD_PRELOAD": "/bad",
-                                                             "SINGULARITYENV_WORK_DIR": "/bad"})
+    result = invoke(
+        "run-apptainer.sh", "doctor", overrides={"APPTAINERENV_LD_PRELOAD": "/bad", "SINGULARITYENV_WORK_DIR": "/bad"}
+    )
     assert result.returncode == 0, result.stderr
     record = json.loads(capture.read_text())
     argv = record["argv"]
@@ -795,8 +1012,13 @@ def test_apptainer_cpu_command_and_environment_isolation(sandbox, sif_env):
 def test_apptainer_gpu_visibility_and_existing_bind_plan(sandbox, sif_env):
     _, _, capture, stub, invoke = sandbox
     stub("apptainer")
-    result = invoke("run-apptainer.sh", "resident", "--arch", "120",
-                    overrides={"CUDA_VISIBLE_DEVICES": "GPU-selected", "APPTAINER_BINDPATH": "/scratch:/work"})
+    result = invoke(
+        "run-apptainer.sh",
+        "resident",
+        "--arch",
+        "120",
+        overrides={"CUDA_VISIBLE_DEVICES": "GPU-selected", "APPTAINER_BINDPATH": "/scratch:/work"},
+    )
     assert result.returncode == 0, result.stderr
     record = json.loads(capture.read_text())
     assert "--nv" in record["argv"]
@@ -823,8 +1045,9 @@ def test_apptainer_keeps_workspace_solver_at_submodule_path(sandbox, sif_env):
     workspace = tmp / "workspace"
     solver = workspace / "poisson-solver"
     solver.mkdir(parents=True)
-    result = invoke("run-apptainer.sh", "resident", overrides={"WORKSPACE_ROOT": str(workspace),
-                                                               "SOLVER_ROOT": str(solver)})
+    result = invoke(
+        "run-apptainer.sh", "resident", overrides={"WORKSPACE_ROOT": str(workspace), "SOLVER_ROOT": str(solver)}
+    )
     assert result.returncode == 0, result.stderr
     argv = json.loads(capture.read_text())["argv"]
     assert f"{workspace}:/workspace:ro" in values(argv, "--bind")

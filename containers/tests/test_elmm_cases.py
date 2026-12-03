@@ -1,4 +1,5 @@
 """Check case selection and the outputs every run is compared on."""
+
 from pathlib import Path
 import sys
 
@@ -11,6 +12,7 @@ import elmm_cases as cases
 
 def test_the_channel_case_preserves_duration_and_original_inputs(tmp_path):
     from configuration import prepare_config
+
     upstream = tmp_path / "elmm/examples/channel"
     upstream.mkdir(parents=True)
     (upstream / "main.conf").write_text("! upstream method\n4\n")
@@ -65,8 +67,8 @@ def test_averaged_fields_are_required_when_native_emits_them(tmp_path):
 
 
 def test_averaged_only_mismatch_fails_complete_output_validation():
-    reference = {"out.vtk": 1., "avg.vtk": 2.}
-    observed = {"out.vtk": 1., "avg.vtk": 3.}
+    reference = {"out.vtk": 1.0, "avg.vtk": 2.0}
+    observed = {"out.vtk": 1.0, "avg.vtk": 3.0}
 
     def compare(expected, actual, *, atol, rtol):
         assert (atol, rtol) == (1e-6, 1e-5)

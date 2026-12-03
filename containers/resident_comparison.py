@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Build and compare the current resident ELMM and its native reference."""
+
 from __future__ import annotations
 
 import argparse
@@ -32,26 +33,43 @@ from validation import VTK, compare_vtk, read_vtk, validate_log
 # ELMM's resident build: its description, read by python -m compiler.resident, pins the source trees too.
 APPLICATION = COMPILER / "benchmarks/elmm"
 DESCRIPTION = APPLICATION / "elmm.toml"
-REQUIRED_FIELDS = {"fields-" + name + ".bin" for name in
-                   "U V W Pr Viscosity U2 V2 W2 Ustar Vstar Wstar".split()}
+REQUIRED_FIELDS = {"fields-" + name + ".bin" for name in "U V W Pr Viscosity U2 V2 W2 Ustar Vstar Wstar".split()}
 
 
 class FieldPolicy(TypedDict):
     """How the dumped fields of two runs are read and compared."""
+
     dtype: str
     atol: float
     rtol: float
     metadata_format: str
 
 
-FIELD_POLICY: FieldPolicy = {"dtype": "float64", "atol": 1e-6, "rtol": 1e-5,
-                             "metadata_format": "storage-shape-bounds-v1"}
-NATURAL_CHANNEL_FIELDS = {"fields-" + name + ".bin" for name in
-                          "Moisture Pr Pr_avg Scalar Scalar_avg TDiff Temperature U U2 U_avg Ustar "
-                          "V V2 V_avg Viscosity Vstar W W2 W_avg Wstar".split()}
-NATURAL_CHANNEL_OUTPUTS = {"out.vtk", "avg.vtk", "U.vtk", "V.vtk", "W.vtk", "Uavg.vtk", "Vavg.vtk",
-                           "Wavg.vtk", "Retau.unf", "times.unf", "frame-y-times.txt", "frame-z-times.txt"} | {
-                               f"frame-{axis}-{index}.vtk" for axis in ("y", "z") for index in range(51)}
+FIELD_POLICY: FieldPolicy = {
+    "dtype": "float64",
+    "atol": 1e-6,
+    "rtol": 1e-5,
+    "metadata_format": "storage-shape-bounds-v1",
+}
+NATURAL_CHANNEL_FIELDS = {
+    "fields-" + name + ".bin"
+    for name in "Moisture Pr Pr_avg Scalar Scalar_avg TDiff Temperature U U2 U_avg Ustar "
+    "V V2 V_avg Viscosity Vstar W W2 W_avg Wstar".split()
+}
+NATURAL_CHANNEL_OUTPUTS = {
+    "out.vtk",
+    "avg.vtk",
+    "U.vtk",
+    "V.vtk",
+    "W.vtk",
+    "Uavg.vtk",
+    "Vavg.vtk",
+    "Wavg.vtk",
+    "Retau.unf",
+    "times.unf",
+    "frame-y-times.txt",
+    "frame-z-times.txt",
+} | {f"frame-{axis}-{index}.vtk" for axis in ("y", "z") for index in range(51)}
 PHASE_KEYS = (
     ("initialization", "initialization_seconds"),
     ("loop", "loop_seconds"),
@@ -88,8 +106,17 @@ def find_nsys(nvcc: Path | None = None) -> tuple[str, str]:
     raise RuntimeError("nsys executable not found in PATH or alongside nvcc")
 
 
-def run_nsys_profile(nsys_bin: str, binary: str, config: Path, configuration: Mapping[str, Any], directory: Path,
-                     env: Mapping[str, str], timeout: float, *, steps_cap: int | None = None) -> dict[str, Any]:
+def run_nsys_profile(
+    nsys_bin: str,
+    binary: str,
+    config: Path,
+    configuration: Mapping[str, Any],
+    directory: Path,
+    env: Mapping[str, str],
+    timeout: float,
+    *,
+    steps_cap: int | None = None,
+) -> dict[str, Any]:
     run_dir = directory / "run"
     tmp_dir = directory / "tmp"
     directory.mkdir(parents=True, exist_ok=False)
@@ -97,7 +124,8 @@ def run_nsys_profile(nsys_bin: str, binary: str, config: Path, configuration: Ma
     shutil.copytree(config, run_dir, ignore=shutil.ignore_patterns("output"))
     profile_base = directory / "resident"
     argv = [
-        str(nsys_bin), "profile",
+        str(nsys_bin),
+        "profile",
         "--force-overwrite=true",
         "--trace=cuda,nvtx",
         # The generated kernels run as nodes of CUDA graphs. Traced per graph, a launch is one
@@ -105,7 +133,8 @@ def run_nsys_profile(nsys_bin: str, binary: str, config: Path, configuration: Ma
         "--cuda-graph-trace=node",
         "--cuda-memory-usage=false",
         "--sample=none",
-        "-o", str(profile_base),
+        "-o",
+        str(profile_base),
         str(binary),
         *configuration["runtime_arguments"],
     ]
@@ -181,8 +210,23 @@ def solver_identity(root: Path) -> dict[str, str | list[str]]:
     root = root.resolve(strict=True)
     revision = subprocess.check_output(["git", "-C", str(root), "rev-parse", "HEAD"], text=True).strip()
     status = subprocess.check_output(
-        ["git", "-C", str(root), "status", "--porcelain", "--untracked-files=all", "--",
-         "CMakeLists.txt", "dependencies.lock.json", "src", "include", "cmake", "docs"], text=True)
+        [
+            "git",
+            "-C",
+            str(root),
+            "status",
+            "--porcelain",
+            "--untracked-files=all",
+            "--",
+            "CMakeLists.txt",
+            "dependencies.lock.json",
+            "src",
+            "include",
+            "cmake",
+            "docs",
+        ],
+        text=True,
+    )
     return {"root": str(root), "revision": revision, "source_status": status.splitlines()}
 
 
@@ -208,8 +252,14 @@ def command(argv: Sequence[str | Path], *, cwd: Path, env: Mapping[str, str], lo
     process = None
     try:
         with log.open("x", encoding="utf-8") as output:
-            process = subprocess.Popen([str(value) for value in argv], cwd=cwd, env=env,
-                                       stdout=output, stderr=subprocess.STDOUT, start_new_session=True)
+            process = subprocess.Popen(
+                [str(value) for value in argv],
+                cwd=cwd,
+                env=env,
+                stdout=output,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+            )
             code = process.wait(timeout=timeout)
         if code:
             raise RuntimeError(f"Command failed with status {code}; see {log}")
@@ -223,8 +273,9 @@ def command(argv: Sequence[str | Path], *, cwd: Path, env: Mapping[str, str], lo
             process.wait()
 
 
-def verify_resident_execution(packages: Iterable[Mapping[str, Any]], trace: str,
-                              required_procedures: Iterable[str]) -> dict[str, dict[str, int] | str]:
+def verify_resident_execution(
+    packages: Iterable[Mapping[str, Any]], trace: str, required_procedures: Iterable[str]
+) -> dict[str, dict[str, int] | str]:
     """Require submitted GPU kernels, and reject observed generated-CPU work.
 
     A generated CUDA file or a GPU placement request does not establish actual
@@ -255,8 +306,11 @@ def verify_resident_execution(packages: Iterable[Mapping[str, Any]], trace: str,
     missing = sorted(set(required_procedures) - kernels.keys())
     if missing:
         raise ValueError("No GPU kernel execution recorded for: " + ", ".join(missing))
-    return {"gpu_kernels_by_procedure": dict(sorted(kernels.items())), "generated_cpu_events": dict(native),
-            "evidence": "runtime launch/graph-kernel ledger matched to compiler implementation identities"}
+    return {
+        "gpu_kernels_by_procedure": dict(sorted(kernels.items())),
+        "generated_cpu_events": dict(native),
+        "evidence": "runtime launch/graph-kernel ledger matched to compiler implementation identities",
+    }
 
 
 def verify_residency(trace: str, steps: int) -> dict[str, int | str]:
@@ -280,20 +334,38 @@ def verify_residency(trace: str, steps: int) -> dict[str, int | str]:
     # A host statement may also take a field for itself in every stage without ending the stay. A field is
     # an array at least half as large as the largest on the device. Each may come back once when the stay
     # ends and once for an output; beyond that, one a step is far below what a statement of the step costs.
-    largest = max((int(size) for size in re.findall(r"^FORT_SCOPED allocate .*? bytes=(\d+)\b", trace, re.MULTILINE)),
-                  default=0)
-    downloads = [handle for size, handle in re.findall(
-        r"^FORT_SCOPED download .*? bytes=(\d+)\b.*? buffer_handle=(\d+)\b", trace, re.MULTILINE)
-        if largest and 2 * int(size) >= largest]
+    largest = max(
+        (int(size) for size in re.findall(r"^FORT_SCOPED allocate .*? bytes=(\d+)\b", trace, re.MULTILINE)), default=0
+    )
+    downloads = [
+        handle
+        for size, handle in re.findall(
+            r"^FORT_SCOPED download .*? bytes=(\d+)\b.*? buffer_handle=(\d+)\b", trace, re.MULTILINE
+        )
+        if largest and 2 * int(size) >= largest
+    ]
     if len(downloads) > 2 * len(set(downloads)) + steps:
-        raise ValueError(f"Fields came back from the device {len(downloads)} times in {steps} time steps, "
-                         f"{len(set(downloads))} different ones")
-    return {"epochs": epochs, "device_pressure_solves": solves, "field_downloads": len(downloads),
-            "evidence": "storage generations, external commits and downloads of the runtime ledger"}
+        raise ValueError(
+            f"Fields came back from the device {len(downloads)} times in {steps} time steps, "
+            f"{len(set(downloads))} different ones"
+        )
+    return {
+        "epochs": epochs,
+        "device_pressure_solves": solves,
+        "field_downloads": len(downloads),
+        "evidence": "storage generations, external commits and downloads of the runtime ledger",
+    }
 
 
-def application_environment(threads: int, gpu: str, cache: Path | None, *, traced: bool,
-                            resident_threads: int | None = None, device_budget: str | None = None) -> dict[str, str]:
+def application_environment(
+    threads: int,
+    gpu: str,
+    cache: Path | None,
+    *,
+    traced: bool,
+    resident_threads: int | None = None,
+    device_budget: str | None = None,
+) -> dict[str, str]:
     """The environment of one application run.
 
     ``threads`` is the OpenMP count the application starts with, the same for the native and the GPU
@@ -302,10 +374,19 @@ def application_environment(threads: int, gpu: str, cache: Path | None, *, trace
     may hold; without it the run takes what the device has free.
     """
     # No inherited application, runtime or solver switches.
-    env = {name: value for name, value in os.environ.items()
-           if not name.startswith(("ELMM_", "FORT_", "POISSON_", "VKFFT_")) and name not in {"CUDA_LAUNCH_BLOCKING", "LD_PRELOAD"}}
-    env.update(OMP_NUM_THREADS=str(threads), OMP_DYNAMIC="FALSE", OMP_SCHEDULE="static",
-               OPENBLAS_NUM_THREADS="1", MKL_NUM_THREADS="1")
+    env = {
+        name: value
+        for name, value in os.environ.items()
+        if not name.startswith(("ELMM_", "FORT_", "POISSON_", "VKFFT_"))
+        and name not in {"CUDA_LAUNCH_BLOCKING", "LD_PRELOAD"}
+    }
+    env.update(
+        OMP_NUM_THREADS=str(threads),
+        OMP_DYNAMIC="FALSE",
+        OMP_SCHEDULE="static",
+        OPENBLAS_NUM_THREADS="1",
+        MKL_NUM_THREADS="1",
+    )
     if traced:
         env.update(FORT_RUNTIME_TRACE="1", FORT_OFFLOAD_TRACE="1")
     if resident_threads is not None:
@@ -318,17 +399,22 @@ def application_environment(threads: int, gpu: str, cache: Path | None, *, trace
     return env
 
 
-def run_application(binary: str, config: Path, configuration: Mapping[str, Any], directory: Path,
-                    env: Mapping[str, str], timeout: float,
-                    expected_steps: int | None = None) -> tuple[dict[str, Any], dict[str, VTK], str]:
+def run_application(
+    binary: str,
+    config: Path,
+    configuration: Mapping[str, Any],
+    directory: Path,
+    env: Mapping[str, str],
+    timeout: float,
+    expected_steps: int | None = None,
+) -> tuple[dict[str, Any], dict[str, VTK], str]:
     shutil.copytree(config, directory, ignore=shutil.ignore_patterns("output"))
     argv = [str(binary), *configuration["runtime_arguments"]]
     elapsed = command(argv, cwd=directory, env=env, log=directory / "application.log", timeout=timeout)
     log = (directory / "application.log").read_text(errors="replace")
     timing = validate_log(log, configuration["expected_max_steps"], expected_completed_steps=expected_steps)
     vtk = read_outputs(directory / "output", read_vtk)
-    return {"directory": str(directory), "argv": argv, "wall_seconds": elapsed,
-            "application_timing": timing}, vtk, log
+    return {"directory": str(directory), "argv": argv, "wall_seconds": elapsed, "application_timing": timing}, vtk, log
 
 
 def compare_vtks(reference: Mapping[str, VTK], actual: Mapping[str, VTK], *, precision: str = "dp") -> dict[str, Any]:
@@ -351,8 +437,9 @@ def field_policy(precision: str = "dp") -> FieldPolicy:
     return {**FIELD_POLICY, "dtype": "float64"}
 
 
-def read_fields(directory: Path, expected_count: int | None = None, *,
-                policy: FieldPolicy = FIELD_POLICY) -> dict[str, Field]:
+def read_fields(
+    directory: Path, expected_count: int | None = None, *, policy: FieldPolicy = FIELD_POLICY
+) -> dict[str, Field]:
     paths = {path.name for path in directory.glob("fields-*.bin")}
     if not REQUIRED_FIELDS.issubset(paths):
         raise ValueError("Missing required full-precision diagnostic fields")
@@ -361,8 +448,12 @@ def read_fields(directory: Path, expected_count: int | None = None, *,
     return fields(directory, active_policy)
 
 
-def compare_long_vectors(reference: npt.NDArray[Any] | Sequence[float], actual: npt.NDArray[Any] | Sequence[float], *,
-                         criterion: str = "relative_l2") -> Check:
+def compare_long_vectors(
+    reference: npt.NDArray[Any] | Sequence[float],
+    actual: npt.NDArray[Any] | Sequence[float],
+    *,
+    criterion: str = "relative_l2",
+) -> Check:
     reference = np.asarray(reference, dtype=np.float64)
     actual = np.asarray(actual, dtype=np.float64)
     if reference.shape != actual.shape:
@@ -370,21 +461,36 @@ def compare_long_vectors(reference: npt.NDArray[Any] | Sequence[float], actual: 
     if criterion not in {"relative_l2", "pointwise", "exact"}:
         raise ValueError("Unknown long-run comparison criterion")
     if not np.all(np.isfinite(reference)) or not np.all(np.isfinite(actual)):
-        return {"passed": False, "values": int(reference.size), "criterion": criterion,
-                "relative_l2": None, "max_absolute_error": None, "reason": "nonfinite input"}
+        return {
+            "passed": False,
+            "values": int(reference.size),
+            "criterion": criterion,
+            "relative_l2": None,
+            "max_absolute_error": None,
+            "reason": "nonfinite input",
+        }
     with np.errstate(over="ignore", invalid="ignore", divide="ignore"):
         error = actual - reference
         maximum = float(np.max(np.abs(error), initial=0))
         peak = float(np.max(np.abs(reference), initial=0))
     if not math.isfinite(maximum):
-        return {"passed": False, "values": int(reference.size), "criterion": criterion,
-                "relative_l2": None, "max_absolute_error": None, "reason": "nonfinite error"}
+        return {
+            "passed": False,
+            "values": int(reference.size),
+            "criterion": criterion,
+            "relative_l2": None,
+            "max_absolute_error": None,
+            "reason": "nonfinite error",
+        }
     relative = peak_relative = None
     if peak:
         with np.errstate(over="ignore", invalid="ignore", divide="ignore"):
             peak_ratio = float(np.divide(maximum, peak))
-            relative_ratio = (peak_ratio * float(np.linalg.norm(error / maximum))
-                              / float(np.linalg.norm(reference / peak))) if maximum else 0.0
+            relative_ratio = (
+                (peak_ratio * float(np.linalg.norm(error / maximum)) / float(np.linalg.norm(reference / peak)))
+                if maximum
+                else 0.0
+            )
         peak_relative = peak_ratio if math.isfinite(peak_ratio) else None
         relative = relative_ratio if math.isfinite(relative_ratio) else None
     if criterion == "exact":
@@ -393,15 +499,22 @@ def compare_long_vectors(reference: npt.NDArray[Any] | Sequence[float], actual: 
         passed = np.all(np.isclose(actual, reference, atol=FIELD_POLICY["atol"], rtol=FIELD_POLICY["rtol"]))
     else:
         passed = relative is not None and relative <= 0.01 if peak else maximum <= FIELD_POLICY["atol"]
-    return {"passed": bool(passed), "values": int(reference.size), "criterion": criterion,
-            "relative_l2": relative, "max_absolute_error": maximum,
-            "max_error_relative_to_reference_peak": peak_relative}
+    return {
+        "passed": bool(passed),
+        "values": int(reference.size),
+        "criterion": criterion,
+        "relative_l2": relative,
+        "max_absolute_error": maximum,
+        "max_error_relative_to_reference_peak": peak_relative,
+    }
 
 
 def compare_long_fields(actual: Mapping[str, Field], reference: Mapping[str, Field]) -> dict[str, dict[str, Any]]:
     pointwise = compare_fields(actual, reference, FIELD_POLICY)
-    return {name: {**compare_long_vectors(reference[name][0], values), "pointwise": pointwise[name]}
-            for name, (values, _layout) in actual.items()}
+    return {
+        name: {**compare_long_vectors(reference[name][0], values), "pointwise": pointwise[name]}
+        for name, (values, _layout) in actual.items()
+    }
 
 
 def compare_long_vtk(reference: VTK, actual: VTK) -> dict[str, Check]:
@@ -438,8 +551,9 @@ def compare_long_outputs(reference: Path, actual: Path) -> dict[str, Any]:
         candidate = observed[name]
         if path.suffix == ".vtk":
             final = name in {"out.vtk", "avg.vtk"}
-            results[name] = compare_long_vtk(read_vtk(path, require_flow_fields=final),
-                                             read_vtk(candidate, require_flow_fields=final))
+            results[name] = compare_long_vtk(
+                read_vtk(path, require_flow_fields=final), read_vtk(candidate, require_flow_fields=final)
+            )
         elif name in {"Retau.unf", "times.unf"}:
             if path.stat().st_size % 8 or candidate.stat().st_size % 8:
                 raise ValueError("Incomplete long-run output: " + name)
@@ -449,8 +563,10 @@ def compare_long_outputs(reference: Path, actual: Path) -> dict[str, Any]:
                 if original.size % 2 or changed.size % 2:
                     raise ValueError("Incomplete long-run output: " + name)
                 original, changed = original.reshape(-1, 2), changed.reshape(-1, 2)
-                results[name] = {field: compare_long_vectors(original[:, component], changed[:, component])
-                                 for component, field in enumerate(("Retau", "friction_velocity"))}
+                results[name] = {
+                    field: compare_long_vectors(original[:, component], changed[:, component])
+                    for component, field in enumerate(("Retau", "friction_velocity"))
+                }
             else:
                 results[name] = {"time": compare_long_vectors(original, changed, criterion="pointwise")}
         elif path.suffix == ".txt":
@@ -460,11 +576,15 @@ def compare_long_outputs(reference: Path, actual: Path) -> dict[str, Any]:
             results[name] = {"frame_index": compare_long_vectors(original[:, 0], changed[:, 0], criterion="exact")}
             for component in range(1, original.shape[1]):
                 results[name][f"column{component}"] = compare_long_vectors(
-                    original[:, component], changed[:, component], criterion="pointwise")
+                    original[:, component], changed[:, component], criterion="pointwise"
+                )
         else:
             results[name] = {"bytes": {"passed": path.read_bytes() == candidate.read_bytes(), "criterion": "exact"}}
-    return {"passed": all(row["passed"] for components in results.values() for row in components.values()),
-            "output_count": len(results), "files": results}
+    return {
+        "passed": all(row["passed"] for components in results.values() for row in components.values()),
+        "output_count": len(results),
+        "files": results,
+    }
 
 
 class FieldComparisonError(ValueError):
@@ -482,8 +602,9 @@ class FieldComparisonError(ValueError):
         super().__init__(prefix + "Full-precision field comparison failed: " + ", ".join(details))
 
 
-def checked_fields(actual: Mapping[str, Field], reference: Mapping[str, Field], *,
-                   policy: FieldPolicy = FIELD_POLICY) -> dict[str, dict[str, Any]]:
+def checked_fields(
+    actual: Mapping[str, Field], reference: Mapping[str, Field], *, policy: FieldPolicy = FIELD_POLICY
+) -> dict[str, dict[str, Any]]:
     result = compare_fields(actual, reference, policy)
     if not all(row["passed"] for row in result.values()):
         raise FieldComparisonError(result)
@@ -505,14 +626,23 @@ def inspect_diagnostics(directory: Path) -> None:
         comparisons[name] = {"passed": not failed, "failed_fields": failed}
     if not comparisons:
         raise ValueError("No native-repeat or resident diagnostic directory found")
-    print(json.dumps({"reference": str(directory / "native-reference"), "comparisons": comparisons},
-                     indent=2, allow_nan=False))
+    print(
+        json.dumps(
+            {"reference": str(directory / "native-reference"), "comparisons": comparisons}, indent=2, allow_nan=False
+        )
+    )
     if not all(row["passed"] for row in comparisons.values()):
         raise SystemExit(1)
 
 
-def uses_natural_channel_policy(case: str, config: Path | None, steps: int | None, *, precision: str = "dp",
-                                overrides: Mapping[str, object] | bool | None = None) -> bool:
+def uses_natural_channel_policy(
+    case: str,
+    config: Path | None,
+    steps: int | None,
+    *,
+    precision: str = "dp",
+    overrides: Mapping[str, object] | bool | None = None,
+) -> bool:
     return case == "channel" and config is None and steps is None and precision == "dp" and not overrides
 
 
@@ -529,8 +659,12 @@ def require_natural_channel(row: Mapping[str, Any], log: str, expected_steps: in
 
 def require_long_comparison(row: Mapping[str, Any], label: str) -> None:
     failures = [name for name, result in row.get("fields", {}).items() if not result["passed"]]
-    failures += [f"{name}:{component}" for name, components in row["outputs"]["files"].items()
-                 for component, result in components.items() if not result["passed"]]
+    failures += [
+        f"{name}:{component}"
+        for name, components in row["outputs"]["files"].items()
+        for component, result in components.items()
+        if not result["passed"]
+    ]
     if failures:
         details = ", ".join(failures[:3])
         if len(failures) > 3:
@@ -546,8 +680,14 @@ def run(args: argparse.Namespace) -> None:
     output.mkdir(parents=True, exist_ok=False)
     report_path = output / "report.json"
     report: dict[str, Any]
-    report = {"schema_version": 1, "status": "running", "release_qualified": False,
-              "diagnostics": [], "runs": [], "work": str(work)}
+    report = {
+        "schema_version": 1,
+        "status": "running",
+        "release_qualified": False,
+        "diagnostics": [],
+        "runs": [],
+        "work": str(work),
+    }
     write(report_path, report)
     try:
         work.mkdir(parents=True, exist_ok=False)
@@ -564,8 +704,9 @@ def run(args: argparse.Namespace) -> None:
             nsys_bin, nsys_version = find_nsys(nvcc)
         dependencies = None
         if args.app_root is None or args.vkfft is None:
-            dependencies = prepare_dependencies(work / "dependencies", application=args.app_root is None,
-                                                vkfft=args.vkfft is None)
+            dependencies = prepare_dependencies(
+                work / "dependencies", application=args.app_root is None, vkfft=args.vkfft is None
+            )
         app_root = args.app_root if args.app_root is not None else dependencies
         vkfft = args.vkfft if args.vkfft is not None else dependencies / "VkFFT"
         basis = prepare_application_basis(app_root, work / "application-basis")
@@ -573,48 +714,90 @@ def run(args: argparse.Namespace) -> None:
         source = select_configuration(application, args.case, args.config)
         advection = getattr(args, "advection", None)
         configuration = prepare_config(
-            source, work / "config", steps=args.steps, advection=advection,
-            grid=getattr(args, "grid", None), domain_size=getattr(args, "domain_size", None),
-            end_time=getattr(args, "end_time", None), cfl=getattr(args, "cfl", None),
+            source,
+            work / "config",
+            steps=args.steps,
+            advection=advection,
+            grid=getattr(args, "grid", None),
+            domain_size=getattr(args, "domain_size", None),
+            end_time=getattr(args, "end_time", None),
+            cfl=getattr(args, "cfl", None),
             re_number=getattr(args, "re", None),
         )
         natural_channel = uses_natural_channel_policy(
-            args.case, args.config, args.steps,
-            precision=precision, overrides=configuration.get("overrides"),
+            args.case,
+            args.config,
+            args.steps,
+            precision=precision,
+            overrides=configuration.get("overrides"),
         )
         fast_fp = bool(getattr(args, "fast_fp", False))
         # Between kernels the GPU run's host code is serial; a larger team only adds wake-up cost.
         # The run still starts with args.threads, like the native one, and narrows its team later.
         gpu_threads = min(getattr(args, "gpu_threads", 1), args.threads)
-        report.update(hardware=hardware, configuration=configuration, case=args.case, precision=precision,
-                      strict_fp=not fast_fp,
-                      dependencies={"application_root": str(app_root), "vkfft": str(vkfft)},
-                      source_identities={"compiler": source_identity(COMPILER / "compiler"),
-                                         "application": source_identity(APPLICATION),
-                                         "config": source_identity(work / "config"),
-                                         "solver": solver_identity(args.solver),
-                                         "runner_sha256": digest(__file__)},
-                      threads=args.threads, gpu_threads=gpu_threads,
-                      gpu_budget=getattr(args, "gpu_budget", None) or "free device memory", build_jobs=args.jobs, warmups=args.warmups, repeats=args.repeats,
-                      cache_policy=("separate initially empty diagnostic and timing caches; "
-                                    "warmups populate timing cache"),
-                      timing_scope=("complete process including startup, cache lookup or compilation, "
-                                    "output and teardown"),
-                      validation_policy=("natural-channel-componentwise-relative-l2-1-percent"
-                                         if natural_channel else (
-                                             "pointwise-1e-6-1e-5" if precision == "dp" else "pointwise-sp-1.0-1e-2"
-                                         )),
-                      validation_scope=("all full-precision fields, bounds and outputs; original time checks"
-                                        if natural_channel else
-                                        "full-precision allocated fields and bounds; final and available averaged VTK"),
-                      poisson_execution_verified=False)
+        report.update(
+            hardware=hardware,
+            configuration=configuration,
+            case=args.case,
+            precision=precision,
+            strict_fp=not fast_fp,
+            dependencies={"application_root": str(app_root), "vkfft": str(vkfft)},
+            source_identities={
+                "compiler": source_identity(COMPILER / "compiler"),
+                "application": source_identity(APPLICATION),
+                "config": source_identity(work / "config"),
+                "solver": solver_identity(args.solver),
+                "runner_sha256": digest(__file__),
+            },
+            threads=args.threads,
+            gpu_threads=gpu_threads,
+            gpu_budget=getattr(args, "gpu_budget", None) or "free device memory",
+            build_jobs=args.jobs,
+            warmups=args.warmups,
+            repeats=args.repeats,
+            cache_policy=("separate initially empty diagnostic and timing caches; warmups populate timing cache"),
+            timing_scope=("complete process including startup, cache lookup or compilation, output and teardown"),
+            validation_policy=(
+                "natural-channel-componentwise-relative-l2-1-percent"
+                if natural_channel
+                else ("pointwise-1e-6-1e-5" if precision == "dp" else "pointwise-sp-1.0-1e-2")
+            ),
+            validation_scope=(
+                "all full-precision fields, bounds and outputs; original time checks"
+                if natural_channel
+                else "full-precision allocated fields and bounds; final and available averaged VTK"
+            ),
+            poisson_execution_verified=False,
+        )
         build = work / "build"
-        build_command = [sys.executable, "-m", "compiler.resident", DESCRIPTION,
-                         "--input", f"elmm={application['elmm']}", "--input", f"PoisFFT={application['PoisFFT']}",
-                         "--input", f"solver={args.solver}", "--input", f"VkFFT={vkfft}",
-                         "--output", build, "--fortran", fortran, "--cxx", cxx, "--nvcc", nvcc,
-                         "--architecture", architecture, "--jobs", str(args.jobs),
-                         "--variant", precision]
+        build_command = [
+            sys.executable,
+            "-m",
+            "compiler.resident",
+            DESCRIPTION,
+            "--input",
+            f"elmm={application['elmm']}",
+            "--input",
+            f"PoisFFT={application['PoisFFT']}",
+            "--input",
+            f"solver={args.solver}",
+            "--input",
+            f"VkFFT={vkfft}",
+            "--output",
+            build,
+            "--fortran",
+            fortran,
+            "--cxx",
+            cxx,
+            "--nvcc",
+            nvcc,
+            "--architecture",
+            architecture,
+            "--jobs",
+            str(args.jobs),
+            "--variant",
+            precision,
+        ]
         if fast_fp:
             build_command.append("--fast-fp")
         report["build_command"] = list(map(str, build_command))
@@ -623,9 +806,9 @@ def run(args: argparse.Namespace) -> None:
         build_env.pop("LD_PRELOAD", None)
         build_env["PYTHONPATH"] = os.pathsep.join(filter(None, (str(COMPILER), build_env.get("PYTHONPATH"))))
         report["build_seconds"] = command(
-            build_command, cwd=work, env=build_env, log=output / "build.log", timeout=args.build_timeout)
-        sources = (("compiler", COMPILER / "compiler"), ("application", APPLICATION),
-                   ("config", work / "config"))
+            build_command, cwd=work, env=build_env, log=output / "build.log", timeout=args.build_timeout
+        )
+        sources = (("compiler", COMPILER / "compiler"), ("application", APPLICATION), ("config", work / "config"))
         for name, root in sources:
             if source_identity(root) != report["source_identities"][name]:
                 raise ValueError(name + " source changed during build")
@@ -639,9 +822,11 @@ def run(args: argparse.Namespace) -> None:
         report["build"] = built
         runtime_env = application_environment(args.threads, gpu["uuid"], None, traced=False)
         report["runtime_environment"] = {
-            key: value for key, value in runtime_env.items()
-            if key.startswith(("OMP_", "GOMP_", "KMP_", "OPENBLAS_", "MKL_")) or
-            key in ("CUDA_VISIBLE_DEVICES", "LD_LIBRARY_PATH")}
+            key: value
+            for key, value in runtime_env.items()
+            if key.startswith(("OMP_", "GOMP_", "KMP_", "OPENBLAS_", "MKL_"))
+            or key in ("CUDA_VISIBLE_DEVICES", "LD_LIBRARY_PATH")
+        }
         binaries = built["binaries"]
         identities = [*binaries.values(), *built["libraries"].values()]
 
@@ -661,12 +846,18 @@ def run(args: argparse.Namespace) -> None:
             verify_binaries()
             print("Starting diagnostic:", name, flush=True)
             is_gpu = mode == "resident"
-            env = application_environment(args.threads, gpu["uuid"], caches["diagnostic"] if is_gpu else None,
-                                          traced=is_gpu, resident_threads=gpu_threads if is_gpu else None,
-                                          device_budget=getattr(args, "gpu_budget", None) if is_gpu else None)
+            env = application_environment(
+                args.threads,
+                gpu["uuid"],
+                caches["diagnostic"] if is_gpu else None,
+                traced=is_gpu,
+                resident_threads=gpu_threads if is_gpu else None,
+                device_budget=getattr(args, "gpu_budget", None) if is_gpu else None,
+            )
             binary = binaries["ELMM-full20" if is_gpu else "ELMM-native-full20"]["path"]
-            row, vtk, log = run_application(binary, work / "config", configuration, output / "diagnostics" / name,
-                                            env, args.timeout, expected_steps)
+            row, vtk, log = run_application(
+                binary, work / "config", configuration, output / "diagnostics" / name, env, args.timeout, expected_steps
+            )
             row.update(mode=mode, traced=is_gpu, timing_sample=False)
             report["diagnostics"].append(row)
             if natural_channel:
@@ -683,8 +874,11 @@ def run(args: argparse.Namespace) -> None:
                 reference_directory = Path(row["directory"])
                 expected_steps = row["application_timing"]["completed_steps"]
                 if natural_channel:
-                    outputs = {str(path.relative_to(reference_directory / "output"))
-                               for path in (reference_directory / "output").rglob("*") if path.is_file()}
+                    outputs = {
+                        str(path.relative_to(reference_directory / "output"))
+                        for path in (reference_directory / "output").rglob("*")
+                        if path.is_file()
+                    }
                     if set(reference_fields) != NATURAL_CHANNEL_FIELDS or outputs != NATURAL_CHANNEL_OUTPUTS:
                         raise ValueError("Natural channel reference is missing approved fields or outputs")
             elif natural_channel:
@@ -713,7 +907,8 @@ def run(args: argparse.Namespace) -> None:
                 )
             if is_gpu:
                 row["gpu_activity"] = verify_resident_execution(
-                    packages, log, ["subgrid::sgs_sigma_uniform", "dynamics::convection"])
+                    packages, log, ["subgrid::sgs_sigma_uniform", "dynamics::convection"]
+                )
                 row["residency"] = verify_residency(log, row["application_timing"]["completed_steps"])
             write(report_path, report)
             print("Completed diagnostic:", name, "steps", row["application_timing"]["completed_steps"], flush=True)
@@ -723,16 +918,21 @@ def run(args: argparse.Namespace) -> None:
             for mode in order:
                 verify_binaries()
                 is_gpu = mode == "resident"
-                env = application_environment(args.threads, gpu["uuid"], caches["timing"] if is_gpu else None,
-                                              traced=False, resident_threads=gpu_threads if is_gpu else None,
-                                              device_budget=getattr(args, "gpu_budget", None) if is_gpu else None)
+                env = application_environment(
+                    args.threads,
+                    gpu["uuid"],
+                    caches["timing"] if is_gpu else None,
+                    traced=False,
+                    resident_threads=gpu_threads if is_gpu else None,
+                    device_budget=getattr(args, "gpu_budget", None) if is_gpu else None,
+                )
                 binary = binaries["ELMM" if is_gpu else "ELMM-native"]["path"]
                 directory = output / "runs" / f"round-{round_number:02}" / mode
                 print("Starting", mode, "round", round_number, flush=True)
-                row, vtk, log = run_application(binary, work / "config", configuration, directory,
-                                                env, args.timeout, expected_steps)
-                row.update(mode=mode, round=round_number, warmup=round_number < args.warmups,
-                           traced=False)
+                row, vtk, log = run_application(
+                    binary, work / "config", configuration, directory, env, args.timeout, expected_steps
+                )
+                row.update(mode=mode, round=round_number, warmup=round_number < args.warmups, traced=False)
                 report["runs"].append(row)
                 if natural_channel:
                     if reference_directory is None:
@@ -743,15 +943,19 @@ def run(args: argparse.Namespace) -> None:
                     require_long_comparison(row, f"round {round_number} {mode}")
                 else:
                     row["vtk"] = (
-                    compare_vtks(reference_vtk, vtk)
-                    if precision == "dp"
-                    else compare_vtks(reference_vtk, vtk, precision=precision)
-                )
+                        compare_vtks(reference_vtk, vtk)
+                        if precision == "dp"
+                        else compare_vtks(reference_vtk, vtk, precision=precision)
+                    )
                 write(report_path, report)
                 timing: Mapping[str, Any] = row.get("application_timing") or {}
                 if all(timing.get(key) is not None for _phase, key in PHASE_KEYS):
                     print(
-                        mode, "round", round_number, "seconds", round(row["wall_seconds"], 3),
+                        mode,
+                        "round",
+                        round_number,
+                        "seconds",
+                        round(row["wall_seconds"], 3),
                         f"(init={timing['initialization_seconds']:.3f}s",
                         f"loop={timing['loop_seconds']:.3f}s",
                         f"fin={timing['finalization_seconds']:.3f}s)",
@@ -784,30 +988,51 @@ def run(args: argparse.Namespace) -> None:
             if nsys_steps is not None:
                 nsys_config_dir = work / "nsys-config"
                 nsys_configuration = prepare_config(
-                    source, nsys_config_dir, steps=nsys_steps, advection=advection,
-                    grid=getattr(args, "grid", None), domain_size=getattr(args, "domain_size", None),
-                    end_time=getattr(args, "end_time", None), cfl=getattr(args, "cfl", None),
+                    source,
+                    nsys_config_dir,
+                    steps=nsys_steps,
+                    advection=advection,
+                    grid=getattr(args, "grid", None),
+                    domain_size=getattr(args, "domain_size", None),
+                    end_time=getattr(args, "end_time", None),
+                    cfl=getattr(args, "cfl", None),
                     re_number=getattr(args, "re", None),
                 )
             else:
                 nsys_config_dir = work / "config"
                 nsys_configuration = configuration
             nsys_env = application_environment(
-                args.threads, gpu["uuid"], caches["timing"],
-                traced=False, resident_threads=gpu_threads,
+                args.threads,
+                gpu["uuid"],
+                caches["timing"],
+                traced=False,
+                resident_threads=gpu_threads,
                 device_budget=getattr(args, "gpu_budget", None),
             )
-            print("Starting Nsight Systems profile (resident)",
-                  f"steps<={nsys_steps}" if nsys_steps is not None else "full case", flush=True)
+            print(
+                "Starting Nsight Systems profile (resident)",
+                f"steps<={nsys_steps}" if nsys_steps is not None else "full case",
+                flush=True,
+            )
             # The comparison above stands on its own: a profile that fails is reported, not fatal.
             try:
                 nsys_result = run_nsys_profile(
-                    nsys_bin, binaries["ELMM"]["path"], nsys_config_dir, nsys_configuration,
-                    output / "nsys", nsys_env, args.timeout, steps_cap=nsys_steps,
+                    nsys_bin,
+                    binaries["ELMM"]["path"],
+                    nsys_config_dir,
+                    nsys_configuration,
+                    output / "nsys",
+                    nsys_env,
+                    args.timeout,
+                    steps_cap=nsys_steps,
                 )
             except (RuntimeError, ValueError, OSError, subprocess.TimeoutExpired) as error:
-                report["nsys"] = {"executable": str(nsys_bin), "version": nsys_version, "steps_cap": nsys_steps,
-                                  "error": f"{type(error).__name__}: {error}"}
+                report["nsys"] = {
+                    "executable": str(nsys_bin),
+                    "version": nsys_version,
+                    "steps_cap": nsys_steps,
+                    "error": f"{type(error).__name__}: {error}",
+                }
                 print("Nsight Systems profile failed:", error, flush=True)
             else:
                 nsys_result["version"] = nsys_version
@@ -839,28 +1064,53 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser.add_argument("--case", choices=("channel-simple", "channel"), default="channel-simple")
     parser.add_argument("--config", type=Path)
     parser.add_argument("--steps", type=int)
-    parser.add_argument("--precision", choices=("dp", "sp"), default="dp",
-                        help="Floating-point precision: dp (double, default) or sp (single)")
-    parser.add_argument("--fast-fp", action="store_true",
-                        help="Opt in to FMA contraction and fast CUDA div/sqrt instead of strict no-FMA flags")
-    parser.add_argument("--nsys", action="store_true",
-                        help="Run an isolated Nsight Systems (nsys) profile of the resident GPU binary after timing runs")
-    parser.add_argument("--nsys-steps", type=int, metavar="N",
-                        help="Cap timesteps for the isolated Nsight Systems profile (implies --nsys)")
+    parser.add_argument(
+        "--precision",
+        choices=("dp", "sp"),
+        default="dp",
+        help="Floating-point precision: dp (double, default) or sp (single)",
+    )
+    parser.add_argument(
+        "--fast-fp",
+        action="store_true",
+        help="Opt in to FMA contraction and fast CUDA div/sqrt instead of strict no-FMA flags",
+    )
+    parser.add_argument(
+        "--nsys",
+        action="store_true",
+        help="Run an isolated Nsight Systems (nsys) profile of the resident GPU binary after timing runs",
+    )
+    parser.add_argument(
+        "--nsys-steps",
+        type=int,
+        metavar="N",
+        help="Cap timesteps for the isolated Nsight Systems profile (implies --nsys)",
+    )
     parser.add_argument("--grid", help="Override grid cell counts as NXxNYxNZ or NX,NY,NZ")
     parser.add_argument("--domain-size", help="Override domain lengths as LXxLYxLZ or LX,LY,LZ")
     parser.add_argument("--end-time", type=float, help="Override time_stepping.conf end_time")
     parser.add_argument("--cfl", type=float, help="Override time_stepping.conf CFL")
     parser.add_argument("--advection", type=int, choices=(2, 4, 5, 6), help="Override main.conf advection method")
     parser.add_argument("--re", type=float, help="Override main.conf Reynolds number Re")
-    parser.add_argument("--threads", type=int, default=4,
-                        help="OpenMP threads both runs start with (the initial state depends on the count)")
-    parser.add_argument("--gpu-threads", type=int, default=1,
-                        help="OpenMP threads of the GPU run while its fields are on the device; its host code "
-                             "is serial between kernels, and a larger team only adds wake-up cost")
-    parser.add_argument("--gpu-budget", metavar="BYTES",
-                        help="Device memory the GPU run may hold: bytes, or a count with K, M or G "
-                             "(default: what the device has free, less a reserve)")
+    parser.add_argument(
+        "--threads",
+        type=int,
+        default=4,
+        help="OpenMP threads both runs start with (the initial state depends on the count)",
+    )
+    parser.add_argument(
+        "--gpu-threads",
+        type=int,
+        default=1,
+        help="OpenMP threads of the GPU run while its fields are on the device; its host code "
+        "is serial between kernels, and a larger team only adds wake-up cost",
+    )
+    parser.add_argument(
+        "--gpu-budget",
+        metavar="BYTES",
+        help="Device memory the GPU run may hold: bytes, or a count with K, M or G "
+        "(default: what the device has free, less a reserve)",
+    )
     parser.add_argument("--jobs", type=int, default=4)
     parser.add_argument("--repeats", type=int, default=7)
     parser.add_argument("--warmups", type=int, default=1)
@@ -873,8 +1123,12 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser.add_argument("--nvcc", default=os.environ.get("NVCC"))
     parser.add_argument("--arch", default="auto")
     parser.add_argument("--gpu")
-    parser.add_argument("--inspect-diagnostics", type=Path, metavar="DIR",
-                        help="compare saved diagnostic dumps without rerunning the application")
+    parser.add_argument(
+        "--inspect-diagnostics",
+        type=Path,
+        metavar="DIR",
+        help="compare saved diagnostic dumps without rerunning the application",
+    )
     args = parser.parse_args(argv)
     if args.inspect_diagnostics is not None:
         inspect_diagnostics(args.inspect_diagnostics)
@@ -895,15 +1149,21 @@ def main(argv: Sequence[str] | None = None) -> None:
         if value is not None and (not math.isfinite(value) or value <= 0):
             parser.error(f"{flag} must be a positive finite number")
     if args.timeout is None:
-        has_overrides = any(
-            getattr(args, key) is not None
-            for key in ("grid", "domain_size", "end_time", "cfl", "advection", "re")
-        ) or args.precision != "dp"
-        args.timeout = 3600 if uses_natural_channel_policy(
-            args.case, args.config, args.steps, precision=args.precision, overrides=has_overrides
-        ) else 900
-    if min(args.threads, args.gpu_threads, args.jobs, args.repeats, args.timeout, args.build_timeout) < 1 \
-            or args.warmups < 0:
+        has_overrides = (
+            any(getattr(args, key) is not None for key in ("grid", "domain_size", "end_time", "cfl", "advection", "re"))
+            or args.precision != "dp"
+        )
+        args.timeout = (
+            3600
+            if uses_natural_channel_policy(
+                args.case, args.config, args.steps, precision=args.precision, overrides=has_overrides
+            )
+            else 900
+        )
+    if (
+        min(args.threads, args.gpu_threads, args.jobs, args.repeats, args.timeout, args.build_timeout) < 1
+        or args.warmups < 0
+    ):
         parser.error("threads, jobs, repeats and timeouts must be positive; warmups must be nonnegative")
     if args.gpu_budget is not None and not re.fullmatch(r"[1-9][0-9]*[KkMmGg]?", args.gpu_budget):
         parser.error("gpu-budget must be a positive count of bytes, optionally with K, M or G")
