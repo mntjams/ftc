@@ -24,8 +24,8 @@ git commit --no-verify
 
 To invoke the linter and formatter manually use
 ```bash
-python -m ruff check compiler
-python -m ruff format --check compiler
+python -m ruff check .
+python -m ruff format --check .
 ```
 
 Test the compiler with
