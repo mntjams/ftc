@@ -60,6 +60,20 @@ def write_declaration_source(type_spec: str) -> Source:
     """
 ```
 
+## The plain expression over the special case
+
+Write the plain expression when the special case it ignores is harmless.
+
+Why: code that handles a case nobody would notice makes the reader look for a reason that is not there.
+
+```python
+# Not this: avoids a double space when `type_spec` is empty.
+header = " ".join(word for word in ("pure", type_spec, "function f(i)") if word)
+
+# This: Fortran ignores the extra space.
+header = f"pure {type_spec} function f(i)"
+```
+
 ## Function names contain a verb
 
 A function does something, so its name starts with or contains a verb that says what it does, such as
