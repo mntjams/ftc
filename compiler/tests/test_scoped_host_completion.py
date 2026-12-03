@@ -8,7 +8,14 @@ import ctypes as c
 import pytest
 
 from compiler.tests.test_scoped_access_batch import Binding, pack
-from compiler.tests.test_scoped_runtime import RECTANGLE_LIMIT, SIZE, TOKEN, Scope, access, runtime  # noqa: F401
+from compiler.tests.test_scoped_runtime import (  # noqa: F401
+    RECTANGLE_LIMIT,
+    SIZE,
+    TOKEN,
+    Scope,
+    access,
+    runtime,
+)
 
 
 class CompletionStats(c.Structure):
@@ -28,14 +35,25 @@ class CompletionStats(c.Structure):
 
 @pytest.fixture
 def completions(runtime):
-    runtime.fort_scope_completion_stats_get_v1.argtypes = [TOKEN, c.POINTER(CompletionStats)]
-    runtime.fort_scope_access_begin_v1.argtypes = [TOKEN, c.POINTER(Binding), SIZE, c.c_int, c.POINTER(c.c_void_p)]
+    runtime.fort_scope_completion_stats_get_v1.argtypes = [
+        TOKEN,
+        c.POINTER(CompletionStats),
+    ]
+    runtime.fort_scope_access_begin_v1.argtypes = [
+        TOKEN,
+        c.POINTER(Binding),
+        SIZE,
+        c.c_int,
+        c.POINTER(c.c_void_p),
+    ]
     return runtime
 
 
 def stats(scope):
     out = CompletionStats()
-    scope.check(scope.lib.fort_scope_completion_stats_get_v1(scope.handle, c.byref(out)))
+    scope.check(
+        scope.lib.fort_scope_completion_stats_get_v1(scope.handle, c.byref(out))
+    )
     assert out.version == 1
     return out
 
@@ -65,7 +83,9 @@ def test_host_task_on_disjoint_resource_does_not_wait(completions):
 
 
 @pytest.mark.native
-def test_pending_upload_allows_host_reads_and_disjoint_writes_but_fences_overlap(completions):
+def test_pending_upload_allows_host_reads_and_disjoint_writes_but_fences_overlap(
+    completions,
+):
     scope = Scope(completions)
     host, handle = register(scope, 1)
     middle = [([2], [6])]
@@ -100,13 +120,21 @@ def test_one_upload_batch_shares_completion_for_all_resources(completions):
     arrays = [register(scope, identity) for identity in range(1, 6)]
     bindings = pack(*[(handle, access(flags=1)) for _, handle in arrays])
     pointers = (c.c_void_p * len(arrays))()
-    scope.check(completions.fort_scope_access_begin_v1(scope.handle, bindings, len(bindings), 1, pointers))
+    scope.check(
+        completions.fort_scope_access_begin_v1(
+            scope.handle, bindings, len(bindings), 1, pointers
+        )
+    )
     for _, handle in arrays:
         scope.gpu_end(handle)
     assert stats(scope).event_records == 1
     writes = pack(*[(handle, access(flags=6)) for _, handle in arrays])
     before = scope.stats().waits
-    scope.check(completions.fort_scope_access_begin_v1(scope.handle, writes, len(writes), 0, None))
+    scope.check(
+        completions.fort_scope_access_begin_v1(
+            scope.handle, writes, len(writes), 0, None
+        )
+    )
     assert scope.stats().waits == before + 1
     assert stats(scope).event_waits == 1
     for _, handle in arrays:
@@ -123,14 +151,22 @@ def test_host_only_tasks_need_no_completion_tokens(completions):
         host[0] += 1
         scope.cpu_end(handle)
     result = stats(scope)
-    assert result.event_records == result.created_events == result.event_waits == result.stream_waits == 0
+    assert (
+        result.event_records
+        == result.created_events
+        == result.event_waits
+        == result.stream_waits
+        == 0
+    )
     assert result.independent_host_tasks == 5
     scope.close()
 
 
 @pytest.mark.native
 @pytest.mark.parametrize("destination", ["host", "device"])
-def test_readonly_fragmentation_reconciliation_preserves_original_mirror(completions, destination):
+def test_readonly_fragmentation_reconciliation_preserves_original_mirror(
+    completions, destination
+):
     scope = Scope(completions)
     size = 4 * RECTANGLE_LIMIT
     host = (c.c_double * size)(*range(size))
@@ -139,14 +175,18 @@ def test_readonly_fragmentation_reconciliation_preserves_original_mirror(complet
     points = [([2 * i], [2 * i + 1]) for i in range(RECTANGLE_LIMIT)]
     if destination == "host":
         for lo, hi in points:
-            device = scope.gpu(handle, access(write=[(lo, hi)], overwrite=[(lo, hi)]))
+            device = scope.gpu(
+                handle, access(write=[(lo, hi)], overwrite=[(lo, hi)])
+            )
             device[lo[0]] = 1000 + lo[0]
             scope.gpu_end(handle)
         scope.cpu_begin(handle, access(flags=1))
         scope.cpu_end(handle)
         before = scope.stats().upload_bytes
         device = scope.gpu(handle, access(read=points))
-        assert [device[lo[0]] for lo, _ in points] == [1000 + lo[0] for lo, _ in points]
+        assert [device[lo[0]] for lo, _ in points] == [
+            1000 + lo[0] for lo, _ in points
+        ]
         scope.gpu_end(handle)
         assert scope.stats().upload_bytes == before
     else:
@@ -155,14 +195,18 @@ def test_readonly_fragmentation_reconciliation_preserves_original_mirror(complet
             device[i] = 1000 + i
         scope.gpu_end(handle)
         for lo, hi in points:
-            scope.cpu_begin(handle, access(write=[(lo, hi)], overwrite=[(lo, hi)]))
+            scope.cpu_begin(
+                handle, access(write=[(lo, hi)], overwrite=[(lo, hi)])
+            )
             host[lo[0]] = 2000 + lo[0]
             scope.cpu_end(handle)
         scope.gpu(handle, access(flags=1))
         scope.gpu_end(handle)
         before = scope.stats().download_bytes
         scope.cpu_begin(handle, access(read=points))
-        assert [host[lo[0]] for lo, _ in points] == [2000 + lo[0] for lo, _ in points]
+        assert [host[lo[0]] for lo, _ in points] == [
+            2000 + lo[0] for lo, _ in points
+        ]
         scope.cpu_end(handle)
         assert scope.stats().download_bytes == before
     assert scope.stats().reconciliations >= 1

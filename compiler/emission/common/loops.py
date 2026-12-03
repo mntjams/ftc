@@ -4,8 +4,19 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from compiler.emission.common.c_family import indent, render_assignment, render_expression, wide_iterator_name
-from compiler.emission.common.names import extent_name, lower_name, ordinal_name, stride_name, upper_name
+from compiler.emission.common.c_family import (
+    indent,
+    render_assignment,
+    render_expression,
+    wide_iterator_name,
+)
+from compiler.emission.common.names import (
+    extent_name,
+    lower_name,
+    ordinal_name,
+    stride_name,
+    upper_name,
+)
 from compiler.ir import Assignment, Block, If, Loop
 
 if TYPE_CHECKING:
@@ -13,10 +24,16 @@ if TYPE_CHECKING:
 
 
 def _loop_step(loop: Loop) -> str:
-    return str(loop.step) if isinstance(loop.step, int) else render_expression(loop.step)
+    return (
+        str(loop.step)
+        if isinstance(loop.step, int)
+        else render_expression(loop.step)
+    )
 
 
-def loop_snapshot(loop: Loop, suffix: str, active: str | None = None, *, device: bool = False) -> list[str]:
+def loop_snapshot(
+    loop: Loop, suffix: str, active: str | None = None, *, device: bool = False
+) -> list[str]:
     """Evaluate bounds once and count positive or negative Fortran DO trips."""
     lower = lower_name(suffix)
     upper = upper_name(suffix)
@@ -26,7 +43,13 @@ def loop_snapshot(loop: Loop, suffix: str, active: str | None = None, *, device:
     def evaluate(expression: str) -> str:
         return f"({active}) ? ({expression}) : 0" if active else expression
 
-    location = str(loop.location).replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n").replace("\r", "\\r")
+    location = (
+        str(loop.location)
+        .replace("\\", "\\\\")
+        .replace('"', '\\"')
+        .replace("\n", "\\n")
+        .replace("\r", "\\r")
+    )
     lines = [
         f"const int {lower} = {evaluate(render_expression(loop.lower))};",
         f"const int {upper} = {evaluate(render_expression(loop.upper))};",
@@ -34,9 +57,15 @@ def loop_snapshot(loop: Loop, suffix: str, active: str | None = None, *, device:
     ]
     condition = f"({active}) && {stride} == 0" if active else f"{stride} == 0"
     failure = (
-        [f'    printf("%s\\n", "{location}: DO stride must be nonzero");', '    asm("trap;");']
+        [
+            f'    printf("%s\\n", "{location}: DO stride must be nonzero");',
+            '    asm("trap;");',
+        ]
         if device
-        else [f'    std::cerr << "{location}: DO stride must be nonzero" << std::endl;', "    std::abort();"]
+        else [
+            f'    std::cerr << "{location}: DO stride must be nonzero" << std::endl;',
+            "    std::abort();",
+        ]
     )
     lines.extend(
         [
@@ -66,8 +95,13 @@ def mapped_coordinates(region: ParallelRegion) -> list[str]:
     lines: list[str] = []
     for axis, loop in enumerate(region.loops):
         ordinal = ordinal_name(axis)
-        lines.append(f"const int {loop.iterator.cpp_name} = {iteration_value(str(axis), ordinal)};")
-        if region.addressing is not None and loop.iterator in region.addressing.wide_iterators:
+        lines.append(
+            f"const int {loop.iterator.cpp_name} = {iteration_value(str(axis), ordinal)};"
+        )
+        if (
+            region.addressing is not None
+            and loop.iterator in region.addressing.wide_iterators
+        ):
             lines.append(
                 f"const long long {wide_iterator_name(loop.iterator)} = {_wide_iteration_value(str(axis), ordinal)};"
             )
@@ -85,17 +119,40 @@ def sequential_block(
     lines: list[str] = []
     for statement in block.statements:
         if isinstance(statement, Assignment):
-            lines.extend(indent([render_assignment(statement, addressing=addressing)], depth))
+            lines.extend(
+                indent(
+                    [render_assignment(statement, addressing=addressing)], depth
+                )
+            )
             continue
         if isinstance(statement, If):
-            lines.extend(indent([f"if ({render_expression(statement.condition, addressing=addressing)}) {{"], depth))
             lines.extend(
-                sequential_block(statement.then_body, depth + 1, counter, device=device, addressing=addressing)
+                indent(
+                    [
+                        f"if ({render_expression(statement.condition, addressing=addressing)}) {{"
+                    ],
+                    depth,
+                )
+            )
+            lines.extend(
+                sequential_block(
+                    statement.then_body,
+                    depth + 1,
+                    counter,
+                    device=device,
+                    addressing=addressing,
+                )
             )
             if statement.else_body.statements:
                 lines.extend(indent(["} else {"], depth))
                 lines.extend(
-                    sequential_block(statement.else_body, depth + 1, counter, device=device, addressing=addressing)
+                    sequential_block(
+                        statement.else_body,
+                        depth + 1,
+                        counter,
+                        device=device,
+                        addressing=addressing,
+                    )
                 )
             lines.extend(indent(["}"], depth))
             continue
@@ -103,7 +160,9 @@ def sequential_block(
         counter[0] += 1
         ordinal = ordinal_name(suffix)
         lines.extend(indent(["{"], depth))
-        lines.extend(indent(loop_snapshot(statement, suffix, device=device), depth + 1))
+        lines.extend(
+            indent(loop_snapshot(statement, suffix, device=device), depth + 1)
+        )
         lines.extend(
             indent(
                 [
@@ -113,7 +172,15 @@ def sequential_block(
                 depth + 1,
             )
         )
-        lines.extend(sequential_block(statement.body, depth + 2, counter, device=device, addressing=addressing))
+        lines.extend(
+            sequential_block(
+                statement.body,
+                depth + 2,
+                counter,
+                device=device,
+                addressing=addressing,
+            )
+        )
         lines.extend(
             indent(
                 [

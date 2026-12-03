@@ -8,7 +8,16 @@ import subprocess
 
 import pytest
 
-from compiler.tests.test_scoped_runtime import RUNTIME, SIZE, TOKEN, Access, Layout, Scope, Stats, access
+from compiler.tests.test_scoped_runtime import (
+    RUNTIME,
+    SIZE,
+    TOKEN,
+    Access,
+    Layout,
+    Scope,
+    Stats,
+    access,
+)
 
 
 class Binding(c.Structure):
@@ -91,9 +100,21 @@ extern "C" int entry_export(fort_scope_t context, fort_buffer_t handle, fort_sco
     lib.fort_scope_error.restype = c.c_char_p
     signatures = {
         "create": [c.c_int, c.POINTER(TOKEN)],
-        "register": [TOKEN, TOKEN, TOKEN, c.POINTER(Layout), c.c_int, c.POINTER(TOKEN)],
+        "register": [
+            TOKEN,
+            TOKEN,
+            TOKEN,
+            c.POINTER(Layout),
+            c.c_int,
+            c.POINTER(TOKEN),
+        ],
         "set_device_budget": [TOKEN, SIZE],
-        "device_begin": [TOKEN, TOKEN, c.POINTER(Access), c.POINTER(c.c_void_p)],
+        "device_begin": [
+            TOKEN,
+            TOKEN,
+            c.POINTER(Access),
+            c.POINTER(c.c_void_p),
+        ],
         "host_begin": [TOKEN, TOKEN, c.POINTER(Access)],
         "device_end": [TOKEN, TOKEN],
         "host_end": [TOKEN, TOKEN],
@@ -102,27 +123,45 @@ extern "C" int entry_export(fort_scope_t context, fort_buffer_t handle, fort_sco
         "close": [TOKEN],
         "wait": [TOKEN],
         "stats_get": [TOKEN, c.POINTER(Stats)],
-        "access_begin_v1": [TOKEN, c.POINTER(Binding), SIZE, c.c_int, c.POINTER(c.c_void_p)],
+        "access_begin_v1": [
+            TOKEN,
+            c.POINTER(Binding),
+            SIZE,
+            c.c_int,
+            c.POINTER(c.c_void_p),
+        ],
     }
     for name, signature in signatures.items():
         getattr(lib, "fort_scope_" + name).argtypes = signature
     lib.entry_read.argtypes = [TOKEN, c.POINTER(TOKEN), SIZE]
     lib.entry_rebegin.argtypes = lib.entry_cancel.argtypes = [TOKEN, TOKEN]
-    lib.entry_export.argtypes = [TOKEN, TOKEN, c.POINTER(Binding), SIZE, c.POINTER(SIZE)]
+    lib.entry_export.argtypes = [
+        TOKEN,
+        TOKEN,
+        c.POINTER(Binding),
+        SIZE,
+        c.POINTER(SIZE),
+    ]
     return lib
 
 
 def pack(*bindings):
-    return (Binding * len(bindings))(*(Binding(handle, effects) for handle, effects in bindings))
+    return (Binding * len(bindings))(
+        *(Binding(handle, effects) for handle, effects in bindings)
+    )
 
 
 def begin(scope, bindings, *, device=False, outputs=None):
-    return scope.lib.fort_scope_access_begin_v1(scope.handle, bindings, len(bindings), device, outputs)
+    return scope.lib.fort_scope_access_begin_v1(
+        scope.handle, bindings, len(bindings), device, outputs
+    )
 
 
 def register(scope, identity, *, initialized=True, count=8):
     values = (c.c_double * count)(*(identity * 10 + i for i in range(count)))
-    status, handle = scope.register(values, [count], identity=identity, initialized=initialized)
+    status, handle = scope.register(
+        values, [count], identity=identity, initialized=initialized
+    )
     scope.check(status)
     return values, handle
 
@@ -130,11 +169,15 @@ def register(scope, identity, *, initialized=True, count=8):
 @pytest.mark.native
 def test_entry_downloads_all_resources_before_one_host_wait(acquisition):
     scope = Scope(acquisition)
-    arrays = [register(scope, identity, initialized=False) for identity in range(1, 6)]
+    arrays = [
+        register(scope, identity, initialized=False) for identity in range(1, 6)
+    ]
     bindings = pack(*[(handle, access(flags=6)) for _, handle in arrays])
     pointers = (c.c_void_p * len(arrays))()
     scope.check(begin(scope, bindings, device=True, outputs=pointers))
-    for identity, ((_, handle), pointer) in enumerate(zip(arrays, pointers, strict=True), 1):
+    for identity, ((_, handle), pointer) in enumerate(
+        zip(arrays, pointers, strict=True), 1
+    ):
         device = c.cast(pointer, c.POINTER(c.c_double))
         for i in range(8):
             device[i] = identity * 100 + i
@@ -153,7 +196,9 @@ def test_entry_downloads_all_resources_before_one_host_wait(acquisition):
 
 @pytest.mark.native
 @pytest.mark.parametrize("device", [False, True])
-@pytest.mark.parametrize("failure", ["stale", "effects", "undefined", "duplicate"])
+@pytest.mark.parametrize(
+    "failure", ["stale", "effects", "undefined", "duplicate"]
+)
 def test_invalid_late_binding_changes_no_resource(acquisition, device, failure):
     scope = Scope(acquisition)
     values, first = register(scope, 1)
@@ -184,12 +229,19 @@ def test_invalid_late_binding_changes_no_resource(acquisition, device, failure):
     scope.cpu_begin(first, first_read)  # No prepared access survives the error.
     assert values[0] == 987
     scope.cpu_end(first)
-    assert acquisition.fort_scope_host_begin(scope.handle, second, c.byref(access(flags=1))) == 7
+    assert (
+        acquisition.fort_scope_host_begin(
+            scope.handle, second, c.byref(access(flags=1))
+        )
+        == 7
+    )
     scope.close()
 
 
 @pytest.mark.native
-def test_device_allocation_failure_retains_no_prepared_or_written_state(acquisition, monkeypatch):
+def test_device_allocation_failure_retains_no_prepared_or_written_state(
+    acquisition, monkeypatch
+):
     scope = Scope(acquisition)
     _, first = register(scope, 1, initialized=False)
     _, second = register(scope, 2, initialized=False)
@@ -201,7 +253,12 @@ def test_device_allocation_failure_retains_no_prepared_or_written_state(acquisit
     assert scope.stats().uploads == 0
     assert scope.stats().allocations == 1
     for handle in (first, second):
-        assert acquisition.fort_scope_host_begin(scope.handle, handle, c.byref(access(flags=1))) == 7
+        assert (
+            acquisition.fort_scope_host_begin(
+                scope.handle, handle, c.byref(access(flags=1))
+            )
+            == 7
+        )
         scope.cpu_begin(handle, access(flags=6))
         scope.check(acquisition.fort_scope_cancel_access(scope.handle, handle))
     scope.close()
@@ -214,14 +271,24 @@ def test_aggregate_budget_failure_allocates_nothing(acquisition):
     _, second = register(scope, 2)
     scope.check(acquisition.fort_scope_set_device_budget(scope.handle, 64))
     outputs = (c.c_void_p * 2)(123, 456)
-    assert begin(scope, pack((first, access(flags=1)), (second, access(flags=1))), device=True, outputs=outputs) == 4
+    assert (
+        begin(
+            scope,
+            pack((first, access(flags=1)), (second, access(flags=1))),
+            device=True,
+            outputs=outputs,
+        )
+        == 4
+    )
     assert list(outputs) == [123, 456]
     assert scope.stats().allocations == scope.stats().upload_bytes == 0
     scope.close()
 
 
 @pytest.mark.native
-def test_cancellation_preserves_partial_definedness_and_maywrite_values(acquisition):
+def test_cancellation_preserves_partial_definedness_and_maywrite_values(
+    acquisition,
+):
     scope = Scope(acquisition)
     values, first = register(scope, 1, initialized=False)
     _, second = register(scope, 2, initialized=False)
@@ -236,26 +303,45 @@ def test_cancellation_preserves_partial_definedness_and_maywrite_values(acquisit
     assert list(values)[2:6] == [1002, 1003, 1004, 1005]
     for handle in (first, second):
         scope.check(acquisition.fort_scope_cancel_access(scope.handle, handle))
-    assert acquisition.fort_scope_host_begin(scope.handle, first, c.byref(access(flags=1))) == 7
-    assert acquisition.fort_scope_host_begin(scope.handle, second, c.byref(access(flags=1))) == 7
+    assert (
+        acquisition.fort_scope_host_begin(
+            scope.handle, first, c.byref(access(flags=1))
+        )
+        == 7
+    )
+    assert (
+        acquisition.fort_scope_host_begin(
+            scope.handle, second, c.byref(access(flags=1))
+        )
+        == 7
+    )
     # Cancelled writes leave the GPU's latest values valid.
     pointer = scope.gpu(first, access(read=middle))
     assert [pointer[i] for i in range(2, 6)] == [1002, 1003, 1004, 1005]
     scope.gpu_end(first)
     scope.check(acquisition.entry_cancel(scope.handle, second))
-    assert acquisition.fort_scope_host_begin(scope.handle, second, c.byref(access(flags=1))) == 7
+    assert (
+        acquisition.fort_scope_host_begin(
+            scope.handle, second, c.byref(access(flags=1))
+        )
+        == 7
+    )
     scope.close()
 
 
 @pytest.mark.native
-def test_empty_task_does_not_wait_and_host_overwrite_fences_pending_upload(acquisition, monkeypatch):
+def test_empty_task_does_not_wait_and_host_overwrite_fences_pending_upload(
+    acquisition, monkeypatch
+):
     scope = Scope(acquisition)
     values, handle = register(scope, 1)
     pointer = scope.gpu(handle, access(flags=1))
     scope.gpu_end(handle)
     before = scope.stats().waits
     monkeypatch.setenv("FORT_SCOPE_TEST_FAIL_WAIT", "1")
-    scope.check(acquisition.fort_scope_access_begin_v1(scope.handle, None, 0, 0, None))
+    scope.check(
+        acquisition.fort_scope_access_begin_v1(scope.handle, None, 0, 0, None)
+    )
     assert scope.stats().waits == before
     monkeypatch.delenv("FORT_SCOPE_TEST_FAIL_WAIT")
     scope.check(begin(scope, pack((handle, access(flags=6)))))
@@ -269,7 +355,9 @@ def test_empty_task_does_not_wait_and_host_overwrite_fences_pending_upload(acqui
 
 
 @pytest.mark.native
-def test_wait_failure_poisons_task_without_enabling_replay(acquisition, monkeypatch):
+def test_wait_failure_poisons_task_without_enabling_replay(
+    acquisition, monkeypatch
+):
     scope = Scope(acquisition)
     arrays = [register(scope, identity) for identity in (1, 2)]
     for _, handle in arrays:
@@ -284,7 +372,9 @@ def test_wait_failure_poisons_task_without_enabling_replay(acquisition, monkeypa
 
 
 @pytest.mark.native
-def test_entry_read_aliases_and_repeated_begin_keep_valid_acquisition(acquisition):
+def test_entry_read_aliases_and_repeated_begin_keep_valid_acquisition(
+    acquisition,
+):
     scope = Scope(acquisition)
     _, handle = register(scope, 1)
     aliases = (TOKEN * 3)(handle.value, handle.value, handle.value)
@@ -295,12 +385,17 @@ def test_entry_read_aliases_and_repeated_begin_keep_valid_acquisition(acquisitio
 
 
 @pytest.mark.native
-def test_validation_failure_preserves_an_existing_foreign_acquisition(acquisition):
+def test_validation_failure_preserves_an_existing_foreign_acquisition(
+    acquisition,
+):
     scope = Scope(acquisition)
     _, first = register(scope, 1)
     _, second = register(scope, 2)
     scope.cpu_begin(first, access(flags=1))
-    assert begin(scope, pack((second, access(flags=1)), (first, access(flags=1)))) == 8
+    assert (
+        begin(scope, pack((second, access(flags=1)), (first, access(flags=1))))
+        == 8
+    )
     # The transaction owns neither acquisition: the existing one remains
     # valid, and the earlier staged second resource was never installed.
     scope.cpu_end(first)
@@ -319,23 +414,46 @@ def test_retired_generation_is_rejected_before_any_transfer(acquisition):
     scope.check(status)
     before = bytes(scope.stats())
     outputs = (c.c_void_p * 2)()
-    assert begin(scope, pack((first, access(flags=1)), (old, access(flags=1))), device=True, outputs=outputs) == 2
+    assert (
+        begin(
+            scope,
+            pack((first, access(flags=1)), (old, access(flags=1))),
+            device=True,
+            outputs=outputs,
+        )
+        == 2
+    )
     assert bytes(scope.stats()) == before
-    scope.check(begin(scope, pack((first, access(flags=1)), (current, access(flags=1))), device=True, outputs=outputs))
+    scope.check(
+        begin(
+            scope,
+            pack((first, access(flags=1)), (current, access(flags=1))),
+            device=True,
+            outputs=outputs,
+        )
+    )
     scope.gpu_end(first)
     scope.gpu_end(current)
     scope.close()
 
 
 @pytest.mark.native
-def test_zero_size_resources_and_empty_tasks_do_not_allocate_or_wait(acquisition, monkeypatch):
+def test_zero_size_resources_and_empty_tasks_do_not_allocate_or_wait(
+    acquisition, monkeypatch
+):
     scope = Scope(acquisition)
     status, handle = scope.register(None, [0], initialized=False)
     scope.check(status)
     monkeypatch.setenv("FORT_SCOPE_TEST_FAIL_ALLOC", "1")
-    scope.check(acquisition.fort_scope_access_begin_v1(scope.handle, None, 0, 1, None))
+    scope.check(
+        acquisition.fort_scope_access_begin_v1(scope.handle, None, 0, 1, None)
+    )
     outputs = (c.c_void_p * 1)(123)
-    scope.check(begin(scope, pack((handle, access(flags=7))), device=True, outputs=outputs))
+    scope.check(
+        begin(
+            scope, pack((handle, access(flags=7))), device=True, outputs=outputs
+        )
+    )
     assert outputs[0] is None
     scope.gpu_end(handle)
     scope.check(begin(scope, pack((handle, access(flags=1)))))
@@ -350,9 +468,18 @@ def test_exported_bindings_are_canonical(acquisition):
     _, handle = register(scope, 1)
     bindings = (Binding * 2)()
     count = SIZE(99)
-    assert acquisition.entry_export(scope.handle, handle, bindings, 0, c.byref(count)) == 1
+    assert (
+        acquisition.entry_export(
+            scope.handle, handle, bindings, 0, c.byref(count)
+        )
+        == 1
+    )
     assert count.value == 99
-    scope.check(acquisition.entry_export(scope.handle, handle, bindings, 2, c.byref(count)))
+    scope.check(
+        acquisition.entry_export(
+            scope.handle, handle, bindings, 2, c.byref(count)
+        )
+    )
     assert count.value == 1
     assert bindings[0].buffer == handle.value
     assert bindings[0].access.flags == 1

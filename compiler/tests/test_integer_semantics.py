@@ -8,7 +8,9 @@ import pytest
 from compiler.addressing.ranges import prove_range
 from compiler.analysis import build_execution_plan
 from compiler.analysis.dependence import Affine, affine_expression
-from compiler.analysis.semantics import constant_integer as stage_constant_integer
+from compiler.analysis.semantics import (
+    constant_integer as stage_constant_integer,
+)
 from compiler.driver.options import CompilerOptions
 from compiler.emission.common.c_family import render_expression
 from compiler.frontend import lower_file
@@ -28,7 +30,12 @@ from compiler.ir import (
     Symbol,
     Unary,
 )
-from compiler.ir.integers import INTEGER_MAX, INTEGER_MIN, constant_integer, truncated_quotient
+from compiler.ir.integers import (
+    INTEGER_MAX,
+    INTEGER_MIN,
+    constant_integer,
+    truncated_quotient,
+)
 
 INTEGER = ScalarType.INTEGER
 LOCATION = SourceLocation("integer_case.f90", 17)
@@ -45,7 +52,9 @@ def source(tmp_path, body):
     path = tmp_path / "integers.f90"
     path.write_text(
         "! kernels\nmodule integer_case\ncontains\n! kernel\nsubroutine entry(a,n)\n"
-        "integer,intent(inout)::a(:)\ninteger,intent(in)::n\ninteger::i,t\n" + body + "\nend subroutine\nend module\n"
+        "integer,intent(inout)::a(:)\ninteger,intent(in)::n\ninteger::i,t\n"
+        + body
+        + "\nend subroutine\nend module\n"
     )
     return path
 
@@ -61,11 +70,27 @@ def function(expression):
     )
 
 
-@pytest.mark.parametrize("token", ["2147483648", "-2147483648", "+2147483648", "-2147483649", "99999999999999999999"])
-@pytest.mark.parametrize("context", ["a(1)={}", "a({})=1", "do i=1,{}\na(1)=1\nenddo", "a(1)=min(n,{})"])
-def test_source_literal_tokens_must_fit_before_unary_signs(tmp_path, token, context):
+@pytest.mark.parametrize(
+    "token",
+    [
+        "2147483648",
+        "-2147483648",
+        "+2147483648",
+        "-2147483649",
+        "99999999999999999999",
+    ],
+)
+@pytest.mark.parametrize(
+    "context",
+    ["a(1)={}", "a({})=1", "do i=1,{}\na(1)=1\nenddo", "a(1)=min(n,{})"],
+)
+def test_source_literal_tokens_must_fit_before_unary_signs(
+    tmp_path, token, context
+):
     path = source(tmp_path, context.format(token))
-    with pytest.raises(CompilationError, match="default INTEGER literal is out of range") as error:
+    with pytest.raises(
+        CompilationError, match="default INTEGER literal is out of range"
+    ) as error:
         lower_file(path, "entry")
     assert error.value.location == SourceLocation(str(path), 9)
 
@@ -93,9 +118,12 @@ def test_source_literal_tokens_must_fit_before_unary_signs(tmp_path, token, cont
 def test_invalid_constant_subexpressions_are_rejected(tmp_path, expression):
     path = source(tmp_path, "a(1)=" + expression)
     with pytest.raises(
-        CompilationError, match="default INTEGER (constant expression overflows|division by zero)"
+        CompilationError,
+        match="default INTEGER (constant expression overflows|division by zero)",
     ) as error:
-        build_execution_plan(lower_file(path, "entry"), options=CompilerOptions())
+        build_execution_plan(
+            lower_file(path, "entry"), options=CompilerOptions()
+        )
     assert error.value.location == SourceLocation(str(path), 9)
 
 
@@ -105,21 +133,43 @@ def test_invalid_constant_subexpressions_are_rejected(tmp_path, expression):
         (literal(INTEGER_MIN), INTEGER_MIN),
         (literal(INTEGER_MAX), INTEGER_MAX),
         (literal("0008"), 8),
-        (Binary("-", Unary("-", literal(INTEGER_MAX)), literal(1)), INTEGER_MIN),
+        (
+            Binary("-", Unary("-", literal(INTEGER_MAX)), literal(1)),
+            INTEGER_MIN,
+        ),
         (Binary("/", literal(-7), literal(3)), -2),
         (Binary("/", literal(7), literal(-3)), -2),
         (Binary("/", literal(-7), literal(-3)), 2),
         (Binary("/", literal(INTEGER_MIN), literal(1)), INTEGER_MIN),
-        (IntrinsicCall("min", (literal(INTEGER_MAX), literal(INTEGER_MIN), literal(0)), INTEGER), INTEGER_MIN),
-        (IntrinsicCall("max", (literal(INTEGER_MIN), literal(0), literal(INTEGER_MAX)), INTEGER), INTEGER_MAX),
+        (
+            IntrinsicCall(
+                "min",
+                (literal(INTEGER_MAX), literal(INTEGER_MIN), literal(0)),
+                INTEGER,
+            ),
+            INTEGER_MIN,
+        ),
+        (
+            IntrinsicCall(
+                "max",
+                (literal(INTEGER_MIN), literal(0), literal(INTEGER_MAX)),
+                INTEGER,
+            ),
+            INTEGER_MAX,
+        ),
         (IntrinsicCall("abs", (literal(-INTEGER_MAX),), INTEGER), INTEGER_MAX),
         (Reference(N), None),
         (Binary("/", Reference(N), literal(-1)), None),
-        (IntrinsicCall("min", (Reference(N), literal(INTEGER_MIN)), INTEGER), None),
+        (
+            IntrinsicCall("min", (Reference(N), literal(INTEGER_MIN)), INTEGER),
+            None,
+        ),
         (Binary("/", Literal("1.0", ScalarType.REAL32), literal(0)), None),
     ],
 )
-def test_checked_evaluation_keeps_valid_values_and_unknown_runtime_values(expression, expected):
+def test_checked_evaluation_keeps_valid_values_and_unknown_runtime_values(
+    expression, expected
+):
     assert constant_integer(expression) == expected
     assert stage_constant_integer(expression) == expected
     build_execution_plan(function(expression))
@@ -127,14 +177,25 @@ def test_checked_evaluation_keeps_valid_values_and_unknown_runtime_values(expres
 
 @pytest.mark.parametrize(
     ("left", "right", "quotient"),
-    [(7, 2, 3), (-7, 2, -3), (7, -2, -3), (-7, -2, 3), (0, -5, 0), (INTEGER_MIN, 1, INTEGER_MIN)],
+    [
+        (7, 2, 3),
+        (-7, 2, -3),
+        (7, -2, -3),
+        (-7, -2, 3),
+        (0, -5, 0),
+        (INTEGER_MIN, 1, INTEGER_MIN),
+    ],
 )
-def test_constant_integer_division_truncates_toward_zero_in_every_stage(left, right, quotient):
+def test_constant_integer_division_truncates_toward_zero_in_every_stage(
+    left, right, quotient
+):
     expression = Binary("/", literal(left), literal(right))
     assert truncated_quotient(left, right) == quotient
     assert constant_integer(expression) == quotient
     assert affine_expression(expression, {}, {}) == Affine(quotient)
-    assert prove_range(expression, {}).interval == IntegerRange(quotient, quotient)
+    assert prove_range(expression, {}).interval == IntegerRange(
+        quotient, quotient
+    )
 
 
 @pytest.mark.parametrize(
@@ -147,9 +208,17 @@ def test_constant_integer_division_truncates_toward_zero_in_every_stage(left, ri
         Binary("/", literal(INTEGER_MIN), literal(-1)),
         Binary("/", Reference(N), literal(0)),
         IntrinsicCall("abs", (literal(INTEGER_MIN),), INTEGER),
-        IntrinsicCall("min", (Reference(N), Binary("+", literal(INTEGER_MAX), literal(1))), INTEGER),
+        IntrinsicCall(
+            "min",
+            (Reference(N), Binary("+", literal(INTEGER_MAX), literal(1))),
+            INTEGER,
+        ),
         Binary("+", Reference(N), Binary("/", literal(1), literal(0))),
-        Binary("+", Literal("1.0", ScalarType.REAL32), Binary("+", literal(INTEGER_MAX), literal(1))),
+        Binary(
+            "+",
+            Literal("1.0", ScalarType.REAL32),
+            Binary("+", literal(INTEGER_MAX), literal(1)),
+        ),
         ArrayAccess(A, (Binary("+", Reference(N), literal(INTEGER_MAX + 1)),)),
     ],
 )
@@ -172,7 +241,14 @@ def test_manually_constructed_int_min_has_cpp_int_type(tmp_path):
         f"static_assert({rendered} == std::numeric_limits<int>::min());\n"
     )
     result = subprocess.run(
-        [executable, "-std=c++17", "-c", str(path), "-o", str(tmp_path / "minimum.o")],
+        [
+            executable,
+            "-std=c++17",
+            "-c",
+            str(path),
+            "-o",
+            str(tmp_path / "minimum.o"),
+        ],
         capture_output=True,
         text=True,
         timeout=30,

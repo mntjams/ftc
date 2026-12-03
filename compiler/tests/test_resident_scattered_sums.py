@@ -6,7 +6,10 @@ import pytest
 
 from compiler.resident.project import ResidentProject, Selection, prepare
 from compiler.resident.reductions import lower_scattered_sums
-from compiler.tests.resident_application_support import fortran_compiler, required_fortran
+from compiler.tests.resident_application_support import (
+    fortran_compiler,
+    required_fortran,
+)
 
 # The stresses of the wall model, each point's added to the level of the profile that the point stands at.
 STRESS = """module params
@@ -125,13 +128,25 @@ end program
 
 
 def test_a_sum_that_a_value_of_the_nest_chooses_the_element_of_goes_into_a_copy_of_each_slot():
-    text, records = lower_scattered_sums(STRESS, ["kernels::stress_profiles"], unordered=["*"])
+    text, records = lower_scattered_sums(
+        STRESS, ["kernels::stress_profiles"], unordered=["*"]
+    )
     assert records == [
-        {"procedure": "kernels::stress_profiles", "line": 44, "arrays": ["current_profiles%uwsgs"]},
-        {"procedure": "kernels::stress_profiles", "line": 48, "arrays": ["current_profiles%uwsgs"]},
+        {
+            "procedure": "kernels::stress_profiles",
+            "line": 44,
+            "arrays": ["current_profiles%uwsgs"],
+        },
+        {
+            "procedure": "kernels::stress_profiles",
+            "line": 48,
+            "arrays": ["current_profiles%uwsgs"],
+        },
     ]
     # The copies have the type of the component, which the procedure names as the type's module does.
-    assert "  REAL(KIND = knd), allocatable, save :: fort_sct1_p1(:, :)\n" in text
+    assert (
+        "  REAL(KIND = knd), allocatable, save :: fort_sct1_p1(:, :)\n" in text
+    )
     # The nest runs as it is where it has no iterations, or the array is not allocated or has more elements than
     # the copies take; its bounds are asked for only where it is allocated.
     assert (
@@ -157,24 +172,44 @@ def test_a_sum_that_a_value_of_the_nest_chooses_the_element_of_goes_into_a_copy_
     ) in text
 
 
-@pytest.mark.skipif(fortran_compiler() is None, reason="GNU Fortran is required")
+@pytest.mark.skipif(
+    fortran_compiler() is None, reason="GNU Fortran is required"
+)
 def test_the_sums_into_copies_give_what_the_loops_give(tmp_path):
     # Every term is a multiple of a quarter, so that every order of the sums gives the same values.
     outputs = []
     for name, text in (
         ("original", STRESS),
-        ("copies", lower_scattered_sums(STRESS, ["kernels::stress_profiles"], unordered=["*"])[0]),
+        (
+            "copies",
+            lower_scattered_sums(
+                STRESS, ["kernels::stress_profiles"], unordered=["*"]
+            )[0],
+        ),
     ):
         (tmp_path / f"{name}.f90").write_text(text)
         (tmp_path / "main.f90").write_text(MAIN)
         subprocess.run(
-            [required_fortran(), "-ffree-line-length-none", f"{name}.f90", "main.f90", "-o", name],
+            [
+                required_fortran(),
+                "-ffree-line-length-none",
+                f"{name}.f90",
+                "main.f90",
+                "-o",
+                name,
+            ],
             cwd=tmp_path,
             check=True,
             capture_output=True,
         )
         outputs.append(
-            subprocess.run([str(tmp_path / name)], cwd=tmp_path, check=True, capture_output=True, text=True).stdout
+            subprocess.run(
+                [str(tmp_path / name)],
+                cwd=tmp_path,
+                check=True,
+                capture_output=True,
+                text=True,
+            ).stdout
         )
     assert outputs[0] == outputs[1]
     assert outputs[0].split()[1] == "3.94750000000000000E+02"
@@ -211,21 +246,37 @@ end program
 """
 
 
-@pytest.mark.skipif(fortran_compiler() is None, reason="GNU Fortran is required")
-def test_the_slots_take_the_iterations_of_all_the_loops_and_leave_the_loop_variables_as_the_loops_do(tmp_path):
+@pytest.mark.skipif(
+    fortran_compiler() is None, reason="GNU Fortran is required"
+)
+def test_the_slots_take_the_iterations_of_all_the_loops_and_leave_the_loop_variables_as_the_loops_do(
+    tmp_path,
+):
     rewritten, records = lower_scattered_sums(GRID, ["cells::count_cells"])
     assert [record["arrays"] for record in records] == [["hist"]]
     outputs = []
     for name, text in (("original", GRID), ("copies", rewritten)):
         (tmp_path / f"{name}.f90").write_text(text)
         subprocess.run(
-            [required_fortran(), "-ffree-line-length-none", f"{name}.f90", "-o", name],
+            [
+                required_fortran(),
+                "-ffree-line-length-none",
+                f"{name}.f90",
+                "-o",
+                name,
+            ],
             cwd=tmp_path,
             check=True,
             capture_output=True,
         )
         outputs.append(
-            subprocess.run([str(tmp_path / name)], cwd=tmp_path, check=True, capture_output=True, text=True).stdout
+            subprocess.run(
+                [str(tmp_path / name)],
+                cwd=tmp_path,
+                check=True,
+                capture_output=True,
+                text=True,
+            ).stdout
         )
     assert outputs[0] == outputs[1]
     assert outputs[0].split()[:2] == ["8", "-1"]
@@ -247,10 +298,15 @@ def test_a_directive_leaves_the_order_of_a_histogram_and_of_a_sum_of_reals_free(
 
 
 def test_a_sum_in_an_order_nothing_leaves_free_stays_as_it_is():
-    assert lower_scattered_sums(STRESS, ["kernels::stress_profiles"]) == (STRESS, [])
+    assert lower_scattered_sums(STRESS, ["kernels::stress_profiles"]) == (
+        STRESS,
+        [],
+    )
     # Not even a histogram's: sums in parts may overflow where the sums in order do not.
     assert lower_scattered_sums(COUNTS, ["counts::histogram"]) == (COUNTS, [])
-    unordered = lower_scattered_sums(COUNTS, ["counts::histogram"], unordered=["*"])[1]
+    unordered = lower_scattered_sums(
+        COUNTS, ["counts::histogram"], unordered=["*"]
+    )[1]
     assert [record["arrays"] for record in unordered] == [["hist"]]
 
 
@@ -264,10 +320,16 @@ def test_a_sum_in_an_order_nothing_leaves_free_stays_as_it_is():
         # The array may have another name, two axes, a size the procedure does not know, or be absent.
         (":: hist(0:)\n", ", target :: hist(0:)\n"),
         (":: hist(0:)\n", ":: hist(0:, 0:)\n"),
-        ("integer, intent(inout) :: hist(0:)\n", "integer, intent(inout) :: hist(0:*)\n"),
+        (
+            "integer, intent(inout) :: hist(0:)\n",
+            "integer, intent(inout) :: hist(0:*)\n",
+        ),
         (":: hist(0:)\n", ", optional :: hist(0:)\n"),
         # What the nest computes is read after it.
-        ("  hist(c) = hist(c) + 1\nend do\n", "  hist(c) = hist(c) + 1\nend do\nhist(0) = c\n"),
+        (
+            "  hist(c) = hist(c) + 1\nend do\n",
+            "  hist(c) = hist(c) + 1\nend do\nhist(0) = c\n",
+        ),
         # One iteration reads what one before it left.
         ("  c = cell(i)\n", "  c = c + cell(i)\n"),
         # The nest calls a function, which may read the array.
@@ -281,21 +343,29 @@ def test_a_sum_in_an_order_nothing_leaves_free_stays_as_it_is():
     ],
 )
 def test_a_histogram_that_does_more_stays_as_it_is(old, new):
-    assert lower_scattered_sums(COUNTS, ["counts::histogram"], unordered=["*"])[1]
+    assert lower_scattered_sums(COUNTS, ["counts::histogram"], unordered=["*"])[
+        1
+    ]
     assert COUNTS.count(old) == 1
     changed = (
         COUNTS.replace(old, new)
         .replace("integer :: i, c\n", "integer :: i, c, j\n")
         .replace("end subroutine\n", "end subroutine\n" + PICK)
     )
-    assert lower_scattered_sums(changed, ["counts::histogram"], unordered=["*"]) == (changed, [])
+    assert lower_scattered_sums(
+        changed, ["counts::histogram"], unordered=["*"]
+    ) == (changed, [])
 
 
 @pytest.mark.parametrize(
     ("old", "new", "taken"),
     [
         # The object that holds the array may be absent: no nest is taken.
-        ("type(profile_set) :: current_profiles\n", "type(profile_set), allocatable :: current_profiles\n", []),
+        (
+            "type(profile_set) :: current_profiles\n",
+            "type(profile_set), allocatable :: current_profiles\n",
+            [],
+        ),
         # The first nest names a component that the type does not define as data: a type-bound procedure, say.
         ("lower(l)%fluxp * dz(k)", "lower(l)%flux(1) * dz(k)", [48]),
     ],
@@ -303,51 +373,81 @@ def test_a_histogram_that_does_more_stays_as_it_is(old, new):
 def test_a_sum_into_a_component_that_does_more_stays_as_it_is(old, new, taken):
     assert STRESS.count(old) == 1
     changed = STRESS.replace(old, new)
-    records = lower_scattered_sums(changed, ["kernels::stress_profiles"], unordered=["*"])[1]
+    records = lower_scattered_sums(
+        changed, ["kernels::stress_profiles"], unordered=["*"]
+    )[1]
     assert [record["line"] for record in records] == taken
 
 
 def test_copies_of_a_type_of_a_kind_the_procedure_sees_otherwise_are_not_declared():
     # The procedure has a constant of its own under the name of the kind of the component.
     shadowed = STRESS.replace(
-        "subroutine stress_profiles()\n", "subroutine stress_profiles()\ninteger, parameter :: knd = 4\n"
+        "subroutine stress_profiles()\n",
+        "subroutine stress_profiles()\ninteger, parameter :: knd = 4\n",
     )
-    assert lower_scattered_sums(shadowed, ["kernels::stress_profiles"], unordered=["*"]) == (shadowed, [])
+    assert lower_scattered_sums(
+        shadowed, ["kernels::stress_profiles"], unordered=["*"]
+    ) == (shadowed, [])
 
 
-@pytest.mark.skipif(fortran_compiler() is None, reason="GNU Fortran is required for preprocessing")
+@pytest.mark.skipif(
+    fortran_compiler() is None,
+    reason="GNU Fortran is required for preprocessing",
+)
 def test_the_loops_over_the_wall_points_become_entries(tmp_path):
     source = tmp_path / "stress.f90"
     source.write_text(STRESS)
     prepared = prepare(
-        ResidentProject((source,), Selection(("kernels::stress_profiles",), reorder_sums=("*",))),
+        ResidentProject(
+            (source,),
+            Selection(("kernels::stress_profiles",), reorder_sums=("*",)),
+        ),
         tmp_path / "prepared",
         fortran=required_fortran(),
     )
-    assert [record["arrays"] for record in prepared["scattered_sums"]] == [["current_profiles%uwsgs"]] * 2
+    assert [record["arrays"] for record in prepared["scattered_sums"]] == [
+        ["current_profiles%uwsgs"]
+    ] * 2
     # The nests of the copies are entries; the loops as they are stay on the host for an array the copies do not
     # take.
     assert prepared["selection"]["entries"] == 6
     rejected = prepared["selection"]["rejected"]
     assert len(rejected) == 2
-    assert all("RAW possible loop-carried conflict" in item["reason"] for item in rejected)
+    assert all(
+        "RAW possible loop-carried conflict" in item["reason"]
+        for item in rejected
+    )
 
 
-@pytest.mark.skipif(fortran_compiler() is None, reason="GNU Fortran is required for preprocessing")
+@pytest.mark.skipif(
+    fortran_compiler() is None,
+    reason="GNU Fortran is required for preprocessing",
+)
 def test_an_openmp_reduction_into_a_histogram_becomes_entries(tmp_path):
     source = tmp_path / "counts.f90"
     source.write_text(
-        HISTOGRAM.replace("!$fort reduction(+: hist)", "!$omp parallel do private(c) reduction(+:hist)").replace(
+        HISTOGRAM.replace(
+            "!$fort reduction(+: hist)",
+            "!$omp parallel do private(c) reduction(+:hist)",
+        ).replace(
             "!$fort reduction(+: sums)", "!$omp parallel do reduction(+:sums)"
         )
     )
     prepared = prepare(
-        ResidentProject((source,), Selection(("counts::histogram",))), tmp_path / "prepared", fortran=required_fortran()
+        ResidentProject((source,), Selection(("counts::histogram",))),
+        tmp_path / "prepared",
+        fortran=required_fortran(),
     )
-    assert [record["arrays"] for record in prepared["scattered_sums"]] == [["hist"], ["sums"]]
+    assert [record["arrays"] for record in prepared["scattered_sums"]] == [
+        ["hist"],
+        ["sums"],
+    ]
     # The three nests of each rewrite are one entry. The loops as they are are one each, which a check that their
     # cells differ sends back to the host where they do not.
-    assert {key: prepared["selection"][key] for key in ("entries", "nests", "rejected")} == {
+    assert {
+        key: prepared["selection"][key]
+        for key in ("entries", "nests", "rejected")
+    } == {
         "entries": 4,
         "nests": 8,
         "rejected": [],

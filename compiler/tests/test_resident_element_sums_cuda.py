@@ -19,7 +19,9 @@ def test_a_profile_summed_through_partial_sums_is_the_native_one(tmp_path):
     module.write_text(SUMS)
     source.write_text(MAIN)
     prepared = prepare(
-        ResidentProject((module, source), Selection(("sums::exchange",))), tmp_path / "prepared", fortran=fortran
+        ResidentProject((module, source), Selection(("sums::exchange",))),
+        tmp_path / "prepared",
+        fortran=fortran,
     )
     assert not prepared["selection"]["rejected"]
     binaries = build(
@@ -35,8 +37,14 @@ def test_a_profile_summed_through_partial_sums_is_the_native_one(tmp_path):
     )
 
     def run(name, **variables):
-        environment = {key: value for key, value in os.environ.items() if not key.startswith("FORT_")}
-        environment.update(OMP_NUM_THREADS="2", OMP_DYNAMIC="FALSE", **variables)
+        environment = {
+            key: value
+            for key, value in os.environ.items()
+            if not key.startswith("FORT_")
+        }
+        environment.update(
+            OMP_NUM_THREADS="2", OMP_DYNAMIC="FALSE", **variables
+        )
         result = subprocess.run(
             [str(binaries[name])],
             cwd=tmp_path,
@@ -51,8 +59,22 @@ def test_a_profile_summed_through_partial_sums_is_the_native_one(tmp_path):
 
     values, trace = run("summing", FORT_RUNTIME_TRACE="1")
     # Every sum of the terms is exact: its order does not show.
-    profiles = [[float(value) for value in line.split()[2:]] for line in values.splitlines()[:4]]
+    profiles = [
+        [float(value) for value in line.split()[2:]]
+        for line in values.splitlines()[:4]
+    ]
     assert len(values.splitlines()) == 5
-    assert all(sum(later) > sum(earlier) > 0 for earlier, later in zip(profiles, profiles[1:], strict=False))
+    assert all(
+        sum(later) > sum(earlier) > 0
+        for earlier, later in zip(profiles, profiles[1:], strict=False)
+    )
     assert values == run("summing-native")[0]
-    assert sum(line.startswith(("FORT_SCOPED launch ", "FORT_SCOPED graph_kernel ")) for line in trace.splitlines()) > 0
+    assert (
+        sum(
+            line.startswith(
+                ("FORT_SCOPED launch ", "FORT_SCOPED graph_kernel ")
+            )
+            for line in trace.splitlines()
+        )
+        > 0
+    )

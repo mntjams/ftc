@@ -43,7 +43,9 @@ def without_dead_assignments(function: FunctionIR) -> FunctionIR:
     return function if body is function.body else replace(function, body=body)
 
 
-def _block(block: Block, live: AbstractSet[Symbol], *, looped: bool) -> tuple[Block, frozenset[Symbol]]:
+def _block(
+    block: Block, live: AbstractSet[Symbol], *, looped: bool
+) -> tuple[Block, frozenset[Symbol]]:
     """The block without its dead assignments, given what is read after it, and what is read before it; only
     a block in a loop, ``looped``, loses its assignments."""
     kept: list[Statement] = []
@@ -69,7 +71,9 @@ def _statement(
         if isinstance(target, Reference) and not target.symbol.rank:
             if looped and target.symbol not in live:
                 return None, live
-            return statement, (live - {target.symbol}) | statement_reads(statement)
+            return statement, (live - {target.symbol}) | statement_reads(
+                statement
+            )
         return statement, live | statement_reads(statement)
     if isinstance(statement, If):
         then_body, then_live = _block(statement.then_body, live, looped=looped)
@@ -78,14 +82,19 @@ def _statement(
             return None, live
         rewritten = (
             statement
-            if then_body is statement.then_body and else_body is statement.else_body
+            if then_body is statement.then_body
+            and else_body is statement.else_body
             else replace(statement, then_body=then_body, else_body=else_body)
         )
-        return rewritten, then_live | else_live | referenced_symbols(statement.condition)
+        return rewritten, then_live | else_live | referenced_symbols(
+            statement.condition
+        )
     return _loop(statement, live)
 
 
-def _loop(loop: Loop, live: frozenset[Symbol]) -> tuple[Loop | None, frozenset[Symbol]]:
+def _loop(
+    loop: Loop, live: frozenset[Symbol]
+) -> tuple[Loop | None, frozenset[Symbol]]:
     """The loop without its dead assignments, None where nothing is left of it, and what is read before it."""
     header = header_reads(loop)
     # What the body reads before it assigns it in one iteration may be what it assigned in the last.

@@ -10,7 +10,13 @@ from compiler.analysis.semantics import expression_type
 from compiler.driver.options import CompilerOptions
 from compiler.driver.pipeline import prepare_function
 from compiler.emission import read_common_header
-from compiler.ir import CompilationError, IntrinsicCall, Literal, ScalarType, SourceLocation
+from compiler.ir import (
+    CompilationError,
+    IntrinsicCall,
+    Literal,
+    ScalarType,
+    SourceLocation,
+)
 from compiler.ir.intrinsics import INTRINSICS
 from compiler.tests.test_language import lower
 
@@ -118,21 +124,32 @@ def test_requested_intrinsics_are_registered():
 )
 def test_invalid_intrinsics_are_rejected(tmp_path, call, message):
     with pytest.raises(CompilationError, match=message) as failure:
-        prepare_function(lower(tmp_path, "a(1)=" + call), options=CompilerOptions())
+        prepare_function(
+            lower(tmp_path, "a(1)=" + call), options=CompilerOptions()
+        )
     assert failure.value.location.path.endswith("language.f90")
 
 
 def test_ir_validation_checks_conversion_kind_and_result_type():
     location = SourceLocation("intrinsics.f90", 10)
     args = (Literal("1", ScalarType.INTEGER), Literal("8", ScalarType.INTEGER))
-    assert expression_type(IntrinsicCall("real", args, ScalarType.REAL), location) is ScalarType.REAL
+    assert (
+        expression_type(IntrinsicCall("real", args, ScalarType.REAL), location)
+        is ScalarType.REAL
+    )
     with pytest.raises(CompilationError, match="result type does not match"):
-        expression_type(IntrinsicCall("real", args, ScalarType.REAL32), location)
+        expression_type(
+            IntrinsicCall("real", args, ScalarType.REAL32), location
+        )
     with pytest.raises(CompilationError, match="unsupported INT result kind"):
-        expression_type(IntrinsicCall("int", args, ScalarType.INTEGER), location)
+        expression_type(
+            IntrinsicCall("int", args, ScalarType.INTEGER), location
+        )
 
 
-def test_merge_sources_still_participate_in_dependence_and_definition_checks(tmp_path):
+def test_merge_sources_still_participate_in_dependence_and_definition_checks(
+    tmp_path,
+):
     function = lower(tmp_path, "do i=2,n\na(i)=merge(a(i-1),a(i),i>2)\nenddo")
     with pytest.raises(ParallelizationError, match="RAW"):
         build_execution_plan(function)
@@ -185,5 +202,12 @@ int main() {
         ],
         [str(tmp_path / "numeric")],
     ):
-        result = subprocess.run(command, cwd=tmp_path, capture_output=True, text=True, timeout=60, check=False)
+        result = subprocess.run(
+            command,
+            cwd=tmp_path,
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
         assert result.returncode == 0, result.stdout + result.stderr

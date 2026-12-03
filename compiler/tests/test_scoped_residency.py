@@ -7,7 +7,13 @@ import ctypes as c
 
 import pytest
 
-from compiler.tests.test_scoped_runtime import SIZE, TOKEN, Scope, access, runtime  # noqa: F401
+from compiler.tests.test_scoped_runtime import (  # noqa: F401
+    SIZE,
+    TOKEN,
+    Scope,
+    access,
+    runtime,
+)
 
 
 class Residency(c.Structure):
@@ -28,28 +34,44 @@ class Residency(c.Structure):
 
 @pytest.fixture
 def residency(runtime):
-    runtime.fort_scope_device_reserve_many_v1.argtypes = [TOKEN, c.POINTER(TOKEN), SIZE, c.POINTER(c.c_void_p)]
-    runtime.fort_scope_residency_stats_get_v1.argtypes = [TOKEN, c.POINTER(Residency)]
+    runtime.fort_scope_device_reserve_many_v1.argtypes = [
+        TOKEN,
+        c.POINTER(TOKEN),
+        SIZE,
+        c.POINTER(c.c_void_p),
+    ]
+    runtime.fort_scope_residency_stats_get_v1.argtypes = [
+        TOKEN,
+        c.POINTER(Residency),
+    ]
     return runtime
 
 
 def reserve(scope, *handles, outputs=None):
     packed = (TOKEN * len(handles))(*(handle.value for handle in handles))
     outputs = outputs if outputs is not None else (c.c_void_p * len(handles))()
-    status = scope.lib.fort_scope_device_reserve_many_v1(scope.handle, packed, len(handles), outputs)
+    status = scope.lib.fort_scope_device_reserve_many_v1(
+        scope.handle, packed, len(handles), outputs
+    )
     return status, outputs
 
 
 def statistics(scope):
     stats = Residency()
-    scope.check(scope.lib.fort_scope_residency_stats_get_v1(scope.handle, c.byref(stats)))
+    scope.check(
+        scope.lib.fort_scope_residency_stats_get_v1(
+            scope.handle, c.byref(stats)
+        )
+    )
     assert stats.version == 1
     return stats
 
 
 def register(scope, identity, *, initialized=True, defined=None):
     host = (c.c_double * 8)(*(identity * 100 + i for i in range(8)))
-    status, handle = scope.register(host, [8], identity=identity, initialized=initialized, defined=defined)
+    status, handle = scope.register(
+        host, [8], identity=identity, initialized=initialized, defined=defined
+    )
     scope.check(status)
     return host, handle
 
@@ -68,11 +90,18 @@ def test_lru_dirty_eviction_preserves_values_and_reloads_exactly(residency):
     scope.gpu(b, access(flags=1))
     scope.gpu_end(b)
     before = scope.stats()
-    scope.check(reserve(scope, other, b)[0])  # pin the clean mirror; dirty publication is necessary
+    scope.check(
+        reserve(scope, other, b)[0]
+    )  # pin the clean mirror; dirty publication is necessary
     assert list(host_a) == [1100 + i for i in range(8)]
     assert scope.stats().download_bytes - before.download_bytes == 64
     observed = statistics(scope)
-    assert (observed.evictions, observed.evicted_bytes, observed.dirty_evictions, observed.dirty_download_bytes) == (
+    assert (
+        observed.evictions,
+        observed.evicted_bytes,
+        observed.dirty_evictions,
+        observed.dirty_download_bytes,
+    ) == (
         1,
         64,
         1,
@@ -81,7 +110,9 @@ def test_lru_dirty_eviction_preserves_values_and_reloads_exactly(residency):
     device = scope.gpu(a, access(flags=1))
     assert list(device[:8]) == list(host_a)
     scope.gpu_end(a)
-    assert scope.stats().allocated_bytes == scope.stats().peak_device_bytes == 128
+    assert (
+        scope.stats().allocated_bytes == scope.stats().peak_device_bytes == 128
+    )
     scope.close()
 
 
@@ -102,18 +133,27 @@ def test_clean_replica_is_evicted_before_older_dirty_storage(residency):
     scope.check(reserve(scope, other)[0])
     assert list(host_a) == [100 + i for i in range(8)]
     assert scope.stats().download_bytes == before.download_bytes == 0
-    assert (statistics(scope).evictions, statistics(scope).dirty_evictions) == (1, 0)
+    assert (statistics(scope).evictions, statistics(scope).dirty_evictions) == (
+        1,
+        0,
+    )
     allocations, uploads = scope.stats().allocations, scope.stats().upload_bytes
     device = scope.gpu(a, access(flags=1))
     assert list(device[:8]) == [1100 + i for i in range(8)]
     scope.gpu_end(a)
-    assert (scope.stats().allocations, scope.stats().upload_bytes) == (allocations, uploads)
+    assert (scope.stats().allocations, scope.stats().upload_bytes) == (
+        allocations,
+        uploads,
+    )
     # When all eligible alternatives are pinned, the dirty replica must still
     # publish exactly once before eviction; clean-first must not lose values.
     scope.check(reserve(scope, b, other)[0])
     assert list(host_a) == [1100 + i for i in range(8)]
     assert scope.stats().download_bytes == 64
-    assert (statistics(scope).evictions, statistics(scope).dirty_evictions) == (2, 1)
+    assert (statistics(scope).evictions, statistics(scope).dirty_evictions) == (
+        2,
+        1,
+    )
     scope.close()
 
 
@@ -131,12 +171,17 @@ def test_read_mirror_eviction_preserves_host_without_download(residency):
     assert list(host) == [100 + i for i in range(8)]
     scope.cpu_end(a)
     assert scope.stats().download_bytes == before.download_bytes == 0
-    assert (statistics(scope).evictions, statistics(scope).dirty_evictions) == (1, 0)
+    assert (statistics(scope).evictions, statistics(scope).dirty_evictions) == (
+        1,
+        0,
+    )
     scope.close()
 
 
 @pytest.mark.native
-def test_impossible_task_is_rejected_before_dirty_eviction_or_output_mutation(residency):
+def test_impossible_task_is_rejected_before_dirty_eviction_or_output_mutation(
+    residency,
+):
     scope = Scope(residency)
     scope.check(residency.fort_scope_set_device_budget(scope.handle, 64))
     host, a = register(scope, 1)
@@ -179,12 +224,16 @@ def test_whole_task_pins_duplicates_and_updates_lru_on_reuse(residency):
 
 
 @pytest.mark.native
-def test_eviction_publishes_exact_defined_partial_values_and_preserves_holes(residency):
+def test_eviction_publishes_exact_defined_partial_values_and_preserves_holes(
+    residency,
+):
     scope = Scope(residency)
     scope.check(residency.fort_scope_set_device_budget(scope.handle, 64))
     host, a = register(scope, 1, defined=[([2], [6])])
     _, b = register(scope, 2)
-    effect = access(read=[([2], [6])], write=[([2], [6])], overwrite=[([3], [4])])
+    effect = access(
+        read=[([2], [6])], write=[([2], [6])], overwrite=[([3], [4])]
+    )
     device = scope.gpu(a, effect)
     for i in range(2, 6):
         device[i] = 1000 + i
@@ -192,7 +241,12 @@ def test_eviction_publishes_exact_defined_partial_values_and_preserves_holes(res
     scope.check(reserve(scope, b)[0])
     assert list(host) == [100, 101, 1002, 1003, 1004, 1005, 106, 107]
     assert scope.stats().upload_bytes == scope.stats().download_bytes == 32
-    assert residency.fort_scope_host_begin(scope.handle, a, c.byref(access(flags=1))) == 7
+    assert (
+        residency.fort_scope_host_begin(
+            scope.handle, a, c.byref(access(flags=1))
+        )
+        == 7
+    )
     scope.cpu_begin(a, access(read=[([2], [6])]))
     scope.cpu_end(a)
     scope.close()
@@ -218,7 +272,9 @@ def test_prepared_access_cannot_be_evicted_or_reserved(residency):
 
 
 @pytest.mark.native
-def test_eviction_preserves_physically_dirty_values_after_semantic_definition_kill(residency):
+def test_eviction_preserves_physically_dirty_values_after_semantic_definition_kill(
+    residency,
+):
     scope = Scope(residency)
     scope.check(residency.fort_scope_set_device_budget(scope.handle, 64))
     host, a = register(scope, 1)
@@ -232,6 +288,11 @@ def test_eviction_preserves_physically_dirty_values_after_semantic_definition_ki
     scope.check(reserve(scope, b)[0])
     assert list(host) == [5000 + i for i in range(8)]
     assert scope.stats().download_bytes == 64
-    assert residency.fort_scope_host_begin(scope.handle, a, c.byref(access(flags=1))) == 7
+    assert (
+        residency.fort_scope_host_begin(
+            scope.handle, a, c.byref(access(flags=1))
+        )
+        == 7
+    )
     assert scope.stats().download_bytes == 64
     scope.close()

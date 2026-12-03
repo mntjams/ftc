@@ -10,7 +10,14 @@ import subprocess
 import pytest
 
 from compiler.tests.test_scoped_access_batch import Binding
-from compiler.tests.test_scoped_runtime import RUNTIME, SIZE, TOKEN, Scope, access, runtime  # noqa: F401
+from compiler.tests.test_scoped_runtime import (  # noqa: F401
+    RUNTIME,
+    SIZE,
+    TOKEN,
+    Scope,
+    access,
+    runtime,
+)
 
 
 class Kernel(c.Structure):
@@ -44,32 +51,65 @@ class GraphStats(c.Structure):
 
 
 class Task(c.Structure):
-    _fields_ = [("kernel", Kernel), ("bindings", c.POINTER(Binding)), ("binding_count", SIZE)]
+    _fields_ = [
+        ("kernel", Kernel),
+        ("bindings", c.POINTER(Binding)),
+        ("binding_count", SIZE),
+    ]
 
 
 @pytest.fixture
 def graphs(runtime):
-    runtime.fort_scope_graph_stats_get_v1.argtypes = [TOKEN, c.POINTER(GraphStats)]
-    runtime.fort_scope_graph_enqueue_v1.argtypes = [TOKEN, TOKEN, c.POINTER(Task), c.POINTER(SIZE)]
-    runtime.fort_scope_device_reserve_many_v1.argtypes = [TOKEN, c.POINTER(TOKEN), SIZE, c.POINTER(c.c_void_p)]
+    runtime.fort_scope_graph_stats_get_v1.argtypes = [
+        TOKEN,
+        c.POINTER(GraphStats),
+    ]
+    runtime.fort_scope_graph_enqueue_v1.argtypes = [
+        TOKEN,
+        TOKEN,
+        c.POINTER(Task),
+        c.POINTER(SIZE),
+    ]
+    runtime.fort_scope_device_reserve_many_v1.argtypes = [
+        TOKEN,
+        c.POINTER(TOKEN),
+        SIZE,
+        c.POINTER(c.c_void_p),
+    ]
     runtime.fort_scope_observe_v1.argtypes = [TOKEN, c.POINTER(TOKEN), SIZE]
-    runtime.fort_scope_discard_v1.argtypes = runtime.fort_scope_retire_v1.argtypes = [TOKEN, TOKEN]
+    runtime.fort_scope_discard_v1.argtypes = (
+        runtime.fort_scope_retire_v1.argtypes
+    ) = [TOKEN, TOKEN]
     return runtime
 
 
 def graph_stats(scope):
     result = GraphStats()
-    scope.check(scope.lib.fort_scope_graph_stats_get_v1(scope.handle, c.byref(result)))
+    scope.check(
+        scope.lib.fort_scope_graph_stats_get_v1(scope.handle, c.byref(result))
+    )
     assert result.version == 1
     return result
 
 
 def kernel():
-    return Kernel(1, 0, 1, (c.c_uint32 * 3)(1, 1, 1), (c.c_uint32 * 3)(32, 1, 1), 0, None, 0)
+    return Kernel(
+        1,
+        0,
+        1,
+        (c.c_uint32 * 3)(1, 1, 1),
+        (c.c_uint32 * 3)(32, 1, 1),
+        0,
+        None,
+        0,
+    )
 
 
 @pytest.mark.native
-@pytest.mark.parametrize("invalid", ["key", "version", "reserved", "function", "grid", "block", "arguments"])
+@pytest.mark.parametrize(
+    "invalid",
+    ["key", "version", "reserved", "function", "grid", "block", "arguments"],
+)
 def test_invalid_groups_fail_before_cuda(graphs, invalid):
     scope = Scope(graphs)
     descriptor = kernel()
@@ -81,7 +121,12 @@ def test_invalid_groups_fail_before_cuda(graphs, invalid):
     elif invalid == "arguments":
         descriptor.argument_count = 1
     task = Task(descriptor, None, 0)
-    assert graphs.fort_scope_graph_enqueue_v1(scope.handle, key, c.byref(task), None) == 1
+    assert (
+        graphs.fort_scope_graph_enqueue_v1(
+            scope.handle, key, c.byref(task), None
+        )
+        == 1
+    )
     assert graph_stats(scope).creations == scope.stats().launches == 0
     scope.close()
 
@@ -93,7 +138,9 @@ def test_observation_batches_partial_defined_resources(graphs):
     middle = [([2], [6])]
     for identity in range(1, 4):
         host = (c.c_double * 8)(*range(8))
-        status, handle = scope.register(host, [8], identity=identity, initialized=False)
+        status, handle = scope.register(
+            host, [8], identity=identity, initialized=False
+        )
         scope.check(status)
         device = scope.gpu(handle, access(write=middle, overwrite=middle))
         for i in range(2, 6):
@@ -106,8 +153,19 @@ def test_observation_batches_partial_defined_resources(graphs):
     assert scope.stats().waits == before.waits + 1
     assert scope.stats().downloads == before.downloads + 3
     for identity, (host, handle) in enumerate(arrays, 1):
-        assert list(host) == [0, 1, *[identity * 100 + i for i in range(2, 6)], 6, 7]
-        assert graphs.fort_scope_host_begin(scope.handle, handle, c.byref(access(flags=1))) == 7
+        assert list(host) == [
+            0,
+            1,
+            *[identity * 100 + i for i in range(2, 6)],
+            6,
+            7,
+        ]
+        assert (
+            graphs.fort_scope_host_begin(
+                scope.handle, handle, c.byref(access(flags=1))
+            )
+            == 7
+        )
     scope.close()
 
 
@@ -122,10 +180,17 @@ def test_invalid_observation_does_not_publish_an_earlier_resource(graphs):
     scope.gpu_end(handle)
     before = bytes(scope.stats())
     for other, expected in [(2**63, 2), (handle.value, 3)]:
-        assert graphs.fort_scope_observe_v1(scope.handle, (TOKEN * 2)(handle.value, other), 2) == expected
+        assert (
+            graphs.fort_scope_observe_v1(
+                scope.handle, (TOKEN * 2)(handle.value, other), 2
+            )
+            == expected
+        )
         assert bytes(scope.stats()) == before
         assert host[0] == 0
-    scope.check(graphs.fort_scope_observe_v1(scope.handle, (TOKEN * 1)(handle.value), 1))
+    scope.check(
+        graphs.fort_scope_observe_v1(scope.handle, (TOKEN * 1)(handle.value), 1)
+    )
     assert host[0] == 1000
     scope.close()
 
@@ -143,7 +208,12 @@ def test_discard_and_retire_avoid_dead_value_publication(graphs):
     scope.check(graphs.fort_scope_discard_v1(scope.handle, handle))
     assert scope.stats().downloads == before.downloads
     assert scope.stats().waits == before.waits
-    assert graphs.fort_scope_host_begin(scope.handle, handle, c.byref(access(flags=1))) == 7
+    assert (
+        graphs.fort_scope_host_begin(
+            scope.handle, handle, c.byref(access(flags=1))
+        )
+        == 7
+    )
     device = scope.gpu(handle, access(flags=6))
     for i in range(8):
         device[i] = 2000 + i
@@ -153,12 +223,19 @@ def test_discard_and_retire_avoid_dead_value_publication(graphs):
     assert scope.stats().downloads == 0
     assert scope.stats().allocated_bytes == 0
     assert list(host) == list(range(8))
-    assert graphs.fort_scope_host_begin(scope.handle, handle, c.byref(access(flags=1))) == 2
+    assert (
+        graphs.fort_scope_host_begin(
+            scope.handle, handle, c.byref(access(flags=1))
+        )
+        == 2
+    )
     scope.close()
 
 
 @pytest.mark.native
-def test_retirement_and_discard_reject_active_access_and_empty_observation_is_independent(graphs):
+def test_retirement_and_discard_reject_active_access_and_empty_observation_is_independent(
+    graphs,
+):
     scope = Scope(graphs)
     host = (c.c_double * 8)(*range(8))
     status, handle = scope.register(host, [8])
@@ -182,12 +259,25 @@ def test_reservation_changes_only_storage(graphs):
     status, handle = scope.register(host, [8], initialized=False)
     scope.check(status)
     pointer, again = c.c_void_p(), c.c_void_p()
-    scope.check(graphs.fort_scope_device_reserve_many_v1(scope.handle, c.byref(handle), 1, c.byref(pointer)))
-    scope.check(graphs.fort_scope_device_reserve_many_v1(scope.handle, c.byref(handle), 1, c.byref(again)))
+    scope.check(
+        graphs.fort_scope_device_reserve_many_v1(
+            scope.handle, c.byref(handle), 1, c.byref(pointer)
+        )
+    )
+    scope.check(
+        graphs.fort_scope_device_reserve_many_v1(
+            scope.handle, c.byref(handle), 1, c.byref(again)
+        )
+    )
     assert pointer.value == again.value
     assert scope.stats().allocations == 1
     assert scope.stats().uploads == scope.stats().downloads == 0
-    assert graphs.fort_scope_host_begin(scope.handle, handle, c.byref(access(flags=1))) == 7
+    assert (
+        graphs.fort_scope_host_begin(
+            scope.handle, handle, c.byref(access(flags=1))
+        )
+        == 7
+    )
     scope.close()
 
 
@@ -440,5 +530,7 @@ def simulated_cuda(tmp_path_factory):
     ],
 )
 def test_simulated_cuda_graph_cache(simulated_cuda, mode):
-    result = subprocess.run([str(simulated_cuda), mode], capture_output=True, text=True, timeout=10)
+    result = subprocess.run(
+        [str(simulated_cuda), mode], capture_output=True, text=True, timeout=10
+    )
     assert result.returncode == 0, result.stdout + result.stderr

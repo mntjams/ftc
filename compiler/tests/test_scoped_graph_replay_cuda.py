@@ -230,7 +230,10 @@ def cuda_graph_executable(tmp_path_factory):
     source = directory / "client.cu"
     source.write_text(CLIENT)
     objects = []
-    for name, path in [("runtime", RUNTIME / "scoped_runtime.cu"), ("client", source)]:
+    for name, path in [
+        ("runtime", RUNTIME / "scoped_runtime.cu"),
+        ("client", source),
+    ]:
         target = directory / (name + ".o")
         result = subprocess.run(
             [
@@ -255,7 +258,10 @@ def cuda_graph_executable(tmp_path_factory):
         objects.append(str(target))
     target = directory / "run"
     result = subprocess.run(
-        [nvcc, "-ccbin", host, *objects, "-o", str(target)], capture_output=True, text=True, timeout=60
+        [nvcc, "-ccbin", host, *objects, "-o", str(target)],
+        capture_output=True,
+        text=True,
+        timeout=60,
     )
     assert result.returncode == 0, result.stderr
     return target
@@ -295,7 +301,9 @@ def test_real_cuda_graph_execution(cuda_graph_executable, mode):
         for line in result.stderr.splitlines()
         if line.startswith("FORT_SCOPED evidence ")
     ]
-    graphs = [record for record in records if record["event"] == "graph_statistics"]
+    graphs = [
+        record for record in records if record["event"] == "graph_statistics"
+    ]
     if mode in {"launch_failure", "direct_failure"}:
         assert graphs == []  # A failed context does not close.
     elif mode != "invalid":
@@ -307,7 +315,11 @@ def test_real_cuda_graph_execution(cuda_graph_executable, mode):
         assert "FORT_SCOPED graph_warmup_direct bytes=2 " in result.stderr
         assert "FORT_SCOPED graph_submit " not in result.stderr
         assert graphs[0]["creations"] == graphs[0]["instantiations"] == 0
-        (queue,) = [record for record in records if record["event"] == "command_queue_statistics"]
+        (queue,) = [
+            record
+            for record in records
+            if record["event"] == "command_queue_statistics"
+        ]
         assert queue["direct_submissions"] == 1
         assert queue["direct_kernels"] == 2
         assert queue["graph_resource_fallbacks"] == 0
@@ -319,7 +331,11 @@ def test_graph_noop_and_metadata_queries_need_no_device(cuda_graph_executable):
         [str(cuda_graph_executable), "no_device"],
         capture_output=True,
         text=True,
-        env={**os.environ, "CUDA_VISIBLE_DEVICES": "", "FORT_RUNTIME_TRACE": "1"},
+        env={
+            **os.environ,
+            "CUDA_VISIBLE_DEVICES": "",
+            "FORT_RUNTIME_TRACE": "1",
+        },
         timeout=30,
     )
     assert result.returncode == 0, result.stdout + result.stderr

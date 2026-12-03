@@ -23,12 +23,21 @@ class SourceInputs:
 
     def __init__(self, paths: Iterable[Path]):
         try:
-            self.paths = list(dict.fromkeys(path.resolve(strict=True) for path in paths))
+            self.paths = list(
+                dict.fromkeys(path.resolve(strict=True) for path in paths)
+            )
             raw = {str(path): path.read_bytes() for path in self.paths}
-            self.sources = {path: sha256(data).hexdigest() for path, data in raw.items()}
-            self._texts = {path: data.decode().replace("\r\n", "\n").replace("\r", "\n") for path, data in raw.items()}
+            self.sources = {
+                path: sha256(data).hexdigest() for path, data in raw.items()
+            }
+            self._texts = {
+                path: data.decode().replace("\r\n", "\n").replace("\r", "\n")
+                for path, data in raw.items()
+            }
         except (OSError, UnicodeError) as error:
-            raise CompilationError("original analysis source is unavailable") from error
+            raise CompilationError(
+                "original analysis source is unavailable"
+            ) from error
 
     def parse(self, path: Path) -> Program:
         """The tree of a source, the analysis's own: it may change it.
@@ -46,4 +55,6 @@ class SourceInputs:
             source.name = str(path)
             return parser()(FortranFileReader(source, ignore_comments=False))
         except FortranSyntaxError as error:
-            raise CompilationError(f"invalid Fortran syntax: {error}", SourceLocation(str(path))) from error
+            raise CompilationError(
+                f"invalid Fortran syntax: {error}", SourceLocation(str(path))
+            ) from error

@@ -81,11 +81,18 @@ def test_the_sums_that_nothing_reads_go(tmp_path: Path) -> None:
     # What is left reads the neighbours only where they are free.
     assert text.count("fort_v0_a(") == 7
     assert "else" not in text
-    unchanged = lowered(tmp_path, fill().replace("a(i,j,k) = t / n", "a(i,j,k) = t / n + mask(i,j,k)"))
-    assert without_dead_assignments(without_dead_assignments(unchanged)) == without_dead_assignments(unchanged)
+    unchanged = lowered(
+        tmp_path,
+        fill().replace("a(i,j,k) = t / n", "a(i,j,k) = t / n + mask(i,j,k)"),
+    )
+    assert without_dead_assignments(
+        without_dead_assignments(unchanged)
+    ) == without_dead_assignments(unchanged)
 
 
-def test_a_nest_that_writes_where_the_mask_reads_elsewhere_is_one_region(tmp_path: Path) -> None:
+def test_a_nest_that_writes_where_the_mask_reads_elsewhere_is_one_region(
+    tmp_path: Path,
+) -> None:
     _function, plan = optimize_function(lowered(tmp_path, fill()))
     (region,) = plan.regions
     assert len(region.loops) == 3
@@ -102,7 +109,9 @@ def test_a_nest_that_writes_where_the_mask_reads_elsewhere_is_one_region(tmp_pat
         fill(extra="          mask(i,j,k) = 1\n"),
     ],
 )
-def test_what_does_not_tell_the_elements_apart_leaves_the_nest_dependent(tmp_path: Path, source: str) -> None:
+def test_what_does_not_tell_the_elements_apart_leaves_the_nest_dependent(
+    tmp_path: Path, source: str
+) -> None:
     with pytest.raises(ParallelizationError, match="Cannot parallelize"):
         optimize_function(lowered(tmp_path, source))
 
@@ -181,7 +190,9 @@ end program
 
 
 @pytest.mark.cuda
-def test_the_device_fills_the_masked_cells_as_the_source_does(tmp_path: Path) -> None:
+def test_the_device_fills_the_masked_cells_as_the_source_does(
+    tmp_path: Path,
+) -> None:
     import os
     import subprocess
 
@@ -193,9 +204,14 @@ def test_the_device_fills_the_masked_cells_as_the_source_does(tmp_path: Path) ->
     module, source = tmp_path / "cells.f90", tmp_path / "main.f90"
     module.write_text(MODULE)
     source.write_text(MAIN)
-    project = ResidentProject((module, source), Selection(("cells::smooth",), minimum_nests=1))
+    project = ResidentProject(
+        (module, source), Selection(("cells::smooth",), minimum_nests=1)
+    )
     prepared = prepare(project, tmp_path / "prepared", fortran=fortran)
-    assert (prepared["selection"]["entries"], prepared["selection"]["rejected"]) == (1, [])
+    assert (
+        prepared["selection"]["entries"],
+        prepared["selection"]["rejected"],
+    ) == (1, [])
     binaries = build(
         prepared,
         tmp_path / "built",
@@ -207,7 +223,11 @@ def test_the_device_fills_the_masked_cells_as_the_source_does(tmp_path: Path) ->
         architecture=architecture,
         jobs=min(8, os.cpu_count() or 2),
     )
-    environment = {key: value for key, value in os.environ.items() if not key.startswith("FORT_")}
+    environment = {
+        key: value
+        for key, value in os.environ.items()
+        if not key.startswith("FORT_")
+    }
     environment.update(OMP_NUM_THREADS="2", OMP_DYNAMIC="FALSE")
     outputs = [
         subprocess.run(
@@ -219,12 +239,17 @@ def test_the_device_fills_the_masked_cells_as_the_source_does(tmp_path: Path) ->
             timeout=300,
             check=True,
         )
-        for name, extra in (("main", {"FORT_RUNTIME_TRACE": "1"}), ("main-native", {}))
+        for name, extra in (
+            ("main", {"FORT_RUNTIME_TRACE": "1"}),
+            ("main-native", {}),
+        )
     ]
     assert outputs[0].stdout == outputs[1].stdout
     assert (
         sum(
-            line.startswith(("FORT_SCOPED launch ", "FORT_SCOPED graph_kernel "))
+            line.startswith(
+                ("FORT_SCOPED launch ", "FORT_SCOPED graph_kernel ")
+            )
             for line in outputs[0].stderr.splitlines()
         )
         == 1

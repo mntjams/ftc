@@ -6,7 +6,9 @@ from compiler.resident.directives import expand_directives
 
 
 def expand(line):
-    text, records = expand_directives("  x = 1\n" + line + "\n  y = 2\n", origin="unit")
+    text, records = expand_directives(
+        "  x = 1\n" + line + "\n  y = 2\n", origin="unit"
+    )
     assert text.startswith("  x = 1\n")
     assert text.endswith("  y = 2\n")
     return text[len("  x = 1\n") : -len("  y = 2\n")], records
@@ -18,7 +20,9 @@ def test_text_without_directives_is_unchanged():
 
 
 def test_enter_starts_an_epoch_once_under_its_condition():
-    block, records = expand("    !$FORT enter budget(2*1024**3) if(supported() .and. (n > 1)) device(gpu)")
+    block, records = expand(
+        "    !$FORT enter budget(2*1024**3) if(supported() .and. (n > 1)) device(gpu)"
+    )
     assert block == (
         "    block\n"
         "      use, intrinsic :: iso_c_binding\n"
@@ -34,7 +38,11 @@ def test_enter_starts_an_epoch_once_under_its_condition():
             "line": 2,
             "directive": "enter",
             "arrays": [],
-            "clauses": {"budget": "2*1024**3", "if": "supported() .and. (n > 1)", "device": "gpu"},
+            "clauses": {
+                "budget": "2*1024**3",
+                "if": "supported() .and. (n > 1)",
+                "device": "gpu",
+            },
         }
     ]
     unconditional, _ = expand("!$fort enter budget(1024)")
@@ -43,7 +51,10 @@ def test_enter_starts_an_epoch_once_under_its_condition():
         in unconditional
     )
     # Without a budget the domain takes what the device has free.
-    assert "    call resident%begin_epoch(int(0, c_int))\n" in expand("!$fort enter")[0]
+    assert (
+        "    call resident%begin_epoch(int(0, c_int))\n"
+        in expand("!$fort enter")[0]
+    )
 
 
 def test_active_tells_the_source_and_host_and_reduction_generate_nothing():
@@ -67,11 +78,20 @@ def test_active_tells_the_source_and_host_and_reduction_generate_nothing():
 
 
 def test_leave_close_and_publish_act_on_the_whole_domain():
-    assert "if (resident%active) call resident%end_epoch()" in expand("!$fort leave")[0]
+    assert (
+        "if (resident%active) call resident%end_epoch()"
+        in expand("!$fort leave")[0]
+    )
     # Closing is unconditional: it is also valid when the domain was never entered.
     assert "  call resident%close()\n" in expand("!$fort close")[0]
-    assert "if (resident%active) call resident%publish()" in expand("!$fort publish")[0]
-    assert "if (resident%active .and. (count > 0)) call resident%publish()" in expand("!$fort publish if(count > 0)")[0]
+    assert (
+        "if (resident%active) call resident%publish()"
+        in expand("!$fort publish")[0]
+    )
+    assert (
+        "if (resident%active .and. (count > 0)) call resident%publish()"
+        in expand("!$fort publish if(count > 0)")[0]
+    )
 
 
 def test_a_stay_is_for_a_part_of_the_computation_and_stands_inside_a_longer_one():
@@ -84,7 +104,14 @@ def test_a_stay_is_for_a_part_of_the_computation_and_stands_inside_a_longer_one(
         "      call resident%begin_stay((solvable()), int(gpu, c_int))\n"
         "    end block\n"
     )
-    assert records == [{"line": 2, "directive": "stay", "arrays": [], "clauses": {"if": "solvable()", "device": "gpu"}}]
+    assert records == [
+        {
+            "line": 2,
+            "directive": "stay",
+            "arrays": [],
+            "clauses": {"if": "solvable()", "device": "gpu"},
+        }
+    ]
     assert (
         "  call resident%begin_stay(.true., int(0, c_int), int(1024, c_size_t))\n"
         in expand("!$fort stay budget(1024)")[0]
@@ -143,7 +170,8 @@ def test_observe_brings_one_field_of_an_array_of_derived_type_back():
 def test_release_retires_temporaries_without_bringing_them_back():
     block, _ = expand("!$fort release(tmp, work)")
     assert (
-        "if (resident%active) then\n    call resident%release(tmp)\n    call resident%release(work)\n  endif" in block
+        "if (resident%active) then\n    call resident%release(tmp)\n    call resident%release(work)\n  endif"
+        in block
     )
 
 

@@ -62,25 +62,53 @@ def serialized(text):
 def test_what_a_parallel_construct_makes_private_reaches_the_loops_it_stands_in_only():
     text = serialized(STRIPS)
     # The construct's clause speaks for both loops: each name stands in them and nowhere else in the construct.
-    assert text.count("do bi = 1, n, strip  !$fort private(bi, i, li, line, sq, wide)\n") == 2
+    assert (
+        text.count(
+            "do bi = 1, n, strip  !$fort private(bi, i, li, line, sq, wide)\n"
+        )
+        == 2
+    )
     # A name that the construct also uses between its loops keeps its value into them, and a collapse
     # clause says how many loops the directive spoke of.
-    text = serialized(STRIPS.replace("!$omp do schedule(runtime)", "sq = 0\n!$omp do collapse(2) private(v)"))
-    assert "do bi = 1, n, strip  !$fort private(bi, i, li, line, v, wide) collapse(2)\n" in text
-    assert "do bi = 1, n, strip  !$fort private(bi, i, li, line, wide)\n" in text
+    text = serialized(
+        STRIPS.replace(
+            "!$omp do schedule(runtime)",
+            "sq = 0\n!$omp do collapse(2) private(v)",
+        )
+    )
+    assert (
+        "do bi = 1, n, strip  !$fort private(bi, i, li, line, v, wide) collapse(2)\n"
+        in text
+    )
+    assert (
+        "do bi = 1, n, strip  !$fort private(bi, i, li, line, wide)\n" in text
+    )
 
 
 def test_a_scratch_array_is_read_as_what_defines_it_and_the_strips_are_joined():
     text, records = forward_scratch_arrays(serialized(STRIPS), ["tiles::diff"])
     assert records == [
-        {"procedure": "tiles::diff", "array": "line", "line": 13, "forwarded": True},
-        {"procedure": "tiles::diff", "array": "wide", "line": 13, "forwarded": True},
+        {
+            "procedure": "tiles::diff",
+            "array": "line",
+            "line": 13,
+            "forwarded": True,
+        },
+        {
+            "procedure": "tiles::diff",
+            "array": "wide",
+            "line": 13,
+            "forwarded": True,
+        },
     ]
     body = text[text.index("integer :: bi") :]
     # The nests that assigned the arrays are gone, and each read is the expression of its element.
     assert "line(" not in body
     assert "wide(" not in body
-    assert "v(i) = v(i) + ((u((i+1)) * u((i+1))) + 1) - ((u((i-1)) * u((i-1))) + 1)" in body
+    assert (
+        "v(i) = v(i) + ((u((i+1)) * u((i+1))) + 1) - ((u((i-1)) * u((i-1))) + 1)"
+        in body
+    )
     assert "v(i) = v(i) * (u((i+1)) + 0.5D0) - (u((i-2)) + 0.5D0)" in body
     assert "!$fort private(bi, i, li, sq)\n" in body
     text, records = join_strips(text, ["tiles::diff"])
@@ -123,41 +151,74 @@ def test_a_joined_bound_keeps_the_quotient_it_multiplies():
             ("line(li + 1) - line(li - 1)", "line(li + 2) - line(li - 1)"),
             "line may be read where the nest before did not assign it",
         ),
-        (("line(li) = sq + 1", "line(li) = sq + v(i)"), "what line is assigned from changes in the block"),
-        (("    line(li) = sq + 1\n", "    line(li) = sq + 1\n    line(li) = 2 * line(li)\n"), "line is assigned twice"),
+        (
+            ("line(li) = sq + 1", "line(li) = sq + v(i)"),
+            "what line is assigned from changes in the block",
+        ),
+        (
+            (
+                "    line(li) = sq + 1\n",
+                "    line(li) = sq + 1\n    line(li) = 2 * line(li)\n",
+            ),
+            "line is assigned twice",
+        ),
         (
             ("line(li) = sq + 1", "line(2 * li) = sq + 1"),
             "a subscript of line is not one variable of the loops and what is added to it",
         ),
         (
-            ("end do\n!$omp end do\n!$omp do\n", "print *, line(1)\nend do\n!$omp end do\n!$omp do\n"),
+            (
+                "end do\n!$omp end do\n!$omp do\n",
+                "print *, line(1)\nend do\n!$omp end do\n!$omp do\n",
+            ),
             "a Print_Stmt follows the nest that assigns it",
         ),
     ],
 )
-def test_a_scratch_array_stays_where_a_read_is_not_shown_to_be_what_the_nest_assigned(change, reason):
+def test_a_scratch_array_stays_where_a_read_is_not_shown_to_be_what_the_nest_assigned(
+    change, reason
+):
     source = serialized(STRIPS.replace(*change))
     assert source != serialized(STRIPS)
     text, records = forward_scratch_arrays(source, ["tiles::diff"])
-    assert {"procedure": "tiles::diff", "array": "line", "reason": reason} in records
+    assert {
+        "procedure": "tiles::diff",
+        "array": "line",
+        "reason": reason,
+    } in records
     assert "line(li) =" in text or "line(2 * li) =" in text
 
 
 def test_strips_stay_where_something_but_the_bounds_names_them_or_their_order_was_not_free():
-    source, _records = forward_scratch_arrays(serialized(STRIPS), ["tiles::diff"])
+    source, _records = forward_scratch_arrays(
+        serialized(STRIPS), ["tiles::diff"]
+    )
     # A statement that reads the strip's start.
-    kept = source.replace("v(i) = v(i) * (u((i+1))", "v(i) = bi * v(i) * (u((i+1))")
+    kept = source.replace(
+        "v(i) = v(i) * (u((i+1))", "v(i) = bi * v(i) * (u((i+1))"
+    )
     assert kept != source
-    assert [record["line"] for record in join_strips(kept, ["tiles::diff"])[1]] == [13]
+    assert [
+        record["line"] for record in join_strips(kept, ["tiles::diff"])[1]
+    ] == [13]
     # Loops that no directive spoke of run their strips one after another.
-    plain = STRIPS.replace("!$omp do schedule(runtime)\n", "").replace("!$omp do\n", "").replace("!$omp end do\n", "")
+    plain = (
+        STRIPS.replace("!$omp do schedule(runtime)\n", "")
+        .replace("!$omp do\n", "")
+        .replace("!$omp end do\n", "")
+    )
     assert join_strips(serialized(plain), ["tiles::diff"])[1] == []
     # A constant step needs no question.
     constant, records = join_strips(
-        source.replace(", strip  !$fort", ", 4  !$fort").replace("strip - 1", "4 - 1"), ["tiles::diff"]
+        source.replace(", strip  !$fort", ", 4  !$fort").replace(
+            "strip - 1", "4 - 1"
+        ),
+        ["tiles::diff"],
     )
     assert len(records) == 2
-    assert "if (" not in constant[constant.index("integer :: bi") :].replace("if (u(i) > 0)", "")
+    assert "if (" not in constant[constant.index("integer :: bi") :].replace(
+        "if (u(i) > 0)", ""
+    )
 
 
 DRIVER = """program check
@@ -189,29 +250,49 @@ def test_the_rewritten_nest_computes_what_the_original_did(tmp_path):
     text, _records = forward_scratch_arrays(serialized(STRIPS), ["tiles::diff"])
     text, _records = join_strips(text, ["tiles::diff"])
     (tmp_path / "tiles.f90").write_text(STRIPS)
-    (tmp_path / "joined.f90").write_text(text.replace("module tiles", "module joined"))
+    (tmp_path / "joined.f90").write_text(
+        text.replace("module tiles", "module joined")
+    )
     (tmp_path / "check.f90").write_text(DRIVER)
     subprocess.run(
-        [fortran, "-O0", "-fcheck=all", "tiles.f90", "joined.f90", "check.f90", "-o", "check"],
+        [
+            fortran,
+            "-O0",
+            "-fcheck=all",
+            "tiles.f90",
+            "joined.f90",
+            "check.f90",
+            "-o",
+            "check",
+        ],
         cwd=tmp_path,
         check=True,
         capture_output=True,
         text=True,
     )
-    result = subprocess.run(["./check"], cwd=tmp_path, capture_output=True, text=True, check=False)
+    result = subprocess.run(
+        ["./check"], cwd=tmp_path, capture_output=True, text=True, check=False
+    )
     assert result.returncode == 0, result.stdout + result.stderr
     assert "same" in result.stdout
 
 
-def test_a_preparation_compiles_the_nests_and_records_what_it_took_back(tmp_path):
+def test_a_preparation_compiles_the_nests_and_records_what_it_took_back(
+    tmp_path,
+):
     source = tmp_path / "tiles.f90"
     source.write_text(STRIPS)
     prepared = prepare(
-        ResidentProject((source,), Selection(("tiles::diff",))), tmp_path / "prepared", fortran=required_fortran()
+        ResidentProject((source,), Selection(("tiles::diff",))),
+        tmp_path / "prepared",
+        fortran=required_fortran(),
     )
     summary = prepared["selection"]
     assert (summary["nests"], summary["rejected"]) == (2, [])
-    assert [(record["array"], record.get("forwarded")) for record in prepared["private_arrays"]] == [
+    assert [
+        (record["array"], record.get("forwarded"))
+        for record in prepared["private_arrays"]
+    ] == [
         ("line", True),
         ("wide", True),
     ]

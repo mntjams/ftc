@@ -19,7 +19,9 @@ def test_a_helper_reads_the_elements_of_the_array_it_is_handed(tmp_path):
     module.write_text(GRADS)
     source.write_text(MAIN)
     prepared = prepare(
-        ResidentProject((module, source), Selection(("grads::sums",))), tmp_path / "prepared", fortran=fortran
+        ResidentProject((module, source), Selection(("grads::sums",))),
+        tmp_path / "prepared",
+        fortran=fortran,
     )
     assert not prepared["selection"]["rejected"]
     binaries = build(
@@ -35,8 +37,14 @@ def test_a_helper_reads_the_elements_of_the_array_it_is_handed(tmp_path):
     )
 
     def run(name, **variables):
-        environment = {key: value for key, value in os.environ.items() if not key.startswith("FORT_")}
-        environment.update(OMP_NUM_THREADS="2", OMP_DYNAMIC="FALSE", **variables)
+        environment = {
+            key: value
+            for key, value in os.environ.items()
+            if not key.startswith("FORT_")
+        }
+        environment.update(
+            OMP_NUM_THREADS="2", OMP_DYNAMIC="FALSE", **variables
+        )
         result = subprocess.run(
             [str(binaries[name])],
             cwd=tmp_path,
@@ -51,4 +59,12 @@ def test_a_helper_reads_the_elements_of_the_array_it_is_handed(tmp_path):
 
     values, trace = run("graded", FORT_RUNTIME_TRACE="1")
     assert values == run("graded-native")[0]
-    assert sum(line.startswith(("FORT_SCOPED launch ", "FORT_SCOPED graph_kernel ")) for line in trace) == 1
+    assert (
+        sum(
+            line.startswith(
+                ("FORT_SCOPED launch ", "FORT_SCOPED graph_kernel ")
+            )
+            for line in trace
+        )
+        == 1
+    )

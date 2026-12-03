@@ -13,7 +13,11 @@ from compiler.frontend import lower_file
 from compiler.offload.config import OffloadConfig
 
 
-def emit(body, *, declarations="real(8),intent(inout)::u(:),v(:),w(:)\nreal(8),intent(in)::x(:)"):
+def emit(
+    body,
+    *,
+    declarations="real(8),intent(inout)::u(:),v(:),w(:)\nreal(8),intent(in)::x(:)",
+):
     source = f"""module faces
 contains
 subroutine update(u,v,w,x,n)
@@ -27,8 +31,12 @@ end module
     with TemporaryDirectory() as directory:
         path = Path(directory, "faces.f90")
         path.write_text(source)
-        function, plan = prepare_function(lower_file(path, "update"), options=CompilerOptions())
-    return plan, generate_scoped(function, plan, OffloadConfig(), "common_functions.cuh")
+        function, plan = prepare_function(
+            lower_file(path, "update"), options=CompilerOptions()
+        )
+    return plan, generate_scoped(
+        function, plan, OffloadConfig(), "common_functions.cuh"
+    )
 
 
 def loop(target, value, upper):
@@ -36,12 +44,24 @@ def loop(target, value, upper):
 
 
 def groups(emitted):
-    return [group["regions"] for group in emitted.report["graph_execution"]["groups"] if len(group["regions"]) > 1]
+    return [
+        group["regions"]
+        for group in emitted.report["graph_execution"]["groups"]
+        if len(group["regions"]) > 1
+    ]
 
 
 def test_independent_regions_of_different_extent_share_one_launch():
     # Different trip counts keep loop fusion away; the arrays are distinct.
-    plan, emitted = emit("\n".join((loop("u", "2*u(i)", "n"), loop("v", "x(i)+v(i)", "n-1"), loop("w", "x(i)", "n-2"))))
+    plan, emitted = emit(
+        "\n".join(
+            (
+                loop("u", "2*u(i)", "n"),
+                loop("v", "x(i)+v(i)", "n-1"),
+                loop("w", "x(i)", "n-2"),
+            )
+        )
+    )
     assert len(plan.regions) == 3
     assert groups(emitted) == [[0, 1, 2]]
     cuda = emitted.cuda
@@ -52,15 +72,24 @@ def test_independent_regions_of_different_extent_share_one_launch():
         assert f"kernel_region_{region}_points(" in cuda
     assert cuda.count("fort_scope_graph_enqueue_members_v1(") == 1
     # The group launch passes every member's arguments, in member order.
-    kernel = cuda.split("static __global__ void kernel_group_0_1_2_device(", 1)[1].split(") {", 1)
-    parameters = [line.strip().rstrip(",") for line in kernel[0].strip().splitlines()]
-    assert [name.rsplit(" ", 1)[1].split("_")[1] for name in parameters] == sorted(
+    kernel = cuda.split("static __global__ void kernel_group_0_1_2_device(", 1)[
+        1
+    ].split(") {", 1)
+    parameters = [
+        line.strip().rstrip(",") for line in kernel[0].strip().splitlines()
+    ]
+    assert [
         name.rsplit(" ", 1)[1].split("_")[1] for name in parameters
+    ] == sorted(name.rsplit(" ", 1)[1].split("_")[1] for name in parameters)
+    count = int(
+        re.search(r"fort_graph_kernel\.argument_count = (\d+);", cuda).group(1)
     )
-    count = int(re.search(r"fort_graph_kernel\.argument_count = (\d+);", cuda).group(1))
     assert count == len(parameters)
     # Every thread walks each member from the same starting point.
-    calls = re.findall(r"kernel_region_(\d)_points\(.*fort_internal_grid_stride, fort_internal_point\);", kernel[1])
+    calls = re.findall(
+        r"kernel_region_(\d)_points\(.*fort_internal_grid_stride, fort_internal_point\);",
+        kernel[1],
+    )
     assert calls == ["0", "1", "2"]
 
 
@@ -75,7 +104,10 @@ def test_independent_regions_of_different_extent_share_one_launch():
         "\n".join((loop("u", "v(i)", "n"), loop("v", "x(i)", "n-1"))),
         # A condition does not help sections whose bounds do meet.
         "\n".join(
-            ("do i=1,n\nif (n>=3) then\nu(i)=x(i)\nendif\nenddo", "do i=2,n-1\nif (n>=3) then\nu(i)=0\nendif\nenddo")
+            (
+                "do i=1,n\nif (n>=3) then\nu(i)=x(i)\nendif\nenddo",
+                "do i=2,n-1\nif (n>=3) then\nu(i)=0\nendif\nenddo",
+            )
         ),
     ],
 )
@@ -98,11 +130,16 @@ def test_regions_that_may_depend_on_each_other_keep_their_own_launches(body):
         # Under a condition the sections are upper bounds, and bounds that never meet are enough: this
         # is what a selection's guard makes of the ghost layers of two opposite faces.
         "\n".join(
-            ("do i=1,n-2\nif (n>=3) then\nu(i)=x(i)\nendif\nenddo", "do i=n-1,n\nif (n>=3) then\nu(i)=0\nendif\nenddo")
+            (
+                "do i=1,n-2\nif (n>=3) then\nu(i)=x(i)\nendif\nenddo",
+                "do i=n-1,n\nif (n>=3) then\nu(i)=0\nendif\nenddo",
+            )
         ),
     ],
 )
-def test_regions_that_write_sections_of_one_array_not_known_to_meet_share_a_launch(body):
+def test_regions_that_write_sections_of_one_array_not_known_to_meet_share_a_launch(
+    body,
+):
     plan, emitted = emit(body)
     assert len(plan.regions) == 2
     assert groups(emitted) == [[0, 1]]
@@ -112,7 +149,13 @@ def test_regions_that_write_sections_of_one_array_not_known_to_meet_share_a_laun
 
 
 def test_a_dependent_region_splits_the_run_and_later_regions_regroup():
-    body = "\n".join((loop("u", "x(i)", "n"), loop("v", "u(i)", "n-1"), loop("w", "x(i)", "n-2")))
+    body = "\n".join(
+        (
+            loop("u", "x(i)", "n"),
+            loop("v", "u(i)", "n-1"),
+            loop("w", "x(i)", "n-2"),
+        )
+    )
     plan, emitted = emit(body)
     assert len(plan.regions) == 3
     # The first cannot join the second, which reads its result; the second and third can share.
@@ -122,7 +165,9 @@ def test_a_dependent_region_splits_the_run_and_later_regions_regroup():
 
 
 def test_members_keep_their_own_code_as_the_fallback():
-    _plan, emitted = emit("\n".join((loop("u", "2*u(i)", "n"), loop("v", "x(i)", "n-1"))))
+    _plan, emitted = emit(
+        "\n".join((loop("u", "2*u(i)", "n"), loop("v", "x(i)", "n-1")))
+    )
     cuda = emitted.cuda
     attempt = cuda.index("fort_scope_graph_enqueue_members_v1(")
     fallback = cuda.index("if (!fort_graph_done) {", attempt)

@@ -5,17 +5,25 @@ import ctypes as c
 
 import pytest
 
-from compiler.tests.test_scoped_runtime import Scope, access, runtime  # noqa: F401
+from compiler.tests.test_scoped_runtime import (  # noqa: F401
+    Scope,
+    access,
+    runtime,
+)
 
 
 @pytest.mark.native
 @pytest.mark.parametrize("exact_budget", [False, True])
-def test_sparse_faces_preserve_host_interior_and_readonly_mirrors(runtime, exact_budget):
+def test_sparse_faces_preserve_host_interior_and_readonly_mirrors(
+    runtime, exact_budget
+):
     x, y, z = 134, 70, 70
     count = x * y * z
     scope = Scope(runtime)
     if exact_budget:
-        scope.check(runtime.fort_scope_set_device_budget(scope.handle, count * 8))
+        scope.check(
+            runtime.fort_scope_set_device_budget(scope.handle, count * 8)
+        )
     host = (c.c_double * count)(*([-7.0] * count))
     status, buffer = scope.register(host, [x, y, z], lower=[-10, 2, -100])
     scope.check(status)
@@ -52,5 +60,9 @@ def test_sparse_faces_preserve_host_interior_and_readonly_mirrors(runtime, exact
         scope.gpu(buffer, access(flags=1))
         scope.gpu_end(buffer)
     final = scope.stats()
-    assert (final.uploads, final.downloads, final.allocations) == (mirrored.uploads, mirrored.downloads, 1)
+    assert (final.uploads, final.downloads, final.allocations) == (
+        mirrored.uploads,
+        mirrored.downloads,
+        1,
+    )
     scope.close()

@@ -49,19 +49,92 @@ class Case:
 
 
 CASES = [
-    Case("fill", "fill_array", FIXTURES / "fill_array.f90", "fill_array_module"),
-    Case("scale", "scale_array", FIXTURES / "scale_array.f90", "scale_array_module"),
-    Case("fill_singleton", "fill_array", FIXTURES / "fill_array.f90", "fill_array_module", (1, 1, 1)),
-    Case("scale_singleton", "scale_array", FIXTURES / "scale_array.f90", "scale_array_module", (1, 1, 1)),
-    Case("fill_empty", "fill_array", FIXTURES / "fill_array.f90", "fill_array_module", (0, 4, 3)),
-    Case("scale_empty", "scale_array", FIXTURES / "scale_array.f90", "scale_array_module", (5, 0, 3)),
-    Case("halo", "native_halo", FIXTURES / "native_halo.f90", "native_halo_module", halo=1),
-    Case("halo_zero_trip", "native_halo", FIXTURES / "native_halo.f90", "native_halo_module", (0, 4, 3), halo=1),
-    Case("halo_empty_range", "native_halo", FIXTURES / "native_halo.f90", "native_halo_module", (-1, 4, 3), halo=1),
-    Case("halo_singleton", "native_halo", FIXTURES / "native_halo.f90", "native_halo_module", (1, 1, 1), halo=1),
-    Case("order", "native_order", FIXTURES / "native_order.f90", "native_order_module"),
-    Case("literals", "native_literals", FIXTURES / "native_literals.f90", "native_literals_module"),
-    Case("half_bound", "native_half_bound", FIXTURES / "native_half_bound.f90", "native_half_bound_module"),
+    Case(
+        "fill", "fill_array", FIXTURES / "fill_array.f90", "fill_array_module"
+    ),
+    Case(
+        "scale",
+        "scale_array",
+        FIXTURES / "scale_array.f90",
+        "scale_array_module",
+    ),
+    Case(
+        "fill_singleton",
+        "fill_array",
+        FIXTURES / "fill_array.f90",
+        "fill_array_module",
+        (1, 1, 1),
+    ),
+    Case(
+        "scale_singleton",
+        "scale_array",
+        FIXTURES / "scale_array.f90",
+        "scale_array_module",
+        (1, 1, 1),
+    ),
+    Case(
+        "fill_empty",
+        "fill_array",
+        FIXTURES / "fill_array.f90",
+        "fill_array_module",
+        (0, 4, 3),
+    ),
+    Case(
+        "scale_empty",
+        "scale_array",
+        FIXTURES / "scale_array.f90",
+        "scale_array_module",
+        (5, 0, 3),
+    ),
+    Case(
+        "halo",
+        "native_halo",
+        FIXTURES / "native_halo.f90",
+        "native_halo_module",
+        halo=1,
+    ),
+    Case(
+        "halo_zero_trip",
+        "native_halo",
+        FIXTURES / "native_halo.f90",
+        "native_halo_module",
+        (0, 4, 3),
+        halo=1,
+    ),
+    Case(
+        "halo_empty_range",
+        "native_halo",
+        FIXTURES / "native_halo.f90",
+        "native_halo_module",
+        (-1, 4, 3),
+        halo=1,
+    ),
+    Case(
+        "halo_singleton",
+        "native_halo",
+        FIXTURES / "native_halo.f90",
+        "native_halo_module",
+        (1, 1, 1),
+        halo=1,
+    ),
+    Case(
+        "order",
+        "native_order",
+        FIXTURES / "native_order.f90",
+        "native_order_module",
+    ),
+    Case(
+        "literals",
+        "native_literals",
+        FIXTURES / "native_literals.f90",
+        "native_literals_module",
+    ),
+    Case(
+        "half_bound",
+        "native_half_bound",
+        FIXTURES / "native_half_bound.f90",
+        "native_half_bound_module",
+    ),
     Case(
         "shadow",
         "native_shadow",
@@ -76,10 +149,31 @@ CASES = [
         "native_long_names_module",
         keyword_arguments=(LONG_ARRAY, LONG_VALUE, "nx", "ny", "nz"),
     ),
-    Case("imperfect", "native_imperfect", FIXTURES / "native_imperfect.f90", "native_imperfect_module"),
-    Case("carried", "native_carried", FIXTURES / "native_carried.f90", "native_carried_module"),
-    Case("carried_short", "native_carried", FIXTURES / "native_carried.f90", "native_carried_module", (5, 1, 1)),
-    Case("host_coherence", "native_host_coherence", FIXTURES / "native_host_coherence.f90", "native_host_module"),
+    Case(
+        "imperfect",
+        "native_imperfect",
+        FIXTURES / "native_imperfect.f90",
+        "native_imperfect_module",
+    ),
+    Case(
+        "carried",
+        "native_carried",
+        FIXTURES / "native_carried.f90",
+        "native_carried_module",
+    ),
+    Case(
+        "carried_short",
+        "native_carried",
+        FIXTURES / "native_carried.f90",
+        "native_carried_module",
+        (5, 1, 1),
+    ),
+    Case(
+        "host_coherence",
+        "native_host_coherence",
+        FIXTURES / "native_host_coherence.f90",
+        "native_host_module",
+    ),
     *[
         Case(
             name,
@@ -146,26 +240,42 @@ CASES = [
             name,
             FIXTURES / "stencils" / filename,
             "MomentumAdvection",
-            driver=FIXTURES / "stencils" / filename.replace(".f90", "_main.f90"),
+            driver=FIXTURES
+            / "stencils"
+            / filename.replace(".f90", "_main.f90"),
         )
-        for name, filename in (("CDU", "cdu.f90"), ("CDV", "cvd.f90"), ("CDW", "cdw.f90"))
+        for name, filename in (
+            ("CDU", "cdu.f90"),
+            ("CDV", "cvd.f90"),
+            ("CDW", "cdw.f90"),
+        )
     ],
 ]
 
 
 def _run(
-    command: list[str | Path], cwd: Path, *, timeout: int = 120, threads: int = 2
+    command: list[str | Path],
+    cwd: Path,
+    *,
+    timeout: int = 120,
+    threads: int = 2,
 ) -> subprocess.CompletedProcess[str]:
     result = subprocess.run(
         [str(arg) for arg in command],
         cwd=cwd,
-        env={**os.environ, "OMP_NUM_THREADS": str(threads), "OMP_DYNAMIC": "FALSE"},
+        env={
+            **os.environ,
+            "OMP_NUM_THREADS": str(threads),
+            "OMP_DYNAMIC": "FALSE",
+        },
         capture_output=True,
         text=True,
         check=False,
         timeout=timeout,
     )
-    assert result.returncode == 0, f"Command: {command}\n{result.stdout}\n{result.stderr}"
+    assert result.returncode == 0, (
+        f"Command: {command}\n{result.stdout}\n{result.stderr}"
+    )
     return result
 
 
@@ -176,7 +286,9 @@ def _tool(name: str) -> str:
     return executable
 
 
-def _generate(case: Case, output: Path, *, verbose: bool = False, opt_level: int = 1) -> dict:
+def _generate(
+    case: Case, output: Path, *, verbose: bool = False, opt_level: int = 1
+) -> dict:
     command = [
         sys.executable,
         "-m",
@@ -202,7 +314,12 @@ def _driver(case: Case, destination: Path) -> Path:
     nx, ny, nz = case.shape
     arguments = ["arr", "1.75_knd", "nx", "ny", "nz"]
     if case.keyword_arguments:
-        arguments = [f"{name}={argument}" for name, argument in zip(case.keyword_arguments, arguments, strict=True)]
+        arguments = [
+            f"{name}={argument}"
+            for name, argument in zip(
+                case.keyword_arguments, arguments, strict=True
+            )
+        ]
     call_arguments = ", &\n      ".join(arguments)
     # Inout cases print all cells, making untouched halo corruption observable.
     destination.write_text(
@@ -248,31 +365,61 @@ class Generated:
     params=[(case, opt_level) for case in CASES for opt_level in (0, 1)],
     ids=lambda item: f"{item[0].name}-opt{item[1]}",
 )
-def generated(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory) -> Generated:
+def generated(
+    request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory
+) -> Generated:
     case, opt_level = request.param
     directory = tmp_path_factory.mktemp(f"native_{case.name}_opt{opt_level}")
     output = directory / "generated"
     report = _generate(case, output, opt_level=opt_level)
-    return Generated(case, output, _driver(case, directory / "driver.f90"), opt_level, report)
+    return Generated(
+        case, output, _driver(case, directory / "driver.f90"), opt_level, report
+    )
 
 
-def test_generation_is_deterministic(generated: Generated, tmp_path: Path) -> None:
+def test_generation_is_deterministic(
+    generated: Generated, tmp_path: Path
+) -> None:
     for verbose in (False, True):
         output = tmp_path / ("verbose" if verbose else "normal")
-        _generate(generated.case, output, verbose=verbose, opt_level=generated.opt_level)
+        _generate(
+            generated.case,
+            output,
+            verbose=verbose,
+            opt_level=generated.opt_level,
+        )
         for filename in OUTPUT_FILES:
-            assert (output / filename).read_bytes() == (generated.directory / filename).read_bytes(), filename
+            assert (output / filename).read_bytes() == (
+                generated.directory / filename
+            ).read_bytes(), filename
 
     if generated.case.name in ("CDU", "CDV", "CDW"):
         cuda = (generated.directory / "shared_entry.cu").read_text()
-        assert len(re.findall(r"\b__global__\s+void\b", cuda)) == (4 if generated.opt_level == 0 else 1)
+        assert len(re.findall(r"\b__global__\s+void\b", cuda)) == (
+            4 if generated.opt_level == 0 else 1
+        )
 
 
-@pytest.mark.parametrize("existing_outputs", [False, True], ids=["new-directory", "existing-outputs"])
-@pytest.mark.parametrize("kernel", ["native_recurrence", "native_indirect_conflict", "native_square_collision"])
-def test_rejected_program_preserves_outputs(tmp_path: Path, kernel: str, *, existing_outputs: bool) -> None:
+@pytest.mark.parametrize(
+    "existing_outputs", [False, True], ids=["new-directory", "existing-outputs"]
+)
+@pytest.mark.parametrize(
+    "kernel",
+    [
+        "native_recurrence",
+        "native_indirect_conflict",
+        "native_square_collision",
+    ],
+)
+def test_rejected_program_preserves_outputs(
+    tmp_path: Path, kernel: str, *, existing_outputs: bool
+) -> None:
     output = tmp_path / "output"
-    expected = {filename: f"original {filename}\n" for filename in OUTPUT_FILES} if existing_outputs else {}
+    expected = (
+        {filename: f"original {filename}\n" for filename in OUTPUT_FILES}
+        if existing_outputs
+        else {}
+    )
     if existing_outputs:
         output.mkdir()
         for filename, contents in expected.items():
@@ -299,7 +446,11 @@ def test_rejected_program_preserves_outputs(tmp_path: Path, kernel: str, *, exis
     assert result.returncode != 0, result.stdout
     assert re.search(rf"{kernel}\.f90:\d+", result.stderr), result.stderr
     assert "arr" in result.stderr, result.stderr
-    actual = {path.name: path.read_text() for path in output.iterdir()} if output.exists() else {}
+    actual = (
+        {path.name: path.read_text() for path in output.iterdir()}
+        if output.exists()
+        else {}
+    )
     assert actual == expected
 
 

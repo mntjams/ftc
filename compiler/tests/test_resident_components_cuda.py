@@ -8,7 +8,11 @@ import pytest
 from compiler.resident.build import build
 from compiler.resident.project import ResidentProject, Selection, prepare
 from compiler.tests.resident_application_support import cuda_toolchain
-from compiler.tests.resident_components_support import MAIN, PROCEDURES, PROFILING
+from compiler.tests.resident_components_support import (
+    MAIN,
+    PROCEDURES,
+    PROFILING,
+)
 
 pytestmark = pytest.mark.cuda
 
@@ -18,7 +22,11 @@ def test_profiles_kept_in_the_arrays_of_an_object_are_the_native_ones(tmp_path):
     module, source = tmp_path / "profiling.f90", tmp_path / "profiled.f90"
     module.write_text(PROFILING)
     source.write_text(MAIN)
-    prepared = prepare(ResidentProject((module, source), Selection(PROCEDURES)), tmp_path / "prepared", fortran=fortran)
+    prepared = prepare(
+        ResidentProject((module, source), Selection(PROCEDURES)),
+        tmp_path / "prepared",
+        fortran=fortran,
+    )
     assert not prepared["selection"]["rejected"]
     binaries = build(
         prepared,
@@ -33,8 +41,14 @@ def test_profiles_kept_in_the_arrays_of_an_object_are_the_native_ones(tmp_path):
     )
 
     def run(name, **variables):
-        environment = {key: value for key, value in os.environ.items() if not key.startswith("FORT_")}
-        environment.update(OMP_NUM_THREADS="2", OMP_DYNAMIC="FALSE", **variables)
+        environment = {
+            key: value
+            for key, value in os.environ.items()
+            if not key.startswith("FORT_")
+        }
+        environment.update(
+            OMP_NUM_THREADS="2", OMP_DYNAMIC="FALSE", **variables
+        )
         result = subprocess.run(
             [str(binaries[name])],
             cwd=tmp_path,
@@ -51,4 +65,12 @@ def test_profiles_kept_in_the_arrays_of_an_object_are_the_native_ones(tmp_path):
     assert len(values.splitlines()) == 4
     assert values == run("profiled-native")[0]
     # Four steps of the field and of its two sums over the planes run on the device.
-    assert sum(line.startswith(("FORT_SCOPED launch ", "FORT_SCOPED graph_kernel ")) for line in trace) >= 8
+    assert (
+        sum(
+            line.startswith(
+                ("FORT_SCOPED launch ", "FORT_SCOPED graph_kernel ")
+            )
+            for line in trace
+        )
+        >= 8
+    )

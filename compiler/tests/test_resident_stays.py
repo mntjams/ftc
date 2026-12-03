@@ -11,7 +11,10 @@ import pytest
 from compiler.resident.build import build
 from compiler.resident.directives import stay_holders
 from compiler.resident.project import ResidentProject, Selection, prepare
-from compiler.tests.resident_application_support import cuda_toolchain, required_fortran
+from compiler.tests.resident_application_support import (
+    cuda_toolchain,
+    required_fortran,
+)
 
 WORK = """module work
 implicit none
@@ -54,7 +57,14 @@ end program
 
 
 def test_the_procedures_that_open_a_stay_are_found_by_their_directives():
-    stays = stay_holders([WORK, MAIN.replace("allocate(x(100))\n", "allocate(x(100))\n!$fort stay\n")])
+    stays = stay_holders(
+        [
+            WORK,
+            MAIN.replace(
+                "allocate(x(100))\n", "allocate(x(100))\n!$fort stay\n"
+            ),
+        ]
+    )
     assert stays.entering == {"work::step"}
     assert stays.staying == {"$program::main"}
 
@@ -64,44 +74,73 @@ def _audited(tmp_path, work, main, **options):
     module.write_text(work)
     source.write_text(main)
     prepared = prepare(
-        ResidentProject((module, source), Selection(("work::scale",)), **options),
+        ResidentProject(
+            (module, source), Selection(("work::scale",)), **options
+        ),
         tmp_path / "prepared",
         fortran=required_fortran(),
     )
-    return {item["text"].strip(): (item["procedure"], item["access"], item["arrays"]) for item in prepared["audit"]}
+    return {
+        item["text"].strip(): (
+            item["procedure"],
+            item["access"],
+            item["arrays"],
+        )
+        for item in prepared["audit"]
+    }
 
 
 def test_host_code_of_a_caller_runs_in_the_stay_its_callee_opened(tmp_path):
     audit = _audited(tmp_path, WORK, MAIN)
     # The caller hands x to a call in which entries run: x may be on the device when its statement runs.
-    assert audit["x(1 : 50) = x(1 : 50) + 1"] == ("$program::main", "arrays", ["x"])
+    assert audit["x(1 : 50) = x(1 : 50) + 1"] == (
+        "$program::main",
+        "arrays",
+        ["x"],
+    )
 
 
 def test_host_code_runs_in_a_stay_that_an_edit_opens(tmp_path):
     def edit(texts):
         return {
-            path: text.replace("call scale(x, n)", "!$fort enter\ncall scale(x, n)")
+            path: text.replace(
+                "call scale(x, n)", "!$fort enter\ncall scale(x, n)"
+            )
             for path, text in texts.items()
             if "call scale(x, n)" in text
         }
 
-    audit = _audited(tmp_path, WORK.replace("!$fort enter\n", ""), MAIN, edit=edit)
-    assert audit["x(1 : 50) = x(1 : 50) + 1"] == ("$program::main", "arrays", ["x"])
+    audit = _audited(
+        tmp_path, WORK.replace("!$fort enter\n", ""), MAIN, edit=edit
+    )
+    assert audit["x(1 : 50) = x(1 : 50) + 1"] == (
+        "$program::main",
+        "arrays",
+        ["x"],
+    )
 
 
 def test_host_code_outside_every_stay_is_not_looked_at(tmp_path):
     work = WORK.replace("!$fort enter\n", "")
-    audit = _audited(tmp_path, work, MAIN.replace("!$fort leave\n", "").replace("!$fort close\n", ""))
+    audit = _audited(
+        tmp_path,
+        work,
+        MAIN.replace("!$fort leave\n", "").replace("!$fort close\n", ""),
+    )
     assert audit == {}
 
 
 @pytest.mark.cuda
-def test_host_code_in_a_stay_opened_by_a_callee_sees_and_leaves_the_newest_values(tmp_path):
+def test_host_code_in_a_stay_opened_by_a_callee_sees_and_leaves_the_newest_values(
+    tmp_path,
+):
     nvcc, host, fortran, architecture = cuda_toolchain()
     module, source = tmp_path / "work.f90", tmp_path / "main.f90"
     module.write_text(WORK)
     source.write_text(MAIN)
-    project = ResidentProject((module, source), Selection(("work::scale",), minimum_nests=1))
+    project = ResidentProject(
+        (module, source), Selection(("work::scale",), minimum_nests=1)
+    )
     prepared = prepare(project, tmp_path / "prepared", fortran=fortran)
     binaries = build(
         prepared,
@@ -116,8 +155,14 @@ def test_host_code_in_a_stay_opened_by_a_callee_sees_and_leaves_the_newest_value
     )
 
     def run(name, **variables):
-        environment = {key: value for key, value in os.environ.items() if not key.startswith("FORT_")}
-        environment.update(OMP_NUM_THREADS="2", OMP_DYNAMIC="FALSE", **variables)
+        environment = {
+            key: value
+            for key, value in os.environ.items()
+            if not key.startswith("FORT_")
+        }
+        environment.update(
+            OMP_NUM_THREADS="2", OMP_DYNAMIC="FALSE", **variables
+        )
         result = subprocess.run(
             [str(binaries[name])],
             cwd=tmp_path,
@@ -133,7 +178,13 @@ def test_host_code_in_a_stay_opened_by_a_callee_sees_and_leaves_the_newest_value
     output, trace = run("main", FORT_RUNTIME_TRACE="1")
     assert output == run("main-native")[0]
     assert (
-        sum(line.startswith(("FORT_SCOPED launch ", "FORT_SCOPED graph_kernel ")) for line in trace.splitlines()) == 3
+        sum(
+            line.startswith(
+                ("FORT_SCOPED launch ", "FORT_SCOPED graph_kernel ")
+            )
+            for line in trace.splitlines()
+        )
+        == 3
     )
 
 
@@ -183,24 +234,37 @@ def test_a_selection_reaches_from_a_procedure_to_all_it_calls(tmp_path):
     source = tmp_path / "grid.f90"
     source.write_text(REACHED)
     named = prepare(
-        ResidentProject((source,), Selection(("grid::step",))), tmp_path / "named", fortran=required_fortran()
+        ResidentProject((source,), Selection(("grid::step",))),
+        tmp_path / "named",
+        fortran=required_fortran(),
     )
     reached = prepare(
-        ResidentProject((source,), Selection((), reach=("step",))), tmp_path / "reached", fortran=required_fortran()
+        ResidentProject((source,), Selection((), reach=("step",))),
+        tmp_path / "reached",
+        fortran=required_fortran(),
     )
     # Named alone, step compiles its own nest; relax and smooth are followed, and their nests stay on the host.
-    assert (named["selection"]["entries"], named["followed"]) == (1, ["grid::relax", "grid::smooth"])
+    assert (named["selection"]["entries"], named["followed"]) == (
+        1,
+        ["grid::relax", "grid::smooth"],
+    )
     # Reached from step, relax and what it calls are selected: smooth's carried loop is rejected where it stands.
     assert (reached["selection"]["entries"], reached["followed"]) == (2, [])
-    assert [item["procedure"] for item in reached["selection"]["rejected"]] == ["grid::smooth"]
+    assert [item["procedure"] for item in reached["selection"]["rejected"]] == [
+        "grid::smooth"
+    ]
     # A loop of the root calls relax: relax launches entries once selected, so the loop holds them, and relax
     # and smooth are selected.
     staged = prepare(
-        ResidentProject((source,), Selection((), reach=("stages",))), tmp_path / "staged", fortran=required_fortran()
+        ResidentProject((source,), Selection((), reach=("stages",))),
+        tmp_path / "staged",
+        fortran=required_fortran(),
     )
     assert (staged["selection"]["entries"], staged["followed"]) == (1, [])
     # The loop of the root runs around relax's entries on the host.
-    assert sorted(item["procedure"] for item in staged["selection"]["rejected"]) == ["grid::smooth", "grid::stages"]
+    assert sorted(
+        item["procedure"] for item in staged["selection"]["rejected"]
+    ) == ["grid::smooth", "grid::stages"]
 
 
 SUMS = """module sums
@@ -267,14 +331,22 @@ end program
 
 
 def _procedure_text(text, name):
-    return text[text.index(f"subroutine {name}") : text.index("end subroutine", text.index(f"subroutine {name}"))]
+    return text[
+        text.index(f"subroutine {name}") : text.index(
+            "end subroutine", text.index(f"subroutine {name}")
+        )
+    ]
 
 
-def test_a_selection_reaches_into_what_the_threads_of_a_construct_it_reaches_call(tmp_path):
+def test_a_selection_reaches_into_what_the_threads_of_a_construct_it_reaches_call(
+    tmp_path,
+):
     source = tmp_path / "sums.f90"
     source.write_text(SUMS)
     reached = prepare(
-        ResidentProject((source,), Selection((), reach=("advance",))), tmp_path / "reached", fortran=required_fortran()
+        ResidentProject((source,), Selection((), reach=("advance",))),
+        tmp_path / "reached",
+        fortran=required_fortran(),
     )
     text = (tmp_path / "reached/sources/sums.f90").read_text()
     # stage is selected, so one thread runs its construct; add, which only stage calls, is selected with it and
@@ -332,11 +404,15 @@ end module
 """
 
 
-def test_a_selection_leaves_to_its_team_what_asks_which_thread_runs_it(tmp_path):
+def test_a_selection_leaves_to_its_team_what_asks_which_thread_runs_it(
+    tmp_path,
+):
     source = tmp_path / "noise.f90"
     source.write_text(NOISE)
     reached = prepare(
-        ResidentProject((source,), Selection((), reach=("advance",))), tmp_path / "reached", fortran=required_fortran()
+        ResidentProject((source,), Selection((), reach=("advance",))),
+        tmp_path / "reached",
+        fortran=required_fortran(),
     )
     text = (tmp_path / "reached/sources/noise.f90").read_text()
     # One thread would compute what stir computes with the thread numbers of a team: stir, and mix, whose
@@ -406,11 +482,15 @@ end module
 """
 
 
-def test_a_generic_call_with_a_component_reaches_the_specific_procedure_its_arguments_choose(tmp_path):
+def test_a_generic_call_with_a_component_reaches_the_specific_procedure_its_arguments_choose(
+    tmp_path,
+):
     source = tmp_path / "planes.f90"
     source.write_text(PLANES)
     reached = prepare(
-        ResidentProject((source,), Selection((), reach=("advance",))), tmp_path / "reached", fortran=required_fortran()
+        ResidentProject((source,), Selection((), reach=("advance",))),
+        tmp_path / "reached",
+        fortran=required_fortran(),
     )
     text = (tmp_path / "reached/sources/planes.f90").read_text()
     # The team of generator_step calls set_2d, which keeps its directive; set_3d, which advance calls, is an
@@ -446,11 +526,15 @@ end module
 """
 
 
-def test_a_selection_reaches_what_it_calls_where_entries_run_wherever_else_it_is_called(tmp_path):
+def test_a_selection_reaches_what_it_calls_where_entries_run_wherever_else_it_is_called(
+    tmp_path,
+):
     source = tmp_path / "points.f90"
     source.write_text(POINTS)
     reached = prepare(
-        ResidentProject((source,), Selection((), reach=("advance",))), tmp_path / "reached", fortran=required_fortran()
+        ResidentProject((source,), Selection((), reach=("advance",))),
+        tmp_path / "reached",
+        fortran=required_fortran(),
     )
     # advance calls clear where entries may run: clear is selected, and its loop is an entry. That the loop of
     # weigh calls it too, as host code, changes nothing about that.
@@ -505,7 +589,9 @@ def test_a_selection_reaches_what_a_loop_over_objects_calls_of_each(tmp_path):
     source = tmp_path / "frames.f90"
     source.write_text(FRAMES)
     reached = prepare(
-        ResidentProject((source,), Selection((), reach=("advance",))), tmp_path / "reached", fortran=required_fortran()
+        ResidentProject((source,), Selection((), reach=("advance",))),
+        tmp_path / "reached",
+        fortran=required_fortran(),
     )
     text = (tmp_path / "reached/sources/frames.f90").read_text()
     # The loop of save_frames runs as often as there are frames, not as the field is large: frame_save is
@@ -513,7 +599,11 @@ def test_a_selection_reaches_what_a_loop_over_objects_calls_of_each(tmp_path):
     assert reached["selection"]["entries"] == 1
     assert "resident" not in _procedure_text(text, "save_frames")
     saving = _procedure_text(text, "frame_save")
-    assert saving.index("if (due > this%written)") < saving.index("resident%observe") < saving.index("sum(field)")
+    assert (
+        saving.index("if (due > this%written)")
+        < saving.index("resident%observe")
+        < saving.index("sum(field)")
+    )
 
 
 FRAMES_MAIN = """program main
@@ -542,7 +632,9 @@ def test_a_field_comes_back_only_for_the_frames_that_are_due(tmp_path):
     module, source = tmp_path / "frames.f90", tmp_path / "main.f90"
     module.write_text(FRAMES)
     source.write_text(FRAMES_MAIN)
-    project = ResidentProject((module, source), Selection((), reach=("advance",), minimum_nests=1))
+    project = ResidentProject(
+        (module, source), Selection((), reach=("advance",), minimum_nests=1)
+    )
     prepared = prepare(project, tmp_path / "prepared", fortran=fortran)
     binaries = build(
         prepared,
@@ -557,8 +649,14 @@ def test_a_field_comes_back_only_for_the_frames_that_are_due(tmp_path):
     )
 
     def run(name, **variables):
-        environment = {key: value for key, value in os.environ.items() if not key.startswith("FORT_")}
-        environment.update(OMP_NUM_THREADS="2", OMP_DYNAMIC="FALSE", **variables)
+        environment = {
+            key: value
+            for key, value in os.environ.items()
+            if not key.startswith("FORT_")
+        }
+        environment.update(
+            OMP_NUM_THREADS="2", OMP_DYNAMIC="FALSE", **variables
+        )
         result = subprocess.run(
             [str(binaries[name])],
             cwd=tmp_path,
@@ -575,7 +673,13 @@ def test_a_field_comes_back_only_for_the_frames_that_are_due(tmp_path):
     assert output == run("main-native")[0]
     # Of four steps, the second and the fourth save a frame: the field comes back for those alone. When the stay
     # is left, the host holds its newest values already.
-    assert sum(line.startswith("FORT_SCOPED download ") for line in trace.splitlines()) == 2
+    assert (
+        sum(
+            line.startswith("FORT_SCOPED download ")
+            for line in trace.splitlines()
+        )
+        == 2
+    )
 
 
 # Writers as ELMM's frames are: each fills a buffer of its own and hands it to a procedure that C may call as well,
@@ -717,11 +821,17 @@ def test_writers_that_save_now_and_then_keep_the_stay_open(tmp_path):
     source = tmp_path / "writers.f90"
     source.write_text(WRITERS)
     reached = prepare(
-        ResidentProject((source,), Selection((), reach=("advance",))), tmp_path / "reached", fortran=required_fortran()
+        ResidentProject((source,), Selection((), reach=("advance",))),
+        tmp_path / "reached",
+        fortran=required_fortran(),
     )
     text = (tmp_path / "reached/sources/writers.f90").read_text()
     # Nothing a writer does ends the stay: the calls it makes come to no entry.
-    assert [finding["text"] for finding in reached["audit"] if finding["access"] == "leave"] == []
+    assert [
+        finding["text"]
+        for finding in reached["audit"]
+        if finding["access"] == "leave"
+    ] == []
     assert "resident" not in _procedure_text(text, "save_all")
     # C may call write_sums, on a thread of its own: it is not selected, and nothing in it asks the domain.
     assert "resident" not in _procedure_text(text, "write_sums")
@@ -754,13 +864,17 @@ def test_a_selection_leaves_to_the_host_what_c_may_call(tmp_path):
     source = tmp_path / "reports.f90"
     source.write_text(HANDED_TO_C)
     reached = prepare(
-        ResidentProject((source,), Selection((), reach=("advance",))), tmp_path / "reached", fortran=required_fortran()
+        ResidentProject((source,), Selection((), reach=("advance",))),
+        tmp_path / "reached",
+        fortran=required_fortran(),
     )
     text = (tmp_path / "reached/sources/reports.f90").read_text()
     # C may call report on a thread of its own, at any time: it is not selected, and nothing in it asks the
     # domain. Its call from advance gets the array report reads.
     assert "resident" not in _procedure_text(text, "report")
-    assert [(finding["text"], finding["arrays"]) for finding in reached["audit"]] == [("CALL report", ["a"])]
+    assert [
+        (finding["text"], finding["arrays"]) for finding in reached["audit"]
+    ] == [("CALL report", ["a"])]
 
 
 @pytest.mark.cuda
@@ -769,7 +883,9 @@ def test_writers_bring_back_what_they_write_when_they_write_it(tmp_path):
     module, source = tmp_path / "writers.f90", tmp_path / "main.f90"
     module.write_text(WRITERS)
     source.write_text(WRITERS_MAIN)
-    project = ResidentProject((module, source), Selection((), reach=("advance",), minimum_nests=1))
+    project = ResidentProject(
+        (module, source), Selection((), reach=("advance",), minimum_nests=1)
+    )
     prepared = prepare(project, tmp_path / "prepared", fortran=fortran)
     binaries = build(
         prepared,
@@ -784,8 +900,14 @@ def test_writers_bring_back_what_they_write_when_they_write_it(tmp_path):
     )
 
     def run(name, **variables):
-        environment = {key: value for key, value in os.environ.items() if not key.startswith("FORT_")}
-        environment.update(OMP_NUM_THREADS="2", OMP_DYNAMIC="FALSE", **variables)
+        environment = {
+            key: value
+            for key, value in os.environ.items()
+            if not key.startswith("FORT_")
+        }
+        environment.update(
+            OMP_NUM_THREADS="2", OMP_DYNAMIC="FALSE", **variables
+        )
         result = subprocess.run(
             [str(binaries[name])],
             cwd=tmp_path,
@@ -802,19 +924,26 @@ def test_writers_bring_back_what_they_write_when_they_write_it(tmp_path):
     assert output == run("main-native")[0]
     lines = trace.splitlines()
     # The stay is entered once and stays open through every step: its storage has one generation.
-    assert max(int(value) for value in re.findall(r"\bgeneration=(\d+)", trace)) == 1
+    assert (
+        max(int(value) for value in re.findall(r"\bgeneration=(\d+)", trace))
+        == 1
+    )
     # The field comes back for each of the two frames that are due, and an element of the series of times once,
     # after the series grew by a copy on the device.
     assert sum(line.startswith("FORT_SCOPED download ") for line in lines) == 3
 
 
 @pytest.mark.cuda
-def test_what_the_threads_of_a_reached_construct_call_runs_on_the_device(tmp_path):
+def test_what_the_threads_of_a_reached_construct_call_runs_on_the_device(
+    tmp_path,
+):
     nvcc, host, fortran, architecture = cuda_toolchain()
     module, source = tmp_path / "sums.f90", tmp_path / "main.f90"
     module.write_text(SUMS)
     source.write_text(SUMS_MAIN)
-    project = ResidentProject((module, source), Selection((), reach=("advance",), minimum_nests=2))
+    project = ResidentProject(
+        (module, source), Selection((), reach=("advance",), minimum_nests=2)
+    )
     prepared = prepare(project, tmp_path / "prepared", fortran=fortran)
     binaries = build(
         prepared,
@@ -829,8 +958,14 @@ def test_what_the_threads_of_a_reached_construct_call_runs_on_the_device(tmp_pat
     )
 
     def run(name, **variables):
-        environment = {key: value for key, value in os.environ.items() if not key.startswith("FORT_")}
-        environment.update(OMP_NUM_THREADS="2", OMP_DYNAMIC="FALSE", **variables)
+        environment = {
+            key: value
+            for key, value in os.environ.items()
+            if not key.startswith("FORT_")
+        }
+        environment.update(
+            OMP_NUM_THREADS="2", OMP_DYNAMIC="FALSE", **variables
+        )
         result = subprocess.run(
             [str(binaries[name])],
             cwd=tmp_path,
@@ -847,7 +982,13 @@ def test_what_the_threads_of_a_reached_construct_call_runs_on_the_device(tmp_pat
     assert output == run("main-native")[0]
     # Both loops of every step run on the device.
     assert (
-        sum(line.startswith(("FORT_SCOPED launch ", "FORT_SCOPED graph_kernel ")) for line in trace.splitlines()) == 8
+        sum(
+            line.startswith(
+                ("FORT_SCOPED launch ", "FORT_SCOPED graph_kernel ")
+            )
+            for line in trace.splitlines()
+        )
+        == 8
     )
 
 
@@ -859,12 +1000,22 @@ def test_an_entry_has_the_same_names_wherever_it_is_prepared(tmp_path):
         source = directory / "grid.f90"
         source.write_text(REACHED)
         prepared = prepare(
-            ResidentProject((source,), Selection(("grid::step", "grid::relax"))),
+            ResidentProject(
+                (source,), Selection(("grid::step", "grid::relax"))
+            ),
             directory / "prepared",
             fortran=required_fortran(),
         )
-        packages = json.loads((directory / "prepared/packages.json").read_text())
-        names.append(sorted(item["entry"]["fortran_module"] for package in packages for item in package["entries"]))
+        packages = json.loads(
+            (directory / "prepared/packages.json").read_text()
+        )
+        names.append(
+            sorted(
+                item["entry"]["fortran_module"]
+                for package in packages
+                for item in package["entries"]
+            )
+        )
         assert len(names[-1]) == prepared["selection"]["entries"] == 2
     assert names[0] == names[1]
 
@@ -905,18 +1056,28 @@ end module
 """
 
 
-def test_a_buffer_that_host_code_reaches_through_an_address_stays_on_the_host(tmp_path):
+def test_a_buffer_that_host_code_reaches_through_an_address_stays_on_the_host(
+    tmp_path,
+):
     source = tmp_path / "addressed.f90"
     source.write_text(ADDRESSED)
     reached = prepare(
-        ResidentProject((source,), Selection((), reach=("advance",))), tmp_path / "reached", fortran=required_fortran()
+        ResidentProject((source,), Selection((), reach=("advance",))),
+        tmp_path / "reached",
+        fortran=required_fortran(),
     )
     # Kept on the device, the buffer would bring every value back wherever write_frame runs. The fill stays on
     # the host, and the call of the writer needs nothing.
     assert reached["selection"]["entries"] == 1
-    assert [item["procedure"] for item in reached["selection"]["rejected"]] == ["addressed::fill"]
+    assert [item["procedure"] for item in reached["selection"]["rejected"]] == [
+        "addressed::fill"
+    ]
     assert "frame%buffer" in reached["selection"]["rejected"][0]["reason"]
-    assert [finding["access"] for finding in reached["audit"] if finding["access"] != "arrays"] == []
+    assert [
+        finding["access"]
+        for finding in reached["audit"]
+        if finding["access"] != "arrays"
+    ] == []
 
 
 ADDRESSED_MAIN = """program main
@@ -939,12 +1100,16 @@ end program
 
 
 @pytest.mark.cuda
-def test_a_buffer_that_host_code_reaches_through_an_address_has_its_values_there(tmp_path):
+def test_a_buffer_that_host_code_reaches_through_an_address_has_its_values_there(
+    tmp_path,
+):
     nvcc, host, fortran, architecture = cuda_toolchain()
     module, source = tmp_path / "addressed.f90", tmp_path / "main.f90"
     module.write_text(ADDRESSED)
     source.write_text(ADDRESSED_MAIN)
-    project = ResidentProject((module, source), Selection((), reach=("advance",), minimum_nests=1))
+    project = ResidentProject(
+        (module, source), Selection((), reach=("advance",), minimum_nests=1)
+    )
     prepared = prepare(project, tmp_path / "prepared", fortran=fortran)
     binaries = build(
         prepared,
@@ -957,7 +1122,11 @@ def test_a_buffer_that_host_code_reaches_through_an_address_has_its_values_there
         architecture=architecture,
         jobs=min(8, os.cpu_count() or 2),
     )
-    environment = {key: value for key, value in os.environ.items() if not key.startswith("FORT_")}
+    environment = {
+        key: value
+        for key, value in os.environ.items()
+        if not key.startswith("FORT_")
+    }
     environment.update(OMP_NUM_THREADS="2", OMP_DYNAMIC="FALSE")
     outputs = [
         subprocess.run(
@@ -969,8 +1138,17 @@ def test_a_buffer_that_host_code_reaches_through_an_address_has_its_values_there
             timeout=300,
             check=True,
         )
-        for name, extra in (("main", {"FORT_RUNTIME_TRACE": "1"}), ("main-native", {}))
+        for name, extra in (
+            ("main", {"FORT_RUNTIME_TRACE": "1"}),
+            ("main-native", {}),
+        )
     ]
     assert outputs[0].stdout == outputs[1].stdout
     # One stay throughout: nothing brings every value back.
-    assert max(int(value) for value in re.findall(r"\bgeneration=(\d+)", outputs[0].stderr)) == 1
+    assert (
+        max(
+            int(value)
+            for value in re.findall(r"\bgeneration=(\d+)", outputs[0].stderr)
+        )
+        == 1
+    )

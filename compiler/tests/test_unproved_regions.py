@@ -8,15 +8,22 @@ from compiler.tests.test_language import lower
 
 
 def test_conflict_is_rejected_with_a_witness(tmp_path):
-    function = lower(tmp_path, "do i=1,n\na(i)=1\nenddo\ndo i=2,n\na(i)=a(i-1)+1\nenddo\ndo i=1,n\na(i)=a(i)*2\nenddo")
+    function = lower(
+        tmp_path,
+        "do i=1,n\na(i)=1\nenddo\ndo i=2,n\na(i)=a(i-1)+1\nenddo\ndo i=1,n\na(i)=a(i)*2\nenddo",
+    )
     with pytest.raises(ParallelizationError, match="RAW") as error:
         build_execution_plan(function)
     assert error.value.witness
     assert not error.value.conservative
 
 
-def test_initialized_recurrence_with_scalar_liveout_is_a_proof_failure(tmp_path):
-    function = lower(tmp_path, "t=0\ndo i=1,n\nt=t+a(i)\nenddo\na(1)=t", "real(knd)::t")
+def test_initialized_recurrence_with_scalar_liveout_is_a_proof_failure(
+    tmp_path,
+):
+    function = lower(
+        tmp_path, "t=0\ndo i=1,n\nt=t+a(i)\nenddo\na(1)=t", "real(knd)::t"
+    )
     with pytest.raises(ParallelizationError):
         build_execution_plan(function)
 
@@ -30,7 +37,9 @@ def test_uninitialized_recurrence_is_a_semantic_error(tmp_path):
 
 def test_possibly_empty_loop_does_not_define_liveout(tmp_path):
     function = lower(tmp_path, "do i=1,n\nt=1\nenddo\na(1)=t", "real(knd)::t")
-    with pytest.raises(CompilationError, match="read before definition") as error:
+    with pytest.raises(
+        CompilationError, match="read before definition"
+    ) as error:
         build_execution_plan(function)
     assert not isinstance(error.value, ParallelizationError)
 
@@ -42,7 +51,9 @@ def test_known_nonempty_loop_defines_liveout_and_is_a_proof_failure(tmp_path):
 
 
 def test_zero_stride_expression_is_refused_where_it_is_lowered(tmp_path):
-    with pytest.raises(CompilationError, match="loop stride must not be zero") as error:
+    with pytest.raises(
+        CompilationError, match="loop stride must not be zero"
+    ) as error:
         lower(tmp_path, "do i=1,n,2-2\na(i)=1\nenddo")
     assert not isinstance(error.value, ParallelizationError)
 

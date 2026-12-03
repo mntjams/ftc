@@ -22,8 +22,12 @@ from compiler.resident.project import PREPARED
 
 
 def main(argv: Sequence[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(prog="python -m compiler.resident", description=__doc__.split("\n\n")[0])
-    parser.add_argument("application", type=Path, help="The application's TOML description")
+    parser = argparse.ArgumentParser(
+        prog="python -m compiler.resident", description=__doc__.split("\n\n")[0]
+    )
+    parser.add_argument(
+        "application", type=Path, help="The application's TOML description"
+    )
     parser.add_argument(
         "--input",
         action="append",
@@ -31,13 +35,28 @@ def main(argv: Sequence[str] | None = None) -> None:
         metavar="NAME=PATH",
         help="A source tree the description names; repeat for each",
     )
-    parser.add_argument("--output", type=Path, required=True, help="A new directory for the build")
-    parser.add_argument("--variant", help="A variant of the description; its first by default")
+    parser.add_argument(
+        "--output",
+        type=Path,
+        required=True,
+        help="A new directory for the build",
+    )
+    parser.add_argument(
+        "--variant", help="A variant of the description; its first by default"
+    )
     # A string keeps "./g++" apart from "g++", which Path would make one name.
     path_help = "A path, or a name to look up on PATH"
     parser.add_argument("--fortran", required=True, help=path_help)
-    parser.add_argument("--prepare-only", action="store_true", help="Write the resident sources, compile nothing")
-    parser.add_argument("--build-prepared", action="store_true", help="Compile what an earlier run prepared")
+    parser.add_argument(
+        "--prepare-only",
+        action="store_true",
+        help="Write the resident sources, compile nothing",
+    )
+    parser.add_argument(
+        "--build-prepared",
+        action="store_true",
+        help="Compile what an earlier run prepared",
+    )
     parser.add_argument(
         "--compare",
         type=Path,
@@ -46,8 +65,15 @@ def main(argv: Sequence[str] | None = None) -> None:
     )
     parser.add_argument("--cxx", help=path_help)
     parser.add_argument("--nvcc", help=path_help)
-    parser.add_argument("--architecture", help="The CUDA architecture, such as 86")
-    parser.add_argument("--jobs", type=int, default=2, help="Entries compiled and build steps run at a time")
+    parser.add_argument(
+        "--architecture", help="The CUDA architecture, such as 86"
+    )
+    parser.add_argument(
+        "--jobs",
+        type=int,
+        default=2,
+        help="Entries compiled and build steps run at a time",
+    )
     parser.add_argument(
         "--fast-fp",
         action="store_true",
@@ -61,10 +87,14 @@ def main(argv: Sequence[str] | None = None) -> None:
         if args.prepare_only and args.build_prepared:
             raise ValueError("Choose preparation or building prepared sources")
         if args.compare is not None and args.build_prepared:
-            raise ValueError("Only a preparation is compared with an earlier one")
+            raise ValueError(
+                "Only a preparation is compared with an earlier one"
+            )
         if not args.prepare_only:
             if None in (args.cxx, args.nvcc, args.architecture):
-                raise ValueError("Building requires --cxx, --nvcc and --architecture")
+                raise ValueError(
+                    "Building requires --cxx, --nvcc and --architecture"
+                )
             # Found before preparing, which can take minutes, rather than when CMake is given them.
             for tool in (args.fortran, args.cxx, args.nvcc):
                 compiler_path(tool)
@@ -106,7 +136,13 @@ def main(argv: Sequence[str] | None = None) -> None:
                 jobs=args.jobs,
                 strict_fp=not args.fast_fp,
             )
-    except (CompilationError, ValueError, RuntimeError, OSError, subprocess.TimeoutExpired) as error:
+    except (
+        CompilationError,
+        ValueError,
+        RuntimeError,
+        OSError,
+        subprocess.TimeoutExpired,
+    ) as error:
         print(f"error: {error}", file=sys.stderr)
         raise SystemExit(1) from error
 

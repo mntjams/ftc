@@ -20,7 +20,9 @@ class OriginalRegionContext:
     cyclic_following: tuple[Base, ...]
 
 
-def original_region_context(routine: Routine, sources: Sequence[Base], spans: Spans) -> OriginalRegionContext:
+def original_region_context(
+    routine: Routine, sources: Sequence[Base], spans: Spans
+) -> OriginalRegionContext:
     """What lies before and after the selected statements in their procedure.
 
     Keeps excluded suffixes and backedges as distinct original paths.
@@ -29,12 +31,19 @@ def original_region_context(routine: Routine, sources: Sequence[Base], spans: Sp
 
     This helper grants no definition or capture facts.
     """
-    selected = [span for node in sources if (span := spans.optional(node)) is not None]
+    selected = [
+        span for node in sources if (span := spans.optional(node)) is not None
+    ]
     if len(selected) < len(sources):
         raise CompilationError("source context has no prepared ordering span")
     if not selected:
-        raise CompilationError("original numerical context requires a nonempty selection")
-    first, last = min(span[0] for span in selected), max(span[1] for span in selected)
+        raise CompilationError(
+            "original numerical context requires a nonempty selection"
+        )
+    first, last = (
+        min(span[0] for span in selected),
+        max(span[1] for span in selected),
+    )
     before: list[Base] = []
     after: list[Base] = []
     cyclic: list[Base] = []

@@ -10,7 +10,12 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from compiler.ir import CompilationError
-from compiler.scopes.resident_records import CompiledEntry, HostCode, HostStatement, Rejection
+from compiler.scopes.resident_records import (
+    CompiledEntry,
+    HostCode,
+    HostStatement,
+    Rejection,
+)
 from compiler.scopes.resident_syntax import ID_LENGTH
 
 if TYPE_CHECKING:
@@ -54,7 +59,11 @@ def compile_resident_entry(
         config = OffloadConfig(host_threads)
     except ValueError as error:
         raise CompilationError(str(error)) from error
-    options = CompilerOptions(opt_level=_OPT_LEVEL, injective_arrays=injective, independent_loops=independent)
+    options = CompilerOptions(
+        opt_level=_OPT_LEVEL,
+        injective_arrays=injective,
+        independent_loops=independent,
+    )
     report = emit_kernel_entry(
         Path(source).resolve(),
         entry,
@@ -130,7 +139,9 @@ class _Attempts:
 
     def start(self, job: _Job) -> None:
         # Two attempts that would write one directory are not made at once.
-        if self.pool is not None and not any(job.directory == other.directory for other in self.started):
+        if self.pool is not None and not any(
+            job.directory == other.directory for other in self.started
+        ):
             self.started[job] = self.pool.submit(_attempt, job)
 
     def result(self, job: _Job) -> _Outcome:
@@ -178,16 +189,23 @@ class _Compiled:
     expanded_host_statements: list[HostStatement] = field(default_factory=list)
 
 
-def _counts(item: Mapping[str, Any], opened: Collection[tuple[str, int, int]]) -> bool:
+def _counts(
+    item: Mapping[str, Any], opened: Collection[tuple[str, int, int]]
+) -> bool:
     """Whether a record is no alternative, or one of spans that all turned out not to be entries."""
-    return all((item["procedure"], *span) in opened for span in item.get("alternative_of", ()))
+    return all(
+        (item["procedure"], *span) in opened
+        for span in item.get("alternative_of", ())
+    )
 
 
 def _job(region: Mapping[str, Any], directory: Path, host_threads: int) -> _Job:
     """What compiling a region's entry takes; its sources go to a directory of ``directory`` of their own."""
     from compiler.driver.options import IndependentLoop
 
-    checked = {requirement["resource"] for requirement in region.get("injective", ())}
+    checked = {
+        requirement["resource"] for requirement in region.get("injective", ())
+    }
     return _Job(
         region["input_path"],
         region["entry"],
@@ -199,20 +217,34 @@ def _job(region: Mapping[str, Any], directory: Path, host_threads: int) -> _Job:
             if parameter["rank"] and parameter["resource"] in checked
         ),
         tuple(
-            IndependentLoop(item["first_line"], item["last_line"], item["loops"], tuple(item["private"]))
+            IndependentLoop(
+                item["first_line"],
+                item["last_line"],
+                item["loops"],
+                tuple(item["private"]),
+            )
             for item in region.get("independent", ())
         ),
     )
 
 
-def _judge(report: dict[str, Any] | None, reason: str | None) -> dict[str, Any] | None:
+def _judge(
+    report: dict[str, Any] | None, reason: str | None
+) -> dict[str, Any] | None:
     """Why an entry is not kept: it does not compile, or would leave a region on the host; None where it is kept."""
     if report is None:
         return {"reason": reason}
-    unavailable = [item for item in report["scoped"]["region_execution"] if not item["gpu_available"]]
+    unavailable = [
+        item
+        for item in report["scoped"]["region_execution"]
+        if not item["gpu_available"]
+    ]
     if not unavailable:
         return None
-    return {"reason": "Resident GPU entry contains native-only regions", "regions": unavailable}
+    return {
+        "reason": "Resident GPU entry contains native-only regions",
+        "regions": unavailable,
+    }
 
 
 def _compile_pending(
@@ -242,27 +274,45 @@ def _compile_pending(
             "source": region["source"],
             "first_line": region["first_line"],
             "last_line": region["last_line"],
-            **({"alternative_of": region["alternative_of"]} if "alternative_of" in region else {}),
+            **(
+                {"alternative_of": region["alternative_of"]}
+                if "alternative_of" in region
+                else {}
+            ),
         }
-        key = _Span(region["procedure"], region["first_line"], region["last_line"])
+        key = _Span(
+            region["procedure"], region["first_line"], region["last_line"]
+        )
         report, reason = attempts.result(job)
         failure = _judge(report, reason)
         if failure is None:
-            compiled.entries.append({"region": region, "directory": str(job.directory), "entry": report["scoped"]})
+            compiled.entries.append(
+                {
+                    "region": region,
+                    "directory": str(job.directory),
+                    "entry": report["scoped"],
+                }
+            )
         elif region.get("descends"):
             # The host may run this loop; what its body holds was exported for this case.
-            compiled.tried[key] = _Tried({**span, **failure}, region.get("host_code", {}))
+            compiled.tried[key] = _Tried(
+                {**span, **failure}, region.get("host_code", {})
+            )
         elif expand is not None and len(region["source_loop_spans"]) > 1:
             # One nest may be all that stands in the way of the others: each is exported on its own.
             more = expand(region)
-            compiled.tried[key] = _Tried({**span, **failure}, region.get("host_code", {}))
+            compiled.tried[key] = _Tried(
+                {**span, **failure}, region.get("host_code", {})
+            )
             pending[:0] = more["entries"]
             for item in more["entries"]:
                 attempts.start(_job(item, directory, host_threads))
             compiled.expanded_rejected += more["rejected"]
             compiled.expanded_host_statements += more["host_statements"]
         else:
-            compiled.rejected.append({**span, **failure, **region.get("host_code", {})})
+            compiled.rejected.append(
+                {**span, **failure, **region.get("host_code", {})}
+            )
     return compiled
 
 
@@ -271,15 +321,26 @@ def _why_inside(key: _Span, records: Iterable[Mapping[str, Any]]) -> list[str]:
     return sorted(
         {
             ": ".join(
-                [item["reason"], *(region["reason"] for region in item.get("regions", ()) if region.get("reason"))]
+                [
+                    item["reason"],
+                    *(
+                        region["reason"]
+                        for region in item.get("regions", ())
+                        if region.get("reason")
+                    ),
+                ]
             )
             for item in records
-            if item["procedure"] == key.procedure and [key.first_line, key.last_line] in item.get("alternative_of", ())
+            if item["procedure"] == key.procedure
+            and [key.first_line, key.last_line]
+            in item.get("alternative_of", ())
         }
     )
 
 
-def _settle(extracted: Mapping[str, Any], compiled: _Compiled) -> dict[str, Any]:
+def _settle(
+    extracted: Mapping[str, Any], compiled: _Compiled
+) -> dict[str, Any]:
     """The record of the compiled entries: which spans the host runs around entries, and what is rejected.
 
     A span is worth opening when an entry compiled somewhere inside it; one
@@ -293,17 +354,31 @@ def _settle(extracted: Mapping[str, Any], compiled: _Compiled) -> dict[str, Any]
         for span in item["region"].get("alternative_of", ())
     }
     opened = {key for key in tried if key in fruitful}
-    failed = [*extracted["rejected"], *compiled.expanded_rejected, *compiled.rejected]
+    failed = [
+        *extracted["rejected"],
+        *compiled.expanded_rejected,
+        *compiled.rejected,
+    ]
     unexplained = (*failed, *(item.rejection for item in tried.values()))
     rejected = [item for item in failed if _counts(item, opened)]
     rejected += [
-        {**item.rejection, **item.host_code, "inside": _why_inside(key, unexplained)}
+        {
+            **item.rejection,
+            **item.host_code,
+            "inside": _why_inside(key, unexplained),
+        }
         for key, item in tried.items()
         if key not in opened and _counts(item.rejection, opened)
     ]
-    rejected.sort(key=lambda item: (item["source"], item["first_line"], item["last_line"]))
+    rejected.sort(
+        key=lambda item: (item["source"], item["first_line"], item["last_line"])
+    )
     descended = [
-        {name: value for name, value in item.rejection.items() if name != "alternative_of"}
+        {
+            name: value
+            for name, value in item.rejection.items()
+            if name != "alternative_of"
+        }
         for key, item in tried.items()
         if key in opened
     ]
@@ -316,7 +391,10 @@ def _settle(extracted: Mapping[str, Any], compiled: _Compiled) -> dict[str, Any]
         "descended": descended,
         "host_statements": [
             item
-            for item in (*extracted.get("host_statements", ()), *compiled.expanded_host_statements)
+            for item in (
+                *extracted.get("host_statements", ()),
+                *compiled.expanded_host_statements,
+            )
             if item.get("alternative_of") and _counts(item, opened)
         ],
     }
@@ -352,9 +430,13 @@ def compile_resident_entries(
     directory.mkdir(parents=True, exist_ok=False)
     attempts = _Attempts(pool)
     try:
-        compiled = _compile_pending(extracted, directory, host_threads, expand, attempts)
+        compiled = _compile_pending(
+            extracted, directory, host_threads, expand, attempts
+        )
     finally:
         attempts.close()
     record = _settle(extracted, compiled)
-    (directory / DEVICE_ENTRIES_FILE).write_text(json.dumps(record, indent=2) + "\n")
+    (directory / DEVICE_ENTRIES_FILE).write_text(
+        json.dumps(record, indent=2) + "\n"
+    )
     return record

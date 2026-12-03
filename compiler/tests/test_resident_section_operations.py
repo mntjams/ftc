@@ -6,12 +6,21 @@ import subprocess
 import pytest
 
 from compiler.frontend.syntax import parse_fortran
-from compiler.resident.array_statements import _affine, _constant_extent, _Section, lower_section_operations
+from compiler.resident.array_statements import (
+    _affine,
+    _constant_extent,
+    _Section,
+    lower_section_operations,
+)
 from compiler.resident.build import build
 from compiler.resident.names import Modules, Names
 from compiler.resident.procedures import procedures_of
 from compiler.resident.project import ResidentProject, Selection, prepare
-from compiler.tests.resident_application_support import cuda_toolchain, fortran_compiler, required_fortran
+from compiler.tests.resident_application_support import (
+    cuda_toolchain,
+    fortran_compiler,
+    required_fortran,
+)
 
 FLOWS = """module flows
 implicit none
@@ -54,11 +63,20 @@ def test_a_reduction_of_run_time_extent_is_a_loop_that_adds_the_elements_in_orde
     text, records = lower_section_operations(FLOWS, ["flows::rate"])
     assert records == [
         {"procedure": "flows::rate", "line": line, "loops": loops}
-        for line, loops in ((15, ["sum"]), (19, ["sum"]), (23, ["assignment"]), (24, ["count"]), (28, ["sum"]))
+        for line, loops in (
+            (15, ["sum"]),
+            (19, ["sum"]),
+            (23, ["assignment"]),
+            (24, ["count"]),
+            (28, ["sum"]),
+        )
     ]
     rate = body(text)
     # Each value is a scalar of the type of the elements, and each loop variable an integer.
-    assert "  REAL(KIND = knd) :: fort_aop1\n  REAL(KIND = knd) :: fort_aop2\n  integer :: fort_aop4\n" in rate
+    assert (
+        "  REAL(KIND = knd) :: fort_aop1\n  REAL(KIND = knd) :: fort_aop2\n  integer :: fort_aop4\n"
+        in rate
+    )
     assert (
         "  integer :: fort_aop1_1, fort_aop2_1, fort_aop2_2, fort_aop3_1, fort_aop4_1, fort_aop5_1, fort_aop5_2\n"
         in rate
@@ -104,12 +122,24 @@ def test_a_reduction_of_run_time_extent_is_a_loop_that_adds_the_elements_in_orde
             "dot_product(a(:,k), a(:,1))",
             "    fort_aop1 = fort_aop1 + (a(fort_aop1_1, k)) * (a(fort_aop1_1, 1))\n",
         ),
-        ("sum(a(:,k))", "merge(1, 0, any(a(:,k) > 0))", "    if (a(fort_aop1_1, k) > 0) fort_aop1 = .true.\n"),
-        ("sum(a(:,k))", "merge(1, 0, all(a(:,k) > 0))", "    if (.not. (a(fort_aop1_1, k) > 0)) fort_aop1 = .false.\n"),
+        (
+            "sum(a(:,k))",
+            "merge(1, 0, any(a(:,k) > 0))",
+            "    if (a(fort_aop1_1, k) > 0) fort_aop1 = .true.\n",
+        ),
+        (
+            "sum(a(:,k))",
+            "merge(1, 0, all(a(:,k) > 0))",
+            "    if (.not. (a(fort_aop1_1, k) > 0)) fort_aop1 = .false.\n",
+        ),
     ],
 )
-def test_masked_sums_products_and_logical_reductions_are_loops_too(old, new, expected):
-    text, records = lower_section_operations(FLOWS.replace(old, new), ["flows::rate"])
+def test_masked_sums_products_and_logical_reductions_are_loops_too(
+    old, new, expected
+):
+    text, records = lower_section_operations(
+        FLOWS.replace(old, new), ["flows::rate"]
+    )
     assert records[0]["line"] == 15
     assert expected in body(text)
 
@@ -118,23 +148,48 @@ def test_masked_sums_products_and_logical_reductions_are_loops_too(old, new, exp
     ("old", "new", "reason"),
     [
         # A sum along a dimension is not taken, nor a sum of sums.
-        ("sum(a(:,k))", "sum(a(:,k), dim=1)", "sum with DIM or KIND gives no scalar of its own type"),
-        ("sum(a(:,k))", "sum(sum(a, dim=1))", "the intrinsic sum is not applied element by element"),
+        (
+            "sum(a(:,k))",
+            "sum(a(:,k), dim=1)",
+            "sum with DIM or KIND gives no scalar of its own type",
+        ),
+        (
+            "sum(a(:,k))",
+            "sum(sum(a, dim=1))",
+            "the intrinsic sum is not applied element by element",
+        ),
         # The elements combine reals of two kinds.
-        ("sum(a(:,k))", "sum(a(:,k) * real(k, 4))", "the type of what the intrinsic real gives is not followed"),
+        (
+            "sum(a(:,k))",
+            "sum(a(:,k) * real(k, 4))",
+            "the type of what the intrinsic real gives is not followed",
+        ),
         # A function of the elements that is not one element by element.
-        ("sum(a(:,k))", "sum(a(:,k) * norm2(a(:,k)))", "the intrinsic norm2 is not applied element by element"),
+        (
+            "sum(a(:,k))",
+            "sum(a(:,k) * norm2(a(:,k)))",
+            "the intrinsic norm2 is not applied element by element",
+        ),
     ],
 )
-def test_what_the_loops_could_not_compute_as_the_statement_does_stays_with_its_reason(old, new, reason):
+def test_what_the_loops_could_not_compute_as_the_statement_does_stays_with_its_reason(
+    old, new, reason
+):
     changed = FLOWS.replace(old, new)
     text, records = lower_section_operations(changed, ["flows::rate"])
-    assert records[0] == {"procedure": "flows::rate", "line": 15, "reason": reason}
+    assert records[0] == {
+        "procedure": "flows::rate",
+        "line": 15,
+        "reason": reason,
+    }
     assert "  r = r + " + new + " * dz(k)\n" in body(text)
 
 
 def test_a_loop_that_calls_a_procedure_is_host_code_and_keeps_its_statements():
-    called = FLOWS.replace("  r = r + sum(a(:,k)) * dz(k)\n", "  r = r + sum(a(:,k)) * dz(k)\n  call note(r)\n")
+    called = FLOWS.replace(
+        "  r = r + sum(a(:,k)) * dz(k)\n",
+        "  r = r + sum(a(:,k)) * dz(k)\n  call note(r)\n",
+    )
     text, records = lower_section_operations(called, ["flows::rate"])
     assert [record["line"] for record in records] == [20, 24, 25, 29]
     assert "  r = r + sum(a(:,k)) * dz(k)\n  call note(r)\n" in body(text)
@@ -193,7 +248,9 @@ def test_maxval_and_minval_are_loops_that_start_from_what_no_element_gives():
         "if (fort_aop1 == -huge(fort_aop1)) fort_aop1 = MAXVAL(ABS(a))\nres = fort_aop1\n"
     ) in text
     # In a loop around nests, likewise. A LOGICAL second argument is the mask; a section runs over its bounds.
-    assert ("  fort_aop2 = -huge(fort_aop2)\n  !$fort reduction(max: fort_aop2)\n  do fort_aop2_3 = 1, n\n") in text
+    assert (
+        "  fort_aop2 = -huge(fort_aop2)\n  !$fort reduction(max: fort_aop2)\n  do fort_aop2_3 = 1, n\n"
+    ) in text
     assert (
         "  fort_aop3 = huge(fort_aop3)\n  !$fort reduction(min: fort_aop3)\n"
         "  do fort_aop3_3 = lbound(weight,3), ubound(weight,3)\n"
@@ -210,10 +267,16 @@ def test_maxval_and_minval_are_loops_that_start_from_what_no_element_gives():
     # A sum of reals adds in the order of the source, which only the source can leave free; one of integers
     # gives the same in any order.
     assert "  fort_aop4 = 0\n  do fort_aop4_3" in text
-    assert "    fort_aop5 = 0\n    !$fort reduction(+: fort_aop5)\n    do fort_aop5_1" in text
+    assert (
+        "    fort_aop5 = 0\n    !$fort reduction(+: fort_aop5)\n    do fort_aop5_1"
+        in text
+    )
     assert "  if (rnorm < 1) then\n" in text
     # The maximum of no INTEGER element is one less than -huge; integers have no NaN and no infinity.
-    integers = NORMS.replace("real(knd), allocatable :: r(:,:,:), weight", "integer, allocatable :: r(:,:,:), weight")
+    integers = NORMS.replace(
+        "real(knd), allocatable :: r(:,:,:), weight",
+        "integer, allocatable :: r(:,:,:), weight",
+    )
     text = lower_section_operations(integers, ["norms::solve"])[0]
     assert (
         "  fort_aop1 = -huge(fort_aop1) - 1\n  !$fort reduction(max: fort_aop1)\n  do fort_aop1_3 = 1, n\n"
@@ -225,7 +288,10 @@ def test_maxval_and_minval_are_loops_that_start_from_what_no_element_gives():
 
 
 def test_a_maxval_of_reals_in_a_nest_stays_and_one_of_integers_is_its_loops():
-    nested = NORMS.replace("    r(i,1,1) = 2 * r(i,1,1)\n", "    r(i,1,1) = maxval(abs(r(1:n,i,1:n)))\n")
+    nested = NORMS.replace(
+        "    r(i,1,1) = 2 * r(i,1,1)\n",
+        "    r(i,1,1) = maxval(abs(r(1:n,i,1:n)))\n",
+    )
     assert nested != NORMS
     # In a nest, the loops could not ask MAXVAL where they end on their first value.
     text, records = lower_section_operations(nested, ["norms::solve"])
@@ -238,9 +304,16 @@ def test_a_maxval_of_reals_in_a_nest_stays_and_one_of_integers_is_its_loops():
         ),
     }
     assert "    r(i,1,1) = maxval(abs(r(1:n,i,1:n)))\n" in text
-    integers = nested.replace("real(knd), allocatable :: r(:,:,:), weight", "integer, allocatable :: r(:,:,:), weight")
+    integers = nested.replace(
+        "real(knd), allocatable :: r(:,:,:), weight",
+        "integer, allocatable :: r(:,:,:), weight",
+    )
     text, records = lower_section_operations(integers, ["norms::solve"])
-    assert records[0] == {"procedure": "norms::solve", "line": 18, "loops": ["maxval"]}
+    assert records[0] == {
+        "procedure": "norms::solve",
+        "line": 18,
+        "loops": ["maxval"],
+    }
     assert (
         "  do i = 1, n\n    fort_aop1 = -huge(fort_aop1) - 1\n    do fort_aop1_2 = 1, n\n"
         "      do fort_aop1_1 = 1, n\n        fort_aop1 = max(fort_aop1, (ABS(r(fort_aop1_1, i, fort_aop1_2))))\n"
@@ -252,36 +325,62 @@ def test_a_maxval_of_reals_in_a_nest_stays_and_one_of_integers_is_its_loops():
     ("old", "new", "reason"),
     [
         # Along a dimension, the reduction is an array.
-        ("maxval(abs(a))", "maxval(abs(a), dim=1)", "maxval with DIM or KIND gives no scalar of its own type"),
-        ("maxval(abs(a))", "maxval(abs(a), 1)", "maxval with DIM or KIND gives no scalar of its own type"),
+        (
+            "maxval(abs(a))",
+            "maxval(abs(a), dim=1)",
+            "maxval with DIM or KIND gives no scalar of its own type",
+        ),
+        (
+            "maxval(abs(a))",
+            "maxval(abs(a), 1)",
+            "maxval with DIM or KIND gives no scalar of its own type",
+        ),
         # A function of the elements that is not one element by element.
-        ("maxval(abs(a))", "maxval(abs(a) * norm2(a))", "the intrinsic norm2 is not applied element by element"),
+        (
+            "maxval(abs(a))",
+            "maxval(abs(a) * norm2(a))",
+            "the intrinsic norm2 is not applied element by element",
+        ),
     ],
 )
-def test_a_maxval_the_loops_could_not_compute_stays_with_its_reason(old, new, reason):
+def test_a_maxval_the_loops_could_not_compute_stays_with_its_reason(
+    old, new, reason
+):
     changed = NORMS.replace(old, new)
     text, records = lower_section_operations(changed, ["norms::maxabs"])
-    assert records == [{"procedure": "norms::maxabs", "line": 9, "reason": reason}]
+    assert records == [
+        {"procedure": "norms::maxabs", "line": 9, "reason": reason}
+    ]
     assert "res = " + new + "\n" in text
 
 
-def test_the_maximum_of_a_dummy_called_with_a_section_is_a_reduction_on_the_device(tmp_path):
+def test_the_maximum_of_a_dummy_called_with_a_section_is_a_reduction_on_the_device(
+    tmp_path,
+):
     fortran = fortran_compiler()
     if fortran is None:
         pytest.skip("gfortran is required")
     source = tmp_path / "norms.f90"
     source.write_text(NORMS)
-    project = ResidentProject(sources=(source,), selection=Selection(("norms::maxabs",)))
+    project = ResidentProject(
+        sources=(source,), selection=Selection(("norms::maxabs",))
+    )
     prepared = prepare(project, tmp_path / "prepared", fortran=fortran)
     # The nest of the maximum is rewritten as a reduction whose nests compile. Left on the host is the statement
     # that asks MAXVAL where the loops end on their first value: it takes the array only where it runs.
-    assert [record["loops"] for record in prepared["section_operations"]] == [["maxval"]]
-    assert [(record["variables"], record.get("compiled")) for record in prepared["reductions"]] == [
-        (["fort_aop1"], True)
+    assert [record["loops"] for record in prepared["section_operations"]] == [
+        ["maxval"]
     ]
+    assert [
+        (record["variables"], record.get("compiled"))
+        for record in prepared["reductions"]
+    ] == [(["fort_aop1"], True)]
     assert prepared["selection"]["rejected"] == []
     assert [(item["text"], item["arrays"]) for item in prepared["audit"]] == [
-        ("IF (fort_aop1 == - HUGE(fort_aop1)) fort_aop1 = MAXVAL(ABS(a))", ["a"])
+        (
+            "IF (fort_aop1 == - HUGE(fort_aop1)) fort_aop1 = MAXVAL(ABS(a))",
+            ["a"],
+        )
     ]
 
 
@@ -321,21 +420,33 @@ end program
 """
 
 
-@pytest.mark.skipif(fortran_compiler() is None, reason="GNU Fortran is required for preprocessing")
+@pytest.mark.skipif(
+    fortran_compiler() is None,
+    reason="GNU Fortran is required for preprocessing",
+)
 def test_a_flow_rate_through_planes_is_an_entry(tmp_path):
     module = tmp_path / "plane.f90"
     module.write_text(PLANE)
     prepared = prepare(
-        ResidentProject((module,), Selection(("plane::flow",), reorder_sums=("*",))),
+        ResidentProject(
+            (module,), Selection(("plane::flow",), reorder_sums=("*",))
+        ),
         tmp_path / "prepared",
         fortran=required_fortran(),
     )
     assert prepared["selection"]["rejected"] == []
     # The line is that of the text the preparation had made of the source by then.
     assert prepared["section_operations"] == [
-        {"procedure": "plane::flow", "line": 12, "loops": ["sum"], "source": str(module)}
+        {
+            "procedure": "plane::flow",
+            "line": 12,
+            "loops": ["sum"],
+            "source": str(module),
+        }
     ]
-    assert [record.get("compiled") for record in prepared["reductions"]] == [True]
+    assert [record.get("compiled") for record in prepared["reductions"]] == [
+        True
+    ]
 
 
 @pytest.mark.cuda
@@ -344,7 +455,9 @@ def test_the_device_gives_the_flow_rate_the_host_gives(tmp_path):
     module, source = tmp_path / "plane.f90", tmp_path / "main.f90"
     module.write_text(PLANE)
     source.write_text(MAIN)
-    project = ResidentProject((module, source), Selection(("plane::flow",), reorder_sums=("*",)))
+    project = ResidentProject(
+        (module, source), Selection(("plane::flow",), reorder_sums=("*",))
+    )
     prepared = prepare(project, tmp_path / "prepared", fortran=fortran)
     binaries = build(
         prepared,
@@ -357,7 +470,11 @@ def test_the_device_gives_the_flow_rate_the_host_gives(tmp_path):
         architecture=architecture,
         jobs=min(8, os.cpu_count() or 2),
     )
-    environment = {key: value for key, value in os.environ.items() if not key.startswith("FORT_")}
+    environment = {
+        key: value
+        for key, value in os.environ.items()
+        if not key.startswith("FORT_")
+    }
     environment.update(OMP_NUM_THREADS="2", OMP_DYNAMIC="FALSE")
     outputs = [
         subprocess.run(
@@ -369,12 +486,16 @@ def test_the_device_gives_the_flow_rate_the_host_gives(tmp_path):
             timeout=300,
             check=True,
         )
-        for name, extra in (("main", {"FORT_RUNTIME_TRACE": "1"}), ("main-native", {}))
+        for name, extra in (
+            ("main", {"FORT_RUNTIME_TRACE": "1"}),
+            ("main-native", {}),
+        )
     ]
     # Every term is a multiple of an eighth, so that the order of the sum over the planes does not show.
     assert outputs[0].stdout == outputs[1].stdout
     assert any(
-        line.startswith(("FORT_SCOPED launch ", "FORT_SCOPED graph_kernel ")) for line in outputs[0].stderr.splitlines()
+        line.startswith(("FORT_SCOPED launch ", "FORT_SCOPED graph_kernel "))
+        for line in outputs[0].stderr.splitlines()
     )
 
 

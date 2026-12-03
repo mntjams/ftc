@@ -27,7 +27,11 @@ class SourceLocation:
 
     def __str__(self) -> str:
         origin = f"{self.path}:{self.line}"
-        return origin + (f" (inlined through {' -> '.join(self.call_stack)})" if self.call_stack else "")
+        return origin + (
+            f" (inlined through {' -> '.join(self.call_stack)})"
+            if self.call_stack
+            else ""
+        )
 
 
 class CompilationError(Exception):
@@ -61,7 +65,9 @@ class Symbol:
     intent: str | None = None
     parameter: bool = False
     # Provenance must not change numerical symbol identity or legality.
-    private_array_origin: PrivateArrayOrigin | None = field(default=None, compare=False)
+    private_array_origin: PrivateArrayOrigin | None = field(
+        default=None, compare=False
+    )
     # VALUE scalar dummies are defined on entry, including on untaken paths.
     by_value: bool = False
 
@@ -96,7 +102,9 @@ UNARY_OPERATORS = frozenset({"+", "-", ".not."})
 ARITHMETIC_OPERATORS = frozenset({"+", "-", "*", "/"})
 LOGICAL_OPERATORS = frozenset({".and.", ".or.", ".eqv.", ".neqv."})
 COMPARISON_OPERATORS = frozenset({"==", "/=", "<", "<=", ">", ">="})
-BINARY_OPERATORS = ARITHMETIC_OPERATORS | LOGICAL_OPERATORS | COMPARISON_OPERATORS
+BINARY_OPERATORS = (
+    ARITHMETIC_OPERATORS | LOGICAL_OPERATORS | COMPARISON_OPERATORS
+)
 
 
 @dataclass(frozen=True)
@@ -151,11 +159,17 @@ class Loop:
 
     def header_expressions(self) -> tuple[Expr, ...]:
         """The expressions of the DO statement: its bounds, and its step where one is written."""
-        return (self.lower, self.upper) + (() if isinstance(self.step, int) else (self.step,))
+        return (self.lower, self.upper) + (
+            () if isinstance(self.step, int) else (self.step,)
+        )
 
     def step_expression(self) -> Expr:
         """The step as an expression, the default 1 included."""
-        return Literal(str(self.step), ScalarType.INTEGER) if isinstance(self.step, int) else self.step
+        return (
+            Literal(str(self.step), ScalarType.INTEGER)
+            if isinstance(self.step, int)
+            else self.step
+        )
 
 
 @dataclass(frozen=True)
@@ -199,7 +213,11 @@ def walk_expr(expression: Expr) -> Iterator[Expr]:
 
 
 def referenced_symbols(expression: Expr) -> frozenset[Symbol]:
-    return frozenset(node.symbol for node in walk_expr(expression) if isinstance(node, (Reference, ArrayAccess, Size)))
+    return frozenset(
+        node.symbol
+        for node in walk_expr(expression)
+        if isinstance(node, (Reference, ArrayAccess, Size))
+    )
 
 
 def walk_statements(block: Block) -> Iterator[Statement]:
@@ -218,7 +236,11 @@ def read_expressions(statement: Statement) -> tuple[Expr, ...]:
     the subscripts of its target, a condition, the header of a loop."""
     if isinstance(statement, Assignment):
         target = statement.target
-        return (statement.value, *target.indices) if isinstance(target, ArrayAccess) else (statement.value,)
+        return (
+            (statement.value, *target.indices)
+            if isinstance(target, ArrayAccess)
+            else (statement.value,)
+        )
     if isinstance(statement, If):
         return (statement.condition,)
     return statement.header_expressions()
@@ -226,7 +248,11 @@ def read_expressions(statement: Statement) -> tuple[Expr, ...]:
 
 def block_read_expressions(block: Block) -> Iterator[Expr]:
     """The expressions that the statements of the block and of the blocks inside it read, in source order."""
-    return (expression for statement in walk_statements(block) for expression in read_expressions(statement))
+    return (
+        expression
+        for statement in walk_statements(block)
+        for expression in read_expressions(statement)
+    )
 
 
 def statement_reads(statement: Statement) -> frozenset[Symbol]:
@@ -234,7 +260,9 @@ def statement_reads(statement: Statement) -> frozenset[Symbol]:
 
 
 def block_reads(block: Block) -> frozenset[Symbol]:
-    return frozenset[Symbol]().union(*map(referenced_symbols, block_read_expressions(block)))
+    return frozenset[Symbol]().union(
+        *map(referenced_symbols, block_read_expressions(block))
+    )
 
 
 def block_sized(block: Block) -> frozenset[Symbol]:
@@ -249,13 +277,17 @@ def block_sized(block: Block) -> frozenset[Symbol]:
 
 def block_writes(block: Block) -> frozenset[Symbol]:
     return frozenset(
-        statement.target.symbol if isinstance(statement, Assignment) else statement.iterator
+        statement.target.symbol
+        if isinstance(statement, Assignment)
+        else statement.iterator
         for statement in walk_statements(block)
         if not isinstance(statement, If)
     )
 
 
-def format_expr(expression: Expr, name: Callable[[Symbol], str] = attrgetter("cpp_name")) -> str:
+def format_expr(
+    expression: Expr, name: Callable[[Symbol], str] = attrgetter("cpp_name")
+) -> str:
     """The expression as Fortran-like text, with every operation in parentheses and each symbol as ``name``
     writes it."""
     if isinstance(expression, Literal):
@@ -287,9 +319,18 @@ def format_ir(function: FunctionIR) -> str:
                     yield from block(statement.else_body, depth + 1)
                 yield prefix + "end if"
             else:
-                step = str(statement.step) if isinstance(statement.step, int) else format_expr(statement.step)
+                step = (
+                    str(statement.step)
+                    if isinstance(statement.step, int)
+                    else format_expr(statement.step)
+                )
                 yield f"{prefix}do {statement.iterator.cpp_name} = {format_expr(statement.lower)}, {format_expr(statement.upper)}, {step}"
                 yield from block(statement.body, depth + 1)
                 yield prefix + "end do"
 
-    return "\n".join([f"function {function.module}::{function.name}", *block(function.body, 1)])
+    return "\n".join(
+        [
+            f"function {function.module}::{function.name}",
+            *block(function.body, 1),
+        ]
+    )

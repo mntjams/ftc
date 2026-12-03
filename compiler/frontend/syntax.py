@@ -87,7 +87,9 @@ def children_of(node: Base | Sequence[Any] | None) -> Sequence[Any]:
 
 def part_of(node: Base | Sequence[Any] | None, name: str) -> Base | None:
     """The first child of the given kind, or None."""
-    return next((child for child in children_of(node) if kind_of(child) == name), None)
+    return next(
+        (child for child in children_of(node) if kind_of(child) == name), None
+    )
 
 
 def required_part(node: Base, name: str) -> Base:
@@ -108,7 +110,9 @@ def item_span(node: Base) -> tuple[int, int]:
     from its statements), nor does a node made from a string.
     """
     if node.item is None:
-        raise ValueError(f"A {kind_of(node)} that was not read from a source has no source lines")
+        raise ValueError(
+            f"A {kind_of(node)} that was not read from a source has no source lines"
+        )
     return node.item.span
 
 
@@ -127,7 +131,9 @@ def statement_of(node: Base) -> Base:
     """
     while getattr(node, "item", None) is None:
         if node.parent is None:
-            raise ValueError(f"A {kind_of(node)} that stands in no statement read from a source")
+            raise ValueError(
+                f"A {kind_of(node)} that stands in no statement read from a source"
+            )
         node = node.parent
     return node
 
@@ -150,7 +156,9 @@ def index_of(nodes: Sequence[Base], node: Base) -> int:
     raise ValueError(f"The {kind_of(node)} is not among the nodes")
 
 
-def declared_type(spec: Base, kinds: KindScope, location: SourceLocation) -> tuple[str, int]:
+def declared_type(
+    spec: Base, kinds: KindScope, location: SourceLocation
+) -> tuple[str, int]:
     """The type and kind that an ``Intrinsic_Type_Spec`` declares, DOUBLE PRECISION as REAL(8).
 
     The kind selector is evaluated by ``kinds`` (a scope's ``KindScope``); one

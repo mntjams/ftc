@@ -13,7 +13,10 @@ from .analysis import Box
 
 
 def _divides(expression: Expr) -> bool:
-    return any(isinstance(node, Binary) and node.operator == "/" for node in walk_expr(expression))
+    return any(
+        isinstance(node, Binary) and node.operator == "/"
+        for node in walk_expr(expression)
+    )
 
 
 def _differences(ranges: Iterable[tuple[Expr, Expr]]) -> list[Affine] | None:
@@ -30,7 +33,9 @@ def _differences(ranges: Iterable[tuple[Expr, Expr]]) -> list[Affine] | None:
     return result
 
 
-def must_overlap(first: Box, second: Box, nonempty: Iterable[tuple[Expr, Expr]] = ()) -> bool:
+def must_overlap(
+    first: Box, second: Box, nonempty: Iterable[tuple[Expr, Expr]] = ()
+) -> bool:
     """Whether the boxes ``first`` and ``second`` of one array share an element whatever their bounds are.
 
     ``nonempty`` lists ``(lower, upper)`` ranges known to hold a value, as the
@@ -50,8 +55,16 @@ def must_overlap(first: Box, second: Box, nonempty: Iterable[tuple[Expr, Expr]] 
     )
     if facts is None or wanted is None:
         return True
-    names = sorted({name for item in (*facts, *wanted) for name, _ in item.terms})
+    names = sorted(
+        {name for item in (*facts, *wanted) for name, _ in item.terms}
+    )
     prefix = "[" + ", ".join(names) + "] -> { : "
-    known = isl.Set(prefix + " and ".join(f"{item} >= 0" for item in facts or [Affine()]) + " }")
-    overlap = isl.Set(prefix + " and ".join(f"{item} >= 0" for item in wanted) + " }")
+    known = isl.Set(
+        prefix
+        + " and ".join(f"{item} >= 0" for item in facts or [Affine()])
+        + " }"
+    )
+    overlap = isl.Set(
+        prefix + " and ".join(f"{item} >= 0" for item in wanted) + " }"
+    )
     return known.is_subset(overlap)

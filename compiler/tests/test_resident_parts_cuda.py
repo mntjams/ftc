@@ -18,7 +18,11 @@ def test_tracers_kept_by_their_parts_are_the_native_ones(tmp_path):
     module, source = tmp_path / "tracers.f90", tmp_path / "tracing.f90"
     module.write_text(TRACERS)
     source.write_text(MAIN)
-    prepared = prepare(ResidentProject((module, source), Selection(PROCEDURES)), tmp_path / "prepared", fortran=fortran)
+    prepared = prepare(
+        ResidentProject((module, source), Selection(PROCEDURES)),
+        tmp_path / "prepared",
+        fortran=fortran,
+    )
     assert not prepared["selection"]["rejected"]
     binaries = build(
         prepared,
@@ -33,8 +37,14 @@ def test_tracers_kept_by_their_parts_are_the_native_ones(tmp_path):
     )
 
     def run(name, **variables):
-        environment = {key: value for key, value in os.environ.items() if not key.startswith("FORT_")}
-        environment.update(OMP_NUM_THREADS="2", OMP_DYNAMIC="FALSE", **variables)
+        environment = {
+            key: value
+            for key, value in os.environ.items()
+            if not key.startswith("FORT_")
+        }
+        environment.update(
+            OMP_NUM_THREADS="2", OMP_DYNAMIC="FALSE", **variables
+        )
         result = subprocess.run(
             [str(binaries[name])],
             cwd=tmp_path,
@@ -50,7 +60,15 @@ def test_tracers_kept_by_their_parts_are_the_native_ones(tmp_path):
     values, trace = run("tracing", FORT_RUNTIME_TRACE="1")
     assert len(values.splitlines()) == 5
     assert values == run("tracing-native")[0]
-    assert sum(line.startswith(("FORT_SCOPED launch ", "FORT_SCOPED graph_kernel ")) for line in trace.splitlines()) > 0
+    assert (
+        sum(
+            line.startswith(
+                ("FORT_SCOPED launch ", "FORT_SCOPED graph_kernel ")
+            )
+            for line in trace.splitlines()
+        )
+        > 0
+    )
     # The internal procedure binds the parts the step's procedures keep, and so does what the step records,
     # which goes from tracer to tracer on the host: only the mean, taken of the whole array once a step, has
     # the domain keep the tracers anew, and the next step their parts.

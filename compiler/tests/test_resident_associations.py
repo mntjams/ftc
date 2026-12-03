@@ -9,7 +9,11 @@ import pytest
 from compiler.resident.associations import expand_associations
 from compiler.resident.build import build
 from compiler.resident.project import ResidentProject, Selection, prepare
-from compiler.tests.resident_application_support import cuda_toolchain, fortran_compiler, required_fortran
+from compiler.tests.resident_application_support import (
+    cuda_toolchain,
+    fortran_compiler,
+    required_fortran,
+)
 
 HEAD = """module lists
   implicit none
@@ -52,7 +56,9 @@ def test_the_names_of_a_construct_in_a_loop_become_the_variables_they_stand_for(
 """
         + TAIL
     )
-    assert records == [{"procedure": "lists::step", "line": 15, "names": ["p", "w"]}]
+    assert records == [
+        {"procedure": "lists::step", "line": 15, "names": ["p", "w"]}
+    ]
 
 
 def test_an_inner_construct_is_written_out_with_the_names_of_the_outer_one():
@@ -87,7 +93,10 @@ def test_a_comment_before_a_construct_stays_before_its_statements():
       end associate
     end do
 """)
-    assert "      ! The weight of the point.\n        a(j) = 2 * a(j)\n    end do\n" in text
+    assert (
+        "      ! The weight of the point.\n        a(j) = 2 * a(j)\n    end do\n"
+        in text
+    )
     assert records == [{"procedure": "lists::step", "line": 16, "names": ["w"]}]
 
 
@@ -158,7 +167,9 @@ def test_a_component_after_a_blank_is_no_use_of_a_name():
 def test_a_construct_whose_names_could_mean_other_variables_stays(body, reason):
     text, records = written(body)
     assert text == HEAD + body + TAIL
-    assert records == [{"procedure": "lists::step", "line": 15, "reason": reason}]
+    assert records == [
+        {"procedure": "lists::step", "line": 15, "reason": reason}
+    ]
 
 
 def test_a_construct_outside_every_loop_and_other_procedures_are_left_alone():
@@ -168,10 +179,16 @@ def test_a_construct_outside_every_loop_and_other_procedures_are_left_alone():
 """
     assert written(body) == (HEAD + body + TAIL, [])
     looped = "    do j = 1, n\n      associate(p => points(j))\n        p%k = 0\n      end associate\n    end do\n"
-    assert expand_associations(HEAD + looped + TAIL, ["lists::other"]) == (HEAD + looped + TAIL, [])
+    assert expand_associations(HEAD + looped + TAIL, ["lists::other"]) == (
+        HEAD + looped + TAIL,
+        [],
+    )
 
 
-@pytest.mark.skipif(fortran_compiler() is None, reason="GNU Fortran is required for preprocessing")
+@pytest.mark.skipif(
+    fortran_compiler() is None,
+    reason="GNU Fortran is required for preprocessing",
+)
 def test_a_loop_over_points_that_associates_each_is_an_entry(tmp_path: Path):
     source = tmp_path / "lists.f90"
     source.write_text(
@@ -185,10 +202,18 @@ def test_a_loop_over_points_that_associates_each_is_an_entry(tmp_path: Path):
         + TAIL
     )
     result = prepare(
-        ResidentProject((source,), Selection(("lists::step",))), tmp_path / "prepared", fortran=required_fortran()
+        ResidentProject((source,), Selection(("lists::step",))),
+        tmp_path / "prepared",
+        fortran=required_fortran(),
     )
-    assert (result["selection"]["entries"], result["selection"]["rejected"]) == (1, [])
-    assert [(record["procedure"], record["names"]) for record in result["associations"]] == [("lists::step", ["p"])]
+    assert (
+        result["selection"]["entries"],
+        result["selection"]["rejected"],
+    ) == (1, [])
+    assert [
+        (record["procedure"], record["names"])
+        for record in result["associations"]
+    ] == [("lists::step", ["p"])]
 
 
 MAIN = """program main
@@ -210,7 +235,9 @@ end program
 
 
 @pytest.mark.cuda
-def test_a_loop_over_points_that_associates_each_runs_on_the_device(tmp_path: Path):
+def test_a_loop_over_points_that_associates_each_runs_on_the_device(
+    tmp_path: Path,
+):
     nvcc, host, fortran, architecture = cuda_toolchain()
     module, source = tmp_path / "lists.f90", tmp_path / "main.f90"
     module.write_text(
@@ -224,7 +251,9 @@ def test_a_loop_over_points_that_associates_each_runs_on_the_device(tmp_path: Pa
         + TAIL
     )
     source.write_text(MAIN)
-    project = ResidentProject((module, source), Selection(("lists::step",), minimum_nests=1))
+    project = ResidentProject(
+        (module, source), Selection(("lists::step",), minimum_nests=1)
+    )
     prepared = prepare(project, tmp_path / "prepared", fortran=fortran)
     binaries = build(
         prepared,
@@ -239,8 +268,14 @@ def test_a_loop_over_points_that_associates_each_runs_on_the_device(tmp_path: Pa
     )
 
     def run(name, **variables):
-        environment = {key: value for key, value in os.environ.items() if not key.startswith("FORT_")}
-        environment.update(OMP_NUM_THREADS="2", OMP_DYNAMIC="FALSE", **variables)
+        environment = {
+            key: value
+            for key, value in os.environ.items()
+            if not key.startswith("FORT_")
+        }
+        environment.update(
+            OMP_NUM_THREADS="2", OMP_DYNAMIC="FALSE", **variables
+        )
         result = subprocess.run(
             [str(binaries[name])],
             cwd=tmp_path,
@@ -256,5 +291,11 @@ def test_a_loop_over_points_that_associates_each_runs_on_the_device(tmp_path: Pa
     output, trace = run("main", FORT_RUNTIME_TRACE="1")
     assert output == run("main-native")[0]
     assert (
-        sum(line.startswith(("FORT_SCOPED launch ", "FORT_SCOPED graph_kernel ")) for line in trace.splitlines()) == 1
+        sum(
+            line.startswith(
+                ("FORT_SCOPED launch ", "FORT_SCOPED graph_kernel ")
+            )
+            for line in trace.splitlines()
+        )
+        == 1
     )

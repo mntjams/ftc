@@ -137,11 +137,19 @@ def test_host_code_between_entries_takes_what_it_touches(tmp_path, case):
     work, setup, report = CASES[case]
     module, source = tmp_path / "work.f90", tmp_path / "main.f90"
     module.write_text(work)
-    source.write_text(MAIN.replace("{setup}", setup).replace("{report}", report))
-    prepared = prepare(
-        ResidentProject((module, source), Selection(("work::step",))), tmp_path / "prepared", fortran=fortran
+    source.write_text(
+        MAIN.replace("{setup}", setup).replace("{report}", report)
     )
-    assert not any("publish" in Path(row["resident"]).read_text() for row in prepared["sources"] if row["changed"])
+    prepared = prepare(
+        ResidentProject((module, source), Selection(("work::step",))),
+        tmp_path / "prepared",
+        fortran=fortran,
+    )
+    assert not any(
+        "publish" in Path(row["resident"]).read_text()
+        for row in prepared["sources"]
+        if row["changed"]
+    )
     binaries = build(
         prepared,
         tmp_path / "built",
@@ -155,8 +163,14 @@ def test_host_code_between_entries_takes_what_it_touches(tmp_path, case):
     )
 
     def run(name, steps, **variables):
-        environment = {key: value for key, value in os.environ.items() if not key.startswith("FORT_")}
-        environment.update(OMP_NUM_THREADS="2", OMP_DYNAMIC="FALSE", **variables)
+        environment = {
+            key: value
+            for key, value in os.environ.items()
+            if not key.startswith("FORT_")
+        }
+        environment.update(
+            OMP_NUM_THREADS="2", OMP_DYNAMIC="FALSE", **variables
+        )
         result = subprocess.run(
             [str(binaries[name]), str(steps)],
             cwd=tmp_path,
@@ -170,7 +184,10 @@ def test_host_code_between_entries_takes_what_it_touches(tmp_path, case):
         return result.stdout, result.stderr
 
     def events(trace, name):
-        return sum(line.startswith(f"FORT_SCOPED {name} ") for line in trace.splitlines())
+        return sum(
+            line.startswith(f"FORT_SCOPED {name} ")
+            for line in trace.splitlines()
+        )
 
     few, short = run("main", 3, FORT_RUNTIME_TRACE="1")
     many, long = run("main", 12, FORT_RUNTIME_TRACE="1")

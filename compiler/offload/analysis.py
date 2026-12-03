@@ -18,7 +18,13 @@ from dataclasses import dataclass
 from itertools import islice
 from typing import NamedTuple
 
-from compiler.analysis.dependence import Affine, affine_expression, resolve_definitions, size_name, value_name
+from compiler.analysis.dependence import (
+    Affine,
+    affine_expression,
+    resolve_definitions,
+    size_name,
+    value_name,
+)
 from compiler.ir import (
     ArrayAccess,
     Assignment,
@@ -105,26 +111,45 @@ def _safe_query(expression: Expr, parameters: frozenset[Symbol]) -> bool:
     state, and model inquiries with unevaluated operands are not hoisted.
     """
     if isinstance(expression, Literal):
-        return expression.dtype is ScalarType.INTEGER and _constant(expression) is not None
+        return (
+            expression.dtype is ScalarType.INTEGER
+            and _constant(expression) is not None
+        )
     if isinstance(expression, Reference):
         symbol = expression.symbol
-        return symbol in parameters and not symbol.rank and symbol.dtype is ScalarType.INTEGER
+        return (
+            symbol in parameters
+            and not symbol.rank
+            and symbol.dtype is ScalarType.INTEGER
+        )
     if isinstance(expression, Size):
-        return expression.symbol in parameters and 1 <= expression.dimension <= expression.symbol.rank
+        return (
+            expression.symbol in parameters
+            and 1 <= expression.dimension <= expression.symbol.rank
+        )
     if isinstance(expression, Unary):
-        return expression.operator in {"+", "-"} and _safe_query(expression.operand, parameters)
+        return expression.operator in {"+", "-"} and _safe_query(
+            expression.operand, parameters
+        )
     if isinstance(expression, Binary):
         if expression.operator == "/":
             denominator = _constant(expression.right)
-            return denominator is not None and denominator > 0 and _safe_query(expression.left, parameters)
+            return (
+                denominator is not None
+                and denominator > 0
+                and _safe_query(expression.left, parameters)
+            )
         return expression.operator in {"+", "-", "*"} and all(
-            _safe_query(value, parameters) for value in (expression.left, expression.right)
+            _safe_query(value, parameters)
+            for value in (expression.left, expression.right)
         )
     return (
         isinstance(expression, IntrinsicCall)
         and expression.name.lower() in {"min", "max"}
         and expression.dtype is ScalarType.INTEGER
-        and all(_safe_query(value, parameters) for value in expression.arguments)
+        and all(
+            _safe_query(value, parameters) for value in expression.arguments
+        )
     )
 
 
@@ -135,7 +160,9 @@ def _canonical(expression: Expr, parameters: frozenset[Symbol]) -> Expr:
         for symbol in parameters
         if not symbol.rank and symbol.dtype is ScalarType.INTEGER
     }
-    atoms: dict[str, Expr] = {value_name(symbol): Reference(symbol) for symbol in environment}
+    atoms: dict[str, Expr] = {
+        value_name(symbol): Reference(symbol) for symbol in environment
+    }
     for symbol in parameters:
         for dimension in range(1, symbol.rank + 1):
             atoms[size_name(symbol, dimension)] = Size(symbol, dimension)
@@ -157,7 +184,9 @@ class _IndexTerms(NamedTuple):
 
 
 def _index_terms(
-    expression: Expr, iterators: Mapping[Symbol, int], parameters: frozenset[Symbol]
+    expression: Expr,
+    iterators: Mapping[Symbol, int],
+    parameters: frozenset[Symbol],
 ) -> _IndexTerms | None:
     """Extract physical iterator coefficients, retaining invariant offsets."""
     if _safe_query(expression, parameters):
@@ -169,16 +198,26 @@ def _index_terms(
         if value is not None:
             sign = -1 if expression.operator == "-" else 1
             return _IndexTerms(
-                {axis: sign * coefficient for axis, coefficient in value.coefficients.items()},
+                {
+                    axis: sign * coefficient
+                    for axis, coefficient in value.coefficients.items()
+                },
                 _scale(value.offset, sign),
             )
-    if isinstance(expression, Binary) and expression.operator in {"+", "-", "*"}:
+    if isinstance(expression, Binary) and expression.operator in {
+        "+",
+        "-",
+        "*",
+    }:
         left = _index_terms(expression.left, iterators, parameters)
         right = _index_terms(expression.right, iterators, parameters)
         if left is None or right is None:
             return None
         if expression.operator == "*":
-            for scalar, value in ((expression.left, right), (expression.right, left)):
+            for scalar, value in (
+                (expression.left, right),
+                (expression.right, left),
+            ):
                 factor = _constant(scalar)
                 if factor is not None:
                     return _IndexTerms(
@@ -195,13 +234,21 @@ def _index_terms(
         for axis, coefficient in right.coefficients.items():
             coefficients[axis] = coefficients.get(axis, 0) + sign * coefficient
         return _IndexTerms(
-            {axis: coefficient for axis, coefficient in coefficients.items() if coefficient},
-            _canonical(_add(left.offset, _scale(right.offset, sign)), parameters),
+            {
+                axis: coefficient
+                for axis, coefficient in coefficients.items()
+                if coefficient
+            },
+            _canonical(
+                _add(left.offset, _scale(right.offset, sign)), parameters
+            ),
         )
     return None
 
 
-def _access_box(access: ArrayAccess, loops: Sequence[Loop], parameters: frozenset[Symbol]) -> Box | None:
+def _access_box(
+    access: ArrayAccess, loops: Sequence[Loop], parameters: frozenset[Symbol]
+) -> Box | None:
     iterators = {loop.iterator: axis for axis, loop in enumerate(loops)}
     lower, upper, used_axes = list[Expr](), list[Expr](), set[int]()
     for expression in access.indices:
@@ -220,13 +267,21 @@ def _access_box(access: ArrayAccess, loops: Sequence[Loop], parameters: frozense
             stride = _constant(loop.step_expression())
             if stride not in {-1, 1}:
                 return None
-            first, last = (loop.lower, loop.upper) if stride == 1 else (loop.upper, loop.lower)
-            if not (_safe_query(first, parameters) and _safe_query(last, parameters)):
+            first, last = (
+                (loop.lower, loop.upper)
+                if stride == 1
+                else (loop.upper, loop.lower)
+            )
+            if not (
+                _safe_query(first, parameters) and _safe_query(last, parameters)
+            ):
                 return None
             lo, hi = (first, last) if coefficient == 1 else (last, first)
             lo = _canonical(_add(_scale(lo, coefficient), offset), parameters)
             hi = _canonical(_add(_scale(hi, coefficient), offset), parameters)
-            if not (_safe_query(lo, parameters) and _safe_query(hi, parameters)):
+            if not (
+                _safe_query(lo, parameters) and _safe_query(hi, parameters)
+            ):
                 return None
         lower.append(lo)
         upper.append(hi)
@@ -241,17 +296,25 @@ def _merge_footprints(footprints: Iterable[Footprint]) -> tuple[Footprint, ...]:
     return tuple(
         Footprint(
             symbol,
-            tuple(dict.fromkeys(box for value in values for box in value.reads)),
-            tuple(dict.fromkeys(box for value in values for box in value.writes)),
+            tuple(
+                dict.fromkeys(box for value in values for box in value.reads)
+            ),
+            tuple(
+                dict.fromkeys(box for value in values for box in value.writes)
+            ),
             any(value.full_read for value in values),
             any(value.full_write for value in values),
             all(value.exact for value in values),
         )
-        for symbol, values in sorted(by_symbol.items(), key=lambda value: value[0].id)
+        for symbol, values in sorted(
+            by_symbol.items(), key=lambda value: value[0].id
+        )
     )
 
 
-def _unit_footprints(region: ParallelRegion, parameters: frozenset[Symbol]) -> Unit:
+def _unit_footprints(
+    region: ParallelRegion, parameters: frozenset[Symbol]
+) -> Unit:
     """The region with the footprints of the arrays it reads and writes."""
     accesses: list[Footprint] = []
     # A same-point read after an unconditional assignment in this iteration
@@ -261,12 +324,22 @@ def _unit_footprints(region: ParallelRegion, parameters: frozenset[Symbol]) -> U
     defined_points: list[ArrayAccess] = []
 
     def record(
-        access: ArrayAccess, kind: str, definitions: Mapping[Symbol, Expr], conditional: bool, unknown: bool
+        access: ArrayAccess,
+        kind: str,
+        definitions: Mapping[Symbol, Expr],
+        conditional: bool,
+        unknown: bool,
     ) -> None:
         access = resolve_definitions(access, definitions)
         box = None if unknown else _access_box(access, region.loops, parameters)
         is_read = kind == "read"
-        if is_read and not conditional and not unknown and box and access in defined_points:
+        if (
+            is_read
+            and not conditional
+            and not unknown
+            and box
+            and access in defined_points
+        ):
             return
         accesses.append(
             Footprint(
@@ -278,16 +351,30 @@ def _unit_footprints(region: ParallelRegion, parameters: frozenset[Symbol]) -> U
                 exact=box is not None and not conditional,
             )
         )
-        if not is_read and not conditional and not unknown and box and access not in defined_points:
+        if (
+            not is_read
+            and not conditional
+            and not unknown
+            and box
+            and access not in defined_points
+        ):
             defined_points.append(access)
 
-    def reads(expression: Expr, definitions: Mapping[Symbol, Expr], conditional: bool, unknown: bool) -> None:
+    def reads(
+        expression: Expr,
+        definitions: Mapping[Symbol, Expr],
+        conditional: bool,
+        unknown: bool,
+    ) -> None:
         for node in walk_expr(expression):
             if isinstance(node, ArrayAccess):
                 record(node, "read", definitions, conditional, unknown)
 
     def visit(
-        block: Block, definitions: Mapping[Symbol, Expr], conditional: bool = False, unknown: bool = False
+        block: Block,
+        definitions: Mapping[Symbol, Expr],
+        conditional: bool = False,
+        unknown: bool = False,
     ) -> dict[Symbol, Expr]:
         definitions = dict(definitions)
         for statement in block.statements:
@@ -296,19 +383,34 @@ def _unit_footprints(region: ParallelRegion, parameters: frozenset[Symbol]) -> U
                 if isinstance(statement.target, ArrayAccess):
                     for expression in statement.target.indices:
                         reads(expression, definitions, conditional, unknown)
-                    record(statement.target, "write", definitions, conditional, unknown)
+                    record(
+                        statement.target,
+                        "write",
+                        definitions,
+                        conditional,
+                        unknown,
+                    )
                 else:
                     symbol = statement.target.symbol
                     # Retire only points whose resolved coordinates depend on
                     # the changed scalar. Unrelated numerical temporaries do
                     # not erase an earlier same-iteration array definition.
-                    defined_points[:] = [point for point in defined_points if symbol not in referenced_symbols(point)]
+                    defined_points[:] = [
+                        point
+                        for point in defined_points
+                        if symbol not in referenced_symbols(point)
+                    ]
                     value = resolve_definitions(statement.value, definitions)
                     # Only scalar integer expressions can affect physical maps.
                     if (
                         symbol.dtype is ScalarType.INTEGER
                         and _index_terms(
-                            value, {loop.iterator: axis for axis, loop in enumerate(region.loops)}, parameters
+                            value,
+                            {
+                                loop.iterator: axis
+                                for axis, loop in enumerate(region.loops)
+                            },
+                            parameters,
                         )
                         is not None
                     ):
@@ -320,7 +422,9 @@ def _unit_footprints(region: ParallelRegion, parameters: frozenset[Symbol]) -> U
                 reads(statement.condition, definitions, conditional, unknown)
                 visit(statement.then_body, definitions, True, unknown)
                 visit(statement.else_body, definitions, True, unknown)
-                for symbol in block_writes(statement.then_body) | block_writes(statement.else_body):
+                for symbol in block_writes(statement.then_body) | block_writes(
+                    statement.else_body
+                ):
                     definitions.pop(symbol, None)
                 defined_points.clear()
             else:
@@ -337,7 +441,9 @@ def _unit_footprints(region: ParallelRegion, parameters: frozenset[Symbol]) -> U
     return Unit(region, _merge_footprints(accesses))
 
 
-def protected_scalar_inputs(region: ParallelRegion, parameters: frozenset[Symbol]) -> set[Symbol]:
+def protected_scalar_inputs(
+    region: ParallelRegion, parameters: frozenset[Symbol]
+) -> set[Symbol]:
     """Find inputs the numerical value ABI would read before native control.
 
     Positive queries imply an active mapped domain, so its headers and straight
@@ -353,10 +459,20 @@ def protected_scalar_inputs(region: ParallelRegion, parameters: frozenset[Symbol
             for statement in statements
             for expression in read_expressions(statement)
             for node in walk_expr(expression)
-            if isinstance(node, Reference) and node.symbol in parameters and not node.symbol.rank
+            if isinstance(node, Reference)
+            and node.symbol in parameters
+            and not node.symbol.rank
         }
 
     top = region.body.statements
     # The statements inside the IF branches and loops of the top level: each walk starts at its top statement.
-    nested = [inner for statement in top for inner in islice(walk_statements(Block((statement,))), 1, None)]
-    return {symbol for symbol in inputs(nested) - inputs((*region.loops, *top)) if not symbol.by_value}
+    nested = [
+        inner
+        for statement in top
+        for inner in islice(walk_statements(Block((statement,))), 1, None)
+    ]
+    return {
+        symbol
+        for symbol in inputs(nested) - inputs((*region.loops, *top))
+        if not symbol.by_value
+    }

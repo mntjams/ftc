@@ -70,7 +70,15 @@ _GLOB = "*?["
 
 def _programs(procedures: Iterable[str]) -> tuple[str, ...]:
     """The main programs that ``procedures`` name, or name a procedure inside of."""
-    return tuple(sorted({match.group(1) for name in procedures if (match := _PROGRAM.match(name.lower()))}))
+    return tuple(
+        sorted(
+            {
+                match.group(1)
+                for name in procedures
+                if (match := _PROGRAM.match(name.lower()))
+            }
+        )
+    )
 
 
 def _analysis(paths: Sequence[Path], programs: Sequence[str]) -> SourceEffects:
@@ -89,7 +97,11 @@ def _analysis(paths: Sequence[Path], programs: Sequence[str]) -> SourceEffects:
     for name in programs:
         routine = analysis.routines.get(name)
         if routine is not None:
-            routine.issues[:] = [issue for issue in routine.issues if not issue.startswith(_PROGRAM_FRAME)]
+            routine.issues[:] = [
+                issue
+                for issue in routine.issues
+                if not issue.startswith(_PROGRAM_FRAME)
+            ]
             # A scalar of the frame is working storage of its nests like a procedure's local: nothing
             # returns to find it changed, and a later read in the frame is seen by the liveness check.
             for binding in routine.scope.bindings.values():
@@ -98,7 +110,9 @@ def _analysis(paths: Sequence[Path], programs: Sequence[str]) -> SourceEffects:
     return analysis
 
 
-def reached_procedures(paths: Iterable[Path], procedures: Sequence[str]) -> list[str]:
+def reached_procedures(
+    paths: Iterable[Path], procedures: Sequence[str]
+) -> list[str]:
     """The procedures that the given ones reach by calls where their entries run, by qualified name.
 
     Those are the procedures an export of them would follow (see
@@ -120,11 +134,15 @@ def _program_names(paths: Iterable[Path]) -> set[str]:
     return {
         "$program::" + match.group(1).lower()
         for path in paths
-        for match in _PROGRAM_STATEMENT.finditer(path.read_text(errors="replace"))
+        for match in _PROGRAM_STATEMENT.finditer(
+            path.read_text(errors="replace")
+        )
     }
 
 
-def _unnamed_fields_stay(exports: Iterable[Exported], host_procedures: Mapping[str, HostRecord]) -> None:
+def _unnamed_fields_stay(
+    exports: Iterable[Exported], host_procedures: Mapping[str, HostRecord]
+) -> None:
     """Leave to the host the nests whose entries would keep a field that host code reaches unnamed.
 
     A procedure that the selection calls and that is not selected may reach
@@ -135,12 +153,20 @@ def _unnamed_fields_stay(exports: Iterable[Exported], host_procedures: Mapping[s
     ``HostAudit.reached``). Kept on the host, the field needs nothing there.
     An entry that the export may still split (``descends``) stays.
     """
-    unnamed = {field for record in host_procedures.values() for field in record["inside"]}
+    unnamed = {
+        field
+        for record in host_procedures.values()
+        for field in record["inside"]
+    }
     for export in exports:
         kept: list[Any] = []
         for entry in export.entries:
             reached = sorted(
-                {resource["of"] for resource in entry.get("resources", ()) if resource.get("of") in unnamed}
+                {
+                    resource["of"]
+                    for resource in entry.get("resources", ())
+                    if resource.get("of") in unnamed
+                }
             )
             if not reached or entry.get("descends"):
                 kept.append(entry)
@@ -153,24 +179,38 @@ def _unnamed_fields_stay(exports: Iterable[Exported], host_procedures: Mapping[s
                     "last_line": entry["last_line"],
                     "reason": "host code that the selection calls reaches fields the entry would keep where no access "
                     "names them: " + ", ".join(reached),
-                    **({"alternative_of": entry["alternative_of"]} if "alternative_of" in entry else {}),
+                    **(
+                        {"alternative_of": entry["alternative_of"]}
+                        if "alternative_of" in entry
+                        else {}
+                    ),
                     **entry["host_code"],
                 }
             )
         export.entries[:] = kept
 
 
-def _callees_of(facts: ExportFacts, procedures: Iterable[str]) -> dict[str, list[str]]:
+def _callees_of(
+    facts: ExportFacts, procedures: Iterable[str]
+) -> dict[str, list[str]]:
     """What each of the given procedures calls or references, by whatever call."""
     found: dict[str, list[str]] = {}
     for name in sorted(procedures):
         routine = facts.analysis.routines.get(name)
         if routine is not None and routine.execution is not None:
-            found[name] = sorted({callee for site in call_sites(facts, routine) for callee in site.names})
+            found[name] = sorted(
+                {
+                    callee
+                    for site in call_sites(facts, routine)
+                    for callee in site.names
+                }
+            )
     return found
 
 
-def _resolve_procedures(analysis: SourceEffects, procedures: Iterable[str] | None) -> list[str]:
+def _resolve_procedures(
+    analysis: SourceEffects, procedures: Iterable[str] | None
+) -> list[str]:
     """The procedures that names or glob patterns select, in their order, each once; all without ``procedures``."""
     available = sorted(analysis.routines)
     if procedures is None:
@@ -181,7 +221,9 @@ def _resolve_procedures(analysis: SourceEffects, procedures: Iterable[str] | Non
         if any(character in pattern for character in _GLOB):
             matches = [name for name in available if fnmatchcase(name, pattern)]
             if not matches:
-                raise CompilationError("Resident procedure pattern matched no routines: " + spec)
+                raise CompilationError(
+                    "Resident procedure pattern matched no routines: " + spec
+                )
         elif pattern in analysis.routines:
             matches = [pattern]
         else:
@@ -241,21 +283,44 @@ def export_resident_entries(
     facts = ExportFacts(analysis)
     resolved_procedures = _resolve_procedures(analysis, procedures)
     followed, reaching, launching = (
-        followed_procedures(facts, resolved_procedures) if follow else Followed([], [], set())
+        followed_procedures(facts, resolved_procedures)
+        if follow
+        else Followed([], [], set())
     )
     held, held_reaching = (
-        held_procedures(facts, stays, launching, {*resolved_procedures, *followed}) if follow else ([], [])
+        held_procedures(
+            facts, stays, launching, {*resolved_procedures, *followed}
+        )
+        if follow
+        else ([], [])
     )
-    followed, reaching = sorted({*followed, *held}), sorted({*reaching, *held_reaching})
+    followed, reaching = (
+        sorted({*followed, *held}),
+        sorted({*reaching, *held_reaching}),
+    )
     launching = {*launching, *held_reaching}
     temporaries: list[Temporary] = []
-    host_procedure, host_procedures = host_procedure_records(facts, {*resolved_procedures, *followed})
-    setting = ExportSetting(facts, directory, host_procedure, launching, {*resolved_procedures, *followed})
+    host_procedure, host_procedures = host_procedure_records(
+        facts, {*resolved_procedures, *followed}
+    )
+    setting = ExportSetting(
+        facts,
+        directory,
+        host_procedure,
+        launching,
+        {*resolved_procedures, *followed},
+    )
     exports: list[Exported] = []
     for procedure in resolved_procedures:
         exports.append(export_selected(setting, procedure))
-        temporaries += _temporaries(analysis, analysis.routines[procedure], procedure)
-    exports += [export_followed(setting, procedure) for procedure in followed if procedure not in held]
+        temporaries += _temporaries(
+            analysis, analysis.routines[procedure], procedure
+        )
+    exports += [
+        export_followed(setting, procedure)
+        for procedure in followed
+        if procedure not in held
+    ]
     # Of a procedure whose statements may run in a stay, only those that may run while it is open are host code
     # that needs anything.
     opening = {*stays.entering, *held_reaching}
@@ -266,7 +331,9 @@ def export_resident_entries(
             export.host_statements[:] = [
                 item
                 for item in export.host_statements
-                if any(first <= item["first_line"] <= last for first, last in spans)
+                if any(
+                    first <= item["first_line"] <= last for first, last in spans
+                )
             ]
         exports.append(export)
     _unnamed_fields_stay(exports, host_procedures)
@@ -285,7 +352,9 @@ def export_resident_entries(
     copies = copied_calls(
         facts,
         {*resolved_procedures, *followed},
-        launching if follow else launching_procedures(facts, resolved_procedures),
+        launching
+        if follow
+        else launching_procedures(facts, resolved_procedures),
         host_procedures,
     )
     return {
@@ -294,7 +363,9 @@ def export_resident_entries(
         "source_inputs": analysis.sources,
         "entries": [item for export in exports for item in export.entries],
         "rejected": [item for export in exports for item in export.rejected],
-        "host_statements": [item for export in exports for item in export.host_statements],
+        "host_statements": [
+            item for export in exports for item in export.host_statements
+        ],
         "temporaries": temporaries,
         "retry": retry,
         "followed": followed,
@@ -305,7 +376,11 @@ def export_resident_entries(
             name: {
                 **record,
                 "outside": {
-                    root: {key: value for key, value in item.items() if key != "binding"}
+                    root: {
+                        key: value
+                        for key, value in item.items()
+                        if key != "binding"
+                    }
                     for root, item in record["outside"].items()
                 },
             }

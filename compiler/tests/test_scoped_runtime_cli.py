@@ -19,19 +19,34 @@ def test_runtime_manifest_hashes_and_interfaces():
     assert "#define FORT_SCOPE_ABI_VERSION 1" in sources["scoped_runtime.h"]
     assert manifest["link_once"] is True
     for name, text in sources.items():
-        assert hashlib.sha256(text.encode()).hexdigest() == manifest["source_sha256"][name]
+        assert (
+            hashlib.sha256(text.encode()).hexdigest()
+            == manifest["source_sha256"][name]
+        )
     assert all(source["path"] in sources for source in manifest["sources"])
 
 
 def test_public_runtime_cli_from_independent_checkout(tmp_path):
     checkout = tmp_path / "independent-compiler"
-    shutil.copytree(COMPILER, checkout / "compiler", ignore=shutil.ignore_patterns("__pycache__", ".*cache"))
+    shutil.copytree(
+        COMPILER,
+        checkout / "compiler",
+        ignore=shutil.ignore_patterns("__pycache__", ".*cache"),
+    )
     caller = tmp_path / "independent-caller"
     caller.mkdir()
     destination = caller / "generated"
     environment = {**os.environ, "PYTHONPATH": str(checkout)}
     result = subprocess.run(
-        [sys.executable, "-m", "compiler", "--emit-scoped-runtime", "--json", "--output-dir", str(destination)],
+        [
+            sys.executable,
+            "-m",
+            "compiler",
+            "--emit-scoped-runtime",
+            "--json",
+            "--output-dir",
+            str(destination),
+        ],
         cwd=caller,
         env=environment,
         capture_output=True,
@@ -45,5 +60,10 @@ def test_public_runtime_cli_from_independent_checkout(tmp_path):
     assert report["runtime"] == manifest
     for name, digest in manifest["source_sha256"].items():
         assert (destination / name).is_file()
-        assert hashlib.sha256((destination / name).read_bytes()).hexdigest() == digest
-    assert set(report["outputs"]) == set(manifest["source_sha256"]) | {"scoped-runtime.json"}
+        assert (
+            hashlib.sha256((destination / name).read_bytes()).hexdigest()
+            == digest
+        )
+    assert set(report["outputs"]) == set(manifest["source_sha256"]) | {
+        "scoped-runtime.json"
+    }

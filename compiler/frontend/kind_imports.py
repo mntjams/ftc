@@ -70,7 +70,9 @@ class KindImports:
         if self._selector_nodes is None:
             self._selector_nodes = {}
             for declared in self.analysis.kind_expressions:
-                self._selector_nodes.setdefault(id(declared.scope), []).append(declared.selector)
+                self._selector_nodes.setdefault(id(declared.scope), []).append(
+                    declared.selector
+                )
         key = id(target)
         if key not in self._selectors:
             self._selectors[key] = frozenset(
@@ -99,7 +101,13 @@ class KindImports:
             self._direct[key] = result
         return self._direct[key]
 
-    def _lookup(self, owner: Scope, spelling: str, active: set[_Key], done: dict[_Key, _Found]) -> _Found:
+    def _lookup(
+        self,
+        owner: Scope,
+        spelling: str,
+        active: set[_Key],
+        done: dict[_Key, _Found],
+    ) -> _Found:
         """What a name stands for in a scope, within one ``kind`` lookup.
 
         ``active`` holds the lookups that this one is part of: meeting one of
@@ -115,7 +123,13 @@ class KindImports:
             active.remove(key)
         return done[key]
 
-    def _identities(self, owner: Scope, spelling: str, active: set[_Key], done: dict[_Key, _Found]) -> _Found:
+    def _identities(
+        self,
+        owner: Scope,
+        spelling: str,
+        active: set[_Key],
+        done: dict[_Key, _Found],
+    ) -> _Found:
         """What a name stands for in a scope, from its declarations, its imports and else its host.
 
         Intrinsic kinds have no ordinary storage Binding. Follow their
@@ -133,7 +147,9 @@ class KindImports:
             or spelling in owner.procedure_arguments
         ):
             return _Found(set(), True)
-        identities: set[_Identity] = set(self.direct_kinds(owner).get(spelling, ()))
+        identities: set[_Identity] = set(
+            self.direct_kinds(owner).get(spelling, ())
+        )
         blocked = False
         explicit = owner.imports.get(spelling)
         sources = ([explicit] if explicit is not None else []) + [
@@ -167,13 +183,18 @@ class KindImports:
             result = _Kind(None, True)
         else:
             identity = next(iter(identities), None)
-            result = _Kind(identity.kind if isinstance(identity, IntrinsicKind) else None, False)
+            result = _Kind(
+                identity.kind if isinstance(identity, IntrinsicKind) else None,
+                False,
+            )
         # Only the answer for the scope and name asked for is kept. What the lookups under it found can depend
         # on the lookups they were made in; sharing them would change which cycles are refused.
         self._kinds[key] = result
         return result
 
-    def exports(self, module: str, visited: frozenset[str] = frozenset()) -> set[str]:
+    def exports(
+        self, module: str, visited: frozenset[str] = frozenset()
+    ) -> set[str]:
         """The names that a module makes accessible, its own and those of the modules it uses whole."""
         lookup_key = module, visited
         if lookup_key in self._exports:
@@ -181,7 +202,11 @@ class KindImports:
         target = self.analysis.modules.get(module)
         if target is None or module in visited:
             return set()
-        names = set(target.bindings) | set(target.imports) | set(self.direct_kinds(target))
+        names = (
+            set(target.bindings)
+            | set(target.imports)
+            | set(self.direct_kinds(target))
+        )
         for parent in target.wildcards:
             names.update(self.exports(parent, visited | {module}))
         result = {name for name in names if exported(target, name)}
@@ -203,7 +228,10 @@ class KindImports:
         for module in scope.wildcards:
             if modules.get(module):
                 imported += sorted(self.exports(module))
-        for local in [*sorted(set(self.direct_kinds(scope)) | self.selectors(scope)), *imported]:
+        for local in [
+            *sorted(set(self.direct_kinds(scope)) | self.selectors(scope)),
+            *imported,
+        ]:
             # Resolve the complete local import set. Choosing one declaration
             # here would silently price/lower an ambiguous imported kind.
             intrinsic, conflict = self.kind(scope, local)
@@ -216,10 +244,16 @@ class KindImports:
                 if intrinsic is not None:
                     scope.kinds.values[local] = intrinsic
                 continue
-            if binding.dtype != "integer" or binding.rank or "parameter" not in binding.attributes:
+            if (
+                binding.dtype != "integer"
+                or binding.rank
+                or "parameter" not in binding.attributes
+            ):
                 continue
             # The scope that declares the parameter: the module, or a host procedure that declares its own.
-            owner = binding.declaring_scope or modules.get(binding.root.split("::", 1)[0])
+            owner = binding.declaring_scope or modules.get(
+                binding.root.split("::", 1)[0]
+            )
             if owner is None:
                 continue
             self.into(owner, active)

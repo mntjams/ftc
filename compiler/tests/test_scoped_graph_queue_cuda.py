@@ -314,7 +314,10 @@ def cuda_queue_executable(tmp_path_factory):
     source = directory / "client.cu"
     source.write_text(CLIENT)
     objects = []
-    for name, path in [("runtime", RUNTIME / "scoped_runtime.cu"), ("client", source)]:
+    for name, path in [
+        ("runtime", RUNTIME / "scoped_runtime.cu"),
+        ("client", source),
+    ]:
         target = directory / (name + ".o")
         result = subprocess.run(
             [
@@ -339,7 +342,10 @@ def cuda_queue_executable(tmp_path_factory):
         objects.append(str(target))
     target = directory / "run"
     result = subprocess.run(
-        [nvcc, "-ccbin", host, *objects, "-o", str(target)], capture_output=True, text=True, timeout=60
+        [nvcc, "-ccbin", host, *objects, "-o", str(target)],
+        capture_output=True,
+        text=True,
+        timeout=60,
     )
     assert result.returncode == 0, result.stderr
     return target
@@ -370,7 +376,12 @@ def cuda_queue_executable(tmp_path_factory):
     ],
 )
 def test_deferred_real_cuda_queue(cuda_queue_executable, mode):
-    result = subprocess.run([str(cuda_queue_executable), mode], capture_output=True, text=True, timeout=20)
+    result = subprocess.run(
+        [str(cuda_queue_executable), mode],
+        capture_output=True,
+        text=True,
+        timeout=20,
+    )
     if result.returncode == 77:
         pytest.skip("CUDA device unavailable")
     assert result.returncode == 0, result.stdout + result.stderr
@@ -379,13 +390,25 @@ def test_deferred_real_cuda_queue(cuda_queue_executable, mode):
 @pytest.mark.cuda
 @pytest.mark.parametrize("graphs", [False, True])
 @pytest.mark.parametrize("allocation_failure", [None, "enqueue", "flush"])
-def test_queued_launches_keep_original_provenance(cuda_queue_executable, graphs, allocation_failure):
-    environment = {key: value for key, value in os.environ.items() if not key.startswith("FORT_")}
-    environment.update(FORT_RUNTIME_TRACE="1", FORT_SCOPE_CUDA_GRAPHS="1" if graphs else "0")
+def test_queued_launches_keep_original_provenance(
+    cuda_queue_executable, graphs, allocation_failure
+):
+    environment = {
+        key: value
+        for key, value in os.environ.items()
+        if not key.startswith("FORT_")
+    }
+    environment.update(
+        FORT_RUNTIME_TRACE="1", FORT_SCOPE_CUDA_GRAPHS="1" if graphs else "0"
+    )
     if allocation_failure:
         environment["FORT_SCOPE_TEST_FAIL_TRACE_ALLOC"] = allocation_failure
     result = subprocess.run(
-        [str(cuda_queue_executable), "trace_origins"], capture_output=True, text=True, timeout=20, env=environment
+        [str(cuda_queue_executable), "trace_origins"],
+        capture_output=True,
+        text=True,
+        timeout=20,
+        env=environment,
     )
     if result.returncode == 77:
         pytest.skip("CUDA device unavailable")
@@ -393,10 +416,21 @@ def test_queued_launches_keep_original_provenance(cuda_queue_executable, graphs,
     rows = [
         (match[1], dict(re.findall(r"(\w+)=([^\s]+)", match[2])))
         for line in result.stderr.splitlines()
-        if (match := re.match(r"FORT_SCOPED (launch|graph_kernel|graph_submit|download) (.*)", line))
+        if (
+            match := re.match(
+                r"FORT_SCOPED (launch|graph_kernel|graph_submit|download) (.*)",
+                line,
+            )
+        )
     ]
-    launched = [row for event, row in rows if event in {"launch", "graph_kernel"}]
-    expected = ["unknown"] * 9 if allocation_failure else [char * 64 for char in "132465798"]
+    launched = [
+        row for event, row in rows if event in {"launch", "graph_kernel"}
+    ]
+    expected = (
+        ["unknown"] * 9
+        if allocation_failure
+        else [char * 64 for char in "132465798"]
+    )
     assert [row["implementation"] for row in launched] == expected
     assert all(row["bytes"] == "0" for row in launched)
     if not allocation_failure:
@@ -404,6 +438,14 @@ def test_queued_launches_keep_original_provenance(cuda_queue_executable, graphs,
     else:
         assert all(row["procedure"] == "unknown" for row in launched)
     assert sum(event == "launch" for event, _ in rows) == (3 if graphs else 9)
-    assert sum(event == "graph_kernel" for event, _ in rows) == (6 if graphs else 0)
-    assert sum(event == "graph_submit" for event, _ in rows) == (4 if graphs else 0)
-    assert all(row["implementation"] == "f" * 64 for event, row in rows if event == "download")
+    assert sum(event == "graph_kernel" for event, _ in rows) == (
+        6 if graphs else 0
+    )
+    assert sum(event == "graph_submit" for event, _ in rows) == (
+        4 if graphs else 0
+    )
+    assert all(
+        row["implementation"] == "f" * 64
+        for event, row in rows
+        if event == "download"
+    )

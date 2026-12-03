@@ -10,7 +10,13 @@ import re
 from collections.abc import Iterable
 from hashlib import sha256
 
-from fparser.two.Fortran2003 import Allocate_Stmt, Assignment_Stmt, Call_Stmt, Intrinsic_Function_Reference, Name
+from fparser.two.Fortran2003 import (
+    Allocate_Stmt,
+    Assignment_Stmt,
+    Call_Stmt,
+    Intrinsic_Function_Reference,
+    Name,
+)
 from fparser.two.utils import Base, walk
 
 from compiler.frontend.syntax import kind_of, part_of, required_part
@@ -35,14 +41,28 @@ INQUIRIES = frozenset(
     }
 )
 # The statements that open the parts of a construct whose own statements are host code.
-CONSTRUCT_HEADERS = frozenset({"If_Then_Stmt", "Else_If_Stmt", "Associate_Stmt", "Select_Case_Stmt"})
+CONSTRUCT_HEADERS = frozenset(
+    {"If_Then_Stmt", "Else_If_Stmt", "Associate_Stmt", "Select_Case_Stmt"}
+)
 # The inquiry that says whether an array with the attribute exists.
-EXISTS = {"allocatable": "allocated", "pointer": "associated", "optional": "present"}
+EXISTS = {
+    "allocatable": "allocated",
+    "pointer": "associated",
+    "optional": "present",
+}
 # The attributes of an array that may not be there when it is named.
 ABSENT = frozenset(EXISTS)
 # The statements through which control leaves the statements around them.
 LEAVING = frozenset(
-    {"Return_Stmt", "Goto_Stmt", "Computed_Goto_Stmt", "Stop_Stmt", "Error_Stop_Stmt", "Exit_Stmt", "Cycle_Stmt"}
+    {
+        "Return_Stmt",
+        "Goto_Stmt",
+        "Computed_Goto_Stmt",
+        "Stop_Stmt",
+        "Error_Stop_Stmt",
+        "Exit_Stmt",
+        "Cycle_Stmt",
+    }
 )
 # A declared derived type, with its name.
 # What names the procedure of a function reference: fparser reads one without arguments as a constructor of a type.
@@ -104,7 +124,9 @@ def short_id(text: str) -> str:
 def module_alias(module: str, entity: str, resource: str) -> str:
     """A name under which a block can use a variable of a module that has no name where the block stands."""
     alias = f"{GENERATED}{module}_{entity}"
-    return alias if len(alias) <= NAME_LENGTH else GENERATED + short_id(resource)
+    return (
+        alias if len(alias) <= NAME_LENGTH else GENERATED + short_id(resource)
+    )
 
 
 def do_statement(loop: Base) -> Base:
@@ -116,7 +138,11 @@ def counted_loop(loop: Base) -> tuple[str | None, tuple[Base, ...]]:
     """The variable and the bounds of a counted DO construct; (None, ()) for any other loop."""
     statement = part_of(loop, DO_STATEMENT)
     control = statement.items[1] if statement is not None else None
-    counted = control.items[1] if control is not None and len(control.items) > 1 else None
+    counted = (
+        control.items[1]
+        if control is not None and len(control.items) > 1
+        else None
+    )
     if not counted:
         return None, ()
     return str(counted[0]).lower(), tuple(counted[1])
@@ -134,7 +160,10 @@ def other_names(node: Base) -> set[int]:
     for item in walk(node):
         kind = kind_of(item)
         if kind == "Data_Ref":
-            found.update(id(part.items[0] if kind_of(part) == "Part_Ref" else part) for part in item.items[1:])
+            found.update(
+                id(part.items[0] if kind_of(part) == "Part_Ref" else part)
+                for part in item.items[1:]
+            )
         elif kind == "Procedure_Designator":
             found.add(id(item.items[2]))
         elif kind in {"Actual_Arg_Spec", "Component_Spec"}:
@@ -142,7 +171,9 @@ def other_names(node: Base) -> set[int]:
     return found
 
 
-def assigned_scalars(nodes: Iterable[Base], *, passed: bool = False) -> set[str | None]:
+def assigned_scalars(
+    nodes: Iterable[Base], *, passed: bool = False
+) -> set[str | None]:
     """The names that statements may give a new value: assignment targets and DO variables.
 
     With ``passed``, also every name in the arguments of a CALL statement. A
@@ -158,7 +189,9 @@ def assigned_scalars(nodes: Iterable[Base], *, passed: bool = False) -> set[str 
                 assigned.add(counted_loop(loop)[0])
         if passed:
             for call in walk(node, Call_Stmt):
-                assigned.update(str(name).lower() for name in walk(call.items[1], Name))
+                assigned.update(
+                    str(name).lower() for name in walk(call.items[1], Name)
+                )
     return assigned
 
 
@@ -168,11 +201,23 @@ def allocation_shapes(node: Base) -> set[int]:
     found: set[int] = set()
     for statement in walk(node, Allocate_Stmt):
         _, allocations, options = statement.items
-        found.update(id(item.items[0] if kind_of(item) == "Allocation" else item) for item in allocations.items)
+        found.update(
+            id(item.items[0] if kind_of(item) == "Allocation" else item)
+            for item in allocations.items
+        )
         for option in options.items if options is not None else ():
             if str(option.items[0]).upper() == "MOLD":
                 value = option.items[1]
-                found.update({id(value), *([id(value.items[0])] if kind_of(value) == "Part_Ref" else [])})
+                found.update(
+                    {
+                        id(value),
+                        *(
+                            [id(value.items[0])]
+                            if kind_of(value) == "Part_Ref"
+                            else []
+                        ),
+                    }
+                )
     return found
 
 
@@ -181,5 +226,7 @@ def inquired_arguments(node: Base) -> set[int]:
     return {
         id(reference.items[1].items[0])
         for reference in walk(node, Intrinsic_Function_Reference)
-        if str(reference.items[0]).lower() in INQUIRIES and reference.items[1] is not None and reference.items[1].items
+        if str(reference.items[0]).lower() in INQUIRIES
+        and reference.items[1] is not None
+        and reference.items[1].items
     }

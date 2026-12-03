@@ -94,12 +94,19 @@ def regions(tmp_path_factory):
             for lo, hi in boxes:
                 values.extend([*lo, *hi])
         completed = subprocess.run(
-            [str(executable)], input=" ".join(map(str, values)), capture_output=True, text=True, timeout=10
+            [str(executable)],
+            input=" ".join(map(str, values)),
+            capture_output=True,
+            text=True,
+            timeout=10,
         )
         assert completed.returncode == 0, completed.stderr
         result = json.loads(completed.stdout)
         if not result["fragmented"]:
-            result["boxes"] = [(tuple(box[:rank]), tuple(box[rank:])) for box in result["boxes"]]
+            result["boxes"] = [
+                (tuple(box[:rank]), tuple(box[rank:]))
+                for box in result["boxes"]
+            ]
         return result
 
     return run
@@ -109,7 +116,9 @@ def cells(boxes):
     return {
         point
         for lo, hi in boxes
-        for point in itertools.product(*(range(start, stop) for start, stop in zip(lo, hi, strict=True)))
+        for point in itertools.product(
+            *(range(start, stop) for start, stop in zip(lo, hi, strict=True))
+        )
     }
 
 
@@ -154,7 +163,9 @@ def test_overlapping_union_preserves_its_holes(regions):
     assert regions([], boxes) == result
 
 
-def test_difference_preserves_an_interior_hole_and_coalesces_touching_pieces(regions):
+def test_difference_preserves_an_interior_hole_and_coalesces_touching_pieces(
+    regions,
+):
     full, cut = [((0, 0), (4, 4))], [((1, 1), (3, 3))]
     result = regions(full, cut, difference=True)
     assert_exact_disjoint(result, cells(full) - cells(cut))
@@ -181,7 +192,10 @@ def test_stencil_union_coalesces_ten_shifted_footprints_to_three(regions):
     boxes = [
         (
             tuple(1 + offset for offset in shift),
-            tuple(extent + 1 + offset for extent, offset in zip(shape, shift, strict=True)),
+            tuple(
+                extent + 1 + offset
+                for extent, offset in zip(shape, shift, strict=True)
+            ),
         )
         for shift in shifts
     ]
@@ -201,5 +215,7 @@ def test_rectangle_and_intersection_budgets_are_not_extended(regions):
     boxes = [((index,), (index + 1,)) for index in range(128)]
     result = regions(boxes, [((128,), (129,))])
     assert result["fragmented"]
-    result = regions([((0,), (2,))], [((1,), (2,))], difference=True, checks=8192)
+    result = regions(
+        [((0,), (2,))], [((1,), (2,))], difference=True, checks=8192
+    )
     assert result == {"fragmented": True, "checks": 8193}

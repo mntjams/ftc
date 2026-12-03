@@ -44,7 +44,9 @@ end program
 """
 
 
-@pytest.mark.parametrize("walls", [WALLS, COUNTED, VECTORS], ids=["capped", "counted", "vectors"])
+@pytest.mark.parametrize(
+    "walls", [WALLS, COUNTED, VECTORS], ids=["capped", "counted", "vectors"]
+)
 def test_the_wall_law_runs_on_the_device_with_the_host_results(tmp_path, walls):
     nvcc, host, fortran, architecture = cuda_toolchain()
     module, source = tmp_path / "walls.f90", tmp_path / "law.f90"
@@ -58,7 +60,9 @@ def test_the_wall_law_runs_on_the_device_with_the_host_results(tmp_path, walls):
         if walls is VECTORS
         else MAIN
     )
-    project = ResidentProject((module, source), Selection(("walls::viscs",), minimum_nests=1))
+    project = ResidentProject(
+        (module, source), Selection(("walls::viscs",), minimum_nests=1)
+    )
     prepared = prepare(project, tmp_path / "prepared", fortran=fortran)
     binaries = build(
         prepared,
@@ -73,8 +77,14 @@ def test_the_wall_law_runs_on_the_device_with_the_host_results(tmp_path, walls):
     )
 
     def run(name, **variables):
-        environment = {key: value for key, value in os.environ.items() if not key.startswith("FORT_")}
-        environment.update(OMP_NUM_THREADS="2", OMP_DYNAMIC="FALSE", **variables)
+        environment = {
+            key: value
+            for key, value in os.environ.items()
+            if not key.startswith("FORT_")
+        }
+        environment.update(
+            OMP_NUM_THREADS="2", OMP_DYNAMIC="FALSE", **variables
+        )
         result = subprocess.run(
             [str(binaries[name])],
             cwd=tmp_path,
@@ -92,5 +102,11 @@ def test_the_wall_law_runs_on_the_device_with_the_host_results(tmp_path, walls):
     # the host's bits.
     assert output == run("law-native")[0]
     assert (
-        sum(line.startswith(("FORT_SCOPED launch ", "FORT_SCOPED graph_kernel ")) for line in trace.splitlines()) == 3
+        sum(
+            line.startswith(
+                ("FORT_SCOPED launch ", "FORT_SCOPED graph_kernel ")
+            )
+            for line in trace.splitlines()
+        )
+        == 3
     )

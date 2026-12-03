@@ -21,7 +21,11 @@ def checked_product(name: str, factors: tuple[str, ...]) -> list[str]:
     """Check products before any launch or flattened iteration count narrows."""
     # Test zero factors first: an empty domain must not overflow due to other axes.
     active = " && ".join(f"({factor}) != 0" for factor in factors) or "true"
-    lines = [f"std::size_t {name} = 0;", f"if ({active}) {{", f"    {name} = 1;"]
+    lines = [
+        f"std::size_t {name} = 0;",
+        f"if ({active}) {{",
+        f"    {name} = 1;",
+    ]
     for factor in factors:
         lines.extend(
             [

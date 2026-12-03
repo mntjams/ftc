@@ -16,14 +16,20 @@ pytestmark = pytest.mark.native
 
 
 @pytest.mark.parametrize("replace_storage", [False, True])
-def test_publication_retires_every_field_but_retains_explicit_workspace(domain_runtime, replace_storage):
+def test_publication_retires_every_field_but_retains_explicit_workspace(
+    domain_runtime, replace_storage
+):
     lib = domain_runtime
     lib.fort_scope_unregister.argtypes = [TOKEN, TOKEN]
     lib.fort_scope_unregister.restype = c.c_int
     scope = Scope(lib)
     scope.check(lib.fort_scope_set_device_budget(scope.handle, 128))
     lease = TOKEN()
-    scope.check(lib.fort_scope_domain_workspace_reserve_v1(scope.handle, 64, c.byref(lease)))
+    scope.check(
+        lib.fort_scope_domain_workspace_reserve_v1(
+            scope.handle, 64, c.byref(lease)
+        )
+    )
     values = (c.c_double * 4)(10, 20, 30, 40)
     output = (c.c_double * 4)(-1, -2, -3, -4)
     original_values, original_output = values, output
@@ -44,15 +50,35 @@ def test_publication_retires_every_field_but_retains_explicit_workspace(domain_r
     for generation in (1, 2):
         pointer = c.c_void_p()
         for handle in retired:
-            assert lib.fort_scope_device_begin(scope.handle, handle, c.byref(access(flags=1)), c.byref(pointer)) == 2
-        status, source = scope.register(values, [4], identity=1, generation=generation, lower=[-2])
+            assert (
+                lib.fort_scope_device_begin(
+                    scope.handle,
+                    handle,
+                    c.byref(access(flags=1)),
+                    c.byref(pointer),
+                )
+                == 2
+            )
+        status, source = scope.register(
+            values, [4], identity=1, generation=generation, lower=[-2]
+        )
         scope.check(status)
-        status, target = scope.register(output, [4], identity=2, generation=generation, initialized=False, lower=[-2])
+        status, target = scope.register(
+            output,
+            [4],
+            identity=2,
+            generation=generation,
+            initialized=False,
+            lower=[-2],
+        )
         scope.check(status)
         before = list(output)
         status, report = execute(
             scope,
-            [binding(source, access(read=interior)), binding(target, access(write=interior, overwrite=interior))],
+            [
+                binding(source, access(read=interior)),
+                binding(target, access(write=interior, overwrite=interior)),
+            ],
             provider,
             lease=lease.value,
             workspace=64,
@@ -62,10 +88,17 @@ def test_publication_retires_every_field_but_retains_explicit_workspace(domain_r
         assert list(output) == before, "a commit alone must not publish output"
         for handle in (source, target):
             scope.check(lib.fort_scope_unregister(scope.handle, handle))
-        assert list(output) == [before[0], 2 * values[1], 2 * values[2], before[3]]
+        assert list(output) == [
+            before[0],
+            2 * values[1],
+            2 * values[2],
+            before[3],
+        ]
         assert scope.stats().allocated_bytes == 0
         retired.extend((source, target))
-        scope.check(lib.fort_scope_domain_workspace_resize_v1(scope.handle, lease, 64))
+        scope.check(
+            lib.fort_scope_domain_workspace_resize_v1(scope.handle, lease, 64)
+        )
         if generation == 1:
             if replace_storage:
                 values = (c.c_double * 4)(100, 200, 300, 400)
@@ -82,6 +115,8 @@ def test_publication_retires_every_field_but_retains_explicit_workspace(domain_r
     assert stats.upload_bytes == stats.download_bytes == 32
     assert stats.allocations == 4
     assert stats.allocated_bytes == 0
-    assert lib.fort_scope_close(scope.handle) == 8, "workspace owner must retire its provider first"
+    assert lib.fort_scope_close(scope.handle) == 8, (
+        "workspace owner must retire its provider first"
+    )
     scope.check(lib.fort_scope_domain_workspace_release_v1(scope.handle, lease))
     scope.close()

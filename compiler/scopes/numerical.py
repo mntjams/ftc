@@ -11,9 +11,17 @@ from dataclasses import dataclass
 
 from fparser.two.utils import Base
 
-from compiler.frontend.component_bindings import ComponentAccess, component_access
+from compiler.frontend.component_bindings import (
+    ComponentAccess,
+    component_access,
+)
 from compiler.frontend.lowering import SCALARIZED_ELEMENTS
-from compiler.frontend.source_effects import Binding, Routine, Scope, SourceEffects
+from compiler.frontend.source_effects import (
+    Binding,
+    Routine,
+    Scope,
+    SourceEffects,
+)
 from compiler.frontend.syntax import kind_of
 from compiler.ir import CompilationError
 from compiler.ir.integers import fits_integer, integer_text
@@ -50,7 +58,9 @@ class Parameter:
     lower_bound_dimension: int | None = None
 
 
-def known_access(analysis: SourceEffects, scope: Scope, node: Base) -> ComponentAccess | None:
+def known_access(
+    analysis: SourceEffects, scope: Scope, node: Base
+) -> ComponentAccess | None:
     """What a component reference accesses; None for any other node, and for a reference that does not resolve."""
     try:
         return component_access(analysis, scope, node)
@@ -58,7 +68,9 @@ def known_access(analysis: SourceEffects, scope: Scope, node: Base) -> Component
         return None
 
 
-def resource_binding(analysis: SourceEffects, routine: Routine, resource: str) -> Binding:
+def resource_binding(
+    analysis: SourceEffects, routine: Routine, resource: str
+) -> Binding:
     """The binding by which a procedure sees a variable or a constant, under whatever name a USE gives it.
 
     The resource is neither a component nor a dummy argument: those a
@@ -72,20 +84,36 @@ def resource_binding(analysis: SourceEffects, routine: Routine, resource: str) -
     # The modules that the scopes use whole, and those that these use whole in turn.
     modules = closure(
         [module for scope in scopes for module in scope.wildcards],
-        lambda module: analysis.modules[module].wildcards if module in analysis.modules else (),
+        lambda module: (
+            analysis.modules[module].wildcards
+            if module in analysis.modules
+            else ()
+        ),
     )
     candidates = {resource.rsplit("::", 1)[-1]}
-    for scope in (*scopes, *(analysis.modules[module] for module in modules if module in analysis.modules)):
+    for scope in (
+        *scopes,
+        *(
+            analysis.modules[module]
+            for module in modules
+            if module in analysis.modules
+        ),
+    ):
         candidates.update(scope.bindings)
         candidates.update(scope.imports)
     for name in sorted(candidates):
         binding = analysis._binding(routine.scope, name)
         if binding and binding.root == resource:
             return binding
-    raise CompilationError("numerical source resource is unavailable in original procedure: " + resource)
+    raise CompilationError(
+        "numerical source resource is unavailable in original procedure: "
+        + resource
+    )
 
 
-def fixed_bounds(routine: Routine, binding: Binding) -> tuple[tuple[int, int], ...]:
+def fixed_bounds(
+    routine: Routine, binding: Binding
+) -> tuple[tuple[int, int], ...]:
     """The constant bounds of a local array, ``(lower, upper)`` per axis, within the element budget."""
     if not binding.rank or len(binding.shape_nodes) != binding.rank:
         raise CompilationError(_CONSTANT_BOUNDS)
@@ -96,19 +124,30 @@ def fixed_bounds(routine: Routine, binding: Binding) -> tuple[tuple[int, int], .
         if kind_of(axis) != "Explicit_Shape_Spec" or axis.items[1] is None:
             raise CompilationError(_CONSTANT_BOUNDS)
         try:
-            lower = scope.constant(axis.items[0]) if axis.items[0] is not None else 1
+            lower = (
+                scope.constant(axis.items[0])
+                if axis.items[0] is not None
+                else 1
+            )
             upper = scope.constant(axis.items[1])
         except CompilationError as error:
             raise CompilationError(_CONSTANT_BOUNDS) from error
         if not fits_integer(lower) or not fits_integer(upper):
-            raise CompilationError("inline private array bounds exceed the INTEGER ABI")
+            raise CompilationError(
+                "inline private array bounds exceed the INTEGER ABI"
+            )
         elements *= max(0, upper - lower + 1)
         result.append((lower, upper))
     if elements > SCALARIZED_ELEMENTS:
-        raise CompilationError("inline private array exceeds the bounded element budget")
+        raise CompilationError(
+            "inline private array exceeds the bounded element budget"
+        )
     return tuple(result)
 
 
 def fixed_shape(routine: Routine, binding: Binding) -> tuple[str, ...]:
     """The shape of a local array with constant bounds, as its declaration writes it."""
-    return tuple(f"{integer_text(lower)}:{integer_text(upper)}" for lower, upper in fixed_bounds(routine, binding))
+    return tuple(
+        f"{integer_text(lower)}:{integer_text(upper)}"
+        for lower, upper in fixed_bounds(routine, binding)
+    )

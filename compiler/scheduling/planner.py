@@ -33,14 +33,26 @@ def _coefficient(expression: Expr, iterator: Symbol) -> int | None:
         return 1
     if isinstance(expression, Unary) and expression.operator in {"+", "-"}:
         operand = _coefficient(expression.operand, iterator)
-        return None if operand is None else operand * (1 if expression.operator == "+" else -1)
+        return (
+            None
+            if operand is None
+            else operand * (1 if expression.operator == "+" else -1)
+        )
     if isinstance(expression, Binary):
         if expression.operator in {"+", "-"}:
-            left, right = _coefficient(expression.left, iterator), _coefficient(expression.right, iterator)
+            left, right = (
+                _coefficient(expression.left, iterator),
+                _coefficient(expression.right, iterator),
+            )
             if left is not None and right is not None:
-                return left + right if expression.operator == "+" else left - right
+                return (
+                    left + right if expression.operator == "+" else left - right
+                )
         if expression.operator == "*":
-            for constant, value in ((expression.left, expression.right), (expression.right, expression.left)):
+            for constant, value in (
+                (expression.left, expression.right),
+                (expression.right, expression.left),
+            ):
                 factor = constant_integer(constant)
                 coefficient = _coefficient(value, iterator)
                 if factor is not None and coefficient is not None:
@@ -56,7 +68,9 @@ def _coefficient(expression: Expr, iterator: Symbol) -> int | None:
 def _accesses(block: Block) -> Iterator[tuple[ArrayAccess, int]]:
     """Every array access of the block with its weight: a written element counts twice, a read one once."""
     for statement in walk_statements(block):
-        if isinstance(statement, Assignment) and isinstance(statement.target, ArrayAccess):
+        if isinstance(statement, Assignment) and isinstance(
+            statement.target, ArrayAccess
+        ):
             yield statement.target, 2
         yield from (
             (node, 1)
@@ -75,22 +89,35 @@ def _axis_scores(region: ParallelRegion) -> tuple[tuple[int, ...], ...]:
         stride = constant_integer(loop.step_expression())
         if stride in {-1, 1}:
             for access, weight in accesses:
-                coefficients = tuple(_coefficient(index, loop.iterator) for index in access.indices)
-                varying = [index for index, coefficient in enumerate(coefficients) if coefficient != 0]
+                coefficients = tuple(
+                    _coefficient(index, loop.iterator)
+                    for index in access.indices
+                )
+                varying = [
+                    index
+                    for index, coefficient in enumerate(coefficients)
+                    if coefficient != 0
+                ]
                 if len(varying) == 1 and coefficients[varying[0]] in {-1, 1}:
                     score[varying[0]] += weight
         scores.append(tuple(score))
     return tuple(scores)
 
 
-def schedule_plan(plan: ExecutionPlan, *, options: CompilerOptions) -> ExecutionPlan:
+def schedule_plan(
+    plan: ExecutionPlan, *, options: CompilerOptions
+) -> ExecutionPlan:
     """Attach schedules without changing source loops or their bound evaluation order."""
 
     def schedule(region: ParallelRegion) -> tuple[ParallelRegion, tuple[str]]:
         scores = _axis_scores(region)
         axes = tuple(reversed(range(len(region.loops))))
         if options.resolved_schedule == "auto":
-            axes = tuple(sorted(axes, key=lambda axis: (scores[axis], axis), reverse=True))
+            axes = tuple(
+                sorted(
+                    axes, key=lambda axis: (scores[axis], axis), reverse=True
+                )
+            )
         order = ",".join(region.loops[axis].iterator.name for axis in axes)
         report = (
             f"region {region.id}: {options.resolved_schedule} schedule fastest-first [{order}], "

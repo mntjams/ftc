@@ -73,7 +73,14 @@ Why: the reader sees the Fortran as it will appear in the file, without assembli
 ```python
 # Not this:
 routines = "\n".join(
-    ["subroutine entry(a)", "real(8), intent(out) :: a(:)", type_line, "a(1) = 1", "end subroutine entry", ""]
+    [
+        "subroutine entry(a)",
+        "real(8), intent(out) :: a(:)",
+        type_line,
+        "a(1) = 1",
+        "end subroutine entry",
+        "",
+    ]
 )
 
 # This:
@@ -104,7 +111,9 @@ Why: a comment at the end of a line makes a long line longer.
 
 ```python
 # Not this:
-NOT_A_RESULT_TYPE = Rejected("unsupported function result type")  # raised when reading a function's header
+NOT_A_RESULT_TYPE = Rejected(
+    "unsupported function result type"
+)  # raised when reading a function's header
 
 # This:
 # Raised when reading a function's header.

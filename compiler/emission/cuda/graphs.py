@@ -62,12 +62,16 @@ class LaunchSite(Protocol):
         """Evaluate the bounds of the region's loops and count its points, as ``fort_internal_total``."""
         ...
 
-    def descriptors(self, region: ParallelRegion, names: EffectNames) -> list[EffectLine]:
+    def descriptors(
+        self, region: ParallelRegion, names: EffectNames
+    ) -> list[EffectLine]:
         """Declare the region's effects on its arrays under the names."""
         ...
 
 
-def graph_group_eligible(region: ParallelRegion, protected: Mapping[int, Set[Symbol]]) -> bool:
+def graph_group_eligible(
+    region: ParallelRegion, protected: Mapping[int, Set[Symbol]]
+) -> bool:
     """Whether the region's launch may be queued: host-dependent launch geometry stays at its original
     execution point."""
     if protected[region.id]:
@@ -80,20 +84,33 @@ def graph_group_eligible(region: ParallelRegion, protected: Mapping[int, Set[Sym
     )
 
 
-def _task_storage(prefix: str, capacity: int, arguments: Sequence[KernelArgument], *, sizes: bool) -> list[str]:
+def _task_storage(
+    prefix: str,
+    capacity: int,
+    arguments: Sequence[KernelArgument],
+    *,
+    sizes: bool,
+) -> list[str]:
     """Declare what one task hands the runtime: its bindings, and its arguments with pointers to them.
 
     With ``sizes`` the sizes of the arguments are declared too.
     """
-    values = [f"{prefix}_values.value_{index}" for index in range(len(arguments))]
+    values = [
+        f"{prefix}_values.value_{index}" for index in range(len(arguments))
+    ]
     lines = [
         f"fort_scope_plan_binding {prefix}_bindings[{capacity}]{{}};",
         f"std::size_t {prefix}_binding_count = 0;",
         f"bool {prefix}_active = false;",
         f"struct {prefix}_arguments {{",
-        *(f"    {argument.ctype} value_{index}{{}};" for index, argument in enumerate(arguments)),
+        *(
+            f"    {argument.ctype} value_{index}{{}};"
+            for index, argument in enumerate(arguments)
+        ),
         f"}} {prefix}_values;",
-        f"void *{prefix}_parameters[] = {{" + ", ".join("&" + value for value in values) + "};",
+        f"void *{prefix}_parameters[] = {{"
+        + ", ".join("&" + value for value in values)
+        + "};",
     ]
     if sizes:
         lines.append(
@@ -118,7 +135,9 @@ class _Arguments:
         # The assignments of the device pointers.
         self.updates: list[str] = []
 
-    def assign(self, prefix: str, arguments: Sequence[KernelArgument]) -> list[str]:
+    def assign(
+        self, prefix: str, arguments: Sequence[KernelArgument]
+    ) -> list[str]:
         """Note the device pointers that the task passes; return the assignments of its other arguments."""
         immediate: list[str] = []
         for index, argument in enumerate(arguments):
@@ -132,7 +151,9 @@ class _Arguments:
 
     def reserve(self) -> list[str]:
         """Reserve the arrays that an active task passes, then give the tasks their device pointers."""
-        requested = [(symbol, active) for symbol, active in self.active.items() if active]
+        requested = [
+            (symbol, active) for symbol, active in self.active.items() if active
+        ]
         if not requested:
             return list(self.updates)
         reserves = [
@@ -152,7 +173,9 @@ class _Arguments:
                 "}",
             ]
             value = f"static_cast<{cpp_type(symbol)} *>(fort_graph_pointers[{slot}])"
-            pointers += [f"if ({active_condition}) {device_name(symbol)} = {value};"]
+            pointers += [
+                f"if ({active_condition}) {device_name(symbol)} = {value};"
+            ]
         return [
             *reserves,
             "FORT_SHARED_CHECK(fort_scope_device_reserve_many_v1("
@@ -163,7 +186,14 @@ class _Arguments:
 
 
 def _kernel_descriptor(
-    kernel: str, function: str, *, blocks: str, points: str, threads: int, parameters: str, count: int
+    kernel: str,
+    function: str,
+    *,
+    blocks: str,
+    points: str,
+    threads: int,
+    parameters: str,
+    count: int,
 ) -> list[str]:
     """Fill the launch descriptor ``kernel``: ``function`` with the ``count`` arguments of ``parameters``, on
     enough blocks of ``threads`` threads for ``points`` points, counted in ``blocks``."""
@@ -181,7 +211,12 @@ def _kernel_descriptor(
 
 
 def _attempt(
-    attempt: Sequence[str], *, condition: str, accepted: Sequence[str], fallback: Sequence[str], queued_flag: bool
+    attempt: Sequence[str],
+    *,
+    condition: str,
+    accepted: Sequence[str],
+    fallback: Sequence[str],
+    queued_flag: bool,
 ) -> list[str]:
     """Run ``attempt`` where ``condition`` holds, then ``accepted`` if the runtime took it and ``fallback`` if
     it refused for want of a resource or at a boundary; any other refusal is the entry's error.
@@ -263,7 +298,13 @@ def generate_queued_task(
         "if (!fort_graph_count) return FORT_SCOPE_OK;",
         f"return fort_scope_graph_enqueue_v1(fort_context, {group_key}ULL, fort_graph_tasks, {prefix}_argument_sizes);",
     ]
-    return _attempt(attempt, condition="fort_gpu", accepted=accepted, fallback=(), queued_flag=False)
+    return _attempt(
+        attempt,
+        condition="fort_gpu",
+        accepted=accepted,
+        fallback=(),
+        queued_flag=False,
+    )
 
 
 def generate_merged_launch(
@@ -286,7 +327,9 @@ def generate_merged_launch(
     """
     threads = {region_schedule(region).cuda_threads for region in regions}
     if len(regions) < 2 or len(threads) != 1:
-        raise ValueError("A merged launch queues several regions with one block size")
+        raise ValueError(
+            "A merged launch queues several regions with one block size"
+        )
     declarations = [
         *prologue,
         f"fort_scope_graph_member_v1 fort_graph_members[{len(regions)}]{{}};",
@@ -297,12 +340,18 @@ def generate_merged_launch(
     values = _Arguments(site.arrays)
     for ordinal, region in enumerate(regions):
         prefix = f"fort_graph_{ordinal}"
-        names = EffectNames(prefix + "_access", prefix + "_effect_", prefix + "_valid")
+        names = EffectNames(
+            prefix + "_access", prefix + "_effect_", prefix + "_valid"
+        )
         effects = site.descriptors(region, names)
         arguments = kernel_arguments(region)
         declarations += [line.text for line in effects if line.declaration]
-        declarations += _task_storage(prefix, site.capacity, arguments, sizes=False)
-        all_arguments += [f"{prefix}_values.value_{index}" for index in range(len(arguments))]
+        declarations += _task_storage(
+            prefix, site.capacity, arguments, sizes=False
+        )
+        all_arguments += [
+            f"{prefix}_values.value_{index}" for index in range(len(arguments))
+        ]
         code = [
             *site.bounds(region),
             "if (fort_internal_total) {",
@@ -321,7 +370,9 @@ def generate_merged_launch(
         *preparations,
         *values.reserve(),
         "if (!fort_graph_count) return FORT_SCOPE_OK;",
-        "void *fort_graph_parameters[] = {" + ", ".join("&" + value for value in all_arguments) + "};",
+        "void *fort_graph_parameters[] = {"
+        + ", ".join("&" + value for value in all_arguments)
+        + "};",
         "const std::size_t fort_graph_argument_sizes[] = {"
         + ", ".join(f"sizeof({value})" for value in all_arguments)
         + "};",
@@ -341,4 +392,10 @@ def generate_merged_launch(
         "fort_graph_queued = true;",
         "return FORT_SCOPE_OK;",
     ]
-    return _attempt(attempt, condition="fort_gpu_requested", accepted=accepted, fallback=fallback, queued_flag=True)
+    return _attempt(
+        attempt,
+        condition="fort_gpu_requested",
+        accepted=accepted,
+        fallback=fallback,
+        queued_flag=True,
+    )

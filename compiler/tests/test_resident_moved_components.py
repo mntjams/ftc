@@ -8,7 +8,10 @@ import pytest
 
 from compiler.resident.build import build
 from compiler.resident.project import ResidentProject, Selection, prepare
-from compiler.tests.resident_application_support import cuda_toolchain, required_fortran
+from compiler.tests.resident_application_support import (
+    cuda_toolchain,
+    required_fortran,
+)
 
 FACES = """module faces
 implicit none
@@ -56,7 +59,9 @@ end program
 """
 
 
-def test_moving_the_allocation_of_a_component_releases_only_what_the_receiving_one_held(tmp_path):
+def test_moving_the_allocation_of_a_component_releases_only_what_the_receiving_one_held(
+    tmp_path,
+):
     source = tmp_path / "faces.f90"
     source.write_text(FACES)
     result = prepare(
@@ -71,12 +76,18 @@ def test_moving_the_allocation_of_a_component_releases_only_what_the_receiving_o
     # held before goes, and is released where the statement stands.
     assert "host_modify" not in swap
     assert "observe" not in swap
-    assert [(finding["text"], finding["arrays"]) for finding in result["audit"]] == [
+    assert [
+        (finding["text"], finding["arrays"]) for finding in result["audit"]
+    ] == [
         ("CALL move_alloc(f % next, f % flux)", ["f%flux"]),
         ("CALL move_alloc(from = tmp, to = f % next)", ["f%next"]),
     ]
-    assert swap.index("call resident%release(f%flux)") < swap.index("call move_alloc(f % next, f % flux)")
-    assert "resident" not in swap[: swap.index("call move_alloc(f % flux, tmp)")]
+    assert swap.index("call resident%release(f%flux)") < swap.index(
+        "call move_alloc(f % next, f % flux)"
+    )
+    assert (
+        "resident" not in swap[: swap.index("call move_alloc(f % flux, tmp)")]
+    )
 
 
 @pytest.mark.cuda
@@ -85,7 +96,10 @@ def test_moved_components_keep_their_values_on_the_device(tmp_path):
     module, source = tmp_path / "faces.f90", tmp_path / "main.f90"
     module.write_text(FACES)
     source.write_text(MAIN)
-    project = ResidentProject((module, source), Selection(("faces::smooth", "faces::step"), minimum_nests=1))
+    project = ResidentProject(
+        (module, source),
+        Selection(("faces::smooth", "faces::step"), minimum_nests=1),
+    )
     prepared = prepare(project, tmp_path / "prepared", fortran=fortran)
     binaries = build(
         prepared,
@@ -100,8 +114,14 @@ def test_moved_components_keep_their_values_on_the_device(tmp_path):
     )
 
     def run(name, **variables):
-        environment = {key: value for key, value in os.environ.items() if not key.startswith("FORT_")}
-        environment.update(OMP_NUM_THREADS="2", OMP_DYNAMIC="FALSE", **variables)
+        environment = {
+            key: value
+            for key, value in os.environ.items()
+            if not key.startswith("FORT_")
+        }
+        environment.update(
+            OMP_NUM_THREADS="2", OMP_DYNAMIC="FALSE", **variables
+        )
         result = subprocess.run(
             [str(binaries[name])],
             cwd=tmp_path,
@@ -118,5 +138,11 @@ def test_moved_components_keep_their_values_on_the_device(tmp_path):
     assert output == run("main-native")[0]
     # Every step runs on the device: the swap hands nothing back.
     assert (
-        sum(line.startswith(("FORT_SCOPED launch ", "FORT_SCOPED graph_kernel ")) for line in trace.splitlines()) == 5
+        sum(
+            line.startswith(
+                ("FORT_SCOPED launch ", "FORT_SCOPED graph_kernel ")
+            )
+            for line in trace.splitlines()
+        )
+        == 5
     )

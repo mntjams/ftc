@@ -180,7 +180,10 @@ def cuda_completion_executable(tmp_path_factory):
     source = directory / "client.cu"
     source.write_text(CLIENT)
     objects = []
-    for name, path in [("runtime", RUNTIME / "scoped_runtime.cu"), ("client", source)]:
+    for name, path in [
+        ("runtime", RUNTIME / "scoped_runtime.cu"),
+        ("client", source),
+    ]:
         target = directory / (name + ".o")
         result = subprocess.run(
             [
@@ -205,7 +208,10 @@ def cuda_completion_executable(tmp_path_factory):
         objects.append(str(target))
     target = directory / "run"
     result = subprocess.run(
-        [nvcc, "-ccbin", host, *objects, "-o", str(target)], capture_output=True, text=True, timeout=60
+        [nvcc, "-ccbin", host, *objects, "-o", str(target)],
+        capture_output=True,
+        text=True,
+        timeout=60,
     )
     assert result.returncode == 0, result.stderr
     return target
@@ -213,10 +219,26 @@ def cuda_completion_executable(tmp_path_factory):
 
 @pytest.mark.cuda
 @pytest.mark.parametrize(
-    "mode", ["independent", "overlap", "disjoint", "read_mirror", "downloads", "observe_all", "reuse"]
+    "mode",
+    [
+        "independent",
+        "overlap",
+        "disjoint",
+        "read_mirror",
+        "downloads",
+        "observe_all",
+        "reuse",
+    ],
 )
-def test_host_completion_with_pending_real_gpu_work(cuda_completion_executable, mode):
-    result = subprocess.run([str(cuda_completion_executable), mode], capture_output=True, text=True, timeout=15)
+def test_host_completion_with_pending_real_gpu_work(
+    cuda_completion_executable, mode
+):
+    result = subprocess.run(
+        [str(cuda_completion_executable), mode],
+        capture_output=True,
+        text=True,
+        timeout=15,
+    )
     if result.returncode == 77:
         pytest.skip("CUDA device unavailable")
     assert result.returncode == 0, result.stdout + result.stderr
@@ -228,7 +250,11 @@ def test_host_only_has_no_cuda_initialization(cuda_completion_executable):
         [str(cuda_completion_executable), "host_only"],
         capture_output=True,
         text=True,
-        env={**os.environ, "CUDA_VISIBLE_DEVICES": "", "FORT_RUNTIME_TRACE": "1"},
+        env={
+            **os.environ,
+            "CUDA_VISIBLE_DEVICES": "",
+            "FORT_RUNTIME_TRACE": "1",
+        },
         timeout=15,
     )
     assert result.returncode == 0, result.stdout + result.stderr

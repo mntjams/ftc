@@ -99,7 +99,11 @@ from compiler.resident.procedures import (
     spaced,
     type_declarations,
 )
-from compiler.scopes.segments import PRIVATE_MARKER, private_marker, private_names
+from compiler.scopes.segments import (
+    PRIVATE_MARKER,
+    private_marker,
+    private_names,
+)
 
 from .array_statements import loop_nest
 from .names import ELEMENTAL, Modules, Names, Unchanged, subscripts_of
@@ -141,10 +145,14 @@ class _Plan:
 def _marked(loop: Base, lines: Sequence[str]) -> set[str]:
     """The names of the ``!$fort private`` comment at the end of the loop's DO statement."""
     # Read from the line: the tree keeps a comment with whatever construct follows it.
-    return private_names(comment_of(lines[line_span(Loop(loop).statement)[1] - 1]))
+    return private_names(
+        comment_of(lines[line_span(Loop(loop).statement)[1] - 1])
+    )
 
 
-def _marked_loops(nodes: Iterable[Base], lines: Sequence[str]) -> Iterator[tuple[Base, set[str]]]:
+def _marked_loops(
+    nodes: Iterable[Base], lines: Sequence[str]
+) -> Iterator[tuple[Base, set[str]]]:
     """The loops with a ``!$fort private`` comment that stand in no other such loop, with its names."""
     for node in nodes:
         if kind_of(node) == LOOP and (names := _marked(node, lines)):
@@ -166,7 +174,9 @@ def _own_line(lines: Sequence[str], node: Base) -> bool:
 
 def _names(node: Base | None) -> Counter[str]:
     """How often each lower-case name stands in a part of a tree."""
-    return Counter(str(item).lower() for item in walk(node) if kind_of(item) == "Name")
+    return Counter(
+        str(item).lower() for item in walk(node) if kind_of(item) == "Name"
+    )
 
 
 def _changed(nodes: Iterable[Base], names: Names) -> set[str]:
@@ -177,7 +187,10 @@ def _changed(nodes: Iterable[Base], names: Names) -> set[str]:
             kind = kind_of(item)
             if kind in {"Assignment_Stmt", "Pointer_Assignment_Stmt"}:
                 found.update(names_in(item.items[0])[:1])
-            elif kind == "Nonlabel_Do_Stmt" and (variable := do_variable(item)) is not None:
+            elif (
+                kind == "Nonlabel_Do_Stmt"
+                and (variable := do_variable(item)) is not None
+            ):
                 found.add(variable)
             elif kind in {
                 "Call_Stmt",
@@ -210,7 +223,11 @@ def _dimensions(bounds: str) -> list[_Dimension] | None:
         sides = top_level_parts(text, ":")
         if len(sides) > 2 or not text or "*" in text.split(":")[-1][:1]:
             return None
-        lower, upper = (text[: sides[0][1]], text[sides[1][0] :]) if len(sides) == 2 else ("1", text)
+        lower, upper = (
+            (text[: sides[0][1]], text[sides[1][0] :])
+            if len(sides) == 2
+            else ("1", text)
+        )
         if not lower or not upper or upper == "*":
             return None
         found.append(_Dimension(lower, upper))
@@ -222,7 +239,11 @@ def _identifiers(text: str, names: Names) -> set[str]:
     found: set[str] = set()
     for match in _NAME.finditer(text):
         name = match.group(0).lower()
-        if text[match.end() :].lstrip().startswith("(") and name in ELEMENTAL | _INQUIRIES and names.find(name) is None:
+        if (
+            text[match.end() :].lstrip().startswith("(")
+            and name in ELEMENTAL | _INQUIRIES
+            and names.find(name) is None
+        ):
             continue
         found.add(name)
     return found
@@ -231,12 +252,15 @@ def _identifiers(text: str, names: Names) -> set[str]:
 def _constant(text: str, names: Names) -> bool:
     """Whether an expression names nothing but constants."""
     return all(
-        (declared := names.find(name)) is not None and "parameter" in declared.attributes
+        (declared := names.find(name)) is not None
+        and "parameter" in declared.attributes
         for name in _identifiers(text, names)
     )
 
 
-def _stable(text: str, names: Names, own: Collection[str], changed: Collection[str]) -> bool:
+def _stable(
+    text: str, names: Names, own: Collection[str], changed: Collection[str]
+) -> bool:
     """Whether an expression has the value of the procedure's start wherever the procedure evaluates it.
 
     It has where it names constants, the procedure's own variables that
@@ -252,12 +276,19 @@ def _stable(text: str, names: Names, own: Collection[str], changed: Collection[s
             and match.group(2).lower() in own
             and not re.search(r"\b(allocatable|pointer)\b", declared.attributes)
         )
-        return match.group(1) + ("" if fixed else match.group(2)) + match.group(3)
+        return (
+            match.group(1) + ("" if fixed else match.group(2)) + match.group(3)
+        )
 
-    rest = re.sub(r"(?i)((?:lbound|ubound|size)\s*\(\s*)([a-z]\w*)(\s*[,)])", shaped, text)
+    rest = re.sub(
+        r"(?i)((?:lbound|ubound|size)\s*\(\s*)([a-z]\w*)(\s*[,)])", shaped, text
+    )
     return all(
         (declared := names.find(name)) is not None
-        and ("parameter" in declared.attributes or (name in own and name not in changed))
+        and (
+            "parameter" in declared.attributes
+            or (name in own and name not in changed)
+        )
         for name in _identifiers(rest, names)
     )
 
@@ -276,20 +307,34 @@ class _Private:
         self.scope, self.execution, self.lines = scope, execution, lines
         # The names of each loop's comment, by the loop's id.
         self.named = {id(loop): marked for loop, marked in loops}
-        self.mentions = {id(loop): _names(loop) for loop, _marked_names in loops}
+        self.mentions = {
+            id(loop): _names(loop) for loop, _marked_names in loops
+        }
         # Each loop with the private names it uses: a directive may name what its loop never touches.
-        self.loops = [(loop, marked & self.mentions[id(loop)].keys()) for loop, marked in loops]
-        self.own, self.dummies = declarations_of(scope.node), set(dummy_names(scope.node))
+        self.loops = [
+            (loop, marked & self.mentions[id(loop)].keys())
+            for loop, marked in loops
+        ]
+        self.own, self.dummies = (
+            declarations_of(scope.node),
+            set(dummy_names(scope.node)),
+        )
         self.names = Names(scope, modules)
         self.specification = part_of(scope.node, "Specification_Part")
         # How often the statements and the specifications name each name.
-        self.used, self.specified = _names(execution), _names(self.specification)
+        self.used, self.specified = (
+            _names(execution),
+            _names(self.specification),
+        )
         internal = part_of(scope.node, "Internal_Subprogram_Part")
         # What the internal procedures name of this one's, and what they may change: not what they declare.
         self.inner: set[str] = set()
         self.changed = _changed(execution.content, self.names)
         for item in internal.content if internal is not None else ():
-            if kind_of(item) in {"Subroutine_Subprogram", "Function_Subprogram"}:
+            if kind_of(item) in {
+                "Subroutine_Subprogram",
+                "Function_Subprogram",
+            }:
                 theirs = set(declarations_of(item))
                 self.inner |= _names(item).keys() - theirs
                 self.changed |= _changed((item,), self.names) - theirs
@@ -314,14 +359,20 @@ class _Private:
         ):
             return None
         dimensions = _dimensions(declared.bounds)
-        if dimensions is None or all(_constant(bound, self.names) for pair in dimensions for bound in pair):
+        if dimensions is None or all(
+            _constant(bound, self.names)
+            for pair in dimensions
+            for bound in pair
+        ):
             return None
         return dimensions
 
     def obstacle(self, name: str) -> str | None:
         """Why a private array cannot get a dimension for the loops it is private to; None where it can."""
         mine = [loop for loop, marked in self.loops if name in marked]
-        if self.used[name] != sum(self.mentions[id(loop)][name] for loop in mine):
+        if self.used[name] != sum(
+            self.mentions[id(loop)][name] for loop in mine
+        ):
             return "it is used outside the loops that make it private"
         if name in self.inner:
             return "an internal procedure names it"
@@ -332,13 +383,23 @@ class _Private:
         for loop in mine:
             for level in Loop(loop).chain():
                 limits = level.limits
-                if level.counter is None or (len(limits) == 3 and normalized(limits[2]) != "1"):
+                if level.counter is None or (
+                    len(limits) == 3 and normalized(limits[2]) != "1"
+                ):
                     return "a loop around it does not count by one"
-                if not _own_line(self.lines, level.statement) or not _own_line(self.lines, level.end):
+                if not _own_line(self.lines, level.statement) or not _own_line(
+                    self.lines, level.end
+                ):
                     return "a loop around it does not open and close on lines of their own"
-                if {item for bound in limits for item in names_in(bound)} & self.within(loop):
+                if {
+                    item for bound in limits for item in names_in(bound)
+                } & self.within(loop):
                     return "the bounds of a loop around it change while the loops run"
-            if any(kind_of(item) in {"Exit_Stmt", "Cycle_Stmt"} and item.items[1] is not None for item in walk(loop)):
+            if any(
+                kind_of(item) in {"Exit_Stmt", "Cycle_Stmt"}
+                and item.items[1] is not None
+                for item in walk(loop)
+            ):
                 return "a statement leaves a named loop"
         return None
 
@@ -358,7 +419,9 @@ def _declared_bounds(
         for dimension in dimensions:
             pair: list[str] = []
             for bound in dimension:
-                if not _stable(bound, private.names, private.own, private.changed):
+                if not _stable(
+                    bound, private.names, private.own, private.changed
+                ):
                     if bound not in taken:
                         taken[bound] = numbers.fresh()
                     bound = taken[bound]
@@ -367,7 +430,9 @@ def _declared_bounds(
     return bounds, taken
 
 
-def _redeclared(private: _Private, chosen: Mapping[str, list[_Dimension]]) -> list[Edit]:
+def _redeclared(
+    private: _Private, chosen: Mapping[str, list[_Dimension]]
+) -> list[Edit]:
     """The edits that declare the chosen arrays allocatable, with a dimension more for each loop that carries them."""
     edits: list[Edit] = []
     for declaration in type_declarations(private.scope.node):
@@ -376,36 +441,66 @@ def _redeclared(private: _Private, chosen: Mapping[str, list[_Dimension]]) -> li
             continue
         first, last = line_span(declaration.statement)
         indent = indent_of(private.lines[first - 1])
-        replacement = wrapped(declaration.text(others), indent) if others else []
+        replacement = (
+            wrapped(declaration.text(others), indent) if others else []
+        )
         for entity in mine:
             name = str(entity.items[0])
             rank = len(chosen[name.lower()]) + next(
-                len(Loop(loop).chain()) for loop, marked in private.loops if name.lower() in marked
+                len(Loop(loop).chain())
+                for loop, marked in private.loops
+                if name.lower() in marked
             )
-            replacement.append(declaration.written(indent, [f"{name}({', '.join([':'] * rank)})"], ["allocatable"]))
+            replacement.append(
+                declaration.written(
+                    indent,
+                    [f"{name}({', '.join([':'] * rank)})"],
+                    ["allocatable"],
+                )
+            )
         edits.append(Edit(first, last, replacement))
     return edits
 
 
-def _subscripted(code: Code, name: str, rank: int, suffix: str, procedure: str) -> None:
+def _subscripted(
+    code: Code, name: str, rank: int, suffix: str, procedure: str
+) -> None:
     """Give every use of an array in ``code`` the subscripts ``suffix`` of the loops that carry it."""
     for match in name_pattern(name).finditer(code.masked):
         following = code.after(match.end())
         inquiry = called_before(code.masked, match.start())
         if code.masked[following : following + 1] == "(":
             code.change(place := code.closing(following), place, ", " + suffix)
-        elif inquiry in _INQUIRIES and code.masked[following : following + 1] == ",":
+        elif (
+            inquiry in _INQUIRIES
+            and code.masked[following : following + 1] == ","
+        ):
             continue  # The bounds of its own dimensions are what they were.
-        elif inquiry == "size" and rank == 1 and code.masked[following : following + 1] == ")":
+        elif (
+            inquiry == "size"
+            and rank == 1
+            and code.masked[following : following + 1] == ")"
+        ):
             code.change(match.end(), match.end(), ", 1")
         elif code.masked[following : following + 1] == "&":
-            raise _Refused(procedure, name, "a line ends between its name and its subscripts")
+            raise _Refused(
+                procedure,
+                name,
+                "a line ends between its name and its subscripts",
+            )
         else:
-            code.change(match.end(), match.end(), "(" + ", ".join([":"] * rank) + ", " + suffix + ")")
+            code.change(
+                match.end(),
+                match.end(),
+                "(" + ", ".join([":"] * rank) + ", " + suffix + ")",
+            )
 
 
 def _extend(
-    text: str, selected: Selected, modules: Modules, refused: dict[str, dict[str, str]]
+    text: str,
+    selected: Selected,
+    modules: Modules,
+    refused: dict[str, dict[str, str]],
 ) -> tuple[str, dict[str, _Plan], list[PrivateArrayRecord]]:
     """Give the private arrays of run-time size their further dimensions and their allocations.
 
@@ -422,7 +517,9 @@ def _extend(
             continue
         private = _Private(scope, execution, lines, marked_loops, modules)
         chosen: dict[str, list[_Dimension]] = {}
-        for name in sorted({name for _loop, marked in private.loops for name in marked}):
+        for name in sorted(
+            {name for _loop, marked in private.loops for name in marked}
+        ):
             dimensions = private.dimensions(name)
             if dimensions is None or name in refused.get(scope.qualified, {}):
                 continue
@@ -434,14 +531,36 @@ def _extend(
         if not chosen:
             continue
         plan = plans[scope.qualified] = _Plan(
-            {name: private.own[name].dtype.lower().startswith("logical") for name in chosen}
+            {
+                name: private.own[name].dtype.lower().startswith("logical")
+                for name in chosen
+            }
         )
         margin = heading_margin(scope.node, lines)
         declared_bounds, taken = _declared_bounds(private, chosen, numbers)
         if taken:
-            first = line_span(next(item for item in execution.content if kind_of(item) != "Comment"))[0]
-            edits.append(Edit.before(first, [f"{margin}{name} = {bound}\n" for bound, name in taken.items()]))
-            rewrite.declare(scope.node, [f"integer :: {', '.join(taken.values())}"], margin, wrap=True)
+            first = line_span(
+                next(
+                    item
+                    for item in execution.content
+                    if kind_of(item) != "Comment"
+                )
+            )[0]
+            edits.append(
+                Edit.before(
+                    first,
+                    [
+                        f"{margin}{name} = {bound}\n"
+                        for bound, name in taken.items()
+                    ],
+                )
+            )
+            rewrite.declare(
+                scope.node,
+                [f"integer :: {', '.join(taken.values())}"],
+                margin,
+                wrap=True,
+            )
         edits += _redeclared(private, chosen)
         for loop, marked in private.loops:
             mine = sorted(name for name in chosen if name in marked)
@@ -452,24 +571,51 @@ def _extend(
             plan.depths.append(len(chain))
             first, last = line_span(loop)
             indent = indent_of(lines[first - 1])
-            carried = [f"{spaced(level.limits[0])}:{spaced(level.limits[1])}" for level in controls]
+            carried = [
+                f"{spaced(level.limits[0])}:{spaced(level.limits[1])}"
+                for level in controls
+            ]
             code = Code(lines[first - 1 : last])
             suffix = ", ".join(str(level.variable) for level in controls)
             for name in mine:
-                _subscripted(code, name, len(chosen[name]), suffix, scope.qualified)
+                _subscripted(
+                    code, name, len(chosen[name]), suffix, scope.qualified
+                )
             rewritten = code.lines()
-            kept = sorted((private.named[id(loop)] - set(mine)) | {str(level.variable) for level in controls})
-            rewritten[0] = PRIVATE_MARKER.sub(lambda _match, kept=kept: private_marker(kept), rewritten[0])
+            kept = sorted(
+                (private.named[id(loop)] - set(mine))
+                | {str(level.variable) for level in controls}
+            )
+            rewritten[0] = PRIVATE_MARKER.sub(
+                lambda _match, kept=kept: private_marker(kept), rewritten[0]
+            )
             allocations = [
                 line
                 for name in mine
-                for line in wrapped(f"allocate({name}({', '.join([*declared_bounds[name], *carried])}))", indent)
+                for line in wrapped(
+                    f"allocate({name}({', '.join([*declared_bounds[name], *carried])}))",
+                    indent,
+                )
             ]
             edits.append(
-                Edit(first, last, [*allocations, *rewritten, *(f"{indent}deallocate({name})\n" for name in mine)])
+                Edit(
+                    first,
+                    last,
+                    [
+                        *allocations,
+                        *rewritten,
+                        *(f"{indent}deallocate({name})\n" for name in mine),
+                    ],
+                )
             )
             records += [
-                {"procedure": scope.qualified, "array": name, "line": first, "expanded": True, "loops": len(chain)}
+                {
+                    "procedure": scope.qualified,
+                    "array": name,
+                    "line": first,
+                    "expanded": True,
+                    "loops": len(chain),
+                }
                 for name in mine
             ]
     return rewrite.result(), plans, records
@@ -480,7 +626,10 @@ def _nests(execution: Base, plan: _Plan, lines: Sequence[str]) -> list[Base]:
     return [
         loop
         for loop, _marked_names in _marked_loops(execution.content, lines)
-        if any(kind_of(item) == "Name" and str(item).lower() in plan.arrays for item in walk(loop))
+        if any(
+            kind_of(item) == "Name" and str(item).lower() in plan.arrays
+            for item in walk(loop)
+        )
     ]
 
 
@@ -494,18 +643,33 @@ def _lowered(text: str, plans: dict[str, _Plan], modules: Modules) -> str:
         names = Names(scope, modules)
         added: list[str] = []
         for loop in _nests(execution, plan, lines):
-            conditional = {id(item.items[1]) for item in walk(loop) if kind_of(item) == "If_Stmt"}
+            conditional = {
+                id(item.items[1])
+                for item in walk(loop)
+                if kind_of(item) == "If_Stmt"
+            }
             for node in walk(loop):
-                if kind_of(node) == "If_Stmt" and kind_of(node.items[1]) == "Assignment_Stmt":
+                if (
+                    kind_of(node) == "If_Stmt"
+                    and kind_of(node.items[1]) == "Assignment_Stmt"
+                ):
                     condition, statement = node.items[0], node.items[1]
-                elif kind_of(node) == "Assignment_Stmt" and id(node) not in conditional:
+                elif (
+                    kind_of(node) == "Assignment_Stmt"
+                    and id(node) not in conditional
+                ):
                     condition, statement = None, node
                 else:
                     continue
-                if not any(kind_of(item) == "Name" and str(item).lower() in plan.arrays for item in walk(statement)):
+                if not any(
+                    kind_of(item) == "Name" and str(item).lower() in plan.arrays
+                    for item in walk(statement)
+                ):
                     continue
                 first, last = line_span(node)
-                if getattr(node.item, "label", None) is not None or shares_lines(lines[first - 1 : last]):
+                if getattr(
+                    node.item, "label", None
+                ) is not None or shares_lines(lines[first - 1 : last]):
                     continue
                 indent = indent_of(lines[first - 1])
                 try:
@@ -523,34 +687,59 @@ def _lowered(text: str, plans: dict[str, _Plan], modules: Modules) -> str:
                 numbers.take()
                 nest, variables = made.lines, made.variables
                 if condition is not None:
-                    nest = [*wrapped(f"if ({condition}) then", indent), *nest, indent + "end if\n"]
+                    nest = [
+                        *wrapped(f"if ({condition}) then", indent),
+                        *nest,
+                        indent + "end if\n",
+                    ]
                 edits.append(Edit(first, last, nest))
                 added += variables
-        rewrite.declare(scope.node, [f"integer :: {', '.join(added)}"] if added else [], wrap=True)
+        rewrite.declare(
+            scope.node,
+            [f"integer :: {', '.join(added)}"] if added else [],
+            wrap=True,
+        )
     return rewrite.result()
 
 
 def _integers(text: str, plans: dict[str, _Plan]) -> str:
     """Keep the expanded LOGICAL arrays as INTEGER ones and zeros."""
-    if not any(logical for plan in plans.values() for logical in plan.arrays.values()):
+    if not any(
+        logical for plan in plans.values() for logical in plan.arrays.values()
+    ):
         return text
     rewrite = Rewrite(text, Selected.of(plans))
     lines, edits = rewrite.lines, rewrite.edits
     for scope, execution in rewrite.procedures():
-        logical = {name for name, is_logical in plans[scope.qualified].arrays.items() if is_logical}
+        logical = {
+            name
+            for name, is_logical in plans[scope.qualified].arrays.items()
+            if is_logical
+        }
         if not logical:
             continue
         for declaration in type_declarations(scope.node):
             if declaration.split(logical)[1]:
                 first, last = line_span(declaration.statement)
                 entities = ", ".join(map(str, declaration.entities))
-                edits.append(Edit(first, last, [f"{indent_of(lines[first - 1])}integer, allocatable :: {entities}\n"]))
+                edits.append(
+                    Edit(
+                        first,
+                        last,
+                        [
+                            f"{indent_of(lines[first - 1])}integer, allocatable :: {entities}\n"
+                        ],
+                    )
+                )
         for loop in _nests(execution, plans[scope.qualified], lines):
             elements = {
                 id(item.items[0])
                 for item in walk(loop)
                 if kind_of(item) == "Part_Ref"
-                and not any(kind_of(subscript) == "Subscript_Triplet" for subscript in subscripts_of(item))
+                and not any(
+                    kind_of(subscript) == "Subscript_Triplet"
+                    for subscript in subscripts_of(item)
+                )
             }
             handed = {
                 id(name)
@@ -569,19 +758,33 @@ def _integers(text: str, plans: dict[str, _Plan]) -> str:
                 for argument in list(getattr(item.items[1], "items", ()))[:1]
             }
             for item in walk(loop):
-                if kind_of(item) == "Name" and (name := str(item).lower()) in logical:
+                if (
+                    kind_of(item) == "Name"
+                    and (name := str(item).lower()) in logical
+                ):
                     if id(item) not in elements:
-                        raise _Refused(scope.qualified, name, "the LOGICAL array is used other than by its elements")
+                        raise _Refused(
+                            scope.qualified,
+                            name,
+                            "the LOGICAL array is used other than by its elements",
+                        )
                     if id(item) in handed:
                         raise _Refused(
-                            scope.qualified, name, "an element of the LOGICAL array is handed to a procedure"
+                            scope.qualified,
+                            name,
+                            "an element of the LOGICAL array is handed to a procedure",
                         )
             first, last = line_span(loop)
             code = Code(lines[first - 1 : last])
-            for match in name_pattern(sorted(logical), r"\s*\(").finditer(code.masked):
+            for match in name_pattern(sorted(logical), r"\s*\(").finditer(
+                code.masked
+            ):
                 closing = code.closing(match.end() - 1)
                 following = code.after(closing + 1)
-                if code.masked[following : following + 1] == "=" and code.masked[following + 1 : following + 2] != "=":
+                if (
+                    code.masked[following : following + 1] == "="
+                    and code.masked[following + 1 : following + 2] != "="
+                ):
                     # An assignment to the element: what it is given becomes one or zero.
                     value = code.after(following + 1)
                     code.change(value, value, "merge(1, 0, ", 0)
@@ -607,7 +810,9 @@ class _Uses:
         self.names = names
         self._visit(statement, frozenset(), False)
 
-    def _visit(self, node: object, bound: frozenset[str], counted: bool) -> None:
+    def _visit(
+        self, node: object, bound: frozenset[str], counted: bool
+    ) -> None:
         kind = kind_of(node)
         if node is None or isinstance(node, str):
             return
@@ -615,7 +820,11 @@ class _Uses:
             for item in node:
                 self._visit(item, bound, counted)
             return
-        if getattr(node, "item", None) is not None and kind not in _PLAIN and kind != "Comment":
+        if (
+            getattr(node, "item", None) is not None
+            and kind not in _PLAIN
+            and kind != "Comment"
+        ):
             raise Unchanged("a statement of another kind")
         if kind == "Comment":
             return
@@ -640,11 +849,15 @@ class _Uses:
                 else:
                     self.assigned.add(name)
                     self.free.add(name)
-            elif kind_of(target) == "Part_Ref" and self.names.rank(str(target.items[0])):
+            elif kind_of(target) == "Part_Ref" and self.names.rank(
+                str(target.items[0])
+            ):
                 self.written.add(str(target.items[0]).lower())
                 self._visit(target, bound, counted)
             else:
-                raise Unchanged("an assignment to more than a variable or an element")
+                raise Unchanged(
+                    "an assignment to more than a variable or an element"
+                )
             self._visit(node.items[2], bound, counted)
         elif kind == "Name":
             name = str(node).lower()
@@ -656,17 +869,39 @@ class _Uses:
             name = str(node.items[0]).lower()
             if not self.names.rank(name):
                 raise Unchanged("a function is called")
-            self.references.setdefault(name, []).append([normalized(item) for item in subscripts_of(node)])
+            self.references.setdefault(name, []).append(
+                [normalized(item) for item in subscripts_of(node)]
+            )
             self._visit(node.items[1], bound, counted)
-        elif kind == "Intrinsic_Function_Reference" and str(node.items[0]).lower() in _INQUIRIES:
+        elif (
+            kind == "Intrinsic_Function_Reference"
+            and str(node.items[0]).lower() in _INQUIRIES
+        ):
             # The bounds of an array are no values of its elements.
             arguments = list(getattr(node.items[1], "items", ()))
-            self._visit(arguments[1:] if arguments and kind_of(arguments[0]) == "Name" else arguments, bound, counted)
-        elif kind in {"Data_Ref", "Function_Reference", "Structure_Constructor", "Array_Constructor"}:
+            self._visit(
+                arguments[1:]
+                if arguments and kind_of(arguments[0]) == "Name"
+                else arguments,
+                bound,
+                counted,
+            )
+        elif kind in {
+            "Data_Ref",
+            "Function_Reference",
+            "Structure_Constructor",
+            "Array_Constructor",
+        }:
             raise Unchanged("more than variables and elements")
         else:
             children = getattr(node, "items", None)
-            self._visit(children if children is not None else getattr(node, "content", ()), bound, counted)
+            self._visit(
+                children
+                if children is not None
+                else getattr(node, "content", ()),
+                bound,
+                counted,
+            )
 
 
 def _together(first: _Uses, second: _Uses, carried: Sequence[str]) -> bool:
@@ -674,7 +909,11 @@ def _together(first: _Uses, second: _Uses, carried: Sequence[str]) -> bool:
     scalars = lambda uses: uses.assigned | uses.counted  # noqa: E731
     if scalars(first) & second.free or scalars(second) & first.free:
         return True
-    for name in (first.written | second.written) & first.references.keys() & second.references.keys():
+    for name in (
+        (first.written | second.written)
+        & first.references.keys()
+        & second.references.keys()
+    ):
         references = first.references[name] + second.references[name]
         if any(reference is None for reference in references):
             return True
@@ -686,7 +925,9 @@ def _together(first: _Uses, second: _Uses, carried: Sequence[str]) -> bool:
                     for reference in references
                     if reference is not None
                 )
-                for axis in range(max(len(reference) for reference in references if reference))
+                for axis in range(
+                    max(len(reference) for reference in references if reference)
+                )
             ):
                 return True
     return False
@@ -699,18 +940,31 @@ def _invariant(node: object, names: Names, changed: Collection[str]) -> bool:
     of an array or a function may give another in each iteration.
     """
     kind = kind_of(node)
-    if node is None or isinstance(node, str) or kind.endswith("_Literal_Constant") or kind.startswith("Signed_"):
+    if (
+        node is None
+        or isinstance(node, str)
+        or kind.endswith("_Literal_Constant")
+        or kind.startswith("Signed_")
+    ):
         return True
     if isinstance(node, (list, tuple)):
         return all(_invariant(item, names, changed) for item in node)
     if kind == "Name":
         try:
-            return not names.rank(str(node)) and str(node).lower() not in changed
+            return (
+                not names.rank(str(node)) and str(node).lower() not in changed
+            )
         except Unchanged:
             return False
     if kind == "Intrinsic_Function_Reference":
         return str(node.items[0]).lower() == "present"
-    if kind in {"Part_Ref", "Data_Ref", "Function_Reference", "Structure_Constructor", "Array_Constructor"}:
+    if kind in {
+        "Part_Ref",
+        "Data_Ref",
+        "Function_Reference",
+        "Structure_Constructor",
+        "Array_Constructor",
+    }:
         return False
     return _invariant(getattr(node, "items", ()), names, changed)
 
@@ -736,7 +990,9 @@ def _condition(statement: Base, lines: Sequence[str]) -> _Guard | None:
         or not _own_line(lines, parts[-1])
     ):
         return None
-    return _Guard(parts[0].items[0], line_span(parts[0])[0], line_span(parts[-1])[0])
+    return _Guard(
+        parts[0].items[0], line_span(parts[0])[0], line_span(parts[-1])[0]
+    )
 
 
 def _split(text: str, plans: dict[str, _Plan], modules: Modules) -> str:
@@ -750,17 +1006,24 @@ def _split(text: str, plans: dict[str, _Plan], modules: Modules) -> str:
     for scope, execution in rewrite.procedures():
         plan = plans[scope.qualified]
         names = Names(scope, modules)
-        for loop, depth in zip(_nests(execution, plan, lines), plan.depths, strict=True):
+        for loop, depth in zip(
+            _nests(execution, plan, lines), plan.depths, strict=True
+        ):
             chain = Loop(loop).chain(depth)
             statements = chain[-1].body()
-            carried = [level.variable for level in chain if level.variable is not None]
+            carried = [
+                level.variable for level in chain if level.variable is not None
+            ]
             if not statements:
                 continue
             try:
                 uses = [_Uses(statement, names) for statement in statements]
             except Unchanged:
                 continue
-            if any(item.leaves or (item.assigned | item.counted) & set(carried) for item in uses):
+            if any(
+                item.leaves or (item.assigned | item.counted) & set(carried)
+                for item in uses
+            ):
                 continue
             cut = [True] * len(statements)
             for one in range(len(statements)):
@@ -773,7 +1036,12 @@ def _split(text: str, plans: dict[str, _Plan], modules: Modules) -> str:
             outside = {
                 start: found
                 for position, start in enumerate(starts)
-                if (starts[position + 1] if position + 1 < len(starts) else len(statements)) == start + 1
+                if (
+                    starts[position + 1]
+                    if position + 1 < len(starts)
+                    else len(statements)
+                )
+                == start + 1
                 and (found := _condition(statements[start], lines)) is not None
                 and _invariant(found.condition, names, changed)
             }
@@ -790,16 +1058,32 @@ def _split(text: str, plans: dict[str, _Plan], modules: Modules) -> str:
             bare_tail = [lines[line - 1] for line in reversed(closings)]
             replacement: list[str] = []
             for position, start in enumerate(starts):
-                stop = starts[position + 1] if position + 1 < len(starts) else len(statements)
+                stop = (
+                    starts[position + 1]
+                    if position + 1 < len(starts)
+                    else len(statements)
+                )
                 # Comments ahead of a statement go with it.
-                begin = line_span(statements[start - 1])[1] + 1 if position else line_span(statements[0])[0]
-                end = line_span(statements[stop - 1])[1] if stop < len(statements) else closings[-1] - 1
+                begin = (
+                    line_span(statements[start - 1])[1] + 1
+                    if position
+                    else line_span(statements[0])[0]
+                )
+                end = (
+                    line_span(statements[stop - 1])[1]
+                    if stop < len(statements)
+                    else closings[-1] - 1
+                )
                 opening = head if position == 0 else bare_head
                 closing = tail if stop == len(statements) else bare_tail
                 if start in outside:
                     _found, then, endif = outside[start]
                     replacement += (
-                        lines[begin - 1 : then] + opening + lines[then : endif - 1] + closing + lines[endif - 1 : end]
+                        lines[begin - 1 : then]
+                        + opening
+                        + lines[then : endif - 1]
+                        + closing
+                        + lines[endif - 1 : end]
                     )
                 else:
                     replacement += opening + lines[begin - 1 : end] + closing
@@ -829,10 +1113,16 @@ def expand_private_arrays(
         try:
             extended, plans, records = _extend(text, selected, modules, refused)
             if plans:
-                extended = _split(_integers(_lowered(extended, plans, modules), plans), plans, modules)
+                extended = _split(
+                    _integers(_lowered(extended, plans, modules), plans),
+                    plans,
+                    modules,
+                )
             break
         except _Refused as refusal:
-            refused.setdefault(refusal.procedure, {})[refusal.array] = refusal.reason
+            refused.setdefault(refusal.procedure, {})[refusal.array] = (
+                refusal.reason
+            )
     kept: list[PrivateArrayRecord] = [
         {"procedure": procedure, "array": array, "reason": reason}
         for procedure, arrays in sorted(refused.items())

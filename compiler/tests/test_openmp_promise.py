@@ -45,19 +45,30 @@ end module
 DIRECTIVE = "!$omp parallel do private(i, j, k, n, t)"
 
 
-def fill(directive=DIRECTIVE, update="", after="", closing="!$omp end parallel do"):
-    return FILL.format(directive=directive, update=update, after=after, closing=closing)
+def fill(
+    directive=DIRECTIVE, update="", after="", closing="!$omp end parallel do"
+):
+    return FILL.format(
+        directive=directive, update=update, after=after, closing=closing
+    )
 
 
 def prepared(tmp_path, source, procedure):
     path = tmp_path / "work.f90"
     path.write_text(source)
-    return prepare(ResidentProject((path,), Selection((procedure,))), tmp_path / "prepared", fortran=required_fortran())
+    return prepare(
+        ResidentProject((path,), Selection((procedure,))),
+        tmp_path / "prepared",
+        fortran=required_fortran(),
+    )
 
 
 def plans(result):
     return [
-        json.loads((Path(entry) / "compiler-report.json").read_text())["execution_plan"] for entry in result["entries"]
+        json.loads((Path(entry) / "compiler-report.json").read_text())[
+            "execution_plan"
+        ]
+        for entry in result["entries"]
     ]
 
 
@@ -65,13 +76,17 @@ def reasons(result):
     return [item["reason"] for item in result["selection"]["rejected"]]
 
 
-def test_a_list_loop_runs_on_the_device_on_the_promise_of_its_directive(tmp_path):
+def test_a_list_loop_runs_on_the_device_on_the_promise_of_its_directive(
+    tmp_path,
+):
     result = prepared(tmp_path, fill(), "solid::fill")
     assert result["selection"]["entries"] == 1
     assert reasons(result) == []
     (plan,) = plans(result)
     assert "1 mapped dimensions" in plan
-    assert "independence: promised by the OpenMP directive of the loop at" in plan
+    assert (
+        "independence: promised by the OpenMP directive of the loop at" in plan
+    )
 
 
 def test_the_promise_covers_what_a_pure_function_of_the_loop_reads(tmp_path):
@@ -89,7 +104,10 @@ def test_the_promise_covers_what_a_pure_function_of_the_loop_reads(tmp_path):
     )
     result = prepared(tmp_path, source, "solid::fill")
     assert (result["selection"]["entries"], reasons(result)) == (1, [])
-    assert "independence: promised by the OpenMP directive of the loop at" in plans(result)[0]
+    assert (
+        "independence: promised by the OpenMP directive of the loop at"
+        in plans(result)[0]
+    )
 
 
 @pytest.mark.parametrize(
@@ -97,7 +115,11 @@ def test_the_promise_covers_what_a_pure_function_of_the_loop_reads(tmp_path):
     [
         ("", "", ""),
         (DIRECTIVE, "  !$omp atomic write\n", ""),
-        ("!$omp parallel do ordered private(i, j, k, n, t)", "  !$omp ordered\n", "  !$omp end ordered\n"),
+        (
+            "!$omp parallel do ordered private(i, j, k, n, t)",
+            "  !$omp ordered\n",
+            "  !$omp end ordered\n",
+        ),
         ("!$omp parallel do private(i, j, k, n, t) if(n > 0)", "", ""),
     ],
     ids=["no directive", "atomic", "ordered", "if clause"],
@@ -106,11 +128,21 @@ def test_no_promise_without_the_directive_or_with_a_construct_that_orders_iterat
     tmp_path, directive, update, after
 ):
     result = prepared(
-        tmp_path, fill(directive, update, after, "!$omp end parallel do" if directive else ""), "solid::fill"
+        tmp_path,
+        fill(
+            directive,
+            update,
+            after,
+            "!$omp end parallel do" if directive else "",
+        ),
+        "solid::fill",
     )
     assert result["selection"]["entries"] == 0
     (reason,) = reasons(result)
-    assert "RAW possible loop-carried conflict involving temperature; conservative dependence model" in reason
+    assert (
+        "RAW possible loop-carried conflict involving temperature; conservative dependence model"
+        in reason
+    )
 
 
 SHIFT = """module shift
@@ -130,11 +162,15 @@ end module
 """
 
 
-def test_a_conflict_between_exactly_modelled_accesses_keeps_the_loop_on_the_host(tmp_path):
+def test_a_conflict_between_exactly_modelled_accesses_keeps_the_loop_on_the_host(
+    tmp_path,
+):
     result = prepared(tmp_path, SHIFT, "shift::step")
     assert result["selection"]["entries"] == 0
     (reason,) = reasons(result)
-    assert "Cannot parallelize: RAW loop-carried conflict involving a;" in reason
+    assert (
+        "Cannot parallelize: RAW loop-carried conflict involving a;" in reason
+    )
 
 
 # Each row takes the element after each of its elements, through an index array: the rows may run at once, the
@@ -159,8 +195,14 @@ end module
 """
 
 
-@pytest.mark.parametrize(("collapse", "mapped"), [("", 1), (" collapse(2)", 2)], ids=["one loop", "collapse(2)"])
-def test_the_promise_covers_the_loops_the_directive_covers(tmp_path, collapse, mapped):
+@pytest.mark.parametrize(
+    ("collapse", "mapped"),
+    [("", 1), (" collapse(2)", 2)],
+    ids=["one loop", "collapse(2)"],
+)
+def test_the_promise_covers_the_loops_the_directive_covers(
+    tmp_path, collapse, mapped
+):
     result = prepared(tmp_path, ROWS.format(collapse=collapse), "rows::add")
     (plan,) = plans(result)
     assert f"{mapped} mapped dimensions" in plan
@@ -226,10 +268,15 @@ def test_no_promise_where_the_directive_makes_an_array_private(tmp_path):
     assert "possible loop-carried conflict" in reason
 
 
-def test_a_call_in_the_loop_leaves_no_promise_for_what_its_callee_may_synchronize(tmp_path):
+def test_a_call_in_the_loop_leaves_no_promise_for_what_its_callee_may_synchronize(
+    tmp_path,
+):
     source = (
         fill()
-        .replace("  temperature(i,j,k) = t / n\n", "  call store(temperature, i, j, k, t / n)\n")
+        .replace(
+            "  temperature(i,j,k) = t / n\n",
+            "  call store(temperature, i, j, k, t / n)\n",
+        )
         .replace(
             "end subroutine\nend module",
             "end subroutine\nsubroutine store(temperature, i, j, k, value)\n"

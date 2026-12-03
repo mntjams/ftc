@@ -23,13 +23,33 @@ from fparser.two import Fortran2003 as F
 from fparser.two.utils import Base, walk
 
 from compiler.driver.options import IndependentLoop
-from compiler.frontend.component_bindings import component_access, references, source_scope_for
+from compiler.frontend.component_bindings import (
+    component_access,
+    references,
+    source_scope_for,
+)
 from compiler.frontend.source_effects import Binding, Routine, SourceEffects
-from compiler.frontend.syntax import children_of, item_span, kind_of, parse_fortran, part_of, required_part
+from compiler.frontend.syntax import (
+    children_of,
+    item_span,
+    kind_of,
+    parse_fortran,
+    part_of,
+    required_part,
+)
 from compiler.ir import CompilationError
 from compiler.ir.integers import INTEGER_MAX, fits_integer
-from compiler.scopes.constant_parameters import ConstantParameters, outline_constants
-from compiler.scopes.helper_closure import handed_on, helper_actuals, helper_closure, host_only, intrinsic_shadowed
+from compiler.scopes.constant_parameters import (
+    ConstantParameters,
+    outline_constants,
+)
+from compiler.scopes.helper_closure import (
+    handed_on,
+    helper_actuals,
+    helper_closure,
+    host_only,
+    intrinsic_shadowed,
+)
 from compiler.scopes.liveness import loop_control, upward_reads
 from compiler.scopes.numerical import (
     DEFAULT_INTEGER,
@@ -96,7 +116,9 @@ _HELPER_PREFIX = "fort_helper_"
 
 # The issue of a specification that a region can live with: the procedure defines a derived type.
 _DERIVED_TYPE_ISSUE = "specification effect unavailable: Derived_Type_Def"
-_WHOLE_OPENMP_REGION = "inline OpenMP association requires its complete original source region"
+_WHOLE_OPENMP_REGION = (
+    "inline OpenMP association requires its complete original source region"
+)
 # The intrinsic functions that go through the elements of an array.
 _VECTOR_REDUCTIONS = frozenset({"sum", "dot_product"})
 # An association that a region cannot be sure of, or a dummy that holds a value of its own.
@@ -162,7 +184,12 @@ class RegionExtraction:
             record["valued"] = list(self.valued)
         if self.independent:
             record["independent"] = [
-                {"first_line": loop.first, "last_line": loop.last, "loops": loop.loops, "private": list(loop.private)}
+                {
+                    "first_line": loop.first,
+                    "last_line": loop.last,
+                    "loops": loop.loops,
+                    "private": list(loop.private),
+                }
                 for loop in self.independent
             ]
         return record
@@ -178,7 +205,11 @@ def _variable_names(node: Any) -> Iterator[Base]:
     if kind == "Name":
         yield node
         return
-    if kind in {"Actual_Arg_Spec", "Intrinsic_Function_Reference", "Nonlabel_Do_Stmt"}:
+    if kind in {
+        "Actual_Arg_Spec",
+        "Intrinsic_Function_Reference",
+        "Nonlabel_Do_Stmt",
+    }:
         children = (node.items[1],)
     elif kind in {"End_Do_Stmt", "Comment"}:
         children = ()
@@ -207,18 +238,24 @@ def _do_line_comments(loop: Base) -> list[str]:
     return [
         str(item)
         for item in loop.content
-        if kind_of(item) == "Comment" and getattr(item, "item", None) is not None and item_span(item)[0] == line
+        if kind_of(item) == "Comment"
+        and getattr(item, "item", None) is not None
+        and item_span(item)[0] == line
     ]
 
 
 def _openmp_private(loop: Base) -> set[str]:
     """The scalars that the ``!$fort private`` comment of the loop's DO statement names."""
-    return set[str]().union(*(private_names(text) for text in _do_line_comments(loop)))
+    return set[str]().union(
+        *(private_names(text) for text in _do_line_comments(loop))
+    )
 
 
 def _openmp_collapsed(loop: Base) -> int:
     """How many loops, one directly inside the other, the ``!$fort private`` comment of the loop speaks of."""
-    return max([1, *(collapsed_loops(text) for text in _do_line_comments(loop))])
+    return max(
+        [1, *(collapsed_loops(text) for text in _do_line_comments(loop))]
+    )
 
 
 class _Promise(NamedTuple):
@@ -234,10 +271,16 @@ def _promise(loop: Base) -> _Promise | None:
     nothing."""
     text = " ".join(_do_line_comments(loop))
     found = INDEPENDENT_MARKER.search(text)
-    return None if found is None else _Promise(int(found.group(1)), tuple(sorted(private_names(text))))
+    return (
+        None
+        if found is None
+        else _Promise(int(found.group(1)), tuple(sorted(private_names(text))))
+    )
 
 
-def _promised_loops(source: str, promises: Sequence[_Promise | None]) -> tuple[IndependentLoop, ...]:
+def _promised_loops(
+    source: str, promises: Sequence[_Promise | None]
+) -> tuple[IndependentLoop, ...]:
     """The loops of an entry's ``source`` that come with a promise, each where it stands there.
 
     ``promises`` stand for the loops of the region in their order, which are
@@ -278,9 +321,14 @@ def _validate_real_varargs(node: Base | None) -> None:
             kind_of(item) == "Intrinsic_Function_Reference"
             and str(item.items[0]).lower() in FOLDED_INTRINSICS
             and len(children_of(item.items[1])) > 2
-            and any(kind_of(value) == "Actual_Arg_Spec" for value in children_of(item.items[1]))
+            and any(
+                kind_of(value) == "Actual_Arg_Spec"
+                for value in children_of(item.items[1])
+            )
         ):
-            raise CompilationError("inline MIN/MAX with more than two operands needs them by position")
+            raise CompilationError(
+                "inline MIN/MAX with more than two operands needs them by position"
+            )
 
 
 def _do_constructs(nodes: Sequence[Group]) -> TypeGuard[Sequence[Base]]:
@@ -303,7 +351,10 @@ class _Tile(NamedTuple):
 
 
 def _untile(
-    analysis: SourceEffects, routine: Routine, loop: Base, helpers: Mapping[str, Routine]
+    analysis: SourceEffects,
+    routine: Routine,
+    loop: Base,
+    helpers: Mapping[str, Routine],
 ) -> tuple[Base, tuple[str, ...]]:
     """Prove a perfect rectangular tile nest, with the run-time conditions under which its tiles cover the cells.
 
@@ -348,27 +399,49 @@ def _untile(
         if str(cell_bounds[0]).lower() != tile_name:
             return loop, ()
         ceiling = cell_bounds[1]
-        if kind_of(ceiling) != "Intrinsic_Function_Reference" or str(ceiling.items[0]).lower() != "min":
+        if (
+            kind_of(ceiling) != "Intrinsic_Function_Reference"
+            or str(ceiling.items[0]).lower() != "min"
+        ):
             return loop, ()
         if intrinsic_shadowed(analysis, routine, "min"):
             raise CompilationError("inline tile clipping intrinsic is shadowed")
         arguments = children_of(ceiling.items[1])
-        expected = {str(F.Level_2_Expr(f"{tile_name}+{step}-1")).lower(), str(upper).lower()}
-        if len(arguments) != 2 or {str(value).lower() for value in arguments} != expected:
+        expected = {
+            str(F.Level_2_Expr(f"{tile_name}+{step}-1")).lower(),
+            str(upper).lower(),
+        }
+        if (
+            len(arguments) != 2
+            or {str(value).lower() for value in arguments} != expected
+        ):
             return loop, ()
         # A bound that is not a constant of the INTEGER ABI (see above) is a default INTEGER scalar, and a named
         # constant fits the ABI as well.
         for value in (lower, upper, step):
             if kind_of(value) == "Name":
                 binding = analysis._binding(routine.scope, value)
-                if binding is None or binding.signature() != (*DEFAULT_INTEGER, 0):
-                    raise CompilationError("inline tile bounds require default INTEGER scalars")
+                if binding is None or binding.signature() != (
+                    *DEFAULT_INTEGER,
+                    0,
+                ):
+                    raise CompilationError(
+                        "inline tile bounds require default INTEGER scalars"
+                    )
                 if str(value).lower() == GUARD_KIND:
-                    raise CompilationError("inline tile guard INTEGER kind namespace conflicts")
-                if "parameter" in binding.attributes and not fits_integer(routine.scope.constant(value)):
-                    raise CompilationError("inline tile bound exceeds the INTEGER ABI")
+                    raise CompilationError(
+                        "inline tile guard INTEGER kind namespace conflicts"
+                    )
+                if "parameter" in binding.attributes and not fits_integer(
+                    routine.scope.constant(value)
+                ):
+                    raise CompilationError(
+                        "inline tile bound exceeds the INTEGER ABI"
+                    )
         if intrinsic_shadowed(analysis, routine, "int"):
-            raise CompilationError("inline tile guard conversion intrinsic is shadowed")
+            raise CompilationError(
+                "inline tile guard conversion intrinsic is shadowed"
+            )
         # The joined loop covers what the tiles cover while the step is positive and the last tile's last
         # point (``tile + step - 1``) is an INTEGER.
         guards += [
@@ -380,18 +453,33 @@ def _untile(
     numerical_body = loop_body(inner[-1])
     if any(
         str(name).lower() in tile_names
-        for value in (*numerical_body, *(helper.execution for helper in helpers.values()))
+        for value in (
+            *numerical_body,
+            *(helper.execution for helper in helpers.values()),
+        )
         for name in _variable_names(value)
     ):
-        raise CompilationError("inline tile coordinates are observed by numerical work")
+        raise CompilationError(
+            "inline tile coordinates are observed by numerical work"
+        )
     # The flattened body has no tile-coordinate dependency. Drop only proved
     # outer enumeration and restore each original logical cell interval.
     result = numerical_body
     for cells, domain in reversed(tuple(zip(inner, domains, strict=True))):
         clone = copy.copy(cells)
-        header = next(child for child in children_of(cells) if kind_of(child) == "Nonlabel_Do_Stmt")
-        ending = next(child for child in children_of(cells) if kind_of(child) == "End_Do_Stmt")
-        replacement = F.Nonlabel_Do_Stmt(f"do {domain.iterator}={domain.lower},{domain.upper}")
+        header = next(
+            child
+            for child in children_of(cells)
+            if kind_of(child) == "Nonlabel_Do_Stmt"
+        )
+        ending = next(
+            child
+            for child in children_of(cells)
+            if kind_of(child) == "End_Do_Stmt"
+        )
+        replacement = F.Nonlabel_Do_Stmt(
+            f"do {domain.iterator}={domain.lower},{domain.upper}"
+        )
         replacement.item = header.item
         clone.content = [replacement, *result, ending]
         result = (clone,)
@@ -408,7 +496,12 @@ def _allocated_names(node: Base) -> set[str]:
     return result
 
 
-def _check_allocation(analysis: SourceEffects, routine: Routine, binding: Binding, preceding: Iterable[Base]) -> None:
+def _check_allocation(
+    analysis: SourceEffects,
+    routine: Routine,
+    binding: Binding,
+    preceding: Iterable[Base],
+) -> None:
     """Require an original allocation site of a local array before the region, leaving its existence to a guard.
 
     A conditional allocation need not execute on this invocation.  Fresh
@@ -417,19 +510,29 @@ def _check_allocation(analysis: SourceEffects, routine: Routine, binding: Bindin
     unknown operations before this point remain outside this owning region.
     """
     if binding.rank == 0 or "allocatable" not in binding.attributes:
-        raise CompilationError("inline local allocations require original allocatable array storage")
+        raise CompilationError(
+            "inline local allocations require original allocatable array storage"
+        )
     if binding.root != routine.qualified + "::" + binding.name:
-        raise CompilationError("inline allocation proof requires original procedure-local storage")
+        raise CompilationError(
+            "inline allocation proof requires original procedure-local storage"
+        )
     if binding.attributes & ({"target", "pointer"} | UNCERTAIN):
-        raise CompilationError("inline local allocation may escape or have uncertain association")
+        raise CompilationError(
+            "inline local allocation may escape or have uncertain association"
+        )
     if intrinsic_shadowed(analysis, routine, "allocated"):
         raise CompilationError("inline allocation guard intrinsic is shadowed")
     if not any(
-        kind_of(item) == "Allocate_Stmt" and binding.name in _allocated_names(item)
+        kind_of(item) == "Allocate_Stmt"
+        and binding.name in _allocated_names(item)
         for node in preceding
         for item in walk(node)
     ):
-        raise CompilationError("inline local allocation lacks a preceding original allocation site: " + binding.root)
+        raise CompilationError(
+            "inline local allocation lacks a preceding original allocation site: "
+            + binding.root
+        )
 
 
 def _present_at(node: Base) -> set[str]:
@@ -442,7 +545,10 @@ def _present_at(node: Base) -> set[str]:
     def terms(condition: Base) -> Iterator[Base]:
         if kind_of(condition) == "Parenthesis":
             yield from terms(condition.items[1])
-        elif kind_of(condition) == "Or_Operand" and str(condition.items[1]).upper() == ".AND.":
+        elif (
+            kind_of(condition) == "Or_Operand"
+            and str(condition.items[1]).upper() == ".AND."
+        ):
             yield from terms(condition.items[0])
             yield from terms(condition.items[2])
         else:
@@ -460,7 +566,9 @@ def _present_at(node: Base) -> set[str]:
                     break
             if header is not None and kind_of(header) != "Else_Stmt":
                 for term in terms(header.items[0]):
-                    found = re.fullmatch(r"present\s*\(\s*(\w+)\s*\)", str(term).lower())
+                    found = re.fullmatch(
+                        r"present\s*\(\s*(\w+)\s*\)", str(term).lower()
+                    )
                     if found:
                         names.add(found[1])
         inner, outer = outer, getattr(outer, "parent", None)
@@ -470,7 +578,9 @@ def _present_at(node: Base) -> set[str]:
 def _own(routine: Routine, root: str) -> bool:
     """Whether the variable of a root is one that the procedure declares for itself, in its specification or in
     that of a BLOCK construct of its own."""
-    return root.startswith((routine.qualified + "::", routine.qualified + "$block:"))
+    return root.startswith(
+        (routine.qualified + "::", routine.qualified + "$block:")
+    )
 
 
 @dataclass(frozen=True)
@@ -485,7 +595,9 @@ class _Selection:
     @property
     def span(self) -> tuple[int, int]:
         """The source lines from the first loop to the last."""
-        return statement_span(self.loops[0])[0], statement_span(self.loops[-1])[1]
+        return statement_span(self.loops[0])[0], statement_span(self.loops[-1])[
+            1
+        ]
 
 
 def _check_routine(analysis: SourceEffects, routine: Routine) -> None:
@@ -494,12 +606,22 @@ def _check_routine(analysis: SourceEffects, routine: Routine) -> None:
     # declarations actually borrowed by this region need numerical support.
     # Implicit typing, interfaces and uncertain imports still cannot establish
     # an authority for an unresolved name below.
-    specification_issues = [issue for issue in routine.issues if issue != _DERIVED_TYPE_ISSUE]
+    specification_issues = [
+        issue for issue in routine.issues if issue != _DERIVED_TYPE_ISSUE
+    ]
     if specification_issues:
-        raise CompilationError("inline original specification is unsupported: " + "; ".join(specification_issues))
+        raise CompilationError(
+            "inline original specification is unsupported: "
+            + "; ".join(specification_issues)
+        )
     if analysis._unknown_exports(routine.scope):
-        raise CompilationError("inline intrinsic authority requires complete wildcard imports")
-    if any(directive(item) is not None for item in walk(part_of(routine.scope.node, "Specification_Part"))):
+        raise CompilationError(
+            "inline intrinsic authority requires complete wildcard imports"
+        )
+    if any(
+        directive(item) is not None
+        for item in walk(part_of(routine.scope.node, "Specification_Part"))
+    ):
         # fparser may attach opening executable directives to specifications.
         # A detached DO alone does not prove either serial participation or the
         # complete parallel region; retain the original operation in that case.
@@ -507,7 +629,9 @@ def _check_routine(analysis: SourceEffects, routine: Routine) -> None:
 
 
 def _require_whole_groups(
-    sequence: Sequence[Base], selected_span: tuple[int, int], spans: Callable[[Base], tuple[int, int]]
+    sequence: Sequence[Base],
+    selected_span: tuple[int, int],
+    spans: Callable[[Base], tuple[int, int]],
 ) -> None:
     """Refuse a selection that takes a part of an OpenMP group of ``sequence``, or of one inside its constructs."""
     for group in grouped_nodes(sequence):
@@ -527,25 +651,47 @@ def _require_whole_groups(
 
 def _consecutive(sequence: Sequence[Base], wanted: tuple[int, ...]) -> bool:
     """Whether the nodes with the identities ``wanted`` stand one after the other in ``sequence`` or a construct of it."""
-    effective = tuple(item for item in sequence if kind_of(item) != "Comment" or directive(item) is not None)
+    effective = tuple(
+        item
+        for item in sequence
+        if kind_of(item) != "Comment" or directive(item) is not None
+    )
     identities = tuple(id(item) for item in effective)
-    if any(identities[start : start + len(wanted)] == wanted for start in range(len(identities) - len(wanted) + 1)):
+    if any(
+        identities[start : start + len(wanted)] == wanted
+        for start in range(len(identities) - len(wanted) + 1)
+    ):
         return True
-    return any(_consecutive(children_of(item), wanted) for item in effective if kind_of(item) in SEQUENCE_CONSTRUCTS)
+    return any(
+        _consecutive(children_of(item), wanted)
+        for item in effective
+        if kind_of(item) in SEQUENCE_CONSTRUCTS
+    )
 
 
-def _select(routine: Routine, node: tuple[Base, ...], spans: Callable[[Base], tuple[int, int]]) -> _Selection:
+def _select(
+    routine: Routine,
+    node: tuple[Base, ...],
+    spans: Callable[[Base], tuple[int, int]],
+) -> _Selection:
     """The serial counted loops of the chosen statements, which stand one after the other in the procedure."""
     nodes = node
     if not nodes:
         raise CompilationError("inline numerical region is empty")
-    selected_span = (min(spans(item)[0] for item in nodes), max(spans(item)[1] for item in nodes))
+    selected_span = (
+        min(spans(item)[0] for item in nodes),
+        max(spans(item)[1] for item in nodes),
+    )
     # A detached DO can be a genuine original AST node while still belonging
     # to a larger team. Source identity alone must not turn it into serial work.
     _require_whole_groups(children_of(routine.execution), selected_span, spans)
     # An OpenMP group, its directives with its loop, is one operation. Ordinary comments belong to the exact
     # original selection, but are no operation beside the group. Keep that selection for completion authority.
-    grouped = tuple(item for item in grouped_nodes(nodes) if kind_of(item) != "Comment" or directive(item) is not None)
+    grouped = tuple(
+        item
+        for item in grouped_nodes(nodes)
+        if kind_of(item) != "Comment" or directive(item) is not None
+    )
     if len(grouped) == 1 and isinstance(grouped[0], tuple):
         nodes = grouped[0]
     elif len(grouped) == 1 or _do_constructs(grouped):
@@ -554,12 +700,18 @@ def _select(routine: Routine, node: tuple[Base, ...], spans: Callable[[Base], tu
         # A loop under an OpenMP directive is the work of a whole team; only serial loops are extracted.
         raise CompilationError(_WHOLE_OPENMP_REGION)
     if not _do_constructs(nodes):
-        raise CompilationError("inline numerical region requires serial counted DO loops")
+        raise CompilationError(
+            "inline numerical region requires serial counted DO loops"
+        )
     # Membership and sorted line numbers do not prove a serial group:
     # selecting two loops must not discard an intervening native call,
     # assignment or branch. Require their exact consecutive siblings.
-    if len(nodes) > 1 and not _consecutive(children_of(routine.execution), tuple(id(item) for item in nodes)):
-        raise CompilationError("serial numerical group requires consecutive original sibling loops")
+    if len(nodes) > 1 and not _consecutive(
+        children_of(routine.execution), tuple(id(item) for item in nodes)
+    ):
+        raise CompilationError(
+            "serial numerical group requires consecutive original sibling loops"
+        )
     return _Selection(node, tuple(nodes))
 
 
@@ -567,7 +719,9 @@ def _check_origin(routine: Routine, items: Iterable[Base]) -> None:
     """Require that each of the nodes is one of the procedure's own."""
     origin = {id(node) for node in walk(routine.execution)}
     if any(id(item) not in origin for item in items):
-        raise CompilationError("inline extraction nodes must belong to the original execution")
+        raise CompilationError(
+            "inline extraction nodes must belong to the original execution"
+        )
 
 
 # Statements and constructs that the loops of a region and the helpers they call may hold.
@@ -611,36 +765,62 @@ class _Effects:
     written_locals: set[str] = field(default_factory=lambda: set())
 
 
-def _admit(analysis: SourceEffects, helpers: Mapping[str, Routine], bodies: Sequence[tuple[Routine, Base]]) -> None:
+def _admit(
+    analysis: SourceEffects,
+    helpers: Mapping[str, Routine],
+    bodies: Sequence[tuple[Routine, Base]],
+) -> None:
     """Refuse bodies that hold what an entry cannot take, or that the sources watch the exception flags of."""
     vector_reduction = any(
-        kind_of(item) == "Intrinsic_Function_Reference" and str(item.items[0]).lower() in _VECTOR_REDUCTIONS
+        kind_of(item) == "Intrinsic_Function_Reference"
+        and str(item.items[0]).lower() in _VECTOR_REDUCTIONS
         for _owner, body in bodies
         for item in walk(body)
     )
-    if (helpers or vector_reduction) and (observers := analysis.exception_observers):
+    if (helpers or vector_reduction) and (
+        observers := analysis.exception_observers
+    ):
         raise CompilationError(
-            "source-observable floating-point exception flags prevent GPU helper closure: " + "; ".join(observers)
+            "source-observable floating-point exception flags prevent GPU helper closure: "
+            + "; ".join(observers)
         )
     for _owner, loop in bodies:
         if helpers or vector_reduction:
             _validate_real_varargs(loop)
         for item in walk(loop):
             if (
-                hasattr(item, "content") or kind_of(item).endswith("_Stmt") or getattr(item, "item", None) is not None
+                hasattr(item, "content")
+                or kind_of(item).endswith("_Stmt")
+                or getattr(item, "item", None) is not None
             ) and kind_of(item) not in _ADMITTED:
-                raise CompilationError("unsupported inline numerical statement: " + kind_of(item))
+                raise CompilationError(
+                    "unsupported inline numerical statement: " + kind_of(item)
+                )
             if directive(item) is not None:
-                raise CompilationError("nested inline OpenMP directives require a synchronization proof")
+                raise CompilationError(
+                    "nested inline OpenMP directives require a synchronization proof"
+                )
 
 
-def _used(analysis: SourceEffects, routine: Routine, bodies: Sequence[tuple[Routine, Base]]) -> dict[str, Binding]:
+def _used(
+    analysis: SourceEffects,
+    routine: Routine,
+    bodies: Sequence[tuple[Routine, Base]],
+) -> dict[str, Binding]:
     """What the bodies name, by resource: all but the variables that are a helper's own."""
     used: dict[str, Binding] = {}
     for owner, loop in bodies:
-        own = {id(binding) for binding in owner.scope.bindings.values()} if owner is not routine else frozenset()
+        own = (
+            {id(binding) for binding in owner.scope.bindings.values()}
+            if owner is not routine
+            else frozenset()
+        )
         for binding, reference in references(analysis, owner.scope, loop):
-            if owner is not routine and "parameter" not in binding.attributes and id(binding) in own:
+            if (
+                owner is not routine
+                and "parameter" not in binding.attributes
+                and id(binding) in own
+            ):
                 continue  # Helper dummies/private storage belong to its worker.
             if element_count(binding, reference):
                 continue  # SIZE of an array of derived type is read from one of its element fields.
@@ -650,19 +830,30 @@ def _used(analysis: SourceEffects, routine: Routine, bodies: Sequence[tuple[Rout
             used[binding.root] = binding
     for binding in used.values():
         # The device copy of an array is as large as the array, and this one does not say how large it is.
-        if any(kind_of(axis) == "Assumed_Size_Spec" for axis in binding.shape_nodes):
-            raise CompilationError("an assumed-size array has no extent to keep on the device: " + binding.name)
+        if any(
+            kind_of(axis) == "Assumed_Size_Spec" for axis in binding.shape_nodes
+        ):
+            raise CompilationError(
+                "an assumed-size array has no extent to keep on the device: "
+                + binding.name
+            )
     return used
 
 
 def _record_write(
-    analysis: SourceEffects, routine: Routine, effects: _Effects, binding: Binding | None, target: Base
+    analysis: SourceEffects,
+    routine: Routine,
+    effects: _Effects,
+    binding: Binding | None,
+    target: Base,
 ) -> None:
     """Note that the region writes ``binding`` through ``target``: a fixed array of its own, another array or a scalar."""
     if binding is None:
         raise CompilationError("unresolved inline assignment target")
     if "parameter" in binding.attributes:
-        raise CompilationError("inline region cannot write original PARAMETER storage")
+        raise CompilationError(
+            "inline region cannot write original PARAMETER storage"
+        )
     if (
         _own(routine, binding.root)
         and binding.rank
@@ -672,35 +863,52 @@ def _record_write(
         effects.local_arrays.add(binding.root)
     elif binding.rank:
         if kind_of(target) not in {"Name", "Part_Ref"} and not (
-            kind_of(target) == "Data_Ref" and component_access(analysis, routine.scope, target).indices
+            kind_of(target) == "Data_Ref"
+            and component_access(analysis, routine.scope, target).indices
         ):
-            raise CompilationError("inline whole-array assignments require separate allocation/effect proofs")
+            raise CompilationError(
+                "inline whole-array assignments require separate allocation/effect proofs"
+            )
         if binding.intent == "in":
-            raise CompilationError("inline region writes original INTENT(IN) storage")
+            raise CompilationError(
+                "inline region writes original INTENT(IN) storage"
+            )
         effects.writes.add(binding.root)
     else:
         effects.scalar_writes.add(binding.root)
         effects.assigned_scalars.add(binding.root)
 
 
-def _collect_writes(analysis: SourceEffects, routine: Routine, effects: _Effects) -> None:
+def _collect_writes(
+    analysis: SourceEffects, routine: Routine, effects: _Effects
+) -> None:
     """Note what the DO statements, the assignments and the calls of the bodies set."""
     for owner, loop in effects.bodies:
         for item in walk(loop):
             if kind_of(item) == "Block_Nonlabel_Do_Construct":
                 name, _ = loop_iterator(item)
-                binding = analysis._binding(source_scope_for(analysis, item, owner.scope), name)
+                binding = analysis._binding(
+                    source_scope_for(analysis, item, owner.scope), name
+                )
                 if binding is None:
                     raise CompilationError("undeclared inline loop iterator")
-                if owner is not routine and binding is owner.scope.bindings.get(name):
+                if owner is not routine and binding is owner.scope.bindings.get(
+                    name
+                ):
                     continue
                 effects.scalar_writes.add(binding.root)
                 effects.iterators.add(binding.root)
             elif kind_of(item) == "Assignment_Stmt":
                 target = item.items[0]
-                name = target.items[0] if kind_of(target) == "Part_Ref" else target
-                binding = analysis._binding(source_scope_for(analysis, target, owner.scope), name)
-                if owner is not routine and binding is owner.scope.bindings.get(str(name).lower()):
+                name = (
+                    target.items[0] if kind_of(target) == "Part_Ref" else target
+                )
+                binding = analysis._binding(
+                    source_scope_for(analysis, target, owner.scope), name
+                )
+                if owner is not routine and binding is owner.scope.bindings.get(
+                    str(name).lower()
+                ):
                     continue
                 _record_write(analysis, routine, effects, binding, target)
             elif kind_of(item) == "Call_Stmt":
@@ -708,32 +916,52 @@ def _collect_writes(analysis: SourceEffects, routine: Routine, effects: _Effects
 
 
 def _collect_call_writes(
-    analysis: SourceEffects, routine: Routine, effects: _Effects, owner: Routine, call: Base
+    analysis: SourceEffects,
+    routine: Routine,
+    effects: _Effects,
+    owner: Routine,
+    call: Base,
 ) -> None:
     """Note what a call of a helper sets through the dummies that are not INTENT(IN)."""
     helper, actuals = helper_actuals(analysis, owner, call)
     for formal, actual in zip(helper.arguments, actuals, strict=True):
         parameter = helper.scope.bindings.get(formal)
         if parameter is None or parameter.intent not in {"in", "out", "inout"}:
-            raise CompilationError("inline numerical helper requires explicit formal intents")
+            raise CompilationError(
+                "inline numerical helper requires explicit formal intents"
+            )
         if parameter.intent == "in":
             continue
         name = actual.items[0] if kind_of(actual) == "Part_Ref" else actual
         binding = (
-            analysis._binding(source_scope_for(analysis, actual, owner.scope), name)
+            analysis._binding(
+                source_scope_for(analysis, actual, owner.scope), name
+            )
             if kind_of(name) in {"Name", "Data_Ref"}
             else None
         )
-        if owner is not routine and binding is owner.scope.bindings.get(str(name).lower()):
+        if owner is not routine and binding is owner.scope.bindings.get(
+            str(name).lower()
+        ):
             continue
-        whole = binding is not None and binding.rank and kind_of(actual) == "Name"
-        if whole and _own(routine, binding.root) and binding.attributes & LASTING:
-            raise CompilationError("inline helper array outputs require private storage in the original owner")
+        whole = (
+            binding is not None and binding.rank and kind_of(actual) == "Name"
+        )
+        if (
+            whole
+            and _own(routine, binding.root)
+            and binding.attributes & LASTING
+        ):
+            raise CompilationError(
+                "inline helper array outputs require private storage in the original owner"
+            )
         # A whole private fixed array is a per-item output, rather
         # than an external allocation-changing array assignment.
         if whole and not _own(routine, binding.root):
             if binding.intent == "in":
-                raise CompilationError("inline helper writes original INTENT(IN) storage")
+                raise CompilationError(
+                    "inline helper writes original INTENT(IN) storage"
+                )
             effects.writes.add(binding.root)
         else:
             _record_write(analysis, routine, effects, binding, actual)
@@ -746,20 +974,40 @@ def _check_scalar_writes(routine: Routine, effects: _Effects) -> None:
     """
     for root in sorted(effects.scalar_writes):
         binding = effects.used[root]
-        if not _own(routine, root) or "save" in binding.attributes or binding.rank:
-            raise CompilationError("inline scalar effects must remain in the original owner: " + root)
+        if (
+            not _own(routine, root)
+            or "save" in binding.attributes
+            or binding.rank
+        ):
+            raise CompilationError(
+                "inline scalar effects must remain in the original owner: "
+                + root
+            )
         if binding.attributes & (REACHABLE | _UNCERTAIN_OR_VALUE):
-            raise CompilationError("inline private scalar association is uncertain: " + root)
+            raise CompilationError(
+                "inline private scalar association is uncertain: " + root
+            )
         if (binding.dtype, binding.kind) not in NUMERIC_TYPES | LOGICAL_TYPES:
-            raise CompilationError("unsupported inline private scalar type: " + root)
-        if root in effects.iterators and (binding.dtype, binding.kind) != DEFAULT_INTEGER:
-            raise CompilationError("inline loop iterators require default INTEGER: " + root)
+            raise CompilationError(
+                "unsupported inline private scalar type: " + root
+            )
+        if (
+            root in effects.iterators
+            and (binding.dtype, binding.kind) != DEFAULT_INTEGER
+        ):
+            raise CompilationError(
+                "inline loop iterators require default INTEGER: " + root
+            )
 
 
-def _collect_effects(analysis: SourceEffects, routine: Routine, loops: Sequence[Base]) -> _Effects:
+def _collect_effects(
+    analysis: SourceEffects, routine: Routine, loops: Sequence[Base]
+) -> _Effects:
     """What the loops and the helpers they call use and change, where an entry can take all of it."""
     helpers = helper_closure(analysis, routine, loops)
-    bodies = [(routine, loop) for loop in loops] + [(helper, helper.execution) for helper in helpers.values()]
+    bodies = [(routine, loop) for loop in loops] + [
+        (helper, helper.execution) for helper in helpers.values()
+    ]
     _admit(analysis, helpers, bodies)
     effects = _Effects(helpers, bodies, _used(analysis, routine, bodies))
     _collect_writes(analysis, routine, effects)
@@ -808,13 +1056,17 @@ def _undefined_scalars(
     """
     undefined: dict[int, list[Binding]] = {}
     for loop in loops:
-        for root in sorted(effects.scalar_writes & upward_reads(analysis, routine, (loop,))):
+        for root in sorted(
+            effects.scalar_writes & upward_reads(analysis, routine, (loop,))
+        ):
             if effects.used[root].name.lower() in private[id(loop)]:
                 undefined.setdefault(id(loop), []).append(effects.used[root])
     if effects.scalar_writes & upward_reads(analysis, routine, loops) - {
         binding.root for items in undefined.values() for binding in items
     }:
-        raise CompilationError("inline private scalar reads require a definition inside the region")
+        raise CompilationError(
+            "inline private scalar reads require a definition inside the region"
+        )
     return undefined
 
 
@@ -836,13 +1088,23 @@ def _check_local_arrays(
         binding = effects.used[root]
         fixed_bounds(routine, binding)
         if binding.attributes & _UNCERTAIN_OR_VALUE:
-            raise CompilationError("inline private array association is uncertain: " + root)
+            raise CompilationError(
+                "inline private array association is uncertain: " + root
+            )
         if (binding.dtype, binding.kind) not in NUMERIC_TYPES:
-            raise CompilationError("unsupported inline private array type: " + root)
+            raise CompilationError(
+                "unsupported inline private array type: " + root
+            )
         # What the region gives an array would be lost to what reads the array afterwards. An array it only
         # reads keeps the procedure's values whatever the region does with its own copy.
-        if root in effects.written_locals and binding.name.lower() not in privacy.openmp_private and root in live:
-            raise CompilationError("inline private array is live after the region")
+        if (
+            root in effects.written_locals
+            and binding.name.lower() not in privacy.openmp_private
+            and root in live
+        ):
+            raise CompilationError(
+                "inline private array is live after the region"
+            )
         for loop in loops:
             # An array the loop's OpenMP directive made private has no values when an iteration starts either:
             # each iteration gives it some where it may be read before it is set.
@@ -860,8 +1122,14 @@ def _result_roots(analysis: SourceEffects, routine: Routine) -> set[str]:
     if statement is None:
         return set()
     suffix = statement.items[3]
-    result = next((item for item in walk(suffix, F.Name)), None) if suffix is not None else None
-    binding = analysis._binding(routine.scope, result if result is not None else statement.items[1])
+    result = (
+        next((item for item in walk(suffix, F.Name)), None)
+        if suffix is not None
+        else None
+    )
+    binding = analysis._binding(
+        routine.scope, result if result is not None else statement.items[1]
+    )
     return {binding.root} if binding is not None else set()
 
 
@@ -891,12 +1159,23 @@ def _privacy(
     # Nor has such a scalar a value after its loop: what follows does not read the region's. That holds for a
     # scalar that each loop which names it makes private; one that a loop shares keeps the value it leaves.
     openmp_private = set[str]().union(*private.values())
-    named = {id(loop): {str(name).lower() for name in walk(loop, F.Name)} for loop in loops}
+    named = {
+        id(loop): {str(name).lower() for name in walk(loop, F.Name)}
+        for loop in loops
+    }
     private_everywhere = {
-        name for name in openmp_private if all(name in private[id(loop)] for loop in loops if name in named[id(loop)])
+        name
+        for name in openmp_private
+        if all(
+            name in private[id(loop)]
+            for loop in loops
+            if name in named[id(loop)]
+        )
     }
     live_scalars = live - {
-        root for root in effects.scalar_writes if effects.used[root].name.lower() in private_everywhere
+        root
+        for root in effects.scalar_writes
+        if effects.used[root].name.lower() in private_everywhere
     }
     final_iterators: tuple[str, ...] = ()
     if effects.scalar_writes & live_scalars:
@@ -907,14 +1186,20 @@ def _privacy(
             loops,
             effects.scalar_writes & live_scalars,
             only_counted,
-            (effects.scalar_writes - only_counted) | effects.writes | effects.written_locals,
+            (effects.scalar_writes - only_counted)
+            | effects.writes
+            | effects.written_locals,
         )
     privacy = _Privacy(openmp_private, undefined, final_iterators)
-    _check_local_arrays(analysis, routine, loops, effects, privacy, private, live)
+    _check_local_arrays(
+        analysis, routine, loops, effects, privacy, private, live
+    )
     return privacy
 
 
-def _module_values(analysis: SourceEffects, routine: Routine, effects: _Effects) -> set[str]:
+def _module_values(
+    analysis: SourceEffects, routine: Routine, effects: _Effects
+) -> set[str]:
     """The short arrays of modules that the region only reads, which an entry is given the values of.
 
     Such an array, the kinds of the six boundaries for one, needs no place on the
@@ -934,12 +1219,16 @@ def _module_values(analysis: SourceEffects, routine: Routine, effects: _Effects)
             or hasattr(binding, "component_object")
             or binding.dtype not in {"real", "integer"}
             or (binding.dtype, binding.kind) not in NUMERIC_TYPES
-            or binding.attributes & (REACHABLE | {"parameter"} | _UNCERTAIN_OR_VALUE)
+            or binding.attributes
+            & (REACHABLE | {"parameter"} | _UNCERTAIN_OR_VALUE)
             or analysis._binding(routine.scope, binding.name) is not binding
         ):
             continue
         try:
-            extents = [max(0, upper - lower + 1) for lower, upper in fixed_bounds(routine, binding)]
+            extents = [
+                max(0, upper - lower + 1)
+                for lower, upper in fixed_bounds(routine, binding)
+            ]
         except CompilationError:
             continue
         if 1 <= math.prod(extents) <= _VALUED_ELEMENTS:
@@ -961,7 +1250,9 @@ def _valued_arrays(
     and each iteration puts them into its own copy of the array.
     """
     valued: dict[str, Valued] = {}
-    for root in sorted((effects.local_arrays - effects.written_locals) | module_values):
+    for root in sorted(
+        (effects.local_arrays - effects.written_locals) | module_values
+    ):
         binding = effects.used[root]
         bounds = fixed_bounds(routine, binding)
         count = math.prod(max(0, upper - lower + 1) for lower, upper in bounds)
@@ -1005,25 +1296,44 @@ def _check_captures(
     captures = interface.captures
     for binding in captures.values():
         uncertain = binding.attributes & ({"pointer"} | _UNCERTAIN_OR_VALUE)
-        if uncertain and (uncertain != {"optional"} or binding.name.lower() not in present):
-            raise CompilationError("inline capture association is uncertain: " + binding.root)
+        if uncertain and (
+            uncertain != {"optional"} or binding.name.lower() not in present
+        ):
+            raise CompilationError(
+                "inline capture association is uncertain: " + binding.root
+            )
         if logical_field(binding):
             # Its values come to the entry as the INTEGER words they are stored in: read as whether a word is
             # not zero, and stored as one or zero.
             if binding.rank != 1:
-                raise CompilationError("a LOGICAL field of a list is a scalar in each element: " + binding.root)
+                raise CompilationError(
+                    "a LOGICAL field of a list is a scalar in each element: "
+                    + binding.root
+                )
         elif logical_words(binding):
             pass  # So do those of a default LOGICAL array.
-        elif (binding.dtype, binding.kind) == DEFAULT_LOGICAL and not binding.rank:
+        elif (
+            binding.dtype,
+            binding.kind,
+        ) == DEFAULT_LOGICAL and not binding.rank:
             # A default LOGICAL scalar comes to the entry converted to the entry's own kind, so it is only read.
             if binding.root in writes:
-                raise CompilationError("a default LOGICAL scalar is only read by an entry: " + binding.root)
-        elif (binding.dtype, binding.kind) not in NUMERIC_TYPES | {("logical", 1)}:
-            raise CompilationError("unsupported inline numerical capture type: " + binding.root)
+                raise CompilationError(
+                    "a default LOGICAL scalar is only read by an entry: "
+                    + binding.root
+                )
+        elif (binding.dtype, binding.kind) not in NUMERIC_TYPES | {
+            ("logical", 1)
+        }:
+            raise CompilationError(
+                "unsupported inline numerical capture type: " + binding.root
+            )
         if "allocatable" in binding.attributes and _own(routine, binding.root):
             _check_allocation(analysis, routine, binding, preceding)
     if not any(binding.rank for binding in captures.values()):
-        raise CompilationError("inline numerical candidate has no array resources")
+        raise CompilationError(
+            "inline numerical candidate has no array resources"
+        )
     if len(captures) > _CAPTURES:
         raise CompilationError("inline numerical capture budget exceeded")
 
@@ -1039,25 +1349,53 @@ def _classify_interface(
     """What of the things the region uses an entry keeps for itself, declares as constants or is given."""
     used = effects.used
     module_values = _module_values(analysis, routine, effects)
-    private = {root: used[root] for root in sorted(effects.scalar_writes | effects.local_arrays | module_values)}
+    private = {
+        root: used[root]
+        for root in sorted(
+            effects.scalar_writes | effects.local_arrays | module_values
+        )
+    }
     occupied = {binding.name for binding in used.values()}
-    occupied.update(name for helper in effects.helpers.values() for name in helper.scope.bindings)
+    occupied.update(
+        name
+        for helper in effects.helpers.values()
+        for name in helper.scope.bindings
+    )
     constants = outline_constants(analysis, routine, used.values(), occupied)
     captures = {
-        root: binding for root, binding in used.items() if root not in private and "parameter" not in binding.attributes
+        root: binding
+        for root, binding in used.items()
+        if root not in private and "parameter" not in binding.attributes
     }
-    captures.update((binding.root, binding) for binding in constants.scalar_captures)
+    captures.update(
+        (binding.root, binding) for binding in constants.scalar_captures
+    )
     valued = _valued_arrays(routine, effects, privacy, module_values, captures)
-    interface = Interface(private, occupied, constants, captures, valued, module_values)
-    _check_captures(analysis, routine, interface, effects.writes, _present_at(selection.raw[0]), preceding)
+    interface = Interface(
+        private, occupied, constants, captures, valued, module_values
+    )
+    _check_captures(
+        analysis,
+        routine,
+        interface,
+        effects.writes,
+        _present_at(selection.raw[0]),
+        preceding,
+    )
     return interface
 
 
 def _name_captures(interface: Interface) -> None:
     """Give each capture its name in the entry, and each axis of a captured array a name for its lower bound."""
     captures, occupied = interface.captures, interface.occupied
-    elements = {element.binding.root for valued in interface.valued.values() for element in valued.elements}
-    interface.capture_names = {root: binding.name for root, binding in captures.items()}
+    elements = {
+        element.binding.root
+        for valued in interface.valued.values()
+        for element in valued.elements
+    }
+    interface.capture_names = {
+        root: binding.name for root, binding in captures.items()
+    }
     given: set[str] = set()
     for index, (root, binding) in enumerate(sorted(captures.items())):
         prefix = (
@@ -1074,45 +1412,73 @@ def _name_captures(interface: Interface) -> None:
         if prefix is not None:
             name = prefix + str(index)
             if name in occupied:
-                raise CompilationError("inline field parameter namespace conflicts")
+                raise CompilationError(
+                    "inline field parameter namespace conflicts"
+                )
             occupied.add(name)
             interface.capture_names[root] = name
         given.add(interface.capture_names[root].lower())
-    interface.arrays = {interface.capture_names[root]: binding for root, binding in captures.items() if binding.rank}
+    interface.arrays = {
+        interface.capture_names[root]: binding
+        for root, binding in captures.items()
+        if binding.rank
+    }
     for name, binding in interface.arrays.items():
         for axis in range(1, binding.rank + 1):
             lower = f"{_LOWER_BOUND_PREFIX}{name}_{axis}"
             if lower in occupied:
-                raise CompilationError("inline lower-bound parameter namespace conflicts")
+                raise CompilationError(
+                    "inline lower-bound parameter namespace conflicts"
+                )
             occupied.add(lower)
             interface.lowers[name, axis] = lower
 
 
-def _name_helpers(analysis: SourceEffects, interface: Interface, helpers: Mapping[str, Routine]) -> None:
+def _name_helpers(
+    analysis: SourceEffects,
+    interface: Interface,
+    helpers: Mapping[str, Routine],
+) -> None:
     """Give each helper's copy its name, and note the lower bounds that the helpers declare for their array dummies.
 
     A helper may declare its array dummies with constant lower bounds. The
     copied helper declares them from one and shifts each element reference,
     which addresses the same element of the actual argument.
     """
-    interface.helper_names = {name: _HELPER_PREFIX + str(index) for index, name in enumerate(helpers)}
-    if any(name in interface.occupied for name in interface.helper_names.values()):
-        raise CompilationError("inline helper entry namespace conflicts with original source")
+    interface.helper_names = {
+        name: _HELPER_PREFIX + str(index) for index, name in enumerate(helpers)
+    }
+    if any(
+        name in interface.occupied for name in interface.helper_names.values()
+    ):
+        raise CompilationError(
+            "inline helper entry namespace conflicts with original source"
+        )
     for helper in helpers.values():
         for argument in helper.arguments:
             binding = helper.scope.bindings.get(argument)
-            if binding is None or not binding.rank or all(node is None for node in binding.lower_bound_nodes):
+            if (
+                binding is None
+                or not binding.rank
+                or all(node is None for node in binding.lower_bound_nodes)
+            ):
                 continue
             try:
                 interface.helper_lowers[id(binding)] = tuple(
-                    1 if node is None else helper.scope.constant(node) for node in binding.lower_bound_nodes
+                    1 if node is None else helper.scope.constant(node)
+                    for node in binding.lower_bound_nodes
                 )
             except CompilationError as error:
-                raise CompilationError("inline helper array lower bounds must be constant") from error
+                raise CompilationError(
+                    "inline helper array lower bounds must be constant"
+                ) from error
             for name in walk(helper.execution, F.Name):
                 if (
                     analysis._binding(helper.scope, name) is binding
-                    and not (kind_of(name.parent) == "Part_Ref" and name.parent.items[0] is name)
+                    and not (
+                        kind_of(name.parent) == "Part_Ref"
+                        and name.parent.items[0] is name
+                    )
                     and not handed_on(analysis, helper, name, helpers)
                 ):
                     raise CompilationError(ELEMENT_REFERENCES)
@@ -1128,7 +1494,8 @@ def _region_identity(
 ) -> str:
     """What names a region: its procedure's source, its lines and loops, its helpers' sources and its constants."""
     helper_identity = "\0".join(
-        qualified + "\0" + analysis.sources[str(helper.scope.path)] for qualified, helper in sorted(helpers.items())
+        qualified + "\0" + analysis.sources[str(helper.scope.path)]
+        for qualified, helper in sorted(helpers.items())
     )
     return sha256(
         (
@@ -1147,7 +1514,10 @@ def _region_identity(
 
 
 def _interface_declarations(
-    routine: Routine, interface: Interface, writes: AbstractSet[str], readable: Callable[[Parameter], bool]
+    routine: Routine,
+    interface: Interface,
+    writes: AbstractSet[str],
+    readable: Callable[[Parameter], bool],
 ) -> tuple[list[Parameter], list[str]]:
     """The parameters of an entry, and the declarations of its constants, its parameters and its own variables.
 
@@ -1159,15 +1529,27 @@ def _interface_declarations(
     parameters: list[Parameter] = []
     declarations = list(interface.constants.declarations)
     evaluated = dict(interface.constants.evaluated)
-    for binding in sorted(interface.captures.values(), key=lambda item: item.root):
+    for binding in sorted(
+        interface.captures.values(), key=lambda item: item.root
+    ):
         name = interface.capture_names[binding.root]
         parameter = Parameter(name, binding.root, binding.rank)
         parameters.append(parameter)
         dtype = numerical_type(binding)
-        shape = "(" + ",".join(":" for _ in range(binding.rank)) + ")" if binding.rank else ""
+        shape = (
+            "(" + ",".join(":" for _ in range(binding.rank)) + ")"
+            if binding.rank
+            else ""
+        )
         intent = "inout" if binding.root in writes else "in"
-        by_value = intent == "in" and not binding.rank and (binding.root in evaluated or readable(parameter))
-        declarations.append(f"{dtype}{', value' if by_value else ''}, intent({intent}) :: {name}{shape}")
+        by_value = (
+            intent == "in"
+            and not binding.rank
+            and (binding.root in evaluated or readable(parameter))
+        )
+        declarations.append(
+            f"{dtype}{', value' if by_value else ''}, intent({intent}) :: {name}{shape}"
+        )
         if binding.rank:
             for axis in range(1, binding.rank + 1):
                 lower = interface.lowers[name, axis]
@@ -1175,19 +1557,31 @@ def _interface_declarations(
                 declarations.append(f"integer, value, intent(in) :: {lower}")
     declarations += [
         f"{numerical_type(binding)} :: {binding.name}"
-        + ("(" + ",".join(fixed_shape(routine, binding)) + ")" if binding.rank else "")
-        for binding in sorted(interface.private.values(), key=lambda item: item.name)
+        + (
+            "(" + ",".join(fixed_shape(routine, binding)) + ")"
+            if binding.rank
+            else ""
+        )
+        for binding in sorted(
+            interface.private.values(), key=lambda item: item.name
+        )
     ]
     return parameters, declarations
 
 
 def _named(alternatives: Iterable[str]) -> re.Pattern[str]:
     """What finds one of the names, each given as a pattern, where it stands as a name in a line."""
-    return re.compile(_NAME_START + "(?:" + "|".join(alternatives) + ")" + _NAME_END)
+    return re.compile(
+        _NAME_START + "(?:" + "|".join(alternatives) + ")" + _NAME_END
+    )
 
 
 def _with_initial_values(
-    text: str, original: Base, routine: Routine, interface: Interface, undefined: Sequence[Binding]
+    text: str,
+    original: Base,
+    routine: Routine,
+    interface: Interface,
+    undefined: Sequence[Binding],
 ) -> str:
     """The text of a rewritten loop with the values its iterations start with.
 
@@ -1201,16 +1595,24 @@ def _with_initial_values(
     filled = [
         valued
         for root, valued in sorted(interface.valued.items())
-        if root in interface.module_values or _named([re.escape(valued.array.name)]).search(text)
+        if root in interface.module_values
+        or _named([re.escape(valued.array.name)]).search(text)
     ]
     given = [
-        f"{element.binding.name} = {names[element.binding.root]}" for valued in filled for element in valued.elements
+        f"{element.binding.name} = {names[element.binding.root]}"
+        for valued in filled
+        for element in valued.elements
     ]
     if not undefined and not given:
         return text
     lines = text.split("\n")
-    opening = next(index for index, line in enumerate(lines) if _DO_LINE.match(line))
-    zero = {binding.root: ".false." if binding.dtype == "logical" else "0" for binding in undefined}
+    opening = next(
+        index for index, line in enumerate(lines) if _DO_LINE.match(line)
+    )
+    zero = {
+        binding.root: ".false." if binding.dtype == "logical" else "0"
+        for binding in undefined
+    }
     first = [
         f"{name} = {zero[binding.root]}"
         for binding in sorted(undefined, key=lambda item: item.name)
@@ -1228,7 +1630,9 @@ def _with_initial_values(
             _NAME_START
             + re.escape(valued.array.name)
             + r"\s*\(\s*"
-            + r"\s*,\s*".join(re.escape(str(index)) for index in element.subscript)
+            + r"\s*,\s*".join(
+                re.escape(str(index)) for index in element.subscript
+            )
             + r"\s*\)"
         ): names[element.binding.root]
         for valued in filled
@@ -1249,17 +1653,34 @@ def _with_initial_values(
         fresh = _named(re.escape(binding.name) for binding in undefined)
         wanted = _openmp_collapsed(original) - 1
         for index in range(opening + 1, len(lines)):
-            if wanted and _DO_LINE.match(lines[index]) and not fresh.search(lines[index]):
+            if (
+                wanted
+                and _DO_LINE.match(lines[index])
+                and not fresh.search(lines[index])
+            ):
                 inner, wanted = index, wanted - 1
-            elif not wanted or lines[index].strip() and not lines[index].lstrip().startswith("!"):
+            elif (
+                not wanted
+                or lines[index].strip()
+                and not lines[index].lstrip().startswith("!")
+            ):
                 break
     elif filled:
-        named = _named([re.escape(_HELPER_PREFIX) + r"\d+", *(re.escape(valued.array.name) for valued in filled)])
+        named = _named(
+            [
+                re.escape(_HELPER_PREFIX) + r"\d+",
+                *(re.escape(valued.array.name) for valued in filled),
+            ]
+        )
         for index in range(opening + 1, len(lines)):
-            if _DO_LINE.match(lines[index]) and not named.search(given_values(lines[index])):
+            if _DO_LINE.match(lines[index]) and not named.search(
+                given_values(lines[index])
+            ):
                 lines[index] = given_values(lines[index])
                 inner = index
-            elif lines[index].strip() and not lines[index].lstrip().startswith("!"):
+            elif lines[index].strip() and not lines[index].lstrip().startswith(
+                "!"
+            ):
                 break
     lines[inner + 1 : inner + 1] = first + given
     return "\n".join(lines)
@@ -1281,10 +1702,16 @@ def _module_source(
                     f"module {module}",
                     "implicit none",
                     "contains",
-                    f"subroutine {procedure}(" + ",".join(item.name for item in parameters) + ")",
+                    f"subroutine {procedure}("
+                    + ",".join(item.name for item in parameters)
+                    + ")",
                     *declarations,
                     *"\n".join(body).splitlines(),
-                    *(["contains", *"\n".join(helper_sources).splitlines()] if helper_sources else []),
+                    *(
+                        ["contains", *"\n".join(helper_sources).splitlines()]
+                        if helper_sources
+                        else []
+                    ),
                     "end subroutine",
                     "end module",
                 ]
@@ -1315,16 +1742,28 @@ def extract_region(
     loops = selection.loops
     _check_origin(routine, (*loops, *preceding, *following, *cyclic_following))
     effects = _collect_effects(analysis, routine, loops)
-    privacy = _privacy(analysis, routine, loops, effects, following, cyclic_following)
-    interface = _classify_interface(analysis, routine, selection, effects, privacy, preceding)
+    privacy = _privacy(
+        analysis, routine, loops, effects, following, cyclic_following
+    )
+    interface = _classify_interface(
+        analysis, routine, selection, effects, privacy, preceding
+    )
     _name_captures(interface)
     _name_helpers(analysis, interface, effects.helpers)
     rewriter = Rewriter(analysis, routine, effects.bodies, interface)
-    identity = _region_identity(analysis, routine, selection, effects.helpers, interface.constants)
+    identity = _region_identity(
+        analysis, routine, selection, effects.helpers, interface.constants
+    )
     module = _MODULE_PREFIX + identity[:_IDENTITY_DIGITS]
-    parameters, declarations = _interface_declarations(routine, interface, effects.writes, readable)
-    normalized = [_untile(analysis, routine, loop, effects.helpers) for loop in loops]
-    runtime_guards = tuple(dict.fromkeys(guard for _, guards in normalized for guard in guards))
+    parameters, declarations = _interface_declarations(
+        routine, interface, effects.writes, readable
+    )
+    normalized = [
+        _untile(analysis, routine, loop, effects.helpers) for loop in loops
+    ]
+    runtime_guards = tuple(
+        dict.fromkeys(guard for _, guards in normalized for guard in guards)
+    )
     body: list[str] = []
     for (loop, _), original in zip(normalized, loops, strict=True):
         body.append(
@@ -1336,16 +1775,25 @@ def extract_region(
                 privacy.undefined.get(id(original), ()),
             )
         )
-    declarations += ["integer :: " + name for name in rewriter.section_variables]
-    declarations += ["logical :: " + name for name in rewriter.flag_variables]
-    runtime_guards = tuple(dict.fromkeys((*runtime_guards, *rewriter.section_guards)))
-    helper_sources = [
-        line for qualified, helper in effects.helpers.items() for line in rewriter.helper_source(qualified, helper)
+    declarations += [
+        "integer :: " + name for name in rewriter.section_variables
     ]
-    source = _module_source(module, _ENTRY, parameters, declarations, body, helper_sources)
+    declarations += ["logical :: " + name for name in rewriter.flag_variables]
+    runtime_guards = tuple(
+        dict.fromkeys((*runtime_guards, *rewriter.section_guards))
+    )
+    helper_sources = [
+        line
+        for qualified, helper in effects.helpers.items()
+        for line in rewriter.helper_source(qualified, helper)
+    ]
+    source = _module_source(
+        module, _ENTRY, parameters, declarations, body, helper_sources
+    )
     # A tile nest made a nest through the cells is no loop of the directive's: what it promised is not taken.
     promises = [
-        _promise(original) if loop is original else None for (loop, _), original in zip(normalized, loops, strict=True)
+        _promise(original) if loop is original else None
+        for (loop, _), original in zip(normalized, loops, strict=True)
     ]
     return RegionExtraction(
         selection.span,
@@ -1358,6 +1806,8 @@ def extract_region(
         runtime_guards=runtime_guards,
         final_iterators=privacy.final_iterators,
         evaluated=interface.constants.evaluated,
-        valued=tuple(sorted(effects.used[root].name for root in interface.module_values)),
+        valued=tuple(
+            sorted(effects.used[root].name for root in interface.module_values)
+        ),
         independent=_promised_loops(source, promises) if any(promises) else (),
     )

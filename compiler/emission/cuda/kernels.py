@@ -8,7 +8,13 @@ from typing import TYPE_CHECKING, NamedTuple
 from compiler.emission.common.abi import abi_arguments
 from compiler.emission.common.c_family import cpp_declaration, cpp_type, indent
 from compiler.emission.common.loops import mapped_coordinates, sequential_block
-from compiler.emission.common.names import device_name, extent_name, lower_name, ordinal_name, stride_name
+from compiler.emission.common.names import (
+    device_name,
+    extent_name,
+    lower_name,
+    ordinal_name,
+    stride_name,
+)
 from compiler.emission.common.schedules import region_schedule
 from compiler.emission.common.symbols import region_symbols
 
@@ -25,14 +31,32 @@ def points_name(region: ParallelRegion) -> str:
 
 
 def group_kernel_name(regions: Sequence[ParallelRegion]) -> str:
-    return "kernel_group_" + "_".join(str(region.id) for region in regions) + "_device"
+    return (
+        "kernel_group_"
+        + "_".join(str(region.id) for region in regions)
+        + "_device"
+    )
 
 
-def _point_body(region: ParallelRegion, depth: int, *, device: bool) -> list[str]:
+def _point_body(
+    region: ParallelRegion, depth: int, *, device: bool
+) -> list[str]:
     """One iteration of the region: its loop variables from their ordinals, its private scalars, its body."""
     lines = indent(mapped_coordinates(region), depth)
-    lines.extend(indent([f"{cpp_type(symbol)} {symbol.cpp_name};" for symbol in region.private_symbols], depth))
-    lines.extend(sequential_block(region.body, depth, [0], device=device, addressing=region.addressing))
+    lines.extend(
+        indent(
+            [
+                f"{cpp_type(symbol)} {symbol.cpp_name};"
+                for symbol in region.private_symbols
+            ],
+            depth,
+        )
+    )
+    lines.extend(
+        sequential_block(
+            region.body, depth, [0], device=device, addressing=region.addressing
+        )
+    )
     return lines
 
 
@@ -47,7 +71,9 @@ def _ordinals(region: ParallelRegion, flat: str) -> list[str]:
             # identity, and the subsequent division would be unused.
             lines.append(f"const std::size_t {ordinal_name(axis)} = {flat};")
             continue
-        lines.append(f"const std::size_t {ordinal_name(axis)} = {flat} % {extent_name(axis)};")
+        lines.append(
+            f"const std::size_t {ordinal_name(axis)} = {flat} % {extent_name(axis)};"
+        )
         lines.append(f"{flat} /= {extent_name(axis)};")
     return lines
 
@@ -116,14 +142,27 @@ def kernel_arguments(region: ParallelRegion) -> list[KernelArgument]:
         pointer = argument.dimension is None and argument.symbol.rank
         value = device_name(argument.symbol) if pointer else argument.name
         arguments.append(
-            KernelArgument(f"std::decay_t<decltype({value})>", value, argument.symbol if pointer else None)
+            KernelArgument(
+                f"std::decay_t<decltype({value})>",
+                value,
+                argument.symbol if pointer else None,
+            )
         )
-    return [*arguments, *(KernelArgument(ctype, name, None) for ctype, name in _work_parameters(region))]
+    return [
+        *arguments,
+        *(
+            KernelArgument(ctype, name, None)
+            for ctype, name in _work_parameters(region)
+        ),
+    ]
 
 
 def _kernel_parameters(region: ParallelRegion) -> list[str]:
     return [
-        *(cpp_declaration(argument) for argument in abi_arguments(region_symbols(region))),
+        *(
+            cpp_declaration(argument)
+            for argument in abi_arguments(region_symbols(region))
+        ),
         *(f"{ctype} {name}" for ctype, name in _work_parameters(region)),
     ]
 
@@ -131,14 +170,22 @@ def _kernel_parameters(region: ParallelRegion) -> list[str]:
 def _signature(prefix: str, parameters: Sequence[str]) -> list[str]:
     lines = [prefix + "("]
     lines.extend(
-        indent([parameter + ("," if index < len(parameters) - 1 else "") for index, parameter in enumerate(parameters)])
+        indent(
+            [
+                parameter + ("," if index < len(parameters) - 1 else "")
+                for index, parameter in enumerate(parameters)
+            ]
+        )
     )
     lines.append(") {")
     return lines
 
 
 def generate_kernel(region: ParallelRegion) -> list[str]:
-    lines = _signature(f"static __global__ void {kernel_name(region)}", _kernel_parameters(region))
+    lines = _signature(
+        f"static __global__ void {kernel_name(region)}",
+        _kernel_parameters(region),
+    )
     lines.extend(_kernel_body(region))
     lines.extend(["}", ""])
     return lines
@@ -159,7 +206,11 @@ def generate_group_kernel(regions: Sequence[ParallelRegion]) -> list[str]:
         lines.extend(
             _signature(
                 f"static __device__ __forceinline__ void {points_name(region)}",
-                [*own, "const std::size_t fort_internal_grid_stride", "std::size_t fort_internal_point"],
+                [
+                    *own,
+                    "const std::size_t fort_internal_grid_stride",
+                    "std::size_t fort_internal_point",
+                ],
             )
         )
         # The region's point loop: the parameters stand for the declarations that open a kernel.
@@ -170,8 +221,14 @@ def generate_group_kernel(regions: Sequence[ParallelRegion]) -> list[str]:
             declared_type, _, _name = parameter.rpartition(" ")
             names.append(f"fort_member{position}_{index}")
             parameters.append(f"{declared_type} {names[-1]}")
-        calls.append(f"    {points_name(region)}({', '.join(names)}, fort_internal_grid_stride, fort_internal_point);")
-    lines.extend(_signature(f"static __global__ void {group_kernel_name(regions)}", parameters))
+        calls.append(
+            f"    {points_name(region)}({', '.join(names)}, fort_internal_grid_stride, fort_internal_point);"
+        )
+    lines.extend(
+        _signature(
+            f"static __global__ void {group_kernel_name(regions)}", parameters
+        )
+    )
     lines.extend(
         [
             "    const std::size_t fort_internal_grid_stride = static_cast<std::size_t>(gridDim.x) * blockDim.x;",
@@ -184,7 +241,9 @@ def generate_group_kernel(regions: Sequence[ParallelRegion]) -> list[str]:
     return lines
 
 
-def generate_launch(region: ParallelRegion, *, stream: str, error_check: str, launch_record: str) -> list[str]:
+def generate_launch(
+    region: ParallelRegion, *, stream: str, error_check: str, launch_record: str
+) -> list[str]:
     """Launch the region's kernel on ``stream`` for the ``fort_internal_total`` points its bounds count; then
     ``error_check`` and ``launch_record``."""
     schedule = region_schedule(region)
@@ -200,7 +259,11 @@ def generate_launch(region: ParallelRegion, *, stream: str, error_check: str, la
         f"            {grid_blocks('fort_internal_needed_blocks')});",
         f"            {kernel_name(region)}<<<fort_internal_blocks, fort_internal_threads, 0, {stream}>>>(",
         *indent(
-            [argument + ("," if index < len(arguments) - 1 else "") for index, argument in enumerate(arguments)], 4
+            [
+                argument + ("," if index < len(arguments) - 1 else "")
+                for index, argument in enumerate(arguments)
+            ],
+            4,
         ),
         "            );",
         "        " + error_check,
@@ -210,13 +273,18 @@ def generate_launch(region: ParallelRegion, *, stream: str, error_check: str, la
     ]
 
 
-def generate_cpu_worker(region: ParallelRegion, signature: str, name: str) -> list[str]:
+def generate_cpu_worker(
+    region: ParallelRegion, signature: str, name: str
+) -> list[str]:
     """The host worker of a region: thread ``tid`` of a team of ``team`` runs its share of the points."""
     bound_params = ", ".join(
-        f"int {lower_name(a)}, int {stride_name(a)}, std::size_t {extent_name(a)}" for a in range(len(region.loops))
+        f"int {lower_name(a)}, int {stride_name(a)}, std::size_t {extent_name(a)}"
+        for a in range(len(region.loops))
     )
     extra = (
-        f", {bound_params}, std::size_t fort_internal_total" if bound_params else ", std::size_t fort_internal_total"
+        f", {bound_params}, std::size_t fort_internal_total"
+        if bound_params
+        else ", std::size_t fort_internal_total"
     )
     return [
         f"static void {name}({signature}{extra}, int tid, int team) {{",

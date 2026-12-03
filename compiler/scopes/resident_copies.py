@@ -39,11 +39,26 @@ from fparser.two.Fortran2003 import Data_Ref
 from fparser.two.utils import Base
 
 from compiler.frontend.component_bindings import source_scope_for
-from compiler.frontend.source_effects import Binding, Routine, Scope, SourceEffects
-from compiler.frontend.syntax import children_of, item_span, kind_of, statement_of
+from compiler.frontend.source_effects import (
+    Binding,
+    Routine,
+    Scope,
+    SourceEffects,
+)
+from compiler.frontend.syntax import (
+    children_of,
+    item_span,
+    kind_of,
+    statement_of,
+)
 from compiler.scopes.numerical import known_access
 from compiler.scopes.reach import closure
-from compiler.scopes.resident_calls import bound_targets, call_sites, object_type, procedure_of
+from compiler.scopes.resident_calls import (
+    bound_targets,
+    call_sites,
+    object_type,
+    procedure_of,
+)
 from compiler.scopes.resident_export import host_statement_id
 from compiler.scopes.resident_facts import ExportFacts
 from compiler.scopes.resident_followed import HostRecord
@@ -129,15 +144,23 @@ def _takes_copies(dummy: Binding) -> bool:
     not a pointer or an allocatable array, nor one that takes a section where
     it stands: all of these take the actual's descriptor.
     """
-    return bool(dummy.rank) and not dummy.attributes & {"pointer", "allocatable"} and not _takes_sections(dummy)
+    return (
+        bool(dummy.rank)
+        and not dummy.attributes & {"pointer", "allocatable"}
+        and not _takes_sections(dummy)
+    )
 
 
 def _contiguous(binding: Binding) -> bool:
     """Whether an array is contiguous by its declaration: one of assumed size is, besides ``Binding.contiguous``."""
-    return binding.contiguous or any(kind_of(axis) == "Assumed_Size_Spec" for axis in binding.shape_nodes)
+    return binding.contiguous or any(
+        kind_of(axis) == "Assumed_Size_Spec" for axis in binding.shape_nodes
+    )
 
 
-def _array(analysis: SourceEffects, routine: Routine, scope: Scope, name: Base) -> Binding | None:
+def _array(
+    analysis: SourceEffects, routine: Routine, scope: Scope, name: Base
+) -> Binding | None:
     """The array a name of a procedure stands for, an associate name for the array it is associated with."""
     binding = analysis._binding(scope, name)
     if binding is None:
@@ -145,7 +168,9 @@ def _array(analysis: SourceEffects, routine: Routine, scope: Scope, name: Base) 
     return binding if binding is not None and binding.rank else None
 
 
-def _actual(analysis: SourceEffects, routine: Routine, scope: Scope, value: Base) -> _Actual | None:
+def _actual(
+    analysis: SourceEffects, routine: Routine, scope: Scope, value: Base
+) -> _Actual | None:
     """The array an actual argument hands over where a copy of it may be made; None where none is.
 
     None for anything but an array, for an element (the dummy begins
@@ -156,27 +181,54 @@ def _actual(analysis: SourceEffects, routine: Routine, scope: Scope, value: Base
     kind = kind_of(value)
     if kind == "Name":
         binding = _array(analysis, routine, scope, value)
-        return _Actual(False, binding, str(value), binding.rank) if binding is not None else None
+        return (
+            _Actual(False, binding, str(value), binding.rank)
+            if binding is not None
+            else None
+        )
     if kind == "Part_Ref" and kind_of(value.items[0]) == "Name":
         binding = _array(analysis, routine, scope, value.items[0])
-        return _part(analysis, scope, binding, value, str(value.items[0])) if binding is not None else None
+        return (
+            _part(analysis, scope, binding, value, str(value.items[0]))
+            if binding is not None
+            else None
+        )
     if kind == "Data_Ref" and kind_of(value.items[-1]) in {"Name", "Part_Ref"}:
         last = value.items[-1]
         whole = (
             value
             if kind_of(last) == "Name"
-            else Data_Ref(" % ".join([*(str(part) for part in value.items[:-1]), str(last.items[0])]))
+            else Data_Ref(
+                " % ".join(
+                    [
+                        *(str(part) for part in value.items[:-1]),
+                        str(last.items[0]),
+                    ]
+                )
+            )
         )
         access = known_access(analysis, scope, whole)
-        if access is None or not access.binding.rank or getattr(access.root_binding, "rank", 0):
+        if (
+            access is None
+            or not access.binding.rank
+            or getattr(access.root_binding, "rank", 0)
+        ):
             return None
         if kind_of(last) == "Name":
-            return _Actual(False, access.binding, text_of(value), access.binding.rank)
+            return _Actual(
+                False, access.binding, text_of(value), access.binding.rank
+            )
         return _part(analysis, scope, access.binding, last, text_of(whole))
     return None
 
 
-def _part(analysis: SourceEffects, scope: Scope, binding: Binding, reference: Base, name: str) -> _Actual | None:
+def _part(
+    analysis: SourceEffects,
+    scope: Scope,
+    binding: Binding,
+    reference: Base,
+    name: str,
+) -> _Actual | None:
     """What a reference with subscripts hands over of an array: all of it, a section, or nothing that is copied (an
     element, or a section of a contiguous array that is simply contiguous)."""
     subscripts = subscripts_of(reference)
@@ -184,30 +236,45 @@ def _part(analysis: SourceEffects, scope: Scope, binding: Binding, reference: Ba
         return None
     rank = sum(not one_index(analysis, scope, item) for item in subscripts)
     section = not all(_colon(item) for item in subscripts)
-    if not rank or section and _contiguous(binding) and _simply_contiguous(analysis, scope, subscripts):
+    if (
+        not rank
+        or section
+        and _contiguous(binding)
+        and _simply_contiguous(analysis, scope, subscripts)
+    ):
         return None
     return _Actual(section, binding, name, rank)
 
 
 def _colon(subscript: Base) -> bool:
     """Whether a subscript is a colon alone: all of its dimension."""
-    return kind_of(subscript) == "Subscript_Triplet" and all(part is None for part in subscript.items)
+    return kind_of(subscript) == "Subscript_Triplet" and all(
+        part is None for part in subscript.items
+    )
 
 
-def _simply_contiguous(analysis: SourceEffects, scope: Scope, subscripts: tuple[Base, ...]) -> bool:
+def _simply_contiguous(
+    analysis: SourceEffects, scope: Scope, subscripts: tuple[Base, ...]
+) -> bool:
     """Whether the subscripts of a section of a contiguous array make it simply contiguous (Fortran 2008, 6.5.4).
 
     Colons, then a triplet without a stride, then single indices: such a
     section is handed over as it stands, with gfortran 11 as with later ones.
     """
-    triplets = [place for place, item in enumerate(subscripts) if kind_of(item) == "Subscript_Triplet"]
+    triplets = [
+        place
+        for place, item in enumerate(subscripts)
+        if kind_of(item) == "Subscript_Triplet"
+    ]
     if not triplets:
         return False
     last = triplets[-1]
     return (
         all(_colon(item) for item in subscripts[:last])
         and subscripts[last].items[2] is None
-        and all(one_index(analysis, scope, item) for item in subscripts[last + 1 :])
+        and all(
+            one_index(analysis, scope, item) for item in subscripts[last + 1 :]
+        )
     )
 
 
@@ -215,15 +282,26 @@ def _arguments(node: Base) -> list[tuple[str | None, Base]]:
     """The actual arguments of a call or a reference, each with its keyword in lower case, if it has one."""
     listed = node.items[1]
     found: list[tuple[str | None, Base]] = []
-    for item in () if listed is None else children_of(listed) if kind_of(listed).endswith("_List") else (listed,):
-        if kind_of(item) in {"Actual_Arg_Spec", "Component_Spec"} and item.items[0] is not None:
+    for item in (
+        ()
+        if listed is None
+        else children_of(listed)
+        if kind_of(listed).endswith("_List")
+        else (listed,)
+    ):
+        if (
+            kind_of(item) in {"Actual_Arg_Spec", "Component_Spec"}
+            and item.items[0] is not None
+        ):
             found.append((str(item.items[0]).lower(), item.items[1]))
         else:
             found.append((None, item))
     return found
 
 
-def _associated(callee: Routine, node: Base, first: int = 0) -> list[tuple[int, Base, Binding | None]] | None:
+def _associated(
+    callee: Routine, node: Base, first: int = 0
+) -> list[tuple[int, Base, Binding | None]] | None:
     """Each actual argument of a call with its place and the callee's dummy it is for; None where they do not fit.
 
     ``first`` is the place of the first actual argument among the dummies:
@@ -250,7 +328,11 @@ def _reached(
     designator = node.items[0]
     if kind_of(designator) == "Procedure_Designator":
         targets = (
-            bound_targets(facts, object_type(analysis, routine, designator.items[0]), str(designator.items[2]).lower())
+            bound_targets(
+                facts,
+                object_type(analysis, routine, designator.items[0]),
+                str(designator.items[2]).lower(),
+            )
             or set()
         )
         reached = sorted((name, int(first)) for name, first in targets)
@@ -258,13 +340,18 @@ def _reached(
         reached = [(name, 0) for name in sorted(set(names))]
     for name, first in reached:
         callee = procedure_of(analysis, name)
-        associated = _associated(callee, node, first) if callee is not None else None
+        associated = (
+            _associated(callee, node, first) if callee is not None else None
+        )
         if associated is not None:
             yield name, associated
 
 
 def _handing_calls(
-    facts: ExportFacts, callers: Iterable[str], wanted: Collection[str], launching: Collection[str]
+    facts: ExportFacts,
+    callers: Iterable[str],
+    wanted: Collection[str],
+    launching: Collection[str],
 ) -> Iterator[CopiedCall]:
     """The record of each call and reference of the callers that hands a procedure of ``wanted`` a copy that matters.
 
@@ -282,7 +369,9 @@ def _handing_calls(
             scope = source_scope_for(analysis, site.node, routine.scope)
             reached: list[str] = []
             handed: dict[int, _Handed] = {}
-            for callee, associated in _reached(facts, routine, site.node, site.names):
+            for callee, associated in _reached(
+                facts, routine, site.node, site.names
+            ):
                 if callee not in wanted:
                     continue
                 for position, value, dummy in associated:
@@ -303,7 +392,8 @@ def _handing_calls(
                         value,
                         dummy.intent != "out" or bool(known and known.copy_in),
                         dummy.intent != "in" or bool(known and known.copy_back),
-                        "optional" in dummy.attributes or bool(known and known.optional),
+                        "optional" in dummy.attributes
+                        or bool(known and known.optional),
                     )
                     if callee not in reached:
                         reached.append(callee)
@@ -312,7 +402,10 @@ def _handing_calls(
 
 
 def copied_calls(
-    facts: ExportFacts, seeing: Collection[str], launching: Collection[str], forwarders: Mapping[str, HostRecord]
+    facts: ExportFacts,
+    seeing: Collection[str],
+    launching: Collection[str],
+    forwarders: Mapping[str, HostRecord],
 ) -> list[CopiedCall]:
     """The calls that would hand copies to procedures that see to their arrays, one record per call's text.
 
@@ -325,19 +418,37 @@ def copied_calls(
     chosen = set(seeing)
     # What each host procedure behind the calls reaches through the host procedures it calls, itself among them.
     reach = {
-        name: set(closure([name], lambda current: forwarders[current]["calls"] if current in forwarders else ()))
+        name: set(
+            closure(
+                [name],
+                lambda current: (
+                    forwarders[current]["calls"]
+                    if current in forwarders
+                    else ()
+                ),
+            )
+        )
         for name in forwarders
     }
     carriers = {name for name, reached in reach.items() if reached & chosen}
-    launched = set(launching) | {name for name, reached in reach.items() if reached & set(launching)}
+    launched = set(launching) | {
+        name for name, reached in reach.items() if reached & set(launching)
+    }
     # Calls of one text in one procedure are written alike: where the first is found, so are the others.
     calls: dict[tuple[str, str], CopiedCall] = {}
-    for record in _handing_calls(facts, sorted(chosen | set(forwarders)), chosen | carriers, launched):
+    for record in _handing_calls(
+        facts, sorted(chosen | set(forwarders)), chosen | carriers, launched
+    ):
         calls.setdefault((record["procedure"], record["call"]), record)
     return list(calls.values())
 
 
-def _call_record(routine: Routine, node: Base, callees: list[str], handed: Mapping[int, _Handed]) -> CopiedCall:
+def _call_record(
+    routine: Routine,
+    node: Base,
+    callees: list[str],
+    handed: Mapping[int, _Handed],
+) -> CopiedCall:
     """The record of a call that hands copies, by the place of each actual: the temporaries it manages, or why the
     stay ends before it."""
     statement = statement_of(node)
@@ -346,11 +457,18 @@ def _call_record(routine: Routine, node: Base, callees: list[str], handed: Mappi
     leave: list[str] = []
     if kind_of(node) != "Call_Stmt":
         leave.append("a function reference hands them")
-    if any(kind_of(value) == "Alt_Return_Spec" for _keyword, value in _arguments(node)):
+    if any(
+        kind_of(value) == "Alt_Return_Spec"
+        for _keyword, value in _arguments(node)
+    ):
         leave.append("the call has alternate returns")
     for position, item in sorted(handed.items()):
         binding, whole = item.actual.binding, not item.actual.section
-        absent = "optional" in binding.attributes or "pointer" in binding.attributes and item.optional
+        absent = (
+            "optional" in binding.attributes
+            or "pointer" in binding.attributes
+            and item.optional
+        )
         if binding.dtype not in _COPIED_TYPES:
             leave.append(f"{item.actual.name} is of type {binding.dtype}")
         elif absent:
@@ -366,7 +484,9 @@ def _call_record(routine: Routine, node: Base, callees: list[str], handed: Mappi
                 "copy_back": item.copy_back,
                 "pointer": whole and "pointer" in binding.attributes,
                 "whole": whole,
-                "tested": whole and binding.dtype in _COPIED_TYPES and not absent,
+                "tested": whole
+                and binding.dtype in _COPIED_TYPES
+                and not absent,
             }
         )
     text = text_of(statement)

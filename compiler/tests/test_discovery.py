@@ -14,7 +14,9 @@ from compiler.ir import CompilationError, ScalarType
 
 def write_module(tmp_path, routines, specification=""):
     path = tmp_path / "ordinary.f90"
-    path.write_text(f"module ordinary\n{specification}\nimplicit none\ncontains\n{routines}\nend module\n")
+    path.write_text(
+        f"module ordinary\n{specification}\nimplicit none\ncontains\n{routines}\nend module\n"
+    )
     return path
 
 
@@ -57,16 +59,42 @@ end subroutine
         ("", "4", ScalarType.REAL32),
         ("", "8", ScalarType.REAL),
         ("integer,parameter::knd=kind(1.0)", "knd", ScalarType.REAL32),
-        ("integer,parameter::precision=kind(1.0d0), wp=precision", "wp", ScalarType.REAL),
-        ("use, intrinsic::iso_fortran_env, only: wp=>real64", "wp", ScalarType.REAL),
-        ("use, intrinsic::iso_c_binding, only: wp=>c_float", "wp", ScalarType.REAL32),
+        (
+            "integer,parameter::precision=kind(1.0d0), wp=precision",
+            "wp",
+            ScalarType.REAL,
+        ),
+        (
+            "use, intrinsic::iso_fortran_env, only: wp=>real64",
+            "wp",
+            ScalarType.REAL,
+        ),
+        (
+            "use, intrinsic::iso_c_binding, only: wp=>c_float",
+            "wp",
+            ScalarType.REAL32,
+        ),
         # An ONLY list may bring one constant under two names.
-        ("use, intrinsic::iso_fortran_env, only: real64, wp=>real64", "real64", ScalarType.REAL),
-        ("use, intrinsic::iso_fortran_env, only: real64, wp=>real64", "wp", ScalarType.REAL),
-        ("use, intrinsic::iso_fortran_env, real64=>real32", "real64", ScalarType.REAL32),
+        (
+            "use, intrinsic::iso_fortran_env, only: real64, wp=>real64",
+            "real64",
+            ScalarType.REAL,
+        ),
+        (
+            "use, intrinsic::iso_fortran_env, only: real64, wp=>real64",
+            "wp",
+            ScalarType.REAL,
+        ),
+        (
+            "use, intrinsic::iso_fortran_env, real64=>real32",
+            "real64",
+            ScalarType.REAL32,
+        ),
     ],
 )
-def test_real_precision_comes_from_declarations(tmp_path, specification, kind, expected):
+def test_real_precision_comes_from_declarations(
+    tmp_path, specification, kind, expected
+):
     # USE precedes IMPLICIT NONE; PARAMETER follows it in ordinary source.
     path = tmp_path / "kinds.f90"
     path.write_text(
@@ -84,14 +112,24 @@ def test_real_precision_comes_from_declarations(tmp_path, specification, kind, e
     [
         ("", "knd", "unresolved INTEGER kind parameter knd"),
         ("integer,parameter::wp=16", "wp", "unsupported REAL kind 16"),
-        ("integer,parameter::wp=unknown", "wp", "unresolved INTEGER kind parameter unknown"),
+        (
+            "integer,parameter::wp=unknown",
+            "wp",
+            "unresolved INTEGER kind parameter unknown",
+        ),
         ("integer,parameter::wp=other,other=wp", "wp", "cyclic kind parameter"),
         ("real::wp", "wp", "unresolved INTEGER kind parameter wp"),
         # Without ONLY, a renamed constant is not there under its own name.
-        ("use, intrinsic::iso_fortran_env, wp=>real64", "real64", "unresolved INTEGER kind parameter real64"),
+        (
+            "use, intrinsic::iso_fortran_env, wp=>real64",
+            "real64",
+            "unresolved INTEGER kind parameter real64",
+        ),
     ],
 )
-def test_unresolved_or_unsupported_kind_is_never_assumed_double(tmp_path, specification, selector, message):
+def test_unresolved_or_unsupported_kind_is_never_assumed_double(
+    tmp_path, specification, selector, message
+):
     path = tmp_path / "kinds.f90"
     path.write_text(
         f"module example\n{specification}\ncontains\nsubroutine entry(a)\n"
@@ -108,12 +146,18 @@ def test_unresolved_or_unsupported_kind_is_never_assumed_double(tmp_path, specif
         ("", "integer(kind=4)", ScalarType.INTEGER),
         ("", "integer*4", ScalarType.INTEGER),
         ("integer,parameter::ik=kind(1)", "integer(ik)", ScalarType.INTEGER),
-        ("use, intrinsic::iso_fortran_env, only: int32", "integer(kind=int32)", ScalarType.INTEGER),
+        (
+            "use, intrinsic::iso_fortran_env, only: int32",
+            "integer(kind=int32)",
+            ScalarType.INTEGER,
+        ),
         ("", "logical(4)", ScalarType.LOGICAL),
         ("", "logical(kind=4)", ScalarType.LOGICAL),
     ],
 )
-def test_integer_and_logical_selectors_of_the_default_kind_are_accepted(tmp_path, specification, declaration, expected):
+def test_integer_and_logical_selectors_of_the_default_kind_are_accepted(
+    tmp_path, specification, declaration, expected
+):
     source = write_module(
         tmp_path,
         f"""
@@ -131,13 +175,23 @@ end subroutine
 @pytest.mark.parametrize(
     ("specification", "declaration", "message"),
     [
-        ("", "integer(8)", "only default INTEGER, LOGICAL, and REAL kinds 4 and 8"),
-        ("use, intrinsic::iso_fortran_env, only: int64", "integer(int64)", "only default INTEGER"),
+        (
+            "",
+            "integer(8)",
+            "only default INTEGER, LOGICAL, and REAL kinds 4 and 8",
+        ),
+        (
+            "use, intrinsic::iso_fortran_env, only: int64",
+            "integer(int64)",
+            "only default INTEGER",
+        ),
         ("", "logical(1)", "only default INTEGER"),
         ("", "integer(ik)", "unresolved INTEGER kind parameter ik"),
     ],
 )
-def test_integer_and_logical_of_other_kinds_are_refused(tmp_path, specification, declaration, message):
+def test_integer_and_logical_of_other_kinds_are_refused(
+    tmp_path, specification, declaration, message
+):
     source = write_module(
         tmp_path,
         f"""
@@ -174,10 +228,15 @@ end subroutine
 """,
     )
     function = lower_file(source, "entry")
-    assert {symbol.dtype for symbol in function.symbols if not symbol.rank and symbol.name.startswith("w_")} == {
-        ScalarType.INTEGER
-    }
-    assert any(symbol.name == "i" and symbol.dtype is ScalarType.INTEGER for symbol in function.symbols)
+    assert {
+        symbol.dtype
+        for symbol in function.symbols
+        if not symbol.rank and symbol.name.startswith("w_")
+    } == {ScalarType.INTEGER}
+    assert any(
+        symbol.name == "i" and symbol.dtype is ScalarType.INTEGER
+        for symbol in function.symbols
+    )
 
 
 def test_kind_scope_is_restored_after_inlining(tmp_path):
@@ -199,14 +258,18 @@ end subroutine
 """,
     )
     function = lower_file(source, "entry")
-    assert [stmt.value.dtype for stmt in function.body.statements] == [ScalarType.REAL32, ScalarType.REAL]
+    assert [stmt.value.dtype for stmt in function.body.statements] == [
+        ScalarType.REAL32,
+        ScalarType.REAL,
+    ]
 
 
 def test_module_qualification_disambiguates_same_named_entries(tmp_path):
     path = tmp_path / "modules.f90"
     path.write_text(
         "\n".join(
-            f"module {module}\ncontains\nsubroutine entry\nend subroutine\nend module" for module in ("left", "right")
+            f"module {module}\ncontains\nsubroutine entry\nend subroutine\nend module"
+            for module in ("left", "right")
         )
     )
     with pytest.raises(CompilationError, match="ambiguous"):

@@ -8,7 +8,10 @@ import pytest
 
 from compiler.resident.build import build
 from compiler.resident.project import ResidentProject, Selection, prepare
-from compiler.tests.resident_application_support import cuda_toolchain, required_fortran
+from compiler.tests.resident_application_support import (
+    cuda_toolchain,
+    required_fortran,
+)
 
 MASKED = """module masked
 implicit none
@@ -58,7 +61,9 @@ def test_a_where_statement_of_a_selected_procedure_is_a_nest(tmp_path):
     source = tmp_path / "masked.f90"
     source.write_text(MASKED)
     result = prepare(
-        ResidentProject((source,), Selection(("masked::step",))), tmp_path / "prepared", fortran=required_fortran()
+        ResidentProject((source,), Selection(("masked::step",))),
+        tmp_path / "prepared",
+        fortran=required_fortran(),
     )
     # Both nests are entries, and no host statement takes an array.
     assert (result["selection"]["entries"], result["audit"]) == (1, [])
@@ -71,7 +76,9 @@ def test_a_where_statement_runs_on_the_device(tmp_path):
     module, source = tmp_path / "masked.f90", tmp_path / "main.f90"
     module.write_text(MASKED)
     source.write_text(MAIN)
-    project = ResidentProject((module, source), Selection(("masked::step",), minimum_nests=2))
+    project = ResidentProject(
+        (module, source), Selection(("masked::step",), minimum_nests=2)
+    )
     prepared = prepare(project, tmp_path / "prepared", fortran=fortran)
     binaries = build(
         prepared,
@@ -86,8 +93,14 @@ def test_a_where_statement_runs_on_the_device(tmp_path):
     )
 
     def run(name, **variables):
-        environment = {key: value for key, value in os.environ.items() if not key.startswith("FORT_")}
-        environment.update(OMP_NUM_THREADS="2", OMP_DYNAMIC="FALSE", **variables)
+        environment = {
+            key: value
+            for key, value in os.environ.items()
+            if not key.startswith("FORT_")
+        }
+        environment.update(
+            OMP_NUM_THREADS="2", OMP_DYNAMIC="FALSE", **variables
+        )
         result = subprocess.run(
             [str(binaries[name])],
             cwd=tmp_path,
@@ -103,7 +116,13 @@ def test_a_where_statement_runs_on_the_device(tmp_path):
     output, trace = run("main", FORT_RUNTIME_TRACE="1")
     assert output == run("main-native")[0]
     # q comes back once, for the print after the stay.
-    assert sum(line.startswith("FORT_SCOPED download ") for line in trace.splitlines()) == 1
+    assert (
+        sum(
+            line.startswith("FORT_SCOPED download ")
+            for line in trace.splitlines()
+        )
+        == 1
+    )
 
 
 BLOCKS = """module blocks
@@ -125,14 +144,21 @@ end module
 """
 
 
-def test_a_nest_that_sets_the_scalars_of_the_block_around_it_is_an_entry(tmp_path):
+def test_a_nest_that_sets_the_scalars_of_the_block_around_it_is_an_entry(
+    tmp_path,
+):
     source = tmp_path / "blocks.f90"
     source.write_text(BLOCKS)
     result = prepare(
-        ResidentProject((source,), Selection(("blocks::smooth",))), tmp_path / "prepared", fortran=required_fortran()
+        ResidentProject((source,), Selection(("blocks::smooth",))),
+        tmp_path / "prepared",
+        fortran=required_fortran(),
     )
     # The block's own scalars are private to the nest, as the procedure's own would be.
-    assert (result["selection"]["entries"], result["selection"]["rejected"]) == (1, [])
+    assert (
+        result["selection"]["entries"],
+        result["selection"]["rejected"],
+    ) == (1, [])
 
 
 BLOCKS_MAIN = """program main
@@ -154,12 +180,16 @@ end program
 
 
 @pytest.mark.cuda
-def test_a_nest_that_sets_the_scalars_of_the_block_around_it_runs_on_the_device(tmp_path):
+def test_a_nest_that_sets_the_scalars_of_the_block_around_it_runs_on_the_device(
+    tmp_path,
+):
     nvcc, host, fortran, architecture = cuda_toolchain()
     module, source = tmp_path / "blocks.f90", tmp_path / "main.f90"
     module.write_text(BLOCKS)
     source.write_text(BLOCKS_MAIN)
-    project = ResidentProject((module, source), Selection(("blocks::smooth",), minimum_nests=1))
+    project = ResidentProject(
+        (module, source), Selection(("blocks::smooth",), minimum_nests=1)
+    )
     prepared = prepare(project, tmp_path / "prepared", fortran=fortran)
     binaries = build(
         prepared,
@@ -172,7 +202,11 @@ def test_a_nest_that_sets_the_scalars_of_the_block_around_it_runs_on_the_device(
         architecture=architecture,
         jobs=min(8, os.cpu_count() or 2),
     )
-    environment = {key: value for key, value in os.environ.items() if not key.startswith("FORT_")}
+    environment = {
+        key: value
+        for key, value in os.environ.items()
+        if not key.startswith("FORT_")
+    }
     environment.update(OMP_NUM_THREADS="2", OMP_DYNAMIC="FALSE")
     outputs = [
         subprocess.run(
@@ -184,12 +218,17 @@ def test_a_nest_that_sets_the_scalars_of_the_block_around_it_runs_on_the_device(
             timeout=300,
             check=True,
         )
-        for name, extra in (("main", {"FORT_RUNTIME_TRACE": "1"}), ("main-native", {}))
+        for name, extra in (
+            ("main", {"FORT_RUNTIME_TRACE": "1"}),
+            ("main-native", {}),
+        )
     ]
     assert outputs[0].stdout == outputs[1].stdout
     assert (
         sum(
-            line.startswith(("FORT_SCOPED launch ", "FORT_SCOPED graph_kernel "))
+            line.startswith(
+                ("FORT_SCOPED launch ", "FORT_SCOPED graph_kernel ")
+            )
             for line in outputs[0].stderr.splitlines()
         )
         == 1

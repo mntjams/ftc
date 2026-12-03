@@ -18,9 +18,17 @@ def test_fields_of_lists_are_kept_as_the_arrays_they_are(tmp_path):
     module, source = tmp_path / "lists.f90", tmp_path / "listing.f90"
     module.write_text(LISTS)
     source.write_text(MAIN)
-    selected = ("lists::step", "lists::relax", "lists::shift", "lists::mean", "lists::gather")
+    selected = (
+        "lists::step",
+        "lists::relax",
+        "lists::shift",
+        "lists::mean",
+        "lists::gather",
+    )
     prepared = prepare(
-        ResidentProject((module, source), Selection(selected, minimum_nests=0)), tmp_path / "prepared", fortran=fortran
+        ResidentProject((module, source), Selection(selected, minimum_nests=0)),
+        tmp_path / "prepared",
+        fortran=fortran,
     )
     assert not prepared["selection"]["rejected"]
     binaries = build(
@@ -36,8 +44,14 @@ def test_fields_of_lists_are_kept_as_the_arrays_they_are(tmp_path):
     )
 
     def run(name, **variables):
-        environment = {key: value for key, value in os.environ.items() if not key.startswith("FORT_")}
-        environment.update(OMP_NUM_THREADS="2", OMP_DYNAMIC="FALSE", **variables)
+        environment = {
+            key: value
+            for key, value in os.environ.items()
+            if not key.startswith("FORT_")
+        }
+        environment.update(
+            OMP_NUM_THREADS="2", OMP_DYNAMIC="FALSE", **variables
+        )
         result = subprocess.run(
             [str(binaries[name])],
             cwd=tmp_path,
@@ -53,12 +67,27 @@ def test_fields_of_lists_are_kept_as_the_arrays_they_are(tmp_path):
     values, trace = run("listing", FORT_RUNTIME_TRACE="1")
     # Every value is a sum of few small multiples of a half: the order of a sum does not show.
     assert values == run("listing-native")[0]
-    assert sum(line.startswith(("FORT_SCOPED launch ", "FORT_SCOPED graph_kernel ")) for line in trace.splitlines()) > 0
+    assert (
+        sum(
+            line.startswith(
+                ("FORT_SCOPED launch ", "FORT_SCOPED graph_kernel ")
+            )
+            for line in trace.splitlines()
+        )
+        > 0
+    )
     # upper is kept under its name and a part of it as a list: each binding that follows the other says so once.
     for place in (
         "lists::shift::table(i, 2)%points%ustar",
         "lists::mean::table(i, j)%points%ustar",
         "lists::mean::table(i, j)%points%zk",
     ):
-        assert trace.count("Resident field is kept on the device anew as it is bound at " + place + ";") == 1
+        assert (
+            trace.count(
+                "Resident field is kept on the device anew as it is bound at "
+                + place
+                + ";"
+            )
+            == 1
+        )
     assert "cannot be kept" not in trace

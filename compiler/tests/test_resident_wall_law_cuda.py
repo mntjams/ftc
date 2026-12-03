@@ -49,7 +49,9 @@ def test_the_wall_law_runs_on_the_device_with_the_host_bits(tmp_path):
     module, source = tmp_path / "law.f90", tmp_path / "run_law.f90"
     module.write_text(LAW)
     source.write_text(MAIN)
-    project = ResidentProject((module, source), Selection(("law::fluxes",), minimum_nests=1))
+    project = ResidentProject(
+        (module, source), Selection(("law::fluxes",), minimum_nests=1)
+    )
     prepared = prepare(project, tmp_path / "prepared", fortran=fortran)
     binaries = build(
         prepared,
@@ -64,8 +66,14 @@ def test_the_wall_law_runs_on_the_device_with_the_host_bits(tmp_path):
     )
 
     def run(name, **variables):
-        environment = {key: value for key, value in os.environ.items() if not key.startswith("FORT_")}
-        environment.update(OMP_NUM_THREADS="2", OMP_DYNAMIC="FALSE", **variables)
+        environment = {
+            key: value
+            for key, value in os.environ.items()
+            if not key.startswith("FORT_")
+        }
+        environment.update(
+            OMP_NUM_THREADS="2", OMP_DYNAMIC="FALSE", **variables
+        )
         result = subprocess.run(
             [str(binaries[name])],
             cwd=tmp_path,
@@ -81,5 +89,11 @@ def test_the_wall_law_runs_on_the_device_with_the_host_bits(tmp_path):
     output, trace = run("law", FORT_RUNTIME_TRACE="1")
     assert output == run("law-native")[0]
     assert (
-        sum(line.startswith(("FORT_SCOPED launch ", "FORT_SCOPED graph_kernel ")) for line in trace.splitlines()) == 2
+        sum(
+            line.startswith(
+                ("FORT_SCOPED launch ", "FORT_SCOPED graph_kernel ")
+            )
+            for line in trace.splitlines()
+        )
+        == 2
     )

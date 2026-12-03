@@ -31,19 +31,39 @@ def test_dynamic_floating_division_preserves_operand_types(left, right):
 
 
 def test_integer_division_and_constant_floating_divisors_retain_original_lowering():
-    a, b = Symbol(0, "a", ScalarType.INTEGER), Symbol(1, "b", ScalarType.INTEGER)
-    assert render_expression(Binary("/", Reference(a), Reference(b))) == "(fort_v0_a / fort_v1_b)"
+    a, b = (
+        Symbol(0, "a", ScalarType.INTEGER),
+        Symbol(1, "b", ScalarType.INTEGER),
+    )
+    assert (
+        render_expression(Binary("/", Reference(a), Reference(b)))
+        == "(fort_v0_a / fort_v1_b)"
+    )
     x = Symbol(2, "x", ScalarType.REAL)
-    assert render_expression(Binary("/", Reference(x), Literal("3.", ScalarType.REAL))) == "(fort_v2_x / 3.)"
+    assert (
+        render_expression(
+            Binary("/", Reference(x), Literal("3.", ScalarType.REAL))
+        )
+        == "(fort_v2_x / 3.)"
+    )
 
 
 @pytest.mark.cuda
-def test_cuda_exact_division_matches_original_bits_across_exponents_and_special_values(tmp_path):
-    nvcc, host = shutil.which("nvcc"), shutil.which("g++-14") or shutil.which("g++")
+def test_cuda_exact_division_matches_original_bits_across_exponents_and_special_values(
+    tmp_path,
+):
+    nvcc, host = (
+        shutil.which("nvcc"),
+        shutil.which("g++-14") or shutil.which("g++"),
+    )
     if not nvcc or not host:
         pytest.skip("CUDA and C++ compiler required")
-    if os.environ.get("NVCC_PREPEND_FLAGS") or os.environ.get("NVCC_APPEND_FLAGS"):
-        pytest.skip("NVCC options from the environment would change what is compiled")
+    if os.environ.get("NVCC_PREPEND_FLAGS") or os.environ.get(
+        "NVCC_APPEND_FLAGS"
+    ):
+        pytest.skip(
+            "NVCC options from the environment would change what is compiled"
+        )
     (tmp_path / "runtime.hpp").write_text(read_common_header())
     source = tmp_path / "division.cu"
     source.write_text(r"""
@@ -110,7 +130,9 @@ int main(){check<float,uint32_t,23,8>();check<double,uint64_t,52,11>();}
     build = subprocess.run(command, text=True, capture_output=True, timeout=120)
     (tmp_path / "compile.log").write_text(build.stdout + build.stderr)
     assert build.returncode == 0, build.stdout + build.stderr
-    result = subprocess.run([str(tmp_path / "division")], text=True, capture_output=True, timeout=60)
+    result = subprocess.run(
+        [str(tmp_path / "division")], text=True, capture_output=True, timeout=60
+    )
     (tmp_path / "result.log").write_text(result.stdout + result.stderr)
     assert result.returncode == 0, result.stdout + result.stderr
     assert result.stdout.splitlines() == ["PASS 4 32768", "PASS 8 147456"]

@@ -23,10 +23,14 @@ end module
 def export(tmp_path, body):
     source = tmp_path / "halo.f90"
     source.write_text(HEAD + body + TAIL)
-    return source, export_resident_entries([source], ["halo::faces"], tmp_path / "entries")
+    return source, export_resident_entries(
+        [source], ["halo::faces"], tmp_path / "entries"
+    )
 
 
-def test_the_loops_are_kept_without_their_statements_for_the_variables_read_later(tmp_path):
+def test_the_loops_are_kept_without_their_statements_for_the_variables_read_later(
+    tmp_path,
+):
     # ELMM's Bound_Phi has such a read: a later nest uses a variable that only an earlier nest sets.
     _source, result = export(
         tmp_path,
@@ -40,7 +44,12 @@ last = j + k
     )
     assert not result["rejected"]
     (entry,) = result["entries"]
-    assert entry["final_iterators"] == ["do k = 1, m", "  do j = 1, n", "  end do", "end do"]
+    assert entry["final_iterators"] == [
+        "do k = 1, m",
+        "  do j = 1, n",
+        "  end do",
+        "end do",
+    ]
 
 
 def test_only_the_loops_that_hold_such_a_variable_are_kept(tmp_path):
@@ -93,7 +102,12 @@ end subroutine
 """,
     )
     (entry,) = result["entries"]
-    assert entry["final_iterators"] == ["do k = 1, m", "  do j = 1, n", "  end do", "end do"]
+    assert entry["final_iterators"] == [
+        "do k = 1, m",
+        "  do j = 1, n",
+        "  end do",
+        "end do",
+    ]
 
 
 def test_a_loop_that_does_not_count_after_a_nest_reads_what_it_names(tmp_path):
@@ -115,7 +129,9 @@ end do
     assert entry["final_iterators"] == ["do k = 1, m", "end do"]
 
 
-def test_a_nest_in_a_case_of_a_select_case_keeps_what_its_case_reads_after_it(tmp_path):
+def test_a_nest_in_a_case_of_a_select_case_keeps_what_its_case_reads_after_it(
+    tmp_path,
+):
     _source, result = export(
         tmp_path,
         """select case (m)
@@ -148,7 +164,10 @@ def test_a_value_the_statements_compute_cannot_be_recomputed(tmp_path):
         _source, result = export(directory, body)
         assert not result["entries"]
         (rejected,) = result["rejected"]
-        assert rejected["reason"] == "inline loop-written scalar is live after the region"
+        assert (
+            rejected["reason"]
+            == "inline loop-written scalar is live after the region"
+        )
 
 
 def test_the_host_runs_the_kept_loops_after_the_entry(tmp_path):
@@ -171,7 +190,11 @@ last = j + k
                 "region": region,
                 "entry": {
                     "fortran_module": "fort_halo",
-                    "argument_order": ["context", "mode", *(item["name"] for item in region["parameters"])],
+                    "argument_order": [
+                        "context",
+                        "mode",
+                        *(item["name"] for item in region["parameters"]),
+                    ],
                 },
             }
         ],
@@ -180,14 +203,18 @@ last = j + k
     text = (tmp_path / "spliced/halo.f90").read_text()
     active, native = text.split("      else\n", 1)
     # After the call, in the branch that did not run the statements.
-    assert active.split("call resident_require(fort_device_run(", 1)[1].split("))\n", 1)[1] == (
+    assert active.split("call resident_require(fort_device_run(", 1)[1].split(
+        "))\n", 1
+    )[1] == (
         "        do k = 1, m\n          do j = 1, n\n          end do\n        end do\n"
     )
     assert "a(0,j,k) = a(n,j,k)" in native
     assert "last = j + k" in native.split("end block", 1)[1]
 
 
-def test_a_bound_that_reads_an_array_component_is_not_asked_before_the_entry(tmp_path):
+def test_a_bound_that_reads_an_array_component_is_not_asked_before_the_entry(
+    tmp_path,
+):
     # Asked on the host before the call, state%n(1) may not be the newest; the entry runs whatever it is.
     source = tmp_path / "m.f90"
     source.write_text("""module m
@@ -206,5 +233,7 @@ end do
 end subroutine
 end module
 """)
-    (entry,) = export_resident_entries([source], ["m::s"], tmp_path / "entries")["entries"]
+    (entry,) = export_resident_entries(
+        [source], ["m::s"], tmp_path / "entries"
+    )["entries"]
     assert entry.get("runs") is None

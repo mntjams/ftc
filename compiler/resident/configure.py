@@ -17,7 +17,12 @@ from compiler.resident.anchors import strip_inline_comment
 from compiler.resident.editing import plain_line_ends, separate_statements
 from compiler.resident.files import Identity, distinct_name, identity
 from compiler.resident.procedures import Selected, heading_of
-from compiler.scopes.segments import collapse_of, license_line, parse_license, private_marker
+from compiler.scopes.segments import (
+    collapse_of,
+    license_line,
+    parse_license,
+    private_marker,
+)
 
 
 class ConfiguredSource(TypedDict):
@@ -43,7 +48,17 @@ class Configured(TypedDict):
 # The directive that may promise that the iterations of its loops are independent of each other, and the clauses
 # with which it still does.
 _PARALLEL_DO = re.compile(r"(?i)\s*parallel\s+do\b")
-_PROMISING_CLAUSES = frozenset({"private", "shared", "default", "schedule", "collapse", "num_threads", "proc_bind"})
+_PROMISING_CLAUSES = frozenset(
+    {
+        "private",
+        "shared",
+        "default",
+        "schedule",
+        "collapse",
+        "num_threads",
+        "proc_bind",
+    }
+)
 # A clause of a directive: its name and what its parentheses hold, one level of them inside.
 _CLAUSE = re.compile(r"[\s,]*(\w+)\s*(?:\((?:[^()]|\([^()]*\))*\))?")
 # What in a loop keeps its directive from promising: a line of OpenMP, a directive or a line that only an
@@ -52,7 +67,14 @@ _OPENMP_LINE = re.compile(r"(?i)\s*!\$(?:omp\b|\s)")
 _CALL = re.compile(r"(?i)(?<![\w%])call\s+\w")
 _THREADPRIVATE = re.compile(r"(?im)^\s*!\$omp\s+threadprivate\b")
 # The preprocessor's options: those of an optimized OpenMP build, so that a source sees the macros it is built with.
-PREPROCESSOR_OPTIONS = ("-cpp", "-E", "-P", "-O3", "-ffree-line-length-none", "-fopenmp")
+PREPROCESSOR_OPTIONS = (
+    "-cpp",
+    "-E",
+    "-P",
+    "-O3",
+    "-ffree-line-length-none",
+    "-fopenmp",
+)
 # Seconds the preprocessor may take for one source.
 PREPROCESSOR_TIMEOUT = 120
 
@@ -102,9 +124,16 @@ def configure_sources(
             *included,
             str(source),
         ]
-        result = subprocess.run(command, text=True, capture_output=True, timeout=PREPROCESSOR_TIMEOUT)
+        result = subprocess.run(
+            command,
+            text=True,
+            capture_output=True,
+            timeout=PREPROCESSOR_TIMEOUT,
+        )
         if result.returncode:
-            raise RuntimeError("Preprocessing failed: " + str(source) + "\n" + result.stderr)
+            raise RuntimeError(
+                "Preprocessing failed: " + str(source) + "\n" + result.stderr
+            )
         return source, before, command, result.stdout
 
     records: list[ConfiguredSource] = []
@@ -121,18 +150,34 @@ def configure_sources(
         removed: list[dict[str, int | str]] = []
         if selected.may_hold(text):
             for scope in selected.within(parse_fortran(text)):
-                first, last = item_span(heading_of(scope.node))[0], item_span(scope.node.content[-1])[1]
+                first, last = (
+                    item_span(heading_of(scope.node))[0],
+                    item_span(scope.node.content[-1])[1],
+                )
                 ends = _loop_ends(scope.node) if promising else None
                 removed += [
-                    {"line": index + 1, "directive": directive, "procedure": scope.qualified}
-                    for index, directive in serialize_openmp(lines, first - 1, last, ends=ends)
+                    {
+                        "line": index + 1,
+                        "directive": directive,
+                        "procedure": scope.qualified,
+                    }
+                    for index, directive in serialize_openmp(
+                        lines, first - 1, last, ends=ends
+                    )
                 ]
         target = directory / distinct_name(source)
         target.write_text("".join(lines))
         if identity(source) != before:
-            raise ValueError("Source changed while it was preprocessed: " + str(source))
+            raise ValueError(
+                "Source changed while it was preprocessed: " + str(source)
+            )
         records.append(
-            {"original": before, "prepared": identity(target), "command": command, "serialized_directives": removed}
+            {
+                "original": before,
+                "prepared": identity(target),
+                "command": command,
+                "serialized_directives": removed,
+            }
         )
     return {
         "version": 1,
@@ -143,7 +188,9 @@ def configure_sources(
     }
 
 
-def _construct_privates(lines: Sequence[str], first: int, last: int) -> dict[int, set[str]]:
+def _construct_privates(
+    lines: Sequence[str], first: int, last: int
+) -> dict[int, set[str]]:
     """What a ``parallel`` construct makes private for each loop directive inside it, by the directive's line.
 
     A name that is private to the construct belongs to each thread for the
@@ -161,28 +208,58 @@ def _construct_privates(lines: Sequence[str], first: int, last: int) -> dict[int
         if not re.match(r"(?i)parallel\b(?!\s*do\b)", text):
             continue
         closing = next(
-            (index for index, other in directives[place + 1 :] if re.match(r"(?i)end\s+parallel\b", other)), None
+            (
+                index
+                for index, other in directives[place + 1 :]
+                if re.match(r"(?i)end\s+parallel\b", other)
+            ),
+            None,
         )
         # The directive with its continuation lines.
         clauses, index = text, opening
         while clauses.rstrip().endswith("&") and index + 1 < last:
             index += 1
-            clauses = clauses.rstrip().rstrip("&") + " " + re.sub(r"(?i)^\s*!\$omp&?", "", lines[index]).strip()
+            clauses = (
+                clauses.rstrip().rstrip("&")
+                + " "
+                + re.sub(r"(?i)^\s*!\$omp&?", "", lines[index]).strip()
+            )
         private = parse_license(clauses)[1]
         if closing is None or not private:
             continue
-        inside = [(index, other) for index, other in directives if opening < index < closing]
-        loops = [index for index, other in inside if re.match(r"(?i)do\b", other)]
-        ends = [index for index, other in inside if re.match(r"(?i)end\s+do\b", other)]
-        if len(loops) != len(ends) or any(begin > end for begin, end in zip(loops, ends, strict=True)):
+        inside = [
+            (index, other)
+            for index, other in directives
+            if opening < index < closing
+        ]
+        loops = [
+            index for index, other in inside if re.match(r"(?i)do\b", other)
+        ]
+        ends = [
+            index
+            for index, other in inside
+            if re.match(r"(?i)end\s+do\b", other)
+        ]
+        if len(loops) != len(ends) or any(
+            begin > end for begin, end in zip(loops, ends, strict=True)
+        ):
             continue  # A loop directive without its END DO directive: where its loop ends is not said.
         outside = [
             lines[index]
             for index in range(opening + 1, closing)
-            if not any(begin <= index <= end for begin, end in zip(loops, ends, strict=True))
+            if not any(
+                begin <= index <= end
+                for begin, end in zip(loops, ends, strict=True)
+            )
         ]
-        code = "\n".join(strip_inline_comment(line.rstrip("\n"))[0] for line in outside).lower()
-        kept = {name for name in private if not re.search(rf"(?<![\w%]){re.escape(name)}(?!\w)", code)}
+        code = "\n".join(
+            strip_inline_comment(line.rstrip("\n"))[0] for line in outside
+        ).lower()
+        kept = {
+            name
+            for name in private
+            if not re.search(rf"(?<![\w%]){re.escape(name)}(?!\w)", code)
+        }
         for index in loops:
             found[index] = kept
     return found
@@ -201,10 +278,19 @@ def _loop_ends(node: Base) -> dict[int, int]:
 
 def _clause_names(text: str) -> set[str] | None:
     """The names of the clauses in the text of a directive after its name; None where it is no list of clauses."""
-    return None if _CLAUSE.sub("", text).strip() else {name.lower() for name in _CLAUSE.findall(text)}
+    return (
+        None
+        if _CLAUSE.sub("", text).strip()
+        else {name.lower() for name in _CLAUSE.findall(text)}
+    )
 
 
-def _independent_loops(directive: str, lines: Sequence[str], loop: int, ends: Mapping[int, int] | None) -> int | None:
+def _independent_loops(
+    directive: str,
+    lines: Sequence[str],
+    loop: int,
+    ends: Mapping[int, int] | None,
+) -> int | None:
     """How many loops a PARALLEL DO promises independent iterations of, where it promises that for the loop whose
     DO statement is on line ``loop``: the number its COLLAPSE says, or 1.
 
@@ -222,7 +308,8 @@ def _independent_loops(directive: str, lines: Sequence[str], loop: int, ends: Ma
     if clauses is None or not clauses <= _PROMISING_CLAUSES:
         return None
     if any(
-        _OPENMP_LINE.match(line) or _CALL.search(strip_inline_comment(line.rstrip("\n"))[0])
+        _OPENMP_LINE.match(line)
+        or _CALL.search(strip_inline_comment(line.rstrip("\n"))[0])
         for line in lines[loop + 1 : ends[loop]]
     ):
         return None
@@ -230,7 +317,11 @@ def _independent_loops(directive: str, lines: Sequence[str], loop: int, ends: Ma
 
 
 def serialize_openmp(
-    lines: list[str], first: int, last: int, *, ends: Mapping[int, int] | None = None
+    lines: list[str],
+    first: int,
+    last: int,
+    *,
+    ends: Mapping[int, int] | None = None,
 ) -> list[tuple[int, str]]:
     """Blank the OpenMP directives in ``lines[first:last]``; return ``(index, text)`` of each removed line.
 
@@ -264,7 +355,10 @@ def serialize_openmp(
             and re.match(r"\s*!\$omp\b", lines[group[-1] + 1], re.IGNORECASE)
         ):
             group.append(group[-1] + 1)
-        text = " ".join(re.sub(r"(?i)^\s*!\$omp&?", "", lines[item]).strip().rstrip("&") for item in group)
+        text = " ".join(
+            re.sub(r"(?i)^\s*!\$omp&?", "", lines[item]).strip().rstrip("&")
+            for item in group
+        )
         indent = lines[index][: len(lines[index]) - len(lines[index].lstrip())]
         for item in group:
             removed.append((item, lines[item].rstrip()))
@@ -273,7 +367,9 @@ def serialize_openmp(
         private = parse_license(text)[1] | constructs.get(index, set())
         if stated is not None:
             lines[index] = indent + stated + "\n"
-        elif re.search(r"(?i)\bdo\b", text) and not re.match(r"(?i)\s*end\b", text):
+        elif re.search(r"(?i)\bdo\b", text) and not re.match(
+            r"(?i)\s*end\b", text
+        ):
             # What a loop's directive makes private has no value when an iteration starts, and what it promises
             # holds for the loop's iterations. That is said at the end of the DO statement, where it stays with
             # the loop through every rewrite.
@@ -287,11 +383,22 @@ def serialize_openmp(
             )
             if loop is not None and not lines[loop].rstrip().endswith("&"):
                 if private:
-                    code, comment = strip_inline_comment(lines[loop].rstrip("\n"))
+                    code, comment = strip_inline_comment(
+                        lines[loop].rstrip("\n")
+                    )
                     marker = private_marker(private, collapse_of(text))
-                    lines[loop] = code.rstrip() + "  " + marker + (" " + comment if comment else "") + "\n"
+                    lines[loop] = (
+                        code.rstrip()
+                        + "  "
+                        + marker
+                        + (" " + comment if comment else "")
+                        + "\n"
+                    )
                 independent = _independent_loops(text, lines, loop, ends)
                 if independent:
-                    lines[loop] = lines[loop].rstrip("\n") + f" !$fort independent({independent})\n"
+                    lines[loop] = (
+                        lines[loop].rstrip("\n")
+                        + f" !$fort independent({independent})\n"
+                    )
         index = group[-1] + 1
     return removed

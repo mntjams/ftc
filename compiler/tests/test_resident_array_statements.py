@@ -25,8 +25,12 @@ end module
 
 
 def lowered(statement):
-    text, records = lower_array_statements(HEAD + "    " + statement + "\n" + TAIL, ["work::step"])
-    body = text.split("    integer :: j\n", 1)[1].split("  end subroutine", 1)[0]
+    text, records = lower_array_statements(
+        HEAD + "    " + statement + "\n" + TAIL, ["work::step"]
+    )
+    body = text.split("    integer :: j\n", 1)[1].split("  end subroutine", 1)[
+        0
+    ]
     return body, records
 
 
@@ -55,7 +59,9 @@ def test_a_whole_array_statement_becomes_a_nest_over_the_assigned_array():
 
 
 def test_sections_run_over_their_own_bounds_and_scalar_subscripts_stay():
-    body, _records = lowered("a(2:n, j) = sqrt(b(1:n-1, j)) + a(2:n, j) - max(b(0, 0), w)")
+    body, _records = lowered(
+        "a(2:n, j) = sqrt(b(1:n-1, j)) + a(2:n, j) - max(b(0, 0), w)"
+    )
     assert body == (
         "    integer :: fort_arr1_1\n"
         "    do fort_arr1_1 = 2, n\n"
@@ -65,7 +71,10 @@ def test_sections_run_over_their_own_bounds_and_scalar_subscripts_stay():
     # A step is the loop's step; a section with another step is read at the matching element.
     body, _records = lowered("a(n:1:-1, 1) = b(1:2*n:2, 1)")
     assert "do fort_arr1_1 = n, 1, - 1\n" in body
-    assert "a(fort_arr1_1, 1) = b((1) + ((fort_arr1_1 - (n)) / (- 1)) * (2), 1)\n" in body
+    assert (
+        "a(fort_arr1_1, 1) = b((1) + ((fort_arr1_1 - (n)) / (- 1)) * (2), 1)\n"
+        in body
+    )
     # A scalar on the right is assigned to every element.
     body, _records = lowered("total = 0")
     assert "do fort_arr1_2 = lbound(total,2), ubound(total,2)" in body
@@ -104,30 +113,65 @@ def test_a_where_statement_asks_its_mask_of_each_element():
     ("statement", "reason"),
     [
         # The statement evaluates its right-hand side first; a nest would read what it has just assigned.
-        ("a(2:n, 1) = a(1:n-1, 1)", "it reads other elements of a than it assigns"),
-        ("a = view", "view is a pointer and may share storage with another array"),
-        ("view = 0", "view is a pointer and may share storage with another array"),
-        ("total = total(n:1:-1, :)", "it reads other elements of total than it assigns"),
-        ("a = scale * b", "scale is not declared in the project's sources with all its attributes"),
+        (
+            "a(2:n, 1) = a(1:n-1, 1)",
+            "it reads other elements of a than it assigns",
+        ),
+        (
+            "a = view",
+            "view is a pointer and may share storage with another array",
+        ),
+        (
+            "view = 0",
+            "view is a pointer and may share storage with another array",
+        ),
+        (
+            "total = total(n:1:-1, :)",
+            "it reads other elements of total than it assigns",
+        ),
+        (
+            "a = scale * b",
+            "scale is not declared in the project's sources with all its attributes",
+        ),
         ("a(:, 1) = a(list, 1)", "an array is used as a subscript: list"),
-        ("a = spread(w, 1, n)", "the intrinsic spread is not applied element by element"),
-        ("a(:, 1) = b(:, 1); j = 1", "it is labelled or shares its line with another statement"),
+        (
+            "a = spread(w, 1, n)",
+            "the intrinsic spread is not applied element by element",
+        ),
+        (
+            "a(:, 1) = b(:, 1); j = 1",
+            "it is labelled or shares its line with another statement",
+        ),
         # The mask is evaluated before any element is assigned.
-        ("where (a(1:n-1, 1) > 0) a(2:n, 1) = 0", "it reads other elements of a than it assigns"),
+        (
+            "where (a(1:n-1, 1) > 0) a(2:n, 1) = 0",
+            "it reads other elements of a than it assigns",
+        ),
     ],
 )
-def test_a_statement_that_a_nest_would_not_repeat_exactly_stays(statement, reason):
+def test_a_statement_that_a_nest_would_not_repeat_exactly_stays(
+    statement, reason
+):
     body, records = lowered(statement)
     assert body == "    " + statement + "\n"
-    assert records == [{"procedure": "work::step", "line": 13, "reason": reason}]
+    assert records == [
+        {"procedure": "work::step", "line": 13, "reason": reason}
+    ]
 
 
 def test_an_allocatable_array_that_the_source_declares_with_its_bounds_keeps_its_shape():
     # Such an array was an automatic one: what a statement assigns to it as a whole has its shape.
     source = HEAD + "    total = other * w\n" + TAIL
     assert "fort_arr1_fit" in lower_array_statements(source, ["work::step"])[0]
-    assert "fort_arr1_fit" in lower_array_statements(source, ["work::step"], shaped={("work::other", "total")})[0]
-    text, records = lower_array_statements(source, ["work::step"], shaped={("work::step", "total")})
+    assert (
+        "fort_arr1_fit"
+        in lower_array_statements(
+            source, ["work::step"], shaped={("work::other", "total")}
+        )[0]
+    )
+    text, records = lower_array_statements(
+        source, ["work::step"], shaped={("work::step", "total")}
+    )
     assert records[0]["arrays"] == ["other", "total"]
     assert "fort_arr1_fit" not in text
     assert (
@@ -170,10 +214,15 @@ def test_an_allocatable_array_assigned_as_a_whole_is_a_nest_where_it_has_the_sha
     # A section has the extents its bounds give, and a one-line IF holds the whole of it.
     body, records = lowered("if (w > 0) total = b(1:n, :)")
     assert (
-        "      if (size(total,1) == max(0, (n) - (1) + 1) .and. size(total,2) == size(b,2)) fort_arr1_fit = 1\n" in body
+        "      if (size(total,1) == max(0, (n) - (1) + 1) .and. size(total,2) == size(b,2)) fort_arr1_fit = 1\n"
+        in body
     )
-    assert body.startswith("    integer :: fort_arr1_1, fort_arr1_2, fort_arr1_fit\n    if (w > 0) then\n")
-    assert body.endswith("    else\n        total = b(1 : n, :)\n      end if\n    end if\n")
+    assert body.startswith(
+        "    integer :: fort_arr1_1, fort_arr1_2, fort_arr1_fit\n    if (w > 0) then\n"
+    )
+    assert body.endswith(
+        "    else\n        total = b(1 : n, :)\n      end if\n    end if\n"
+    )
     # Under a mask, or with itself on the right as a whole, the array keeps its shape: no question is asked.
     assert "fort_arr1_fit" not in lowered("where (total > 0) total = other")[0]
     assert "fort_arr1_fit" not in lowered("total = total + other")[0]
@@ -186,12 +235,20 @@ def test_an_allocatable_array_assigned_as_a_whole_is_a_nest_where_it_has_the_sha
     ):
         body, records = lowered(statement)
         assert body == "    " + statement + "\n"
-        assert [record["reason"] for record in records] == ["it may give total a new shape"]
+        assert [record["reason"] for record in records] == [
+            "it may give total a new shape"
+        ]
 
 
 def test_working_storage_of_the_procedure_is_not_looked_at():
     # A small local array belongs to the host statements around it.
-    source = HEAD.replace("    integer :: j\n", "    integer :: j\n    real(8) :: flux(6)\n") + "    flux = 0\n" + TAIL
+    source = (
+        HEAD.replace(
+            "    integer :: j\n", "    integer :: j\n    real(8) :: flux(6)\n"
+        )
+        + "    flux = 0\n"
+        + TAIL
+    )
     assert lower_array_statements(source, ["work::step"]) == (source, [])
     # One that outlives the call is storage like any other.
     saved = source.replace("real(8) :: flux(6)", "real(8), save :: flux(6)")
@@ -220,16 +277,26 @@ contains
   end subroutine
 end module
 """
-    text, records = lower_array_statements(data + source, ["work::add"], [sizes])
+    text, records = lower_array_statements(
+        data + source, ["work::add"], [sizes]
+    )
     # mean and weight come from the module in the same file; count is n of a module in another source.
     assert [record.get("lowered") for record in records[:2]] == [True, True]
-    assert "mean(fort_arr1_1, fort_arr1_2) = mean(fort_arr1_1, fort_arr1_2) + a(" in text
+    assert (
+        "mean(fort_arr1_1, fort_arr1_2) = mean(fort_arr1_1, fort_arr1_2) + a("
+        in text
+    )
     assert "do fort_arr2_1 = 1, count\n" in text
     # The ONLY list of store does not pass other on, and nothing else declares it here.
     assert "reason" in records[2]
-    assert records[2]["reason"] == "other is not declared in the project's sources with all its attributes"
+    assert (
+        records[2]["reason"]
+        == "other is not declared in the project's sources with all its attributes"
+    )
     # Without the other source the module that declares mean is still found, in the same text.
-    assert lower_array_statements(data + source, ["work::add"])[1][0].get("lowered")
+    assert lower_array_statements(data + source, ["work::add"])[1][0].get(
+        "lowered"
+    )
 
 
 def test_a_module_with_a_type_bound_procedure_is_looked_up_whole():
@@ -266,10 +333,17 @@ end module
 
 def test_other_statements_and_other_procedures_are_left_alone():
     # A scalar assignment, an element, an assignment inside a loop (the front end's), a field of a type.
-    source = HEAD + "    j = 1\n    a(1, 1) = w\n    do j = 1, n\n      a(:, j) = b(:, j)\n    end do\n" + TAIL
+    source = (
+        HEAD
+        + "    j = 1\n    a(1, 1) = w\n    do j = 1, n\n      a(:, j) = b(:, j)\n    end do\n"
+        + TAIL
+    )
     assert lower_array_statements(source, ["work::step"]) == (source, [])
     source = HEAD + "    a = 0\n" + TAIL
-    assert lower_array_statements(source, ["work::other", "elsewhere::*"]) == (source, [])
+    assert lower_array_statements(source, ["work::other", "elsewhere::*"]) == (
+        source,
+        [],
+    )
 
 
 MASKED = """module masked
@@ -295,20 +369,28 @@ end module
 """
 
 
-def test_an_assignment_that_may_allocate_its_array_anew_is_an_entry_where_the_shape_holds(tmp_path):
+def test_an_assignment_that_may_allocate_its_array_anew_is_an_entry_where_the_shape_holds(
+    tmp_path,
+):
     fortran = fortran_compiler()
     if fortran is None:
         pytest.skip("gfortran is required")
     source = tmp_path / "masked.f90"
     source.write_text(MASKED)
-    project = ResidentProject(sources=(source,), selection=Selection(("masked::solve",)))
+    project = ResidentProject(
+        sources=(source,), selection=Selection(("masked::solve",))
+    )
     prepared = prepare(project, tmp_path / "prepared", fortran=fortran)
     row = prepared["selection"]
     # Both statements are nests that compile, beside the procedure's own.
     assert (row["entries"], row["nests"], row["rejected"]) == (3, 3, [])
-    assert [record.get("lowered") for record in prepared["array_statements"]] == [True, True]
+    assert [
+        record.get("lowered") for record in prepared["array_statements"]
+    ] == [True, True]
     # Where the array gets a new shape, the statement runs as it stands: host code there, and only there.
-    assert [(finding["text"], finding["arrays"]) for finding in prepared["audit"]] == [
+    assert [
+        (finding["text"], finding["arrays"]) for finding in prepared["audit"]
+    ] == [
         ("p = z", ["p", "z"]),
         ("phi = stages(:, :, :, stage)", ["phi", "stages"]),
     ]

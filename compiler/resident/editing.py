@@ -23,11 +23,14 @@ _WIDTH = 110
 # An integer constant as an argument, a bound or the value of a named constant is written.
 INTEGER_LITERAL = re.compile(r"[+-]?\d+\Z")
 # A character literal, to the end of the line where it is continued on the next.
-CHARACTER_LITERAL = re.compile(r"'(?:[^']|'')*(?:'|$)|\"(?:[^\"]|\"\")*(?:\"|$)")
+CHARACTER_LITERAL = re.compile(
+    r"'(?:[^']|'')*(?:'|$)|\"(?:[^\"]|\"\")*(?:\"|$)"
+)
 # What code is read as when names are replaced: a dotted operator or logical constant (.and., .eq., .true.), a
 # number (1, 1.5, 1.e3, .5d0, 2_8; the dot of 1.eq.n is the operator's), or a name.
 _TOKENS = re.compile(
-    r"\.[a-z]+\.|(?:\d+(?:\.(?![a-z]+\.)\d*)?|\.\d+)(?:[edq][+-]?\d+)?(?:_\w+)?|[a-z_]\w*", re.IGNORECASE
+    r"\.[a-z]+\.|(?:\d+(?:\.(?![a-z]+\.)\d*)?|\.\d+)(?:[edq][+-]?\d+)?(?:_\w+)?|[a-z_]\w*",
+    re.IGNORECASE,
 )
 # The name of the function whose argument list opens at the end of some code.
 _CALLED = re.compile(r"(?i)(?<![\w%])(\w+)\s*\(\s*$")
@@ -113,7 +116,9 @@ class Edit(NamedTuple):
         return cls(line + 1, line, lines)
 
 
-def apply_edits(lines: list[str], edits: Iterable[Edit], *, ties_by_text: bool = False) -> list[str]:
+def apply_edits(
+    lines: list[str], edits: Iterable[Edit], *, ties_by_text: bool = False
+) -> list[str]:
     """Apply edits made against the same line numbers to ``lines``, the last lines first; returns ``lines``.
 
     Edits of one span are applied in the order they were made in, so that
@@ -126,7 +131,9 @@ def apply_edits(lines: list[str], edits: Iterable[Edit], *, ties_by_text: bool =
     ordered = (
         sorted(edits, reverse=True)
         if ties_by_text
-        else sorted(edits, key=lambda edit: (edit.first, edit.last), reverse=True)
+        else sorted(
+            edits, key=lambda edit: (edit.first, edit.last), reverse=True
+        )
     )
     _check_apart(ordered)
     for first, last, replacement in ordered:
@@ -136,17 +143,25 @@ def apply_edits(lines: list[str], edits: Iterable[Edit], *, ties_by_text: bool =
 
 def _check_apart(edits: Sequence[Edit]) -> None:
     """Raise ``ValueError`` where two edits replace a line each, or one puts lines in among those another replaces."""
-    replaced = sorted((edit.first, edit.last) for edit in edits if edit.last >= edit.first)
-    for (first, last), (after, _end) in zip(replaced, replaced[1:], strict=False):
+    replaced = sorted(
+        (edit.first, edit.last) for edit in edits if edit.last >= edit.first
+    )
+    for (first, last), (after, _end) in zip(
+        replaced, replaced[1:], strict=False
+    ):
         if after <= last:
-            raise ValueError(f"Two edits replace line {after}, which lines {first} to {last} hold")
+            raise ValueError(
+                f"Two edits replace line {after}, which lines {first} to {last} hold"
+            )
     starts = [first for first, _last in replaced]
     for edit in edits:
         if edit.last < edit.first:
             # The replaced span that begins last before the place, if the place falls inside it.
             index = bisect_left(starts, edit.first) - 1
             if index >= 0 and edit.first <= replaced[index][1]:
-                raise ValueError(f"Lines are put in before line {edit.first}, which an edit replaces")
+                raise ValueError(
+                    f"Lines are put in before line {edit.first}, which an edit replaces"
+                )
 
 
 def shares_lines(lines: Sequence[str]) -> bool:
@@ -179,7 +194,11 @@ def _scan(line: str, quote: str = "") -> tuple[list[int], str, int]:
             places.append(index)
         index += 1
     # A constant that is still open goes on in the next line only where this one ends with an ampersand.
-    return places, quote if quote and line.rstrip().endswith("&") else "", len(line)
+    return (
+        places,
+        quote if quote and line.rstrip().endswith("&") else "",
+        len(line),
+    )
 
 
 # What ``str.splitlines`` takes for the end of a line besides the line feed, and the parser does not: a form feed
@@ -217,7 +236,10 @@ def separate_statements(text: str) -> str:
             continue
         ending = line[len(line.rstrip("\r\n")) :]
         bounds = [-1, *places, comment]
-        pieces = [line[start + 1 : end] for start, end in zip(bounds, bounds[1:], strict=False)]
+        pieces = [
+            line[start + 1 : end]
+            for start, end in zip(bounds, bounds[1:], strict=False)
+        ]
         indent = indent_of(line)
         # The first statement keeps its place in the line, and the last one the blanks before the comment.
         written = [
@@ -228,9 +250,13 @@ def separate_statements(text: str) -> str:
         remark = line[comment:].rstrip("\r\n")
         if remark:
             written[-1] = (
-                written[-1] + pieces[-1][len(pieces[-1].rstrip()) :] if pieces[-1].strip() else written[-1] + " "
+                written[-1] + pieces[-1][len(pieces[-1].rstrip()) :]
+                if pieces[-1].strip()
+                else written[-1] + " "
             ) + remark
-        output += [item + "\n" for item in written[:-1]] + [written[-1] + ending]
+        output += [item + "\n" for item in written[:-1]] + [
+            written[-1] + ending
+        ]
     return "".join(output)
 
 
@@ -259,13 +285,20 @@ def comment_of(line: str) -> str:
     return split_comment(line)[1]
 
 
-def name_pattern(names: str | Iterable[str], after: str = "") -> re.Pattern[str]:
+def name_pattern(
+    names: str | Iterable[str], after: str = ""
+) -> re.Pattern[str]:
     """A pattern for one of ``names`` as a whole name, in any case; a name after ``%`` is a component and is none.
 
     ``after`` is the pattern of what must follow the name.
     """
     listed = [names] if isinstance(names, str) else list(names)
-    return re.compile(r"(?i)(?<![\w%])(?:" + "|".join(re.escape(name) for name in listed) + r")(?!\w)" + after)
+    return re.compile(
+        r"(?i)(?<![\w%])(?:"
+        + "|".join(re.escape(name) for name in listed)
+        + r")(?!\w)"
+        + after
+    )
 
 
 def called_before(code: str, place: int) -> str | None:
@@ -310,14 +343,20 @@ def outside_literals(line: str, change: Callable[[str], str]) -> str:
     return "".join(parts) + change(code[cursor:]) + comment + "\n"
 
 
-def renamed_lines(lines: Iterable[str], mapping: Mapping[str, str]) -> list[str]:
+def renamed_lines(
+    lines: Iterable[str], mapping: Mapping[str, str]
+) -> list[str]:
     """Replace whole names outside comments and character literals; a name after ``%`` is a field and stays."""
     if not mapping:
         return list(lines)
 
     def rename(match: re.Match[str], code: str) -> str:
         token = match.group(0)
-        replacement = mapping.get(token.lower()) if token[0].isalpha() or token[0] == "_" else None
+        replacement = (
+            mapping.get(token.lower())
+            if token[0].isalpha() or token[0] == "_"
+            else None
+        )
         if replacement is None or code[: match.start()].rstrip().endswith("%"):
             return token
         return replacement
@@ -346,7 +385,8 @@ class Code:
         self.text = "\n".join(code for code, _comment in parts)
         # Character constants hold no names: found places are those of the code around them.
         self.masked = "\n".join(
-            CHARACTER_LITERAL.sub(lambda match: " " * len(match.group(0)), code) for code, _comment in parts
+            CHARACTER_LITERAL.sub(lambda match: " " * len(match.group(0)), code)
+            for code, _comment in parts
         )
         self.edits: list[_Change] = []
 
@@ -354,7 +394,9 @@ class Code:
         """The place of the parenthesis that closes the one at ``opening``."""
         place = closing_parenthesis(self.masked, opening)
         if place is None:
-            raise ValueError("A parenthesis is not closed in the lines of one statement")
+            raise ValueError(
+                "A parenthesis is not closed in the lines of one statement"
+            )
         return place
 
     def after(self, place: int) -> int:
@@ -379,15 +421,24 @@ class Code:
 
     def lines(self) -> list[str]:
         text = self.text
-        for first, last, _order, replacement in sorted(self.edits, reverse=True):
+        for first, last, _order, replacement in sorted(
+            self.edits, reverse=True
+        ):
             text = text[:first] + replacement + text[last:]
-        return [code + comment + "\n" for code, comment in zip(text.split("\n"), self.comments, strict=True)]
+        return [
+            code + comment + "\n"
+            for code, comment in zip(
+                text.split("\n"), self.comments, strict=True
+            )
+        ]
 
 
 def wrapped(text: str, indent: str) -> list[str]:
     """One statement as lines no longer than the free-form limit allows."""
     if "'" in text or '"' in text:
-        return [indent + text + "\n"]  # A blank inside a character constant is no place to continue.
+        return [
+            indent + text + "\n"
+        ]  # A blank inside a character constant is no place to continue.
     lines: list[str] = []
     current = indent
     for word in text.split(" "):

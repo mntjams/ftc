@@ -16,11 +16,15 @@ KIND_OF = {
 }
 REAL_TYPES = frozenset({ScalarType.REAL32, ScalarType.REAL})
 # The REAL type of each supported REAL kind.
-REAL_OF_KIND = {KIND_OF[dtype]: dtype for dtype in (ScalarType.REAL32, ScalarType.REAL)}
+REAL_OF_KIND = {
+    KIND_OF[dtype]: dtype for dtype in (ScalarType.REAL32, ScalarType.REAL)
+}
 
 
 def promoted(*types: ScalarType) -> ScalarType:
     """The type of arithmetic on operands of these types: the widest REAL among them, else INTEGER."""
     if ScalarType.REAL in types:
         return ScalarType.REAL
-    return ScalarType.REAL32 if ScalarType.REAL32 in types else ScalarType.INTEGER
+    return (
+        ScalarType.REAL32 if ScalarType.REAL32 in types else ScalarType.INTEGER
+    )

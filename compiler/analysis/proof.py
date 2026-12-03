@@ -10,7 +10,12 @@ class ParallelizationError(CompilationError):
     ``conservative`` says whether the dependence model was wider than the source."""
 
     def __init__(
-        self, reason: str, location: SourceLocation, *, witness: str | None = None, conservative: bool = False
+        self,
+        reason: str,
+        location: SourceLocation,
+        *,
+        witness: str | None = None,
+        conservative: bool = False,
     ):
         super().__init__(reason, location)
         self.witness = witness

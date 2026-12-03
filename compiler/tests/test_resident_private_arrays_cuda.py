@@ -43,24 +43,38 @@ end program
 @pytest.mark.parametrize(
     ("module_text", "name", "selection", "buffers", "launches"),
     [
-        (FILTER, "filters", Selection(("filters::smooth",), minimum_nests=4), ["tmp"], 2),
+        (
+            FILTER,
+            "filters",
+            Selection(("filters::smooth",), minimum_nests=4),
+            ["tmp"],
+            2,
+        ),
         (
             EXCHANGE,
             "exchange",
-            Selection(("exchange::smooth",), minimum_nests=10, inline=("*::smooth::line",)),
+            Selection(
+                ("exchange::smooth",),
+                minimum_nests=10,
+                inline=("*::smooth::line",),
+            ),
             ["act", "tmp"],
             3,
         ),
     ],
 )
-def test_the_filtered_field_is_the_native_one(tmp_path, module_text, name, selection, buffers, launches):
+def test_the_filtered_field_is_the_native_one(
+    tmp_path, module_text, name, selection, buffers, launches
+):
     nvcc, host, fortran, architecture = cuda_toolchain()
     module, source = tmp_path / f"{name}.f90", tmp_path / "filtering.f90"
     module.write_text(module_text)
     source.write_text(MAIN.replace("use filters", f"use {name}"))
     project = ResidentProject((module, source), selection)
     prepared = prepare(project, tmp_path / "prepared", fortran=fortran)
-    assert prepared["temporaries"] == [{"procedure": f"{name}::smooth", "name": buffer} for buffer in buffers]
+    assert prepared["temporaries"] == [
+        {"procedure": f"{name}::smooth", "name": buffer} for buffer in buffers
+    ]
     binaries = build(
         prepared,
         tmp_path / "built",
@@ -74,8 +88,14 @@ def test_the_filtered_field_is_the_native_one(tmp_path, module_text, name, selec
     )
 
     def run(name, **variables):
-        environment = {key: value for key, value in os.environ.items() if not key.startswith("FORT_")}
-        environment.update(OMP_NUM_THREADS="2", OMP_DYNAMIC="FALSE", **variables)
+        environment = {
+            key: value
+            for key, value in os.environ.items()
+            if not key.startswith("FORT_")
+        }
+        environment.update(
+            OMP_NUM_THREADS="2", OMP_DYNAMIC="FALSE", **variables
+        )
         result = subprocess.run(
             [str(binaries[name])],
             cwd=tmp_path,
@@ -91,6 +111,15 @@ def test_the_filtered_field_is_the_native_one(tmp_path, module_text, name, selec
     values, trace = run("filtering", FORT_RUNTIME_TRACE="1")
     assert values == run("filtering-native")[0]
     # The buffers are made once for the lines of each direction, and nothing waits to give them back.
-    made = sum(line.startswith(("FORT_SCOPED launch ", "FORT_SCOPED graph_kernel ")) for line in trace.splitlines())
+    made = sum(
+        line.startswith(("FORT_SCOPED launch ", "FORT_SCOPED graph_kernel "))
+        for line in trace.splitlines()
+    )
     assert made == 3 * 2 * launches
-    assert sum(line.startswith("FORT_SCOPED retire ") for line in trace.splitlines()) == 0
+    assert (
+        sum(
+            line.startswith("FORT_SCOPED retire ")
+            for line in trace.splitlines()
+        )
+        == 0
+    )

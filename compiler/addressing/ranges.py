@@ -24,7 +24,12 @@ from compiler.ir import (
     Symbol,
     Unary,
 )
-from compiler.ir.integers import INTEGER_MAX, INTEGER_MIN, integer_literal, truncated_quotient
+from compiler.ir.integers import (
+    INTEGER_MAX,
+    INTEGER_MIN,
+    integer_literal,
+    truncated_quotient,
+)
 
 FULL_INTEGER_RANGE = IntegerRange(INTEGER_MIN, INTEGER_MAX)
 
@@ -38,10 +43,15 @@ class RangeProof:
 def _checked(lower: int, upper: int, operation: str) -> RangeProof:
     if lower < INTEGER_MIN or upper > INTEGER_MAX:
         return RangeProof(None, f"{operation} may overflow default INTEGER")
-    return RangeProof(IntegerRange(lower, upper), "all integer intermediates fit default INTEGER")
+    return RangeProof(
+        IntegerRange(lower, upper),
+        "all integer intermediates fit default INTEGER",
+    )
 
 
-def prove_range(expression: Expr, iterator_ranges: Mapping[Symbol, IntegerRange]) -> RangeProof:
+def prove_range(
+    expression: Expr, iterator_ranges: Mapping[Symbol, IntegerRange]
+) -> RangeProof:
     """Bound this arithmetic tree, without propagating assignments or predicates."""
     if isinstance(expression, Literal):
         if expression.dtype is not ScalarType.INTEGER:
@@ -49,16 +59,23 @@ def prove_range(expression: Expr, iterator_ranges: Mapping[Symbol, IntegerRange]
         value = integer_literal(expression.value)
         return _checked(value, value, "literal")
     if isinstance(expression, Reference):
-        if expression.symbol.dtype is not ScalarType.INTEGER or expression.symbol.rank:
+        if (
+            expression.symbol.dtype is not ScalarType.INTEGER
+            or expression.symbol.rank
+        ):
             return RangeProof(None, "non-integer expression")
         interval = iterator_ranges.get(expression.symbol, FULL_INTEGER_RANGE)
         return _checked(interval.lower, interval.upper, "reference")
     if isinstance(expression, Size):
-        return RangeProof(FULL_INTEGER_RANGE, "SIZE retains its source INTEGER conversion")
+        return RangeProof(
+            FULL_INTEGER_RANGE, "SIZE retains its source INTEGER conversion"
+        )
     if isinstance(expression, ArrayAccess):
         if expression.symbol.dtype is not ScalarType.INTEGER:
             return RangeProof(None, "non-integer expression")
-        return RangeProof(FULL_INTEGER_RANGE, "array load retains its source INTEGER value")
+        return RangeProof(
+            FULL_INTEGER_RANGE, "array load retains its source INTEGER value"
+        )
     if isinstance(expression, Unary):
         if expression.operator not in {"+", "-"}:
             return RangeProof(None, "unsupported integer unary operator")
@@ -66,7 +83,11 @@ def prove_range(expression: Expr, iterator_ranges: Mapping[Symbol, IntegerRange]
         if operand.interval is None:
             return operand
         lower, upper = operand.interval.lower, operand.interval.upper
-        return _checked(-upper, -lower, "unary minus") if expression.operator == "-" else operand
+        return (
+            _checked(-upper, -lower, "unary minus")
+            if expression.operator == "-"
+            else operand
+        )
     if isinstance(expression, Binary):
         if expression.operator not in {"+", "-", "*", "/"}:
             return RangeProof(None, "unsupported integer binary operator")
@@ -82,31 +103,52 @@ def prove_range(expression: Expr, iterator_ranges: Mapping[Symbol, IntegerRange]
         if expression.operator == "-":
             return _checked(a.lower - b.upper, a.upper - b.lower, "subtraction")
         if expression.operator == "*":
-            products = [x * y for x in (a.lower, a.upper) for y in (b.lower, b.upper)]
+            products = [
+                x * y for x in (a.lower, a.upper) for y in (b.lower, b.upper)
+            ]
             return _checked(min(products), max(products), "multiplication")
         if b.lower <= 0 <= b.upper:
             return RangeProof(None, "division denominator may be zero")
         if a.lower == INTEGER_MIN and b.lower <= -1 <= b.upper:
             return RangeProof(None, "division may overflow at INTEGER_MIN / -1")
-        quotients = [truncated_quotient(x, y) for x in (a.lower, a.upper) for y in (b.lower, b.upper)]
+        quotients = [
+            truncated_quotient(x, y)
+            for x in (a.lower, a.upper)
+            for y in (b.lower, b.upper)
+        ]
         return _checked(min(quotients), max(quotients), "division")
     if isinstance(expression, IntrinsicCall):
         if expression.dtype is not ScalarType.INTEGER:
             return RangeProof(None, "non-integer intrinsic")
-        arguments = [prove_range(argument, iterator_ranges) for argument in expression.arguments]
+        arguments = [
+            prove_range(argument, iterator_ranges)
+            for argument in expression.arguments
+        ]
         for argument in arguments:
             if argument.interval is None:
                 return argument
-        intervals = [argument.interval for argument in arguments if argument.interval is not None]
+        intervals = [
+            argument.interval
+            for argument in arguments
+            if argument.interval is not None
+        ]
         name = expression.name.lower()
         if name == "abs" and len(intervals) == 1:
             value = intervals[0]
-            lower = 0 if value.lower <= 0 <= value.upper else min(abs(value.lower), abs(value.upper))
-            return _checked(lower, max(abs(value.lower), abs(value.upper)), "ABS")
+            lower = (
+                0
+                if value.lower <= 0 <= value.upper
+                else min(abs(value.lower), abs(value.upper))
+            )
+            return _checked(
+                lower, max(abs(value.lower), abs(value.upper)), "ABS"
+            )
         if name in {"min", "max"} and len(intervals) >= 2:
             select = min if name == "min" else max
             return _checked(
-                select(value.lower for value in intervals), select(value.upper for value in intervals), name.upper()
+                select(value.lower for value in intervals),
+                select(value.upper for value in intervals),
+                name.upper(),
             )
         return RangeProof(None, "unsupported integer intrinsic")
     return RangeProof(None, "unsupported integer expression")
@@ -123,9 +165,17 @@ def iterator_range(loop: Loop) -> IntegerRange:
     upper = prove_range(loop.upper, {}).interval or FULL_INTEGER_RANGE
     step = loop.step_expression()
     stride = prove_range(step, {}).interval or FULL_INTEGER_RANGE
-    if lower.lower == lower.upper and upper.lower == upper.upper and stride.lower == stride.upper:
+    if (
+        lower.lower == lower.upper
+        and upper.lower == upper.upper
+        and stride.lower == stride.upper
+    ):
         start, stop, increment = lower.lower, upper.lower, stride.lower
-        if increment == 0 or (increment > 0 and start > stop) or (increment < 0 and start < stop):
+        if (
+            increment == 0
+            or (increment > 0 and start > stop)
+            or (increment < 0 and start < stop)
+        ):
             return FULL_INTEGER_RANGE
         count = (stop - start) // increment
         last = start + count * increment

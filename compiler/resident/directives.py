@@ -52,7 +52,9 @@ from compiler.scopes.resident_followed import Stays
 from compiler.scopes.segments import FORT_LINE, parse_license
 
 _NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]*(?:%[A-Za-z][A-Za-z0-9_]*)*\Z")
-_FIELD = re.compile(r"([A-Za-z][A-Za-z0-9_]*)\s*\(\s*:\s*\)\s*%\s*([A-Za-z][A-Za-z0-9_]*)\Z")
+_FIELD = re.compile(
+    r"([A-Za-z][A-Za-z0-9_]*)\s*\(\s*:\s*\)\s*%\s*([A-Za-z][A-Za-z0-9_]*)\Z"
+)
 _CLAUSES: dict[str, set[str]] = {
     "enter": {"budget", "if", "device"},
     "leave": set(),
@@ -78,14 +80,18 @@ class DirectiveRecord(TypedDict):
     clauses: dict[str, str | None]
 
 
-def _clauses(text: str, line: int) -> tuple[str, list[str], dict[str, str | None]]:
+def _clauses(
+    text: str, line: int
+) -> tuple[str, list[str], dict[str, str | None]]:
     """Split ``name(args) clause(value) ...`` into the name, its arguments and its clauses."""
     words: list[tuple[str, str | None]] = []
     position = 0
     while position < len(text):
         match = re.compile(r"\s*([A-Za-z_]\w*)\s*").match(text, position)
         if match is None:
-            raise ValueError(f"Malformed residency directive on line {line}: {text!r}")
+            raise ValueError(
+                f"Malformed residency directive on line {line}: {text!r}"
+            )
         word, position, value = match.group(1).lower(), match.end(), None
         if position < len(text) and text[position] == "(":
             depth, start = 0, position
@@ -95,7 +101,9 @@ def _clauses(text: str, line: int) -> tuple[str, list[str], dict[str, str | None
                 if depth == 0:
                     break
             if depth:
-                raise ValueError(f"Unbalanced parentheses in the residency directive on line {line}")
+                raise ValueError(
+                    f"Unbalanced parentheses in the residency directive on line {line}"
+                )
             value = text[start + 1 : position - 1].strip()
         words.append((word, value))
     if not words:
@@ -110,17 +118,28 @@ def _clauses(text: str, line: int) -> tuple[str, list[str], dict[str, str | None
         or set(clauses) - _CLAUSES[name]
         or any(value is None for value in clauses.values())
     ):
-        raise ValueError(f"Unsupported clause in the residency directive on line {line}: {text!r}")
+        raise ValueError(
+            f"Unsupported clause in the residency directive on line {line}: {text!r}"
+        )
     if (arguments is not None) != (name in _ARGUMENTS):
         raise ValueError(
             f"The {name} directive on line {line} "
-            + ("needs a list of arrays" if name in _ARGUMENTS else "takes no arguments")
+            + (
+                "needs a list of arrays"
+                if name in _ARGUMENTS
+                else "takes no arguments"
+            )
         )
     names: list[str] = []
     if arguments is not None:
         names = [item.strip() for item in re.split(r",(?![^()]*\))", arguments)]
-        if not all(_NAME.match(item) or (name == "observe" and _FIELD.match(item)) for item in names):
-            raise ValueError(f"The {name} directive on line {line} takes array names, not expressions")
+        if not all(
+            _NAME.match(item) or (name == "observe" and _FIELD.match(item))
+            for item in names
+        ):
+            raise ValueError(
+                f"The {name} directive on line {line} takes array names, not expressions"
+            )
     return name, names, clauses
 
 
@@ -128,29 +147,55 @@ def _block(indent: str, body: Iterable[str], *, binding: bool = False) -> str:
     lines = ["block"]
     if binding:
         lines.append("  use, intrinsic :: iso_c_binding")
-    lines += ["  use fort_resident_application, only: resident", *("  " + line for line in body), "end block"]
+    lines += [
+        "  use fort_resident_application, only: resident",
+        *("  " + line for line in body),
+        "end block",
+    ]
     return "".join(indent + line + "\n" for line in lines)
 
 
-def _generate(name: str, names: Sequence[str], clauses: Mapping[str, str | None], indent: str, origin: str) -> str:
+def _generate(
+    name: str,
+    names: Sequence[str],
+    clauses: Mapping[str, str | None],
+    indent: str,
+    origin: str,
+) -> str:
     this = "resident"
     condition = clauses.get("if")
     active = f"{this}%active" + (f" .and. ({condition})" if condition else "")
     if name == "enter":
-        budget = f", int({clauses['budget']}, c_size_t)" if "budget" in clauses else ""
+        budget = (
+            f", int({clauses['budget']}, c_size_t)"
+            if "budget" in clauses
+            else ""
+        )
         start = f"call {this}%begin_epoch(int({clauses.get('device', '0')}, c_int){budget})"
         guarded = [f"if ({condition}) {start}"] if condition else [start]
         return _block(
-            indent, [f"if (.not. {this}%active) then", *("  " + line for line in guarded), "endif"], binding=True
+            indent,
+            [
+                f"if (.not. {this}%active) then",
+                *("  " + line for line in guarded),
+                "endif",
+            ],
+            binding=True,
         )
     if name == "leave":
         return _block(indent, [f"if ({this}%active) call {this}%end_epoch()"])
     if name == "stay":
-        budget = f", int({clauses['budget']}, c_size_t)" if "budget" in clauses else ""
+        budget = (
+            f", int({clauses['budget']}, c_size_t)"
+            if "budget" in clauses
+            else ""
+        )
         wanted = f"({condition})" if condition else ".true."
         return _block(
             indent,
-            [f"call {this}%begin_stay({wanted}, int({clauses.get('device', '0')}, c_int){budget})"],
+            [
+                f"call {this}%begin_stay({wanted}, int({clauses.get('device', '0')}, c_int){budget})"
+            ],
             binding=True,
         )
     if name == "end stay":
@@ -165,7 +210,12 @@ def _generate(name: str, names: Sequence[str], clauses: Mapping[str, str | None]
         return _block(indent, [f"{names[0]} = {this}%active"])
     if name == "release":
         return _block(
-            indent, [f"if ({this}%active) then", *(f"  call {this}%release({item})" for item in names), "endif"]
+            indent,
+            [
+                f"if ({this}%active) then",
+                *(f"  call {this}%release({item})" for item in names),
+                "endif",
+            ],
         )
     handles = "fort_observed"
     arrays = [item for item in names if not _FIELD.match(item)]
@@ -175,15 +225,25 @@ def _generate(name: str, names: Sequence[str], clauses: Mapping[str, str | None]
     ]
     if arrays:
         binds.append(f"  call {this}%observe({handles})")
-    for objects, member in (field.groups() for item in names if (field := _FIELD.match(item))):
+    for objects, member in (
+        field.groups() for item in names if (field := _FIELD.match(item))
+    ):
         binds.append(
             f"  if (size({objects}) > 0) call {this}%observe_field(c_loc({objects}(lbound({objects},1))%{member}), size({objects}))"
         )
-    declaration = [f"integer(c_int64_t) :: {handles}({len(arrays)})"] if arrays else []
-    return _block(indent, [*declaration, f"if ({active}) then", *binds, "endif"], binding=True)
+    declaration = (
+        [f"integer(c_int64_t) :: {handles}({len(arrays)})"] if arrays else []
+    )
+    return _block(
+        indent,
+        [*declaration, f"if ({active}) then", *binds, "endif"],
+        binding=True,
+    )
 
 
-def expand_directives(text: str, *, origin: str = "source") -> tuple[str, list[DirectiveRecord]]:
+def expand_directives(
+    text: str, *, origin: str = "source"
+) -> tuple[str, list[DirectiveRecord]]:
     """Replace every residency directive in ``text`` by the code it stands for.
 
     ``origin`` labels the bindings an ``observe`` makes, for the runtime's
@@ -198,23 +258,41 @@ def expand_directives(text: str, *, origin: str = "source") -> tuple[str, list[D
             continue
         word = match.group("body").split("(", 1)[0].strip().lower()
         if word in {"host", "reduction"}:
-            if (word == "host") != (match.group("body").strip().lower() == "host") or (
-                word == "reduction" and not parse_license(match.group("body"))[0]
+            if (word == "host") != (
+                match.group("body").strip().lower() == "host"
+            ) or (
+                word == "reduction"
+                and not parse_license(match.group("body"))[0]
             ):
-                raise ValueError(f"Malformed residency directive on line {number}: {match.group('body')!r}")
-            records.append({"line": number, "directive": word, "arrays": [], "clauses": {}})
+                raise ValueError(
+                    f"Malformed residency directive on line {number}: {match.group('body')!r}"
+                )
+            records.append(
+                {"line": number, "directive": word, "arrays": [], "clauses": {}}
+            )
             continue
         name, names, clauses = _clauses(match.group("body"), number)
         try:
-            output.append(_generate(name, names, clauses, match.group("indent"), origin))
+            output.append(
+                _generate(name, names, clauses, match.group("indent"), origin)
+            )
         except ValueError as error:
             raise ValueError(f"{error} (line {number})") from error
-        records.append({"line": number, "directive": name, "arrays": names, "clauses": clauses})
+        records.append(
+            {
+                "line": number,
+                "directive": name,
+                "arrays": names,
+                "clauses": clauses,
+            }
+        )
     return "".join(output), records
 
 
 # The directives that open a stay: ``enter`` leaves it open when its procedure returns.
-_OPENING = re.compile(r"^[ \t]*!\$fort[ \t]+(enter|stay)\b", re.IGNORECASE | re.MULTILINE)
+_OPENING = re.compile(
+    r"^[ \t]*!\$fort[ \t]+(enter|stay)\b", re.IGNORECASE | re.MULTILINE
+)
 
 
 def stay_holders(texts: Iterable[str]) -> Stays:
@@ -227,13 +305,21 @@ def stay_holders(texts: Iterable[str]) -> Stays:
     staying: set[str] = set()
     for text in texts:
         openings = [
-            (text.count("\n", 0, match.start()) + 1, match.group(1).lower()) for match in _OPENING.finditer(text)
+            (text.count("\n", 0, match.start()) + 1, match.group(1).lower())
+            for match in _OPENING.finditer(text)
         ]
         if not openings:
             continue
-        scopes = [(line_span(scope.node), scope.qualified) for scope in procedures_of(parse_fortran(text))]
+        scopes = [
+            (line_span(scope.node), scope.qualified)
+            for scope in procedures_of(parse_fortran(text))
+        ]
         for line, name in openings:
-            around = [(last - first, qualified) for (first, last), qualified in scopes if first <= line <= last]
+            around = [
+                (last - first, qualified)
+                for (first, last), qualified in scopes
+                if first <= line <= last
+            ]
             if around:
                 (entering if name == "enter" else staying).add(min(around)[1])
     return Stays(frozenset(entering), frozenset(staying))

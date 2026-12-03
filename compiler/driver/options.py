@@ -42,10 +42,20 @@ class CompilerOptions:
             raise CompilationError("schedule must be source or auto")
         if self.indexing not in (None, "source", "auto"):
             raise CompilationError("indexing must be source or auto")
-        if any(not isinstance(name, str) or not name for name in self.injective_arrays):
-            raise CompilationError("injective arrays are named by their entry arguments")
-        if any(loop.loops < 1 or loop.first > loop.last for loop in self.independent_loops):
-            raise CompilationError("an independent loop covers at least itself and ends after it begins")
+        if any(
+            not isinstance(name, str) or not name
+            for name in self.injective_arrays
+        ):
+            raise CompilationError(
+                "injective arrays are named by their entry arguments"
+            )
+        if any(
+            loop.loops < 1 or loop.first > loop.last
+            for loop in self.independent_loops
+        ):
+            raise CompilationError(
+                "an independent loop covers at least itself and ends after it begins"
+            )
 
     @property
     def resolved_schedule(self) -> str:

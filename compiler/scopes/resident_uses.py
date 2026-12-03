@@ -33,14 +33,29 @@ from compiler.frontend.component_bindings import (
     declaring_type,
     member_of,
 )
-from compiler.frontend.source_effects import Binding, Routine, Scope, SourceEffects
+from compiler.frontend.source_effects import (
+    Binding,
+    Routine,
+    Scope,
+    SourceEffects,
+)
 from compiler.frontend.syntax import ancestors, children_of, kind_of
 from compiler.ir import CompilationError
 from compiler.scopes.numerical import known_access
-from compiler.scopes.resident_calls import bound_targets, given_procedures, may_be_ours, object_type, procedure_of
+from compiler.scopes.resident_calls import (
+    bound_targets,
+    given_procedures,
+    may_be_ours,
+    object_type,
+    procedure_of,
+)
 from compiler.scopes.resident_facts import ExportFacts
 from compiler.scopes.resident_parts import one_index, whole_part
-from compiler.scopes.resident_records import ArrayItem, StatementForm, TableField
+from compiler.scopes.resident_records import (
+    ArrayItem,
+    StatementForm,
+    TableField,
+)
 from compiler.scopes.resident_syntax import (
     CONSTRUCT_HEADERS,
     DERIVED_TYPE,
@@ -66,7 +81,9 @@ def _takes_sections(dummy: Binding) -> bool:
     return (
         bool(dummy.rank)
         and not dummy.attributes & {"contiguous", "pointer", "allocatable"}
-        and all(kind_of(axis) == "Assumed_Shape_Spec" for axis in dummy.shape_nodes)
+        and all(
+            kind_of(axis) == "Assumed_Shape_Spec" for axis in dummy.shape_nodes
+        )
     )
 
 
@@ -76,8 +93,11 @@ def _section(analysis: SourceEffects, scope: Scope, reference: Base) -> bool:
     A vector subscript makes a copy.
     """
     subscripts = subscripts_of(reference)
-    return any(kind_of(item) == "Subscript_Triplet" for item in subscripts) and all(
-        kind_of(item) == "Subscript_Triplet" or one_index(analysis, scope, item) for item in subscripts
+    return any(
+        kind_of(item) == "Subscript_Triplet" for item in subscripts
+    ) and all(
+        kind_of(item) == "Subscript_Triplet" or one_index(analysis, scope, item)
+        for item in subscripts
     )
 
 
@@ -91,22 +111,32 @@ def statement_form(nodes: Sequence[Base]) -> StatementForm:
     ``leaves`` says that control can leave from inside (RETURN, GOTO, EXIT
     ...), past whatever follows.
     """
-    several = "group" if any(kind_of(node) in CONSTRUCT_HEADERS for node in nodes) else "statements"
+    several = (
+        "group"
+        if any(kind_of(node) in CONSTRUCT_HEADERS for node in nodes)
+        else "statements"
+    )
     form: StatementForm = {
         "kind": kind_of(nodes[0]) if len(nodes) == 1 else several,
-        "leaves": any(kind_of(item) in LEAVING for node in nodes for item in walk(node)),
+        "leaves": any(
+            kind_of(item) in LEAVING for node in nodes for item in walk(node)
+        ),
     }
     if form["kind"] == "If_Stmt":
         condition, action = nodes[0].items[0], nodes[0].items[1]
         form.update(
             condition=text_of(condition),
             action=text_of(action),
-            condition_names=sorted({str(name).lower() for name in walk(condition, Name)}),
+            condition_names=sorted(
+                {str(name).lower() for name in walk(condition, Name)}
+            ),
         )
     return form
 
 
-def structure_fields(analysis: SourceEffects, scope: Scope, node: Base | Sequence[Base]) -> dict[str, ComponentAccess]:
+def structure_fields(
+    analysis: SourceEffects, scope: Scope, node: Base | Sequence[Base]
+) -> dict[str, ComponentAccess]:
     """The element fields of arrays of derived type that ``node`` reads or writes, by resource."""
     fields: dict[str, ComponentAccess] = {}
     for reference in walk(node, Data_Ref):
@@ -120,7 +150,11 @@ class ListChosenInside(CompilationError):
     """The statements choose the list they use themselves: a loop of theirs goes from list to list."""
 
 
-def lists_as_bound(fields: Mapping[str, ComponentAccess], nodes: Sequence[Base], written: Collection[str]) -> None:
+def lists_as_bound(
+    fields: Mapping[str, ComponentAccess],
+    nodes: Sequence[Base],
+    written: Collection[str],
+) -> None:
     """Refuse nests that use the list of a table's element in a way one binding of the list does not cover.
 
     ``fields`` are the element fields that the nests use (``structure_fields``).
@@ -132,14 +166,19 @@ def lists_as_bound(fields: Mapping[str, ComponentAccess], nodes: Sequence[Base],
     they use a field through a list and the same field of the same type in
     another way, they write neither.
     """
-    lists = {resource: access for resource, access in fields.items() if "list" in access.root_binding.attributes}
+    lists = {
+        resource: access
+        for resource, access in fields.items()
+        if "list" in access.root_binding.attributes
+    }
     if not lists:
         return
     changed = {
         str(statement.items[1].items[1][0]).lower()
         for node in nodes
         for statement in walk(node, Nonlabel_Do_Stmt)
-        if statement.items[1] is not None and statement.items[1].items[1] is not None
+        if statement.items[1] is not None
+        and statement.items[1].items[1] is not None
     }
     changed |= {
         str(statement.items[0]).lower()
@@ -147,19 +186,35 @@ def lists_as_bound(fields: Mapping[str, ComponentAccess], nodes: Sequence[Base],
         for statement in walk(node, Assignment_Stmt)
         if kind_of(statement.items[0]) == "Name"
     }
-    changed |= {str(name).lower() for node in nodes for call in walk(node, Call_Stmt) for name in walk(call, Name)}
+    changed |= {
+        str(name).lower()
+        for node in nodes
+        for call in walk(node, Call_Stmt)
+        for name in walk(call, Name)
+    }
     for _resource, access in sorted(lists.items()):
-        subscripts = {str(name).lower() for name in walk(access.selector.items[0].items[1], Name)}
+        subscripts = {
+            str(name).lower()
+            for name in walk(access.selector.items[0].items[1], Name)
+        }
         if subscripts & changed:
-            raise ListChosenInside("the statements change which list they use: " + access.root_binding.name)
+            raise ListChosenInside(
+                "the statements change which list they use: "
+                + access.root_binding.name
+            )
     same: dict[tuple[str, tuple[str, ...]], set[str]] = {}
     for resource, access in fields.items():
-        same.setdefault((str(access.root_binding.dtype).replace(" ", ""), access.path), set()).add(resource)
+        same.setdefault(
+            (str(access.root_binding.dtype).replace(" ", ""), access.path),
+            set(),
+        ).add(resource)
     for group in same.values():
         if len(group) > 1 and group & set(lists) and group & set(written):
             raise CompilationError(
                 "a field that the statements write may be one they use through a list: "
-                + ", ".join(sorted(fields[resource].binding.name for resource in group))
+                + ", ".join(
+                    sorted(fields[resource].binding.name for resource in group)
+                )
             )
 
 
@@ -207,7 +262,8 @@ class _ArrayUses:
         if (
             binding is None
             and kind_of(name) == "Name"
-            and (array := associated_array(self.analysis, self.routine, name)) is not None
+            and (array := associated_array(self.analysis, self.routine, name))
+            is not None
         ):
             return spelled_binding(array, name)
         return binding
@@ -236,27 +292,47 @@ class _ArrayUses:
 
     def named(self, node: Base) -> set[str]:
         """The arrays that the names in ``node`` name or hold."""
-        found = (self.binding_of(name) for name in walk(node, Name) if id(name) not in self.others)
-        return {binding.root for binding in found if binding is not None and binding.rank} | {
-            binding.root for name in walk(node, Name) for binding in self.held_by(name)
+        found = (
+            self.binding_of(name)
+            for name in walk(node, Name)
+            if id(name) not in self.others
+        )
+        return {
+            binding.root
+            for binding in found
+            if binding is not None and binding.rank
+        } | {
+            binding.root
+            for name in walk(node, Name)
+            for binding in self.held_by(name)
         }
 
     def component(self, reference: Base) -> set[str]:
         """The component array that a reference such as ``flow%u(i)`` names, as a set of at most one root."""
         access = known_access(self.analysis, self.routine.scope, reference)
-        return {access.binding.root} if access is not None and access.binding.rank else set()
+        return (
+            {access.binding.root}
+            if access is not None and access.binding.rank
+            else set()
+        )
 
-    def may_write(self, procedure: str | None, arguments: Base | None, first: int = 0) -> None:
+    def may_write(
+        self, procedure: str | None, arguments: Base | None, first: int = 0
+    ) -> None:
         """Note the arrays among the actual arguments that the called procedure may change.
 
         ``first`` is the position of the first actual argument among the dummies: one
         where the object of a type-bound call is passed ahead of them.
         """
-        for value, dummy in _associated(procedure_of(self.analysis, procedure), arguments, first):
+        for value, dummy in _associated(
+            procedure_of(self.analysis, procedure), arguments, first
+        ):
             if dummy is None or dummy.intent != "in":
                 self.written.update(self.named(value) | self.component(value))
 
-    def whole_arguments(self, arguments: Base | None, procedure: str | None = None) -> None:
+    def whole_arguments(
+        self, arguments: Base | None, procedure: str | None = None
+    ) -> None:
         """Note the actual arguments that ``procedure`` is handed as they stand in memory.
 
         Those are whole arrays, parts that stand in memory as arrays, and
@@ -267,15 +343,32 @@ class _ArrayUses:
         an array does, and counts as one.
         """
         analysis = self.analysis
-        for value, dummy in _associated(procedure_of(analysis, procedure), arguments):
+        for value, dummy in _associated(
+            procedure_of(analysis, procedure), arguments
+        ):
             if kind_of(value) == "Name":
                 self.passed.add(id(value))
                 continue
             # The node that names the array, and the part of it the argument is, if it is one.
-            if kind_of(value) == "Part_Ref" and kind_of(value.items[0]) == "Name":
-                named, part, binding = value.items[0], value, analysis._binding(self.routine.scope, value.items[0])
-            elif kind_of(value) == "Data_Ref" and (binding := self._held_array(value)) is not None:
-                named, part = value, value.items[-1] if kind_of(value.items[-1]) == "Part_Ref" else None
+            if (
+                kind_of(value) == "Part_Ref"
+                and kind_of(value.items[0]) == "Name"
+            ):
+                named, part, binding = (
+                    value.items[0],
+                    value,
+                    analysis._binding(self.routine.scope, value.items[0]),
+                )
+            elif (
+                kind_of(value) == "Data_Ref"
+                and (binding := self._held_array(value)) is not None
+            ):
+                named, part = (
+                    value,
+                    value.items[-1]
+                    if kind_of(value.items[-1]) == "Part_Ref"
+                    else None,
+                )
             else:
                 continue
             if part is None:
@@ -296,7 +389,11 @@ class _ArrayUses:
     def _held_array(self, reference: Base) -> Binding | None:
         """The array component of one object that a reference such as ``profiles%flux(2:n)`` names, if it does."""
         access = known_access(self.analysis, self.routine.scope, reference)
-        if access is None or not access.binding.rank or getattr(access.root_binding, "rank", 0):
+        if (
+            access is None
+            or not access.binding.rank
+            or getattr(access.root_binding, "rank", 0)
+        ):
             return None
         return access.binding
 
@@ -305,18 +402,28 @@ class _ArrayUses:
 
         Either may be an array component of an object, named whole.
         """
-        if str(call.items[0]).lower() != "move_alloc" or self.analysis._candidates(self.routine.scope, call.items[0]):
+        if str(
+            call.items[0]
+        ).lower() != "move_alloc" or self.analysis._candidates(
+            self.routine.scope, call.items[0]
+        ):
             return False
         given = {
-            (str(item.items[0]).lower() if kind_of(item) == "Actual_Arg_Spec" else ("from", "to")[place]): (
-                item.items[1] if kind_of(item) == "Actual_Arg_Spec" else item
-            )
+            (
+                str(item.items[0]).lower()
+                if kind_of(item) == "Actual_Arg_Spec"
+                else ("from", "to")[place]
+            ): (item.items[1] if kind_of(item) == "Actual_Arg_Spec" else item)
             for place, item in enumerate(children_of(call.items[1])[:2])
         }
-        if not (self._whole(given.get("from")) and self._whole(given.get("to"))):
+        if not (
+            self._whole(given.get("from")) and self._whole(given.get("to"))
+        ):
             return False
         self.moved.add(id(given["from"]))
-        self.released.update(self.named(given["to"]) | self.component(given["to"]))
+        self.released.update(
+            self.named(given["to"]) | self.component(given["to"])
+        )
         return True
 
     def _whole(self, node: Base | None) -> bool:
@@ -338,14 +445,18 @@ class _ArrayUses:
             self._bound_call(call.items[0], call.items[1])
             return
         try:
-            procedure = called_procedure(analysis, routine.scope, call).qualified
+            procedure = called_procedure(
+                analysis, routine.scope, call
+            ).qualified
             self.calls.add(procedure)
         except CompilationError:
             procedure = None
         self.whole_arguments(call.items[1], procedure)
         if procedure is None:
             candidates = analysis._candidates(routine.scope, call.items[0])
-            given = given_procedures(self.facts, routine, str(call.items[0]).lower())
+            given = given_procedures(
+                self.facts, routine, str(call.items[0]).lower()
+            )
             if given:
                 # Through a dummy procedure: each procedure that a call of this one gives it.
                 self.calls.update(given)
@@ -353,7 +464,9 @@ class _ArrayUses:
                     self.may_write(item, call.items[1])
                 return
             self.calls.update(candidates or (UNRESOLVED,))
-            if not candidates and may_be_ours(self.facts, routine, str(call.items[0]).lower()):
+            if not candidates and may_be_ours(
+                self.facts, routine, str(call.items[0]).lower()
+            ):
                 self.calls.add(OPAQUE)
         self.may_write(procedure, call.items[1])
 
@@ -366,7 +479,9 @@ class _ArrayUses:
         """
         analysis, routine = self.analysis, self.routine
         targets = bound_targets(
-            self.facts, object_type(analysis, routine, designator.items[0]), str(designator.items[2]).lower()
+            self.facts,
+            object_type(analysis, routine, designator.items[0]),
+            str(designator.items[2]).lower(),
         )
         held = self.handed_object(designator.items[0])
         if not targets:
@@ -377,16 +492,30 @@ class _ArrayUses:
             self.calls.add(procedure)
             self.may_write(procedure, arguments, int(object_first))
             callee = procedure_of(analysis, procedure)
-            first = callee.scope.bindings.get(callee.arguments[0]) if callee is not None and callee.arguments else None
+            first = (
+                callee.scope.bindings.get(callee.arguments[0])
+                if callee is not None and callee.arguments
+                else None
+            )
             if object_first and (first is None or first.intent != "in"):
                 self.written.update(held)
 
     def handed_object(self, name: Base) -> set[str]:
         """The arrays of an object that a type-bound procedure is called through, which it hands to the procedure."""
-        binding = self.analysis._binding(self.routine.scope, name) if kind_of(name) == "Name" else None
-        if binding is None or binding.rank or DERIVED_TYPE.fullmatch(str(binding.dtype).lower()) is None:
+        binding = (
+            self.analysis._binding(self.routine.scope, name)
+            if kind_of(name) == "Name"
+            else None
+        )
+        if (
+            binding is None
+            or binding.rank
+            or DERIVED_TYPE.fullmatch(str(binding.dtype).lower()) is None
+        ):
             return set()
-        held = array_components(self.analysis, self.routine.scope, binding, self.routine.scope)
+        held = array_components(
+            self.analysis, self.routine.scope, binding, self.routine.scope
+        )
         for array in held:
             self.arrays.setdefault(array.root, array)
         return {array.root for array in held}
@@ -401,7 +530,9 @@ class _ArrayUses:
                 self.whole_arguments(reference.items[1])
                 self._bound_call(reference.items[0], reference.items[1])
         # A reference with arguments reads as an element of an array, one without as the constructor of a type.
-        for reference in walk(node, (Part_Ref, Function_Reference, Structure_Constructor)):
+        for reference in walk(
+            node, (Part_Ref, Function_Reference, Structure_Constructor)
+        ):
             if kind_of(reference.items[0]) not in FUNCTION_NAMES:
                 continue
             candidates = analysis._candidates(scope, reference.items[0]) or ()
@@ -440,7 +571,11 @@ class _ArrayUses:
                 access = _whole_field(self.analysis, self.routine, ref)
                 if access is not None:
                     self.moved.add(id(ref.items[0]))
-            if access is not None and access.binding.rank and getattr(access.root_binding, "rank", 0) == 0:
+            if (
+                access is not None
+                and access.binding.rank
+                and getattr(access.root_binding, "rank", 0) == 0
+            ):
                 self.arrays[access.binding.root] = access.binding
                 if id(ref) not in self.passed:
                     self.elsewhere.add(access.binding.root)
@@ -453,11 +588,18 @@ class _ArrayUses:
             ):
                 # Which list it is, the statements decide as they run: see ``through_tables``.
                 continue
-            elif access is not None and "element_field" in access.binding.attributes:
+            elif (
+                access is not None
+                and "element_field" in access.binding.attributes
+            ):
                 # One field of the elements of an array of derived type: that field, not the whole array.
                 first = ref.items[0]
-                owner = first.items[0] if kind_of(first) == "Part_Ref" else first
-                self.arrays[access.binding.root] = spelled_field(access.binding, owner)
+                owner = (
+                    first.items[0] if kind_of(first) == "Part_Ref" else first
+                )
+                self.arrays[access.binding.root] = spelled_field(
+                    access.binding, owner
+                )
                 self.elsewhere.add(access.binding.root)
                 self.moved.add(id(owner))
 
@@ -466,7 +608,12 @@ class _ArrayUses:
         skipped = {*inquired, *self.moved}
         for name in walk(node, Name):
             binding = self.binding_of(name)
-            if binding is not None and binding.rank and id(name) not in skipped and id(name) not in self.others:
+            if (
+                binding is not None
+                and binding.rank
+                and id(name) not in skipped
+                and id(name) not in self.others
+            ):
                 self.arrays[binding.root] = spelled_binding(binding, name)
                 if id(name) not in self.passed:
                     self.elsewhere.add(binding.root)
@@ -479,7 +626,9 @@ class _ArrayUses:
         for statement in walk(node, Assignment_Stmt):
             if kind_of(statement.items[0]) == "Name":
                 # An object that is assigned whole gets its arrays anew, with whatever shapes the other has.
-                self.released.update(binding.root for binding in self.held_by(statement.items[0]))
+                self.released.update(
+                    binding.root for binding in self.held_by(statement.items[0])
+                )
 
     def scan(self, node: Base) -> None:
         """Note what one statement, or one construct with all it holds, does with arrays."""
@@ -493,7 +642,12 @@ class _ArrayUses:
     def found(self) -> ArrayUses:
         named = set(self.arrays)
         return ArrayUses(
-            self.arrays, self.calls, self.elsewhere, self.written & named, self.released & named, self.sections & named
+            self.arrays,
+            self.calls,
+            self.elsewhere,
+            self.written & named,
+            self.released & named,
+            self.sections & named,
         )
 
 
@@ -508,12 +662,23 @@ def _associated(
         if kind_of(argument) == "Actual_Arg_Spec":
             formal, value = str(argument.items[0]).lower(), argument.items[1]
         else:
-            formal = callee.arguments[position] if callee is not None and position < len(callee.arguments) else None
+            formal = (
+                callee.arguments[position]
+                if callee is not None and position < len(callee.arguments)
+                else None
+            )
             value = argument
-        yield value, callee.scope.bindings.get(formal) if callee is not None and formal is not None else None
+        yield (
+            value,
+            callee.scope.bindings.get(formal)
+            if callee is not None and formal is not None
+            else None,
+        )
 
 
-def associated_array(analysis: SourceEffects, routine: Routine, name: Base) -> Binding | None:
+def associated_array(
+    analysis: SourceEffects, routine: Routine, name: Base
+) -> Binding | None:
     """The array that a name of a procedure stands for as an associate name where it stands; None for another.
 
     An associate name whose selector is an array, named whole, stands for
@@ -524,20 +689,27 @@ def associated_array(analysis: SourceEffects, routine: Routine, name: Base) -> B
     spelled = str(name).lower()
     inner = name
     for construct in ancestors(name):
-        if kind_of(construct) == "Associate_Construct" and inner is not construct.content[0]:
+        if (
+            kind_of(construct) == "Associate_Construct"
+            and inner is not construct.content[0]
+        ):
             for association in walk(construct.content[0], Association):
                 local, _arrow, selector = association.items
                 if str(local).lower() != spelled:
                     continue
                 if kind_of(selector) != "Name":
                     return None
-                binding = analysis._binding(routine.scope, selector) or associated_array(analysis, routine, selector)
+                binding = analysis._binding(
+                    routine.scope, selector
+                ) or associated_array(analysis, routine, selector)
                 return binding if binding is not None and binding.rank else None
         inner = construct
     return None
 
 
-def array_uses(facts: ExportFacts, routine: Routine, nodes: Sequence[Base]) -> ArrayUses:
+def array_uses(
+    facts: ExportFacts, routine: Routine, nodes: Sequence[Base]
+) -> ArrayUses:
     """The arrays ``nodes`` name, the procedures they call, and the arrays that are used outside a call.
 
     A whole array that is an actual argument is the called procedure's
@@ -569,7 +741,9 @@ class TableUses(NamedTuple):
     references: set[int]
 
 
-def through_tables(analysis: SourceEffects, routine: Routine, nodes: Sequence[Base]) -> TableUses:
+def through_tables(
+    analysis: SourceEffects, routine: Routine, nodes: Sequence[Base]
+) -> TableUses:
     """The fields that statements reach through an array component of an element of an array of derived type.
 
     ``faces(i, j)%points(k)%flux``: each element of ``faces`` has a list of
@@ -585,7 +759,9 @@ def through_tables(analysis: SourceEffects, routine: Routine, nodes: Sequence[Ba
     assigned = False
     references: set[int] = set()
     for node in nodes:
-        targets = {id(statement.items[0]) for statement in walk(node, Assignment_Stmt)}
+        targets = {
+            id(statement.items[0]) for statement in walk(node, Assignment_Stmt)
+        }
         for reference in walk(node, Data_Ref):
             parts = reference.items
             if (
@@ -596,22 +772,37 @@ def through_tables(analysis: SourceEffects, routine: Routine, nodes: Sequence[Ba
             ):
                 continue
             # One point of the list, or all of them.
-            listed = parts[1].items[0] if kind_of(parts[1]) == "Part_Ref" else parts[1]
+            listed = (
+                parts[1].items[0]
+                if kind_of(parts[1]) == "Part_Ref"
+                else parts[1]
+            )
             if kind_of(listed) != "Name":
                 continue
             table = analysis._binding(routine.scope, parts[0].items[0])
             if table is None or not table.rank:
                 continue
-            component = member_of(analysis, table.declaring_scope or routine.scope, table.dtype, str(listed).lower())
+            component = member_of(
+                analysis,
+                table.declaring_scope or routine.scope,
+                table.dtype,
+                str(listed).lower(),
+            )
             if component is None:
                 continue
             list_type, flags, list_rank, defining = component
             if list_rank != 1 or not flags & {"pointer", "allocatable"}:
                 continue
-            field = member_of(analysis, defining, list_type, str(parts[2]).lower())
+            field = member_of(
+                analysis, defining, list_type, str(parts[2]).lower()
+            )
             if field is None or field[2] or not _LIST_FIELD.match(field[0]):
                 continue
-            key = str(parts[0].items[0]).lower(), str(listed).lower(), str(parts[2]).lower()
+            key = (
+                str(parts[0].items[0]).lower(),
+                str(listed).lower(),
+                str(parts[2]).lower(),
+            )
             found[key] = {
                 "table": str(parts[0].items[0]),
                 "rank": table.rank,
@@ -621,11 +812,16 @@ def through_tables(analysis: SourceEffects, routine: Routine, nodes: Sequence[Ba
             }
             assigned = assigned or id(reference) in targets
             references.add(id(reference))
-    return TableUses([found[key] for key in sorted(found)], assigned, references)
+    return TableUses(
+        [found[key] for key in sorted(found)], assigned, references
+    )
 
 
 def fields_inside(
-    analysis: SourceEffects, routine: Routine, nodes: Sequence[Base], covered: Collection[int] = frozenset()
+    analysis: SourceEffects,
+    routine: Routine,
+    nodes: Sequence[Base],
+    covered: Collection[int] = frozenset(),
 ) -> list[str]:
     """The fields of elements of arrays of derived type that statements reach in a way no array item records.
 
@@ -662,11 +858,16 @@ def fields_inside(
             ):
                 # So it does for an array that is a component of one object.
                 continue
-            found.update(name for name, _whole in fields_reached(analysis, routine, reference))
+            found.update(
+                name
+                for name, _whole in fields_reached(analysis, routine, reference)
+            )
     return sorted(found)
 
 
-def fields_reached(analysis: SourceEffects, routine: Routine, reference: Base) -> list[tuple[str, bool]]:
+def fields_reached(
+    analysis: SourceEffects, routine: Routine, reference: Base
+) -> list[tuple[str, bool]]:
     """The numeric components that a reference goes through or ends in, each as ``type%component``.
 
     With each comes whether it is an array that one object holds
@@ -677,20 +878,39 @@ def fields_reached(analysis: SourceEffects, routine: Routine, reference: Base) -
     type of the elements.
     """
     found: list[tuple[str, bool]] = []
-    parts = [part.items[0] if kind_of(part) == "Part_Ref" else part for part in reference.items]
-    owner = analysis._binding(routine.scope, parts[0]) if kind_of(parts[0]) == "Name" else None
+    parts = [
+        part.items[0] if kind_of(part) == "Part_Ref" else part
+        for part in reference.items
+    ]
+    owner = (
+        analysis._binding(routine.scope, parts[0])
+        if kind_of(parts[0]) == "Name"
+        else None
+    )
     if owner is None:
         return found
-    dtype, rank, scope = str(owner.dtype), owner.rank, owner.declaring_scope or routine.scope
+    dtype, rank, scope = (
+        str(owner.dtype),
+        owner.rank,
+        owner.declaring_scope or routine.scope,
+    )
     for part in parts[1:]:
-        member = member_of(analysis, scope, dtype, str(part).lower()) if kind_of(part) == "Name" else None
+        member = (
+            member_of(analysis, scope, dtype, str(part).lower())
+            if kind_of(part) == "Name"
+            else None
+        )
         if member is None:
             break
         member_type, _flags, member_rank, member_scope = member
         if (rank or member_rank) and _NUMERIC_COMPONENT.match(member_type):
             typename = DERIVED_TYPE.fullmatch(dtype.lower())
             # A field of elements goes by the type of the elements, as the entries that bind one say it.
-            declared = typename[1] if rank and typename else declaring_type(analysis, scope, dtype, str(part).lower())
+            declared = (
+                typename[1]
+                if rank and typename
+                else declaring_type(analysis, scope, dtype, str(part).lower())
+            )
             if declared is not None and typename:
                 found.append((f"{declared}%{str(part).lower()}", not rank))
         dtype, rank, scope = member_type, rank or member_rank, member_scope
@@ -723,19 +943,29 @@ def same_fields(analysis: SourceEffects, access: ComponentAccess) -> list[str]:
     )
 
 
-def _whole_field(analysis: SourceEffects, routine: Routine, reference: Base) -> ComponentAccess | None:
+def _whole_field(
+    analysis: SourceEffects, routine: Routine, reference: Base
+) -> ComponentAccess | None:
     """What ``objects%field`` accesses, for a rank-one array of derived type and a field of its elements."""
-    if len(reference.items) != 2 or any(kind_of(item) != "Name" for item in reference.items):
+    if len(reference.items) != 2 or any(
+        kind_of(item) != "Name" for item in reference.items
+    ):
         return None
     binding = analysis._binding(routine.scope, reference.items[0])
     if binding is None or binding.rank != 1:
         return None
-    return known_access(analysis, routine.scope, Data_Ref(f"{reference.items[0]}(1) % {reference.items[1]}"))
+    return known_access(
+        analysis,
+        routine.scope,
+        Data_Ref(f"{reference.items[0]}(1) % {reference.items[1]}"),
+    )
 
 
 def spelled_binding(binding: Binding, name: Base) -> Binding:
     """The binding under the name the source gives the array here: a USE may have renamed it."""
-    if binding.name.lower() == str(name).lower() or hasattr(binding, "component_object"):
+    if binding.name.lower() == str(name).lower() or hasattr(
+        binding, "component_object"
+    ):
         return binding
     return replace(binding, name=str(name))
 
@@ -744,9 +974,15 @@ def spelled_field(binding: Binding, owner: Base) -> Binding:
     """The binding of a field of the elements of an array of derived type, under the name the source gives that
     array here: a USE may have renamed it. ``owner`` is what the reference to the field begins with."""
     array = binding.component_object
-    if kind_of(owner) != "Name" or "%" in array.name or array.name.lower() == str(owner).lower():
+    if (
+        kind_of(owner) != "Name"
+        or "%" in array.name
+        or array.name.lower() == str(owner).lower()
+    ):
         return binding
-    spelled = replace(binding, name=str(owner) + binding.name[len(array.name) :])
+    spelled = replace(
+        binding, name=str(owner) + binding.name[len(array.name) :]
+    )
     spelled.component_object = replace(array, name=str(owner))
     return spelled
 
@@ -772,16 +1008,32 @@ def touched_arrays(
             # All the code does with the array is pass it whole to procedures.
             "handed": root not in elsewhere,
             # Handed as a section: only a procedure with entries sees to it.
-            **({"section": True} if root in sections and root not in elsewhere else {}),
+            **(
+                {"section": True}
+                if root in sections and root not in elsewhere
+                else {}
+            ),
             # What must hold for the array to exist when the statements start: for a field of the
             # elements of an array of derived type, of that array.
-            **({"object": binding.component_object.name} if "element_field" in binding.attributes else {}),
+            **(
+                {"object": binding.component_object.name}
+                if "element_field" in binding.attributes
+                else {}
+            ),
             "exists": sorted(
                 EXISTS[name]
-                for name in (binding.component_object if "element_field" in binding.attributes else binding).attributes
+                for name in (
+                    binding.component_object
+                    if "element_field" in binding.attributes
+                    else binding
+                ).attributes
                 if name in EXISTS
             ),
-            "access": "release" if root in released else "write" if root in written else "read",
+            "access": "release"
+            if root in released
+            else "write"
+            if root in written
+            else "read",
         }
         for root, binding in sorted(arrays.items())
     ]

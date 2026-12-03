@@ -33,7 +33,9 @@ class MisplacedArgument(Exception):
 
 def keyword_of(actual: Base) -> str | None:
     """The keyword of an actual argument as it is written, or None for a positional one."""
-    return str(actual.items[0]) if kind_of(actual) == "Actual_Arg_Spec" else None
+    return (
+        str(actual.items[0]) if kind_of(actual) == "Actual_Arg_Spec" else None
+    )
 
 
 def sole_actual(argument_list: Base | None, keyword: str) -> Base | None:
@@ -47,7 +49,9 @@ def sole_actual(argument_list: Base | None, keyword: str) -> Base | None:
     return actuals[0].items[1] if written.lower() == keyword else None
 
 
-def by_dummy(dummies: Sequence[str], actuals: Sequence[Base]) -> dict[str, Base]:
+def by_dummy(
+    dummies: Sequence[str], actuals: Sequence[Base]
+) -> dict[str, Base]:
     """The actual arguments by the dummy each is for, in the order they are written.
 
     Positional arguments are for the dummies in their order and precede those

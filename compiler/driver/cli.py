@@ -28,7 +28,9 @@ def _parse_args() -> argparse.Namespace:
         prog="python -m compiler",
         description="Generate CUDA / C++ / Fortran code from a Fortran stencil kernel.",
     )
-    parser.add_argument("--input", "-i", metavar="FILE", help="Input Fortran source file.")
+    parser.add_argument(
+        "--input", "-i", metavar="FILE", help="Input Fortran source file."
+    )
     parser.add_argument(
         "--kernel",
         "-k",
@@ -46,7 +48,9 @@ def _parse_args() -> argparse.Namespace:
         help="Emit the versioned common memory runtime and build manifest; no input required.",
     )
     parser.add_argument(
-        "--json", action="store_true", help="Print candidate eligibility or generation results as JSON."
+        "--json",
+        action="store_true",
+        help="Print candidate eligibility or generation results as JSON.",
     )
     parser.add_argument(
         "--output-dir",
@@ -70,7 +74,9 @@ def _parse_args() -> argparse.Namespace:
         "and addressing (default).",
     )
     parser.add_argument(
-        "--schedule", choices=("source", "auto"), help="Axis policy (default: auto at level 1, source at 0)."
+        "--schedule",
+        choices=("source", "auto"),
+        help="Axis policy (default: auto at level 1, source at 0).",
     )
     parser.add_argument(
         "--indexing",
@@ -86,12 +92,17 @@ def _parse_args() -> argparse.Namespace:
         "legality, and memory operations.",
     )
     parser.add_argument(
-        "--host-threads", type=int, default=4, help="Total host-thread budget, including GPU coordination."
+        "--host-threads",
+        type=int,
+        default=4,
+        help="Total host-thread budget, including GPU coordination.",
     )
     args = parser.parse_args()
     if args.emit_scoped_runtime:
         if args.input or args.kernel or args.list_candidates:
-            parser.error("--emit-scoped-runtime cannot be combined with input, kernel, or candidate listing")
+            parser.error(
+                "--emit-scoped-runtime cannot be combined with input, kernel, or candidate listing"
+            )
     elif not args.input:
         parser.error("--input is required unless --emit-scoped-runtime is used")
     elif not args.list_candidates and not args.kernel:
@@ -106,7 +117,9 @@ def _offload_config(args: argparse.Namespace) -> OffloadConfig:
         raise CompilationError(str(error)) from error
 
 
-def _list_candidates(source_file: Path, args: argparse.Namespace, options: CompilerOptions) -> None:
+def _list_candidates(
+    source_file: Path, args: argparse.Namespace, options: CompilerOptions
+) -> None:
     # A configuration the arguments do not allow is an error of the command, not a reason of each candidate.
     config = _offload_config(args)
     records: list[dict[str, str | int | bool | None]] = []
@@ -116,7 +129,12 @@ def _list_candidates(source_file: Path, args: argparse.Namespace, options: Compi
             try:
                 function = lower_file(source_file, candidate.qualified_name)
                 function, plan = prepare_function(function, options=options)
-                generate_sources(function, plan, common_header=args.common_header, offload_config=config)
+                generate_sources(
+                    function,
+                    plan,
+                    common_header=args.common_header,
+                    offload_config=config,
+                )
             except CompilationError as error:
                 reason = str(error)
         records.append(
@@ -135,7 +153,11 @@ def _list_candidates(source_file: Path, args: argparse.Namespace, options: Compi
         print(json.dumps(records, indent=2))
     else:
         for record in records:
-            status = "supported" if record["supported"] else f"rejected: {record['reason']}"
+            status = (
+                "supported"
+                if record["supported"]
+                else f"rejected: {record['reason']}"
+            )
             print(f"{record['qualified_name']}: {status}")
 
 
@@ -149,8 +171,17 @@ def main() -> None:
         output_dir.mkdir(parents=True, exist_ok=True)
         for name, content in outputs.items():
             (output_dir / name).write_text(content, encoding="utf-8")
-        report = {"supported": True, "reason": None, "outputs": list(outputs), "runtime": manifest}
-        print(json.dumps(report, indent=2) if args.json else f"Generated shared memory runtime in {output_dir}/")
+        report = {
+            "supported": True,
+            "reason": None,
+            "outputs": list(outputs),
+            "runtime": manifest,
+        }
+        print(
+            json.dumps(report, indent=2)
+            if args.json
+            else f"Generated shared memory runtime in {output_dir}/"
+        )
         return
 
     source_file = Path(args.input).resolve()
@@ -172,11 +203,21 @@ def main() -> None:
             offload_config=_offload_config(args),
             common_header=args.common_header,
         )
-        outputs = kernel_entry_outputs(sources, common_header=args.common_header)
+        outputs = kernel_entry_outputs(
+            sources, common_header=args.common_header
+        )
     except CompilationError as error:
         if args.json and not args.list_candidates:
             print(
-                json.dumps({"kernel": args.kernel, "supported": False, "reason": str(error), "outputs": []}, indent=2)
+                json.dumps(
+                    {
+                        "kernel": args.kernel,
+                        "supported": False,
+                        "reason": str(error),
+                        "outputs": [],
+                    },
+                    indent=2,
+                )
             )
         raise SystemExit(f"error: {error}") from None
 
@@ -195,7 +236,12 @@ def main() -> None:
     output_dir = write_kernel_entry(outputs, args.output_dir)
 
     if args.json:
-        print(json.dumps(kernel_entry_report(args.kernel, plan, sources, outputs), indent=2))
+        print(
+            json.dumps(
+                kernel_entry_report(args.kernel, plan, sources, outputs),
+                indent=2,
+            )
+        )
     else:
         print(f"Generated files in {output_dir}/")
         for filename in outputs:

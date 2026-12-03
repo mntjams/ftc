@@ -5,9 +5,16 @@ import pytest
 from compiler.resident.project import ResidentProject, Selection, prepare
 from compiler.resident.reductions import lower_reductions
 from compiler.scopes.resident_entries import export_resident_entries
-from compiler.tests.resident_application_support import fortran_compiler, relax_project, required_fortran
+from compiler.tests.resident_application_support import (
+    fortran_compiler,
+    relax_project,
+    required_fortran,
+)
 
-pytestmark = pytest.mark.skipif(fortran_compiler() is None, reason="GNU Fortran is required for preprocessing")
+pytestmark = pytest.mark.skipif(
+    fortran_compiler() is None,
+    reason="GNU Fortran is required for preprocessing",
+)
 
 
 def test_an_external_procedure_is_prepared_like_a_module_procedure(tmp_path):
@@ -31,14 +38,20 @@ end do
 !$omp end parallel do
 end subroutine
 """)
-    project = ResidentProject((source,), Selection(("$external::relax",), minimum_nests=4))
-    prepared = prepare(project, tmp_path / "prepared", fortran=required_fortran())
+    project = ResidentProject(
+        (source,), Selection(("$external::relax",), minimum_nests=4)
+    )
+    prepared = prepare(
+        project, tmp_path / "prepared", fortran=required_fortran()
+    )
     # The stencil, and the three nests of the sum; the directives are gone as in a module procedure.
     assert prepared["selection"] == {"entries": 3, "nests": 4, "rejected": []}
     text = (tmp_path / "prepared/sources/legacy.f90").read_text()
     assert "!$omp" not in text
     assert text.count("call resident_require(fort_device_run(") == 3
-    assert [(row["procedure"], row["compiled"]) for row in prepared["reductions"]] == [("$external::relax", True)]
+    assert [
+        (row["procedure"], row["compiled"]) for row in prepared["reductions"]
+    ] == [("$external::relax", True)]
 
 
 def test_the_passes_find_external_procedures_and_named_main_programs():
@@ -72,7 +85,10 @@ end subroutine
 """
 
     def found(*patterns):
-        return [record["procedure"] for record in lower_reductions(source, patterns)[1]]
+        return [
+            record["procedure"]
+            for record in lower_reductions(source, patterns)[1]
+        ]
 
     assert found("$program::drive") == ["$program::drive"]
     assert found("$program::drive::inside") == ["$program::drive::inside"]
@@ -81,31 +97,45 @@ end subroutine
 
 
 def test_a_main_program_with_its_time_loop_is_prepared(tmp_path):
-    prepared = prepare(relax_project(), tmp_path / "prepared", fortran=required_fortran())
+    prepared = prepare(
+        relax_project(), tmp_path / "prepared", fortran=required_fortran()
+    )
     # Three initial assignments in one entry, the sweep, the three nests of each maximum (in the
     # program and in the external procedure), the copy and the scaling.
     assert prepared["selection"] == {"entries": 8, "nests": 12, "rejected": []}
-    assert [(row["procedure"], row["compiled"]) for row in prepared["reductions"]] == [
+    assert [
+        (row["procedure"], row["compiled"]) for row in prepared["reductions"]
+    ] == [
         ("$external::damp", True),
         ("$program::relax", True),
     ]
-    assert [(row["procedure"], row["lowered"]) for row in prepared["array_statements"]] == [
+    assert [
+        (row["procedure"], row["lowered"])
+        for row in prepared["array_statements"]
+    ] == [
         ("$external::damp", True),
         *[("$program::relax", True)] * 4,
     ]
     # The directives before the output and the deallocation answer for the host statements there. The one
     # cell that a plain statement sets inside the loop gets its access generated.
-    assert [(item["text"], item["arrays"], item["access"]) for item in prepared["audit"]] == [
-        ("u(n, n) = 0.5_rp * (u(n, n) + v(n - 1, n))", ["u", "v"], "arrays")
-    ]
+    assert [
+        (item["text"], item["arrays"], item["access"])
+        for item in prepared["audit"]
+    ] == [("u(n, n) = 0.5_rp * (u(n, n) + v(n - 1, n))", ["u", "v"], "arrays")]
     text = (tmp_path / "prepared/sources/relax.f90").read_text()
-    sweeps = text[text.index("do sweep = 1, sweeps") : text.index("open(newunit=unit")]
+    sweeps = text[
+        text.index("do sweep = 1, sweeps") : text.index("open(newunit=unit")
+    ]
     # The host runs the sweep loop; the nests in its body are entries.
     assert sweeps.count("call resident_require(fort_device_run(") >= 3
     statement = sweeps.index("u(n, n) = 0.5_rp * (u(n, n) + v(n-1, n))")
-    cell = sweeps[sweeps.rindex("fort_host = resident%active", 0, statement) : statement]
+    cell = sweeps[
+        sweeps.rindex("fort_host = resident%active", 0, statement) : statement
+    ]
     # v is only read there; u is read and changed, so the host takes it before the statement.
-    assert cell.index("resident%held(v)") < cell.index("call resident%host_takes([ &")
+    assert cell.index("resident%held(v)") < cell.index(
+        "call resident%host_takes([ &"
+    )
     assert "call damp(u, n, top)" in sweeps
     # An external procedure's dummies get no TARGET: its callers have no interface to learn it from.
     damp = text[text.index("subroutine damp") :]
@@ -142,11 +172,19 @@ do step = 1, 3
 end do
 end program
 """)
-    exported = export_resident_entries([source], ["$program::drive"], tmp_path / "exported")
-    (call,) = (item for item in exported["host_statements"] if item["kind"] == "Call_Stmt")
+    exported = export_resident_entries(
+        [source], ["$program::drive"], tmp_path / "exported"
+    )
+    (call,) = (
+        item
+        for item in exported["host_statements"]
+        if item["kind"] == "Call_Stmt"
+    )
     # The procedure only reads its array, so the call needs no more of it than a call in a procedure would.
     assert call["calls"] == ["helpers::show"]
-    assert [(row["name"], row["access"]) for row in call["arrays"]] == [("b", "read")]
+    assert [(row["name"], row["access"]) for row in call["arrays"]] == [
+        ("b", "read")
+    ]
 
 
 def test_an_accumulation_inside_a_loop_is_rewritten_only_where_its_order_is_stated():
@@ -177,8 +215,12 @@ end module
     text, records = lower_reductions(source.format(marker=""), ["sums::rows"])
     assert text == source.format(marker="")
     assert not any("tag" in record for record in records)
-    text, records = lower_reductions(source.format(marker="!$fort reduction(+: total)"), ["sums::rows"])
-    assert [record["variables"] for record in records if "tag" in record] == [["total"]]
+    text, records = lower_reductions(
+        source.format(marker="!$fort reduction(+: total)"), ["sums::rows"]
+    )
+    assert [record["variables"] for record in records if "tag" in record] == [
+        ["total"]
+    ]
     # The count of a row stays the statement it was.
     assert "if (a(i,j) > 0) count = count + 1" in text
     assert "total = total + fort_red1_q1(fort_red1_slot)" in text

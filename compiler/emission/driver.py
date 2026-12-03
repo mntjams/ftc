@@ -5,7 +5,10 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-from compiler.emission.numerical_contract import NumericalContract, numerical_build_contract
+from compiler.emission.numerical_contract import (
+    NumericalContract,
+    numerical_build_contract,
+)
 from compiler.ir import CompilationError, FunctionIR
 
 if TYPE_CHECKING:
@@ -20,7 +23,9 @@ class GeneratedSources:
 
     artifacts: dict[str, str]
     scoped: ScopedSourcesReport
-    numerical_contract: NumericalContract = field(default_factory=numerical_build_contract)
+    numerical_contract: NumericalContract = field(
+        default_factory=numerical_build_contract
+    )
 
 
 def generate_sources(
@@ -34,10 +39,16 @@ def generate_sources(
     import json
 
     from compiler.emission.common.resources import read_scoped_runtime
-    from compiler.emission.cuda.scoped import CUDA_SOURCE, FORTRAN_SOURCE, generate_scoped
+    from compiler.emission.cuda.scoped import (
+        CUDA_SOURCE,
+        FORTRAN_SOURCE,
+        generate_scoped,
+    )
 
     if any(character in common_header for character in ('"', "\n", "\r")):
-        raise CompilationError("Common header filename cannot contain quotes or newlines")
+        raise CompilationError(
+            "Common header filename cannot contain quotes or newlines"
+        )
     artifacts, runtime = read_scoped_runtime()
     shared = generate_scoped(function, plan, offload_config, common_header)
     artifacts.update(
@@ -47,4 +58,6 @@ def generate_sources(
             "scoped-runtime.json": json.dumps(runtime, indent=2) + "\n",
         }
     )
-    return GeneratedSources(artifacts=artifacts, scoped={**shared.report, "runtime": runtime})
+    return GeneratedSources(
+        artifacts=artifacts, scoped={**shared.report, "runtime": runtime}
+    )

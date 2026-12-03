@@ -234,7 +234,9 @@ project = ResidentProject(
         src / "diagnostics.f90",
         src / "main.f90",
     ),
-    selection=Selection(("stepper::diffuse", "stepper::store", "boundaries::*"), minimum_nests=2),
+    selection=Selection(
+        ("stepper::diffuse", "stepper::store", "boundaries::*"), minimum_nests=2
+    ),
     defines=("DOUBLE",),
 )
 prepared = prepare(project, out / "prepared", fortran="gfortran")
@@ -846,7 +848,11 @@ comparisons `<expression> == <integer constant>`, bounds such as
 negation (`.not. buoyant`):
 
 ```python
-Selection("faces", ("boundaries::apply",), assume=("kind(west) == PERIODIC", "kind(east) == PERIODIC"))
+Selection(
+    "faces",
+    ("boundaries::apply",),
+    assume=("kind(west) == PERIODIC", "kind(east) == PERIODIC"),
+)
 ```
 
 Each procedure of the selection then gets a second version of its body with

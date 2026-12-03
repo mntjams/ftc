@@ -322,7 +322,12 @@ def cuda_runtime_executable(tmp_path_factory):
         pytest.skip("CUDA toolkit unavailable")
     directory = tmp_path_factory.mktemp("scoped_cuda")
     objects = []
-    for name, code in (("producer", PRODUCER), ("consumer", CONSUMER), ("main", MAIN), ("runtime", None)):
+    for name, code in (
+        ("producer", PRODUCER),
+        ("consumer", CONSUMER),
+        ("main", MAIN),
+        ("runtime", None),
+    ):
         source = directory / (name + ".cu")
         if code is not None:
             source.write_text(code)
@@ -344,34 +349,53 @@ def cuda_runtime_executable(tmp_path_factory):
         ]
         if name == "runtime":
             command.insert(1, "-DFORT_SCOPE_TEST_FAULTS")
-        result = subprocess.run(command, capture_output=True, text=True, timeout=120)
+        result = subprocess.run(
+            command, capture_output=True, text=True, timeout=120
+        )
         assert result.returncode == 0, result.stdout + result.stderr
         objects.append(str(target))
     result = subprocess.run(
-        [nvcc, "-ccbin", host, *objects, "-o", str(directory / "run")], capture_output=True, text=True, timeout=60
+        [nvcc, "-ccbin", host, *objects, "-o", str(directory / "run")],
+        capture_output=True,
+        text=True,
+        timeout=60,
     )
     assert result.returncode == 0, result.stderr
     return directory / "run"
 
 
 @pytest.mark.cuda
-@pytest.mark.parametrize("mode", ["chain", "sections", "coalesced-stencil", "invocation-reuse", "lazy"])
+@pytest.mark.parametrize(
+    "mode",
+    ["chain", "sections", "coalesced-stencil", "invocation-reuse", "lazy"],
+)
 def test_scoped_cuda_public_consumers(cuda_runtime_executable, mode):
-    result = subprocess.run([str(cuda_runtime_executable), mode], capture_output=True, text=True, timeout=30)
+    result = subprocess.run(
+        [str(cuda_runtime_executable), mode],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
     if result.returncode == 77:
         pytest.skip(result.stderr.strip())
     assert result.returncode == 0, result.stdout + result.stderr
 
 
 @pytest.mark.cuda
-def test_native_only_and_empty_scope_with_cuda_devices_hidden(cuda_runtime_executable):
+def test_native_only_and_empty_scope_with_cuda_devices_hidden(
+    cuda_runtime_executable,
+):
     import os
 
     result = subprocess.run(
         [str(cuda_runtime_executable), "lazy"],
         capture_output=True,
         text=True,
-        env={**os.environ, "CUDA_VISIBLE_DEVICES": "", "FORT_RUNTIME_TRACE": "1"},
+        env={
+            **os.environ,
+            "CUDA_VISIBLE_DEVICES": "",
+            "FORT_RUNTIME_TRACE": "1",
+        },
         timeout=30,
     )
     assert result.returncode == 0, result.stdout + result.stderr
@@ -380,7 +404,9 @@ def test_native_only_and_empty_scope_with_cuda_devices_hidden(cuda_runtime_execu
 
 @pytest.mark.cuda
 @pytest.mark.parametrize("mode", ["close-publication", "publish-boundary"])
-def test_close_combines_stream_ordered_retirement_without_delaying_host_boundary(cuda_runtime_executable, mode):
+def test_close_combines_stream_ordered_retirement_without_delaying_host_boundary(
+    cuda_runtime_executable, mode
+):
     import os
     import re
 
@@ -391,21 +417,37 @@ def test_close_combines_stream_ordered_retirement_without_delaying_host_boundary
         env={**os.environ, "FORT_RUNTIME_TRACE": "1"},
         timeout=30,
     )
-    (cuda_runtime_executable.parent / (mode + ".stdout")).write_text(result.stdout)
-    (cuda_runtime_executable.parent / (mode + ".stderr")).write_text(result.stderr)
+    (cuda_runtime_executable.parent / (mode + ".stdout")).write_text(
+        result.stdout
+    )
+    (cuda_runtime_executable.parent / (mode + ".stderr")).write_text(
+        result.stderr
+    )
     if result.returncode == 77:
         pytest.skip(result.stderr.strip())
     assert result.returncode == 0, result.stdout + result.stderr
     expected = int(re.search(r"expected waits: (\d+)", result.stdout)[1])
-    boundary_waits = int(re.search(r"observed boundary waits: (\d+)", result.stdout)[1])
+    boundary_waits = int(
+        re.search(r"observed boundary waits: (\d+)", result.stdout)[1]
+    )
     completions = [
         json.loads(line.removeprefix("FORT_SCOPED evidence "))
         for line in result.stderr.splitlines()
         if line.startswith("FORT_SCOPED evidence ")
     ]
-    (completion,) = [event for event in completions if event["event"] == "completion_statistics"]
+    (completion,) = [
+        event
+        for event in completions
+        if event["event"] == "completion_statistics"
+    ]
     assert completion["complete"]
     assert completion["event_waits"] == boundary_waits
     assert completion["stream_waits"] == expected - boundary_waits
-    assert len(re.findall(r"^FORT_SCOPED wait ", result.stderr, re.MULTILINE)) == expected
-    assert len(re.findall(r"^FORT_SCOPED download ", result.stderr, re.MULTILINE)) == 2
+    assert (
+        len(re.findall(r"^FORT_SCOPED wait ", result.stderr, re.MULTILINE))
+        == expected
+    )
+    assert (
+        len(re.findall(r"^FORT_SCOPED download ", result.stderr, re.MULTILINE))
+        == 2
+    )

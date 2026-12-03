@@ -8,7 +8,10 @@ import pytest
 
 from compiler.resident.build import build
 from compiler.resident.project import ResidentProject, Selection, prepare
-from compiler.tests.resident_application_support import cuda_toolchain, required_fortran
+from compiler.tests.resident_application_support import (
+    cuda_toolchain,
+    required_fortran,
+)
 
 FLOW = """module flow
 implicit none
@@ -78,9 +81,14 @@ def _audit(tmp_path, **options):
     source = tmp_path / "flow.f90"
     source.write_text(FLOW)
     prepared = prepare(
-        ResidentProject((source,), Selection(SELECTED), **options), tmp_path / "prepared", fortran=required_fortran()
+        ResidentProject((source,), Selection(SELECTED), **options),
+        tmp_path / "prepared",
+        fortran=required_fortran(),
     )
-    return {(item["procedure"], item["text"]): (item["access"], item["arrays"]) for item in prepared["audit"]}
+    return {
+        (item["procedure"], item["text"]): (item["access"], item["arrays"])
+        for item in prepared["audit"]
+    }
 
 
 def test_a_function_referenced_without_arguments_is_a_call(tmp_path):
@@ -90,10 +98,15 @@ def test_a_function_referenced_without_arguments_is_a_call(tmp_path):
     assert audit["flow::stage", "w(2) = total()"] == ("leave", ["w"])
 
 
-def test_an_array_a_statement_only_reads_comes_back_before_its_calls_and_the_stay_goes_on(tmp_path):
+def test_an_array_a_statement_only_reads_comes_back_before_its_calls_and_the_stay_goes_on(
+    tmp_path,
+):
     audit = _audit(tmp_path)
     # beta(k) is read for the argument before axpy runs; u and w are axpy's.
-    assert audit["flow::stage", "CALL axpy(u, w, beta(k))"] == ("arrays", ["beta"])
+    assert audit["flow::stage", "CALL axpy(u, w, beta(k))"] == (
+        "arrays",
+        ["beta"],
+    )
 
 
 def test_an_array_that_host_code_behind_a_call_reads_ends_the_stay(tmp_path):
@@ -108,7 +121,9 @@ def test_the_values_a_statement_reads_before_its_calls_are_the_newest(tmp_path):
     module, source = tmp_path / "flow.f90", tmp_path / "main.f90"
     module.write_text(FLOW)
     source.write_text(MAIN)
-    project = ResidentProject((module, source), Selection(SELECTED, minimum_nests=3))
+    project = ResidentProject(
+        (module, source), Selection(SELECTED, minimum_nests=3)
+    )
     prepared = prepare(project, tmp_path / "prepared", fortran=fortran)
     binaries = build(
         prepared,
@@ -123,7 +138,11 @@ def test_the_values_a_statement_reads_before_its_calls_are_the_newest(tmp_path):
     )
 
     def run(name):
-        environment = {key: value for key, value in os.environ.items() if not key.startswith("FORT_")}
+        environment = {
+            key: value
+            for key, value in os.environ.items()
+            if not key.startswith("FORT_")
+        }
         environment.update(OMP_NUM_THREADS="2", OMP_DYNAMIC="FALSE")
         result = subprocess.run(
             [str(binaries[name])],
@@ -171,11 +190,15 @@ end module
 """
 
 
-def test_a_section_that_a_dummy_of_assumed_shape_takes_where_it_stands_is_the_procedures(tmp_path):
+def test_a_section_that_a_dummy_of_assumed_shape_takes_where_it_stands_is_the_procedures(
+    tmp_path,
+):
     source = tmp_path / "parts.f90"
     source.write_text(PARTS)
     prepared = prepare(
-        ResidentProject((source,), Selection(("parts::*",))), tmp_path / "prepared", fortran=required_fortran()
+        ResidentProject((source,), Selection(("parts::*",))),
+        tmp_path / "prepared",
+        fortran=required_fortran(),
     )
     audit = {item["text"]: item["access"] for item in prepared["audit"]}
     # double's entry binds the part, or gives the values back first and runs its loop where it cannot: the
@@ -245,7 +268,9 @@ def test_an_array_component_handed_whole_is_the_procedures(tmp_path):
     source = tmp_path / "held.f90"
     source.write_text(HELD)
     prepared = prepare(
-        ResidentProject((source,), Selection(("held::*",))), tmp_path / "prepared", fortran=required_fortran()
+        ResidentProject((source,), Selection(("held::*",))),
+        tmp_path / "prepared",
+        fortran=required_fortran(),
     )
     audit = {item["text"]: item["access"] for item in prepared["audit"]}
     # A component of an object stands in memory as an array does: handed whole, or as a section that a dummy of
@@ -259,7 +284,9 @@ def test_an_array_component_handed_whole_keeps_its_newest_values(tmp_path):
     module, source = tmp_path / "held.f90", tmp_path / "main.f90"
     module.write_text(HELD)
     source.write_text(HELD_MAIN)
-    project = ResidentProject((module, source), Selection(("held::*",), minimum_nests=1))
+    project = ResidentProject(
+        (module, source), Selection(("held::*",), minimum_nests=1)
+    )
     prepared = prepare(project, tmp_path / "prepared", fortran=fortran)
     binaries = build(
         prepared,
@@ -274,7 +301,11 @@ def test_an_array_component_handed_whole_keeps_its_newest_values(tmp_path):
     )
 
     def run(name):
-        environment = {key: value for key, value in os.environ.items() if not key.startswith("FORT_")}
+        environment = {
+            key: value
+            for key, value in os.environ.items()
+            if not key.startswith("FORT_")
+        }
         environment.update(OMP_NUM_THREADS="2", OMP_DYNAMIC="FALSE")
         result = subprocess.run(
             [str(binaries[name])],

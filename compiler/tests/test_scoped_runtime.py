@@ -70,7 +70,11 @@ class Binding(c.Structure):
 class Costs(c.Structure):
     """The base rates a physical-copy calibration is stated against."""
 
-    _fields_ = [("version", c.c_uint32), ("valid", c.c_uint32), ("max_allocation_bytes", c.c_size_t)] + [
+    _fields_ = [
+        ("version", c.c_uint32),
+        ("valid", c.c_uint32),
+        ("max_allocation_bytes", c.c_size_t),
+    ] + [
         (name, c.c_double)
         for name in (
             "cpu_flops",
@@ -104,7 +108,9 @@ def costs():
         setattr(result, name, 1e-9)
     result.h2d_fit_relative_error = result.d2h_fit_relative_error = 0
     result.cpu_flops = result.cpu_bandwidth = 1e8
-    result.gpu_flops = result.gpu_bandwidth = result.h2d_bandwidth = result.d2h_bandwidth = 1e12
+    result.gpu_flops = result.gpu_bandwidth = result.h2d_bandwidth = (
+        result.d2h_bandwidth
+    ) = 1e12
     return result
 
 
@@ -112,7 +118,11 @@ def access(*, read=(), write=(), overwrite=(), flags=0):
     result = Access(flags=flags)
     # Keep coordinate storage alive for the entire foreign call.
     result.references = []
-    for label, boxes in (("read", read), ("write", write), ("overwrite", overwrite)):
+    for label, boxes in (
+        ("read", read),
+        ("write", write),
+        ("overwrite", overwrite),
+    ):
         sections = []
         for lo, hi in boxes:
             lower, upper = (SIZE * len(lo))(*lo), (SIZE * len(hi))(*hi)
@@ -134,7 +144,17 @@ class Scope:
     def check(self, status):
         assert status == 0, self.lib.fort_scope_error().decode()
 
-    def register(self, values, shape, *, identity=1, generation=1, initialized=True, lower=None, defined=None):
+    def register(
+        self,
+        values,
+        shape,
+        *,
+        identity=1,
+        generation=1,
+        initialized=True,
+        lower=None,
+        defined=None,
+    ):
         shape_values = (SIZE * len(shape))(*shape)
         bounds = (c.c_int64 * len(shape))(*(lower or [0] * len(shape)))
         layout = Layout(
@@ -149,27 +169,42 @@ class Scope:
         buffer = TOKEN()
         self.references.extend([values, shape_values, bounds, layout])
         status = self.lib.fort_scope_register(
-            self.handle, identity, generation, c.byref(layout), initialized and defined is None, c.byref(buffer)
+            self.handle,
+            identity,
+            generation,
+            c.byref(layout),
+            initialized and defined is None,
+            c.byref(buffer),
         )
         if defined and not status:
             # Only the defined sections hold values: the host defines them.
             effects = access(write=defined, overwrite=defined)
             self.references.append(effects)
-            status = self.lib.fort_scope_host_begin(self.handle, buffer, c.byref(effects))
+            status = self.lib.fort_scope_host_begin(
+                self.handle, buffer, c.byref(effects)
+            )
             if not status:
                 status = self.lib.fort_scope_host_end(self.handle, buffer)
         return status, buffer
 
     def gpu(self, buffer, effects):
         pointer = c.c_void_p()
-        self.check(self.lib.fort_scope_device_begin(self.handle, buffer, c.byref(effects), c.byref(pointer)))
+        self.check(
+            self.lib.fort_scope_device_begin(
+                self.handle, buffer, c.byref(effects), c.byref(pointer)
+            )
+        )
         return c.cast(pointer, c.POINTER(c.c_double))
 
     def gpu_end(self, buffer):
         self.check(self.lib.fort_scope_device_end(self.handle, buffer))
 
     def cpu_begin(self, buffer, effects):
-        self.check(self.lib.fort_scope_host_begin(self.handle, buffer, c.byref(effects)))
+        self.check(
+            self.lib.fort_scope_host_begin(
+                self.handle, buffer, c.byref(effects)
+            )
+        )
 
     def cpu_end(self, buffer):
         self.check(self.lib.fort_scope_host_end(self.handle, buffer))
@@ -212,11 +247,23 @@ def runtime(tmp_path_factory):
     lib.fort_scope_error.restype = c.c_char_p
     signatures = {
         "create": [c.c_int, c.POINTER(TOKEN)],
-        "register": [TOKEN, TOKEN, TOKEN, c.POINTER(Layout), c.c_int, c.POINTER(TOKEN)],
+        "register": [
+            TOKEN,
+            TOKEN,
+            TOKEN,
+            c.POINTER(Layout),
+            c.c_int,
+            c.POINTER(TOKEN),
+        ],
         "forget_definition": [TOKEN, TOKEN],
         "set_device_budget": [TOKEN, SIZE],
         "layout_get": [TOKEN, TOKEN, c.POINTER(Layout)],
-        "device_begin": [TOKEN, TOKEN, c.POINTER(Access), c.POINTER(c.c_void_p)],
+        "device_begin": [
+            TOKEN,
+            TOKEN,
+            c.POINTER(Access),
+            c.POINTER(c.c_void_p),
+        ],
         "host_begin": [TOKEN, TOKEN, c.POINTER(Access)],
         "device_end": [TOKEN, TOKEN],
         "host_end": [TOKEN, TOKEN],
@@ -290,7 +337,9 @@ def test_gpu_interior_cpu_opposite_faces_preserve_both(runtime):
 
 
 @pytest.mark.native
-def test_coalesced_stencil_transfers_preserve_undefined_corners_and_negative_bounds(runtime):
+def test_coalesced_stencil_transfers_preserve_undefined_corners_and_negative_bounds(
+    runtime,
+):
     scope = Scope(runtime)
     shape = (8, 7, 6)
     host = (c.c_double * (8 * 7 * 6))(*range(8 * 7 * 6))
@@ -308,7 +357,12 @@ def test_coalesced_stencil_transfers_preserve_undefined_corners_and_negative_bou
     ]
     interior = (5, 4, 3)
     boxes = [
-        (tuple(1 + value for value in shift), tuple(n + 1 + value for n, value in zip(interior, shift, strict=True)))
+        (
+            tuple(1 + value for value in shift),
+            tuple(
+                n + 1 + value for n, value in zip(interior, shift, strict=True)
+            ),
+        )
         for shift in shifts
     ]
     offsets = {
@@ -318,7 +372,9 @@ def test_coalesced_stencil_transfers_preserve_undefined_corners_and_negative_bou
         for j in range(lo[1], hi[1])
         for i in range(lo[0], hi[0])
     }
-    status, handle = scope.register(host, shape, lower=[-2, -5, -9], defined=boxes)
+    status, handle = scope.register(
+        host, shape, lower=[-2, -5, -9], defined=boxes
+    )
     scope.check(status)
     effect = access(read=boxes, write=boxes)
     device = scope.gpu(handle, effect)
@@ -331,14 +387,21 @@ def test_coalesced_stencil_transfers_preserve_undefined_corners_and_negative_bou
     # The surrounding allocation still contains undefined cells, even though
     # the three rectangles cover every required stencil value.
     before = bytes(scope.stats())
-    assert runtime.fort_scope_host_begin(scope.handle, handle, c.byref(access(flags=1))) == 7
+    assert (
+        runtime.fort_scope_host_begin(
+            scope.handle, handle, c.byref(access(flags=1))
+        )
+        == 7
+    )
     assert bytes(scope.stats()) == before
     scope.cpu_begin(handle, access(read=boxes))
     scope.cpu_end(handle)
     assert scope.stats().downloads == 3
     assert scope.stats().download_bytes == len(offsets) * 8
     scope.close()
-    assert list(host) == [i + 1000 if i in offsets else i for i in range(len(host))]
+    assert list(host) == [
+        i + 1000 if i in offsets else i for i in range(len(host))
+    ]
 
 
 @pytest.mark.native
@@ -362,7 +425,12 @@ def test_conditional_holes_and_overwrite_skip_input(runtime):
     status, buffer = scope.register(output, [8], initialized=False)
     scope.check(status)
     pointer = c.c_void_p()
-    assert runtime.fort_scope_device_begin(scope.handle, buffer, c.byref(access(flags=1)), c.byref(pointer)) == 7
+    assert (
+        runtime.fort_scope_device_begin(
+            scope.handle, buffer, c.byref(access(flags=1)), c.byref(pointer)
+        )
+        == 7
+    )
     gpu = scope.gpu(buffer, access(flags=6))
     for i in range(8):
         gpu[i] = i * 2
@@ -411,7 +479,12 @@ def test_generation_alias_empty_and_overflow(runtime):
     status, second = scope.register(host, [8], generation=2)
     scope.check(status)
     assert first.value != second.value
-    assert runtime.fort_scope_host_begin(scope.handle, first, c.byref(access(flags=1))) == 2
+    assert (
+        runtime.fort_scope_host_begin(
+            scope.handle, first, c.byref(access(flags=1))
+        )
+        == 2
+    )
     huge = (1 << (8 * c.sizeof(SIZE))) - 1
     assert scope.register(host, [huge], identity=3)[0] == 1
     status, empty = scope.register(None, [huge, 0], identity=3)
@@ -436,14 +509,23 @@ def test_partial_initialization_limit_is_preexecution_boundary(runtime):
         host[2 * i] = i + 10
         scope.cpu_end(buffer)
     box = [([2 * RECTANGLE_LIMIT], [2 * RECTANGLE_LIMIT + 1])]
-    assert runtime.fort_scope_host_begin(scope.handle, buffer, c.byref(access(write=box, overwrite=box))) == 5
+    assert (
+        runtime.fort_scope_host_begin(
+            scope.handle, buffer, c.byref(access(write=box, overwrite=box))
+        )
+        == 5
+    )
     # Failed preparation did not commit an unexecuted write or leave an access open.
     scope.close()
-    assert [host[2 * i] for i in range(RECTANGLE_LIMIT)] == [i + 10 for i in range(RECTANGLE_LIMIT)]
+    assert [host[2 * i] for i in range(RECTANGLE_LIMIT)] == [
+        i + 10 for i in range(RECTANGLE_LIMIT)
+    ]
 
 
 @pytest.mark.native
-def test_resource_failure_exports_existing_work_without_replay(runtime, monkeypatch):
+def test_resource_failure_exports_existing_work_without_replay(
+    runtime, monkeypatch
+):
     scope = Scope(runtime)
     host, other = (c.c_double * 8)(*range(8)), (c.c_double * 8)()
     status, buffer = scope.register(host, [8])
@@ -456,7 +538,12 @@ def test_resource_failure_exports_existing_work_without_replay(runtime, monkeypa
     scope.check(status)
     monkeypatch.setenv("FORT_SCOPE_TEST_FAIL_ALLOC", "1")
     pointer = c.c_void_p()
-    assert runtime.fort_scope_device_begin(scope.handle, unused, c.byref(access(flags=6)), c.byref(pointer)) == 4
+    assert (
+        runtime.fort_scope_device_begin(
+            scope.handle, unused, c.byref(access(flags=6)), c.byref(pointer)
+        )
+        == 4
+    )
     # Materialize the previous result and continue at the failed operation.
     scope.cpu_begin(buffer, access(flags=1))
     assert list(host) == [i + 10 for i in range(8)]
@@ -470,7 +557,9 @@ def test_resource_failure_exports_existing_work_without_replay(runtime, monkeypa
 
 
 @pytest.mark.native
-def test_completion_failure_poisoned_scope_cannot_continue(runtime, monkeypatch):
+def test_completion_failure_poisoned_scope_cannot_continue(
+    runtime, monkeypatch
+):
     scope = Scope(runtime)
     host = (c.c_double * 8)(*range(8))
     status, buffer = scope.register(host, [8])
@@ -479,9 +568,22 @@ def test_completion_failure_poisoned_scope_cannot_continue(runtime, monkeypatch)
     gpu[0] = 100
     scope.gpu_end(buffer)
     monkeypatch.setenv("FORT_SCOPE_TEST_FAIL_WAIT", "1")
-    assert runtime.fort_scope_host_begin(scope.handle, buffer, c.byref(access(flags=1))) == 6
+    assert (
+        runtime.fort_scope_host_begin(
+            scope.handle, buffer, c.byref(access(flags=1))
+        )
+        == 6
+    )
     assert runtime.fort_scope_close(scope.handle) == 6
-    assert runtime.fort_scope_device_begin(scope.handle, buffer, c.byref(access(flags=1)), c.byref(c.c_void_p())) == 6
+    assert (
+        runtime.fort_scope_device_begin(
+            scope.handle,
+            buffer,
+            c.byref(access(flags=1)),
+            c.byref(c.c_void_p()),
+        )
+        == 6
+    )
     assert runtime.fort_scope_wait(scope.handle) == 6
 
 
@@ -503,7 +605,9 @@ def test_independent_concurrent_contexts(runtime):
 
     with ThreadPoolExecutor(max_workers=4) as executor:
         results = list(executor.map(run, range(12)))
-    assert results == [[2 * (seed + i) for i in range(32)] for seed in range(12)]
+    assert results == [
+        [2 * (seed + i) for i in range(32)] for seed in range(12)
+    ]
 
 
 @pytest.mark.native
@@ -567,9 +671,13 @@ end program
         "-o",
         "caller",
     ]
-    result = subprocess.run(command, cwd=tmp_path, capture_output=True, text=True, timeout=60)
+    result = subprocess.run(
+        command, cwd=tmp_path, capture_output=True, text=True, timeout=60
+    )
     assert result.returncode == 0, result.stderr
-    result = subprocess.run([str(tmp_path / "caller")], capture_output=True, text=True, timeout=20)
+    result = subprocess.run(
+        [str(tmp_path / "caller")], capture_output=True, text=True, timeout=20
+    )
     assert result.returncode == 0, result.stdout + result.stderr
 
 
@@ -586,18 +694,26 @@ def test_partial_initialization_never_copies_or_reads_undefined_halos(runtime):
     scope.gpu_end(buffer)
     assert scope.stats().upload_bytes == 4 * 8
     unknown = access(read=[([0], [1])])
-    assert runtime.fort_scope_host_begin(scope.handle, buffer, c.byref(unknown)) == 7
+    assert (
+        runtime.fort_scope_host_begin(scope.handle, buffer, c.byref(unknown))
+        == 7
+    )
     # Re-registering cannot turn undefined sections into current host data.
     status, duplicate = scope.register(host, [8], lower=[-2], initialized=True)
     scope.check(status)
     assert duplicate.value == buffer.value
-    assert runtime.fort_scope_host_begin(scope.handle, buffer, c.byref(unknown)) == 7
+    assert (
+        runtime.fort_scope_host_begin(scope.handle, buffer, c.byref(unknown))
+        == 7
+    )
     scope.close()
     assert list(host) == [101, 102, 113, 114, 115, 116, 107, 108]
 
 
 @pytest.mark.native
-def test_definition_change_retains_physical_values_and_reuses_allocation(runtime):
+def test_definition_change_retains_physical_values_and_reuses_allocation(
+    runtime,
+):
     scope = Scope(runtime)
     host = (c.c_double * 8)(*range(8))
     status, buffer = scope.register(host, [8])
@@ -608,7 +724,12 @@ def test_definition_change_retains_physical_values_and_reuses_allocation(runtime
     scope.gpu_end(buffer)
     scope.check(runtime.fort_scope_forget_definition(scope.handle, buffer))
     assert scope.stats().downloads == 0
-    assert runtime.fort_scope_host_begin(scope.handle, buffer, c.byref(access(flags=1))) == 7
+    assert (
+        runtime.fort_scope_host_begin(
+            scope.handle, buffer, c.byref(access(flags=1))
+        )
+        == 7
+    )
     middle = [([2], [6])]
     device = scope.gpu(buffer, access(write=middle, overwrite=middle))
     for i in range(2, 6):
@@ -620,7 +741,9 @@ def test_definition_change_retains_physical_values_and_reuses_allocation(runtime
 
 
 @pytest.mark.native
-def test_definition_kill_cannot_lose_executed_gpu_prefix_on_native_boundary(runtime):
+def test_definition_kill_cannot_lose_executed_gpu_prefix_on_native_boundary(
+    runtime,
+):
     """Reject undefined reads while preserving physical state for source fallback.
 
     Ordinary intrinsic INTENT(OUT) has no physical entry operation. A later
@@ -642,7 +765,10 @@ def test_definition_kill_cannot_lose_executed_gpu_prefix_on_native_boundary(runt
     assert scope.stats().download_bytes == before.download_bytes
     assert scope.stats().waits == before.waits
     forbidden = access(read=[([3], [4])])
-    assert runtime.fort_scope_host_begin(scope.handle, buffer, c.byref(forbidden)) == 7
+    assert (
+        runtime.fort_scope_host_begin(scope.handle, buffer, c.byref(forbidden))
+        == 7
+    )
     # The preflight did not execute its native task. Closing before resuming
     # original source must materialize the already executed prefix exactly.
     scope.close()
@@ -651,7 +777,9 @@ def test_definition_kill_cannot_lose_executed_gpu_prefix_on_native_boundary(runt
 
 @pytest.mark.native
 @pytest.mark.parametrize("device_source", [False, True])
-def test_read_only_fragmentation_reconciliation_retains_original_current_copy(runtime, device_source):
+def test_read_only_fragmentation_reconciliation_retains_original_current_copy(
+    runtime, device_source
+):
     scope = Scope(runtime)
     size = 2 * RECTANGLE_LIMIT + 16
     host = (c.c_double * size)(*range(size))
@@ -711,12 +839,19 @@ def test_invalid_partial_initialization_is_rejected(runtime):
     assert status == 1
     status, buffer = scope.register(host, [8], defined=[])
     scope.check(status)
-    assert runtime.fort_scope_host_begin(scope.handle, buffer, c.byref(access(flags=1))) == 7
+    assert (
+        runtime.fort_scope_host_begin(
+            scope.handle, buffer, c.byref(access(flags=1))
+        )
+        == 7
+    )
     scope.close()
 
 
 @pytest.mark.native
-def test_declared_device_budget_evicts_dirty_cache_and_keeps_native_continuation(runtime):
+def test_declared_device_budget_evicts_dirty_cache_and_keeps_native_continuation(
+    runtime,
+):
     scope = Scope(runtime)
     host, other = (c.c_double * 8)(*range(8)), (c.c_double * 8)()
     status, first = scope.register(host, [8])
@@ -730,8 +865,14 @@ def test_declared_device_budget_evicts_dirty_cache_and_keeps_native_continuation
     scope.gpu_end(first)
     assert runtime.fort_scope_set_device_budget(scope.handle, 128) == 8
     pointer = c.c_void_p()
-    scope.check(runtime.fort_scope_device_begin(scope.handle, second, c.byref(access(flags=6)), c.byref(pointer)))
-    assert scope.stats().allocated_bytes == scope.stats().peak_device_bytes == 64
+    scope.check(
+        runtime.fort_scope_device_begin(
+            scope.handle, second, c.byref(access(flags=6)), c.byref(pointer)
+        )
+    )
+    assert (
+        scope.stats().allocated_bytes == scope.stats().peak_device_bytes == 64
+    )
     assert list(host) == [i + 100 for i in range(8)]
     scope.check(runtime.fort_scope_cancel_access(scope.handle, second))
     scope.cpu_begin(first, access(flags=1))
@@ -751,7 +892,15 @@ def test_zero_device_budget_never_initializes_cuda(runtime):
     status, buffer = scope.register(host, [8])
     scope.check(status)
     scope.check(runtime.fort_scope_set_device_budget(scope.handle, 0))
-    assert runtime.fort_scope_device_begin(scope.handle, buffer, c.byref(access(flags=1)), c.byref(c.c_void_p())) == 4
+    assert (
+        runtime.fort_scope_device_begin(
+            scope.handle,
+            buffer,
+            c.byref(access(flags=1)),
+            c.byref(c.c_void_p()),
+        )
+        == 4
+    )
     assert scope.stats().allocations == 0
     scope.cpu_begin(buffer, access(flags=1))
     scope.cpu_end(buffer)

@@ -19,7 +19,9 @@ def test_a_kept_sum_comes_to_the_host_only_where_host_code_names_it(tmp_path):
     module.write_text(KEPT)
     source.write_text(MAIN)
     prepared = prepare(
-        ResidentProject((module, source), Selection(("kept::fix", "kept::grow"))),
+        ResidentProject(
+            (module, source), Selection(("kept::fix", "kept::grow"))
+        ),
         tmp_path / "prepared",
         fortran=fortran,
     )
@@ -37,8 +39,14 @@ def test_a_kept_sum_comes_to_the_host_only_where_host_code_names_it(tmp_path):
     )
 
     def run(name, **variables):
-        environment = {key: value for key, value in os.environ.items() if not key.startswith("FORT_")}
-        environment.update(OMP_NUM_THREADS="2", OMP_DYNAMIC="FALSE", **variables)
+        environment = {
+            key: value
+            for key, value in os.environ.items()
+            if not key.startswith("FORT_")
+        }
+        environment.update(
+            OMP_NUM_THREADS="2", OMP_DYNAMIC="FALSE", **variables
+        )
         result = subprocess.run(
             [str(binaries[name])],
             cwd=tmp_path,

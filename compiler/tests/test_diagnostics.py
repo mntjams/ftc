@@ -7,7 +7,12 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-OUTPUTS = ("generated_code.cu", "generated_cpp_impl.cpp", "generated_interface.f90", "common_functions.cuh")
+OUTPUTS = (
+    "generated_code.cu",
+    "generated_cpp_impl.cpp",
+    "generated_interface.f90",
+    "common_functions.cuh",
+)
 
 
 @pytest.mark.parametrize(
@@ -18,7 +23,10 @@ OUTPUTS = ("generated_code.cu", "generated_cpp_impl.cpp", "generated_interface.f
         ("do i=2,n\n a(i)=a(i-1)\nenddo", "RAW"),
         ("do i=1,n\n a(1)=1.0_knd\nenddo", "WAW"),
         # The running sum is stored: a sum that nothing reads would be dropped, and the loop with it.
-        ("s=0.0_knd\ndo i=1,n\n s=s+a(i)\n a(i)=s\nenddo", "per-iteration definition"),
+        (
+            "s=0.0_knd\ndo i=1,n\n s=s+a(i)\n a(i)=s\nenddo",
+            "per-iteration definition",
+        ),
         ("do i=1,n\n s=a(i)\nenddo\nt=s", "live after"),
         ("do i=1,n\n a(i)=1.0_knd\nenddo\nt=i", "live after"),
         ("do j=1,n\n do i=1,j\n a(i)=1.0_knd\n enddo\nenddo", "WAW"),
@@ -39,7 +47,17 @@ def test_rejection_keeps_existing_output_files(tmp_path, body, reason):
     for filename, value in before.items():
         (output / filename).write_text(value)
     result = subprocess.run(
-        [sys.executable, "-m", "compiler", "-i", str(source), "-k", "entry", "-o", str(output)],
+        [
+            sys.executable,
+            "-m",
+            "compiler",
+            "-i",
+            str(source),
+            "-k",
+            "entry",
+            "-o",
+            str(output),
+        ],
         cwd=ROOT,
         capture_output=True,
         text=True,

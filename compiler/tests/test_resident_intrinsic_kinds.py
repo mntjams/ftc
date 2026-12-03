@@ -7,7 +7,10 @@ import pytest
 
 from compiler.resident.build import build
 from compiler.resident.project import ResidentProject, Selection, prepare
-from compiler.tests.resident_application_support import cuda_toolchain, required_fortran
+from compiler.tests.resident_application_support import (
+    cuda_toolchain,
+    required_fortran,
+)
 
 FILLS = """module fills
 use iso_fortran_env, only: real32
@@ -49,22 +52,33 @@ end program
 """
 
 
-def test_a_nest_that_converts_to_a_kind_of_an_intrinsic_module_is_an_entry(tmp_path):
+def test_a_nest_that_converts_to_a_kind_of_an_intrinsic_module_is_an_entry(
+    tmp_path,
+):
     source = tmp_path / "fills.f90"
     source.write_text(FILLS)
     result = prepare(
-        ResidentProject((source,), Selection(("fills::fill",))), tmp_path / "prepared", fortran=required_fortran()
+        ResidentProject((source,), Selection(("fills::fill",))),
+        tmp_path / "prepared",
+        fortran=required_fortran(),
     )
-    assert (result["selection"]["entries"], result["selection"]["rejected"]) == (1, [])
+    assert (
+        result["selection"]["entries"],
+        result["selection"]["rejected"],
+    ) == (1, [])
 
 
 @pytest.mark.cuda
-def test_a_conversion_to_a_kind_of_an_intrinsic_module_runs_on_the_device(tmp_path):
+def test_a_conversion_to_a_kind_of_an_intrinsic_module_runs_on_the_device(
+    tmp_path,
+):
     nvcc, host, fortran, architecture = cuda_toolchain()
     module, source = tmp_path / "fills.f90", tmp_path / "main.f90"
     module.write_text(FILLS)
     source.write_text(MAIN)
-    project = ResidentProject((module, source), Selection(("fills::fill",), minimum_nests=1))
+    project = ResidentProject(
+        (module, source), Selection(("fills::fill",), minimum_nests=1)
+    )
     prepared = prepare(project, tmp_path / "prepared", fortran=fortran)
     binaries = build(
         prepared,
@@ -79,8 +93,14 @@ def test_a_conversion_to_a_kind_of_an_intrinsic_module_runs_on_the_device(tmp_pa
     )
 
     def run(name, **variables):
-        environment = {key: value for key, value in os.environ.items() if not key.startswith("FORT_")}
-        environment.update(OMP_NUM_THREADS="2", OMP_DYNAMIC="FALSE", **variables)
+        environment = {
+            key: value
+            for key, value in os.environ.items()
+            if not key.startswith("FORT_")
+        }
+        environment.update(
+            OMP_NUM_THREADS="2", OMP_DYNAMIC="FALSE", **variables
+        )
         result = subprocess.run(
             [str(binaries[name])],
             cwd=tmp_path,
@@ -96,5 +116,11 @@ def test_a_conversion_to_a_kind_of_an_intrinsic_module_runs_on_the_device(tmp_pa
     output, trace = run("main", FORT_RUNTIME_TRACE="1")
     assert output == run("main-native")[0]
     assert (
-        sum(line.startswith(("FORT_SCOPED launch ", "FORT_SCOPED graph_kernel ")) for line in trace.splitlines()) == 1
+        sum(
+            line.startswith(
+                ("FORT_SCOPED launch ", "FORT_SCOPED graph_kernel ")
+            )
+            for line in trace.splitlines()
+        )
+        == 1
     )

@@ -4,27 +4,47 @@ import ctypes as c
 
 import pytest
 
-from compiler.tests.test_scoped_runtime import SIZE, TOKEN, Binding, Scope, access
-from compiler.tests.test_scoped_runtime import runtime as shared_runtime  # noqa: F401
+from compiler.tests.test_scoped_runtime import (
+    SIZE,
+    TOKEN,
+    Binding,
+    Scope,
+    access,
+)
+from compiler.tests.test_scoped_runtime import (  # noqa: F401
+    runtime as shared_runtime,
+)
 
 
 @pytest.fixture(scope="module")
 def runtime(shared_runtime):  # noqa: F811 - imported pytest fixture
-    shared_runtime.fort_scope_original_host_begin_v1.argtypes = [TOKEN, c.POINTER(Binding), SIZE]
+    shared_runtime.fort_scope_original_host_begin_v1.argtypes = [
+        TOKEN,
+        c.POINTER(Binding),
+        SIZE,
+    ]
     return shared_runtime
 
 
 def begin(scope, buffer, effects):
-    scope.check(scope.lib.fort_scope_original_host_begin_v1(scope.handle, c.byref(Binding(buffer, effects)), 1))
+    scope.check(
+        scope.lib.fort_scope_original_host_begin_v1(
+            scope.handle, c.byref(Binding(buffer, effects)), 1
+        )
+    )
 
 
 def strict_read(scope, buffer, effects):
     pointer = c.c_void_p()
-    return scope.lib.fort_scope_device_begin(scope.handle, buffer, c.byref(effects), c.byref(pointer))
+    return scope.lib.fort_scope_device_begin(
+        scope.handle, buffer, c.byref(effects), c.byref(pointer)
+    )
 
 
 @pytest.mark.native
-def test_unknown_original_host_reads_do_not_authorize_numerical_uploads(runtime):
+def test_unknown_original_host_reads_do_not_authorize_numerical_uploads(
+    runtime,
+):
     scope = Scope(runtime)
     values = (c.c_double * 8)(*range(8))
     status, buffer = scope.register(values, [8], initialized=False)
@@ -40,7 +60,9 @@ def test_unknown_original_host_reads_do_not_authorize_numerical_uploads(runtime)
 
 @pytest.mark.native
 @pytest.mark.parametrize("forget", [False, True])
-def test_original_host_reads_publish_only_tracked_cells_and_keep_device_replica(runtime, forget):
+def test_original_host_reads_publish_only_tracked_cells_and_keep_device_replica(
+    runtime, forget
+):
     scope = Scope(runtime)
     host = (c.c_double * 8)(*([-99] * 8))
     status, buffer = scope.register(host, [8], initialized=False)
@@ -69,7 +91,9 @@ def test_original_host_reads_publish_only_tracked_cells_and_keep_device_replica(
 
 
 @pytest.mark.native
-def test_possible_writes_preserve_unknown_holes_and_invalidate_device_values(runtime):
+def test_possible_writes_preserve_unknown_holes_and_invalidate_device_values(
+    runtime,
+):
     scope = Scope(runtime)
     host = (c.c_double * 8)(*([-99] * 8))
     status, buffer = scope.register(host, [8], initialized=False)
@@ -114,7 +138,9 @@ def test_only_proved_overwrites_define_previously_unknown_values(runtime):
 
 
 @pytest.mark.native
-def test_later_invalid_binding_cannot_publish_or_prepare_an_earlier_resource(runtime):
+def test_later_invalid_binding_cannot_publish_or_prepare_an_earlier_resource(
+    runtime,
+):
     scope = Scope(runtime)
     host = (c.c_double * 8)(*([-99] * 8))
     status, buffer = scope.register(host, [8], initialized=False)
@@ -123,8 +149,13 @@ def test_later_invalid_binding_cannot_publish_or_prepare_an_earlier_resource(run
     device = scope.gpu(buffer, access(write=cells, overwrite=cells))
     device[2], device[3] = 7, 9
     scope.gpu_end(buffer)
-    bindings = (Binding * 2)(Binding(buffer, access(flags=1)), Binding(999999, access(flags=1)))
-    assert runtime.fort_scope_original_host_begin_v1(scope.handle, bindings, 2) != 0
+    bindings = (Binding * 2)(
+        Binding(buffer, access(flags=1)), Binding(999999, access(flags=1))
+    )
+    assert (
+        runtime.fort_scope_original_host_begin_v1(scope.handle, bindings, 2)
+        != 0
+    )
     assert list(host) == [-99] * 8
     assert scope.stats().download_bytes == 0
     begin(scope, buffer, access(flags=1))

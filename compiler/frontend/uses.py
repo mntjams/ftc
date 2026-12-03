@@ -156,7 +156,9 @@ class UseStatement:
 
 def _item(node: Base) -> UseItem:
     if kind_of(node) == "Rename":
-        return UseItem(str(node.items[1]).lower(), str(node.items[2]).lower(), True)
+        return UseItem(
+            str(node.items[1]).lower(), str(node.items[2]).lower(), True
+        )
     return UseItem(str(node).lower(), str(node).lower(), False)
 
 

@@ -85,8 +85,12 @@ end program
 """
 
 
-@pytest.mark.parametrize("compiler_name", [None, "gfortran-11"], ids=["default", "gfortran-11"])
-def test_arrays_handed_through_copies_get_the_native_results(tmp_path, compiler_name):
+@pytest.mark.parametrize(
+    "compiler_name", [None, "gfortran-11"], ids=["default", "gfortran-11"]
+)
+def test_arrays_handed_through_copies_get_the_native_results(
+    tmp_path, compiler_name
+):
     nvcc, host, fortran, architecture = cuda_toolchain()
     if compiler_name is not None:
         fortran = shutil.which(compiler_name)
@@ -95,9 +99,14 @@ def test_arrays_handed_through_copies_get_the_native_results(tmp_path, compiler_
     module, source = tmp_path / "work.f90", tmp_path / "main.f90"
     module.write_text(WORK)
     source.write_text(MAIN)
-    project = ResidentProject((module, source), Selection(("work::*",), minimum_nests=2))
+    project = ResidentProject(
+        (module, source), Selection(("work::*",), minimum_nests=2)
+    )
     prepared = prepare(project, tmp_path / "prepared", fortran=fortran)
-    assert [(row["procedure"], row["text"], row.get("tested")) for row in prepared["copies"]] == [
+    assert [
+        (row["procedure"], row["text"], row.get("tested"))
+        for row in prepared["copies"]
+    ] == [
         ("work::middle", "CALL scale(y)", "is_contiguous(y)"),
         ("work::step", "CALL spread(a(- 1 : 10 : 2, :), c)", None),
         ("work::strided", "CALL scale(y)", "is_contiguous(y)"),
@@ -113,7 +122,11 @@ def test_arrays_handed_through_copies_get_the_native_results(tmp_path, compiler_
         architecture=architecture,
         jobs=min(8, os.cpu_count() or 2),
     )
-    environment = {key: value for key, value in os.environ.items() if not key.startswith("FORT_")}
+    environment = {
+        key: value
+        for key, value in os.environ.items()
+        if not key.startswith("FORT_")
+    }
     environment.update(OMP_NUM_THREADS="2", OMP_DYNAMIC="FALSE")
     results = [
         subprocess.run(
@@ -125,13 +138,21 @@ def test_arrays_handed_through_copies_get_the_native_results(tmp_path, compiler_
             timeout=300,
             check=False,
         )
-        for name, variables in (("main", {"FORT_RUNTIME_TRACE": "1"}), ("main-native", {}))
+        for name, variables in (
+            ("main", {"FORT_RUNTIME_TRACE": "1"}),
+            ("main-native", {}),
+        )
     ]
-    assert [result.returncode for result in results] == [0, 0], results[0].stderr[-4000:]
+    assert [result.returncode for result in results] == [0, 0], results[
+        0
+    ].stderr[-4000:]
     assert results[0].stdout == results[1].stdout
 
     def events(name):
-        return sum(line.startswith(f"FORT_SCOPED {name} ") for line in results[0].stderr.splitlines())
+        return sum(
+            line.startswith(f"FORT_SCOPED {name} ")
+            for line in results[0].stderr.splitlines()
+        )
 
     # The entries ran. Of the four steps' temporaries, the domain forgets those of the strided columns and of
     # the section, which entries bound; middle's call takes its pointer, which needs none.

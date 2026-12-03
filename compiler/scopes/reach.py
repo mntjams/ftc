@@ -8,7 +8,9 @@ from typing import TypeVar
 _T = TypeVar("_T", bound=Hashable)
 
 
-def closure(seeds: Iterable[_T], step: Callable[[_T], Iterable[_T]]) -> list[_T]:
+def closure(
+    seeds: Iterable[_T], step: Callable[[_T], Iterable[_T]]
+) -> list[_T]:
     """The seeds and what ``step`` reaches from them in turn, each once, in the order they are taken up.
 
     The items wait on a stack: the last seed is taken up first, and the last

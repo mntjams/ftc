@@ -123,7 +123,9 @@ def direct_executable(tmp_path_factory):
 
 @pytest.mark.cuda
 @pytest.mark.parametrize("mode", ["normal", "bytes", "budget"])
-def test_direct_transport_exact_mirrors_without_staging(direct_executable, mode):
+def test_direct_transport_exact_mirrors_without_staging(
+    direct_executable, mode
+):
     result = subprocess.run(
         [str(direct_executable), mode],
         capture_output=True,

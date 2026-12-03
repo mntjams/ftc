@@ -9,7 +9,13 @@ from __future__ import annotations
 
 from collections.abc import Collection, Iterable, Sequence
 
-from fparser.two.Fortran2003 import Assignment_Stmt, Call_Stmt, Data_Ref, Name, Part_Ref
+from fparser.two.Fortran2003 import (
+    Assignment_Stmt,
+    Call_Stmt,
+    Data_Ref,
+    Name,
+    Part_Ref,
+)
 from fparser.two.utils import Base, walk
 
 from compiler.frontend.component_bindings import component_access
@@ -18,7 +24,12 @@ from compiler.frontend.syntax import children_of, kind_of
 from compiler.ir import CompilationError
 from compiler.scopes.resident_calls import callees
 from compiler.scopes.resident_facts import ExportFacts
-from compiler.scopes.resident_parts import fixed_sections, handed_parts, is_handed, whole_part
+from compiler.scopes.resident_parts import (
+    fixed_sections,
+    handed_parts,
+    is_handed,
+    whole_part,
+)
 from compiler.scopes.resident_syntax import (
     DO_CONSTRUCT,
     SUBSCRIPTS,
@@ -52,7 +63,11 @@ def _carries(loop: Base) -> bool:
         return False
     depends, grown = {variable}, True
     assignments = list(walk(loop, Assignment_Stmt))
-    inner = [counted_loop(item) for item in walk(loop) if kind_of(item) == DO_CONSTRUCT and item is not loop]
+    inner = [
+        counted_loop(item)
+        for item in walk(loop)
+        if kind_of(item) == DO_CONSTRUCT and item is not loop
+    ]
 
     def named(node: Base) -> set[str]:
         return {str(name).lower() for name in walk(node, Name)}
@@ -61,32 +76,49 @@ def _carries(loop: Base) -> bool:
         grown = False
         for statement in assignments:
             target = statement.items[0]
-            if kind_of(target) == "Name" and str(target).lower() not in depends and named(statement.items[2]) & depends:
+            if (
+                kind_of(target) == "Name"
+                and str(target).lower() not in depends
+                and named(statement.items[2]) & depends
+            ):
                 depends.add(str(target).lower())
                 grown = True
         for name, bounds in inner:
-            if name is not None and name not in depends and any(named(bound) & depends for bound in bounds):
+            if (
+                name is not None
+                and name not in depends
+                and any(named(bound) & depends for bound in bounds)
+            ):
                 depends.add(name)
                 grown = True
 
     uses: dict[str, list[tuple[Base, ...]]] = {}
     for reference in walk(loop, Part_Ref):
-        uses.setdefault(str(reference.items[0]).lower(), []).append(subscripts_of(reference))
+        uses.setdefault(str(reference.items[0]).lower(), []).append(
+            subscripts_of(reference)
+        )
     for statement in assignments:
         target = statement.items[0]
         if kind_of(target) != "Part_Ref":
             continue
         written = subscripts_of(target)
-        places = [index for index, item in enumerate(written) if named(item) & depends]
+        places = [
+            index for index, item in enumerate(written) if named(item) & depends
+        ]
         if not places:
             return True
         for other in uses[str(target.items[0]).lower()]:
-            if len(other) != len(written) or any(text_of(other[index]) != text_of(written[index]) for index in places):
+            if len(other) != len(written) or any(
+                text_of(other[index]) != text_of(written[index])
+                for index in places
+            ):
                 return True
     return False
 
 
-def around_nests(facts: ExportFacts, loop: Base, conditional: bool = False) -> bool:
+def around_nests(
+    facts: ExportFacts, loop: Base, conditional: bool = False
+) -> bool:
     """Whether a loop may be one that the host runs around nests, and not the outer loop of a nest.
 
     Either its body is more than one nest (a loop nest beside other statements
@@ -94,8 +126,12 @@ def around_nests(facts: ExportFacts, loop: Base, conditional: bool = False) -> b
     other (see ``_carries``). With ``conditional``, a nest also counts where
     it stands under the conditions of the body.
     """
-    question = "around nests under conditions" if conditional else "around nests"
-    return facts.answers(question, (loop,), lambda: _around_nests(loop, conditional))
+    question = (
+        "around nests under conditions" if conditional else "around nests"
+    )
+    return facts.answers(
+        question, (loop,), lambda: _around_nests(loop, conditional)
+    )
 
 
 def _around_nests(loop: Base, conditional: bool) -> bool:
@@ -117,10 +153,15 @@ def _around_nests(loop: Base, conditional: bool) -> bool:
 
 def host_stated(loop: Base) -> bool:
     """Whether the body of a loop says of itself that it is host code: ``!$fort host`` among its own statements."""
-    return any(kind_of(item) == "Comment" and str(item).split() == _HOST_DIRECTIVE for item in children_of(loop))
+    return any(
+        kind_of(item) == "Comment" and str(item).split() == _HOST_DIRECTIVE
+        for item in children_of(loop)
+    )
 
 
-def runs_condition(analysis: SourceEffects, routine: Routine, nodes: Sequence[Base]) -> str | None:
+def runs_condition(
+    analysis: SourceEffects, routine: Routine, nodes: Sequence[Base]
+) -> str | None:
     """A condition under which any of the given counted loops runs at all, or None.
 
     Each loop has no stated step. The condition is asked before the first of
@@ -153,7 +194,11 @@ def runs_condition(analysis: SourceEffects, routine: Routine, nodes: Sequence[Ba
             }
             for name in walk(bound, Name):
                 binding = analysis._binding(routine.scope, name)
-                if binding is not None and binding.rank and id(name) not in inquired:
+                if (
+                    binding is not None
+                    and binding.rank
+                    and id(name) not in inquired
+                ):
                     return None
             # Nor are bounds that read an array component of an object, nor ones that call a procedure of the
             # sources, which asking would call once more.
@@ -168,7 +213,9 @@ def runs_condition(analysis: SourceEffects, routine: Routine, nodes: Sequence[Ba
                 if id(reference) in inquired:
                     continue
                 try:
-                    access = component_access(analysis, routine.scope, reference)
+                    access = component_access(
+                        analysis, routine.scope, reference
+                    )
                 except CompilationError:
                     # What it is is not known: an element of a component is one of an array.
                     if kind_of(reference.items[-1]) == "Part_Ref":
@@ -220,7 +267,9 @@ def over_points(facts: ExportFacts, routine: Routine, loop: Base) -> bool:
     ``over_parts``) is the host's whatever else its variable picks: a value
     kept for each part is no point.
     """
-    return facts.answers("over points", (loop,), lambda: _over_points(facts, routine, loop))
+    return facts.answers(
+        "over points", (loop,), lambda: _over_points(facts, routine, loop)
+    )
 
 
 def _over_points(facts: ExportFacts, routine: Routine, loop: Base) -> bool:
@@ -230,12 +279,16 @@ def _over_points(facts: ExportFacts, routine: Routine, loop: Base) -> bool:
         return False
     for reference in walk(loop, Part_Ref):
         binding = (
-            analysis._binding(routine.scope, reference.items[0]) if kind_of(reference.items[0]) == "Name" else None
+            analysis._binding(routine.scope, reference.items[0])
+            if kind_of(reference.items[0]) == "Name"
+            else None
         )
         if binding is None or not binding.rank or _bound_object(reference):
             continue
         subscripts = subscripts_of(reference)
-        if any(kind_of(item) == "Subscript_Triplet" for item in subscripts) and is_handed(analysis, routine, reference):
+        if any(
+            kind_of(item) == "Subscript_Triplet" for item in subscripts
+        ) and is_handed(analysis, routine, reference):
             continue
         if any(
             str(name).lower() == variable and not _table(binding, dimension)
@@ -255,7 +308,10 @@ def _bound_object(reference: Base) -> bool:
     node = reference
     while kind_of(node.parent) == "Data_Ref" and node.parent.items[0] is node:
         node = node.parent
-    return kind_of(node.parent) == "Procedure_Designator" and node.parent.items[0] is node
+    return (
+        kind_of(node.parent) == "Procedure_Designator"
+        and node.parent.items[0] is node
+    )
 
 
 def over_parts(facts: ExportFacts, routine: Routine, loop: Base) -> bool:
@@ -273,10 +329,16 @@ def over_parts(facts: ExportFacts, routine: Routine, loop: Base) -> bool:
     variable = counted_loop(loop)[0]
     if variable is None:
         return False
-    return facts.answers("over parts", (loop,), lambda: _over_parts(facts, routine, loop, variable))
+    return facts.answers(
+        "over parts",
+        (loop,),
+        lambda: _over_parts(facts, routine, loop, variable),
+    )
 
 
-def _over_parts(facts: ExportFacts, routine: Routine, loop: Base, variable: str) -> bool:
+def _over_parts(
+    facts: ExportFacts, routine: Routine, loop: Base, variable: str
+) -> bool:
     analysis = facts.analysis
 
     def named(node: Base) -> bool:
@@ -285,9 +347,15 @@ def _over_parts(facts: ExportFacts, routine: Routine, loop: Base, variable: str)
     found = False
     for reference in walk(loop, Part_Ref):
         binding = (
-            analysis._binding(routine.scope, reference.items[0]) if kind_of(reference.items[0]) == "Name" else None
+            analysis._binding(routine.scope, reference.items[0])
+            if kind_of(reference.items[0]) == "Name"
+            else None
         )
-        if binding is None or binding.rank < 2 or kind_of(reference.items[1]) != SUBSCRIPTS:
+        if (
+            binding is None
+            or binding.rank < 2
+            or kind_of(reference.items[1]) != SUBSCRIPTS
+        ):
             continue
         subscripts = children_of(reference.items[1])
         if (
@@ -301,13 +369,28 @@ def _over_parts(facts: ExportFacts, routine: Routine, loop: Base, variable: str)
             break
     if not found:
         body = tuple(loop_body(loop, comments=True))
-        if any(kind_of(item) == DO_CONSTRUCT for node in body for item in walk(node)):
-            sections = fixed_sections(analysis, routine, body, handed_parts(facts, routine))
-            found = any(named(children_of(references[0].items[1])[-1]) for references in sections.values())
+        if any(
+            kind_of(item) == DO_CONSTRUCT
+            for node in body
+            for item in walk(node)
+        ):
+            sections = fixed_sections(
+                analysis, routine, body, handed_parts(facts, routine)
+            )
+            found = any(
+                named(children_of(references[0].items[1])[-1])
+                for references in sections.values()
+            )
     return found
 
 
-def holds_entries(facts: ExportFacts, routine: Routine, loop: Base, launching: Collection[str], nests: bool) -> bool:
+def holds_entries(
+    facts: ExportFacts,
+    routine: Routine,
+    loop: Base,
+    launching: Collection[str],
+    nests: bool,
+) -> bool:
     """Whether a loop is one that the host runs while entries run in it, so that its statements are looked at.
 
     Such a loop works on no points, and a call in it comes to an entry (see
@@ -322,7 +405,9 @@ def holds_entries(facts: ExportFacts, routine: Routine, loop: Base, launching: C
         nests
         and (around_nests(facts, loop) or parts_of_nests(facts, routine, loop))
         or any(
-            name in launching for call in walk(loop, (Call_Stmt, Part_Ref)) for name in callees(facts, routine, call)
+            name in launching
+            for call in walk(loop, (Call_Stmt, Part_Ref))
+            for name in callees(facts, routine, call)
         )
     )
 

@@ -11,14 +11,18 @@ def prepared_text(directory, text, procedures=PROCEDURES):
     module = directory / "tracers.f90"
     module.write_text(text)
     prepared = prepare(
-        ResidentProject((module,), Selection(procedures)), directory / "prepared", fortran=required_fortran()
+        ResidentProject((module,), Selection(procedures)),
+        directory / "prepared",
+        fortran=required_fortran(),
     )
     assert prepared["selection"]["rejected"] == []
     return prepared, (directory / "prepared/sources/tracers.f90").read_text()
 
 
 def procedure(text, name):
-    return text[text.index("subroutine " + name + "\n") :].split("end subroutine", 1)[0]
+    return text[text.index("subroutine " + name + "\n") :].split(
+        "end subroutine", 1
+    )[0]
 
 
 def test_nests_that_name_elements_of_a_part_handed_on_bind_that_part(tmp_path):
@@ -38,23 +42,41 @@ def test_nests_that_name_elements_of_a_part_handed_on_bind_that_part(tmp_path):
     ) in sources
     assert not re.search(r"bind_real64\((change|tracer),", sources)
     # The entry is told where the part's elements begin as the array says it.
-    assert "          lbound(change,1), &\n          lbound(change,2), &\n          lbound(tracer,1), &\n" in sources
+    assert (
+        "          lbound(change,1), &\n          lbound(change,2), &\n          lbound(tracer,1), &\n"
+        in sources
+    )
     # Whether the points of the list are different elements is asked of the array, with the part's subscript.
-    assert "if (any([wall_i(p), wall_j(p), s] < lbound(change)) .or. " in sources
+    assert (
+        "if (any([wall_i(p), wall_j(p), s] < lbound(change)) .or. " in sources
+    )
     # The procedures that are handed the parts bind their dummies, and a nest over all parts the array.
-    assert "resident%bind_real64(c,lbound(c),.true." in procedure(text, "tendency(c, t)")
-    assert "resident%bind_real64(tracer,lbound(tracer),.true." in procedure(text, "average")
+    assert "resident%bind_real64(c,lbound(c),.true." in procedure(
+        text, "tendency(c, t)"
+    )
+    assert "resident%bind_real64(tracer,lbound(tracer),.true." in procedure(
+        text, "average"
+    )
 
 
-def test_the_host_goes_from_part_to_part_where_the_parts_are_handed_on(tmp_path):
+def test_the_host_goes_from_part_to_part_where_the_parts_are_handed_on(
+    tmp_path,
+):
     _prepared, text = prepared_text(tmp_path, TRACERS)
     record = procedure(text, "record(weight)")
     # A function is handed each tracer: the loop is the host's, and nothing in it asks for the array.
-    totals = record[record.index("do s = 1, count") : record.index("do fort_arr1_3")]
-    assert " ".join(totals.split()) == "do s = 1, count totals(s) = totals(s) + weight * volume(tracer(:,:,s)) end do"
+    totals = record[
+        record.index("do s = 1, count") : record.index("do fort_arr1_3")
+    ]
+    assert (
+        " ".join(totals.split())
+        == "do s = 1, count totals(s) = totals(s) + weight * volume(tracer(:,:,s)) end do"
+    )
     # So is the last loop of the assignment of the whole arrays, whose nest binds the tracer of each
     # iteration, with the bounds the array has in the tracer's own dimensions.
-    assert record.index("do fort_arr1_3 = lbound(sums,3), ubound(sums,3)") < record.index("resident%bind_real64(")
+    assert record.index(
+        "do fort_arr1_3 = lbound(sums,3), ubound(sums,3)"
+    ) < record.index("resident%bind_real64(")
     assert (
         "fort_handle_fort_part_1=resident%bind_real64("
         "tracer(:,:,fort_arr1_3 - (LBOUND(sums, 3)) + (LBOUND(tracer, 3))), &\n"
@@ -62,25 +84,34 @@ def test_the_host_goes_from_part_to_part_where_the_parts_are_handed_on(tmp_path)
     ) in record
     assert "resident%bind_real64(sums,lbound(sums),.true." in record
     assert not re.search(r"bind_real64\(tracer,", record)
-    assert "          lbound(tracer,1), &\n          lbound(tracer,2), &\n          lbound(sums,1), &\n" in record
+    assert (
+        "          lbound(tracer,1), &\n          lbound(tracer,2), &\n          lbound(sums,1), &\n"
+        in record
+    )
     assert (
         "resident%bind_real64(t,lbound(t),.true."
-        in text[text.index("function volume") : text.index("subroutine tendency")]
+        in text[
+            text.index("function volume") : text.index("subroutine tendency")
+        ]
     )
 
 
 def test_an_array_is_bound_whole_where_no_part_of_it_is_handed_on(tmp_path):
     # The same nests in a procedure that hands nothing on: no other code keeps the part.
-    alone = TRACERS.replace("call tendency(change(:,:,s), tracer(:,:,s))\n", "").replace(
-        "call add(tracer(:,:,s), change(:,:,s), dt)\n", ""
+    alone = TRACERS.replace(
+        "call tendency(change(:,:,s), tracer(:,:,s))\n", ""
+    ).replace("call add(tracer(:,:,s), change(:,:,s), dt)\n", "")
+    _prepared, text = prepared_text(
+        tmp_path, alone, ("tracers::advance", "tracers::advance::sources")
     )
-    _prepared, text = prepared_text(tmp_path, alone, ("tracers::advance", "tracers::advance::sources"))
     sources = procedure(text, "sources")
     assert "resident%bind_real64(change,lbound(change),.true." in sources
     assert "fort_part" not in sources
 
 
-def test_an_array_is_bound_whole_where_the_nests_name_more_than_the_part(tmp_path):
+def test_an_array_is_bound_whole_where_the_nests_name_more_than_the_part(
+    tmp_path,
+):
     # An element of another part, and the array's size: the entry needs the array.
     for line in (
         "change(i,j,s) = change(i,j,s) - 0.25d0 * tracer(i,j,s) * s - tracer(i,j,1)",
@@ -89,14 +120,20 @@ def test_an_array_is_bound_whole_where_the_nests_name_more_than_the_part(tmp_pat
         directory = tmp_path / str(len(line))
         directory.mkdir()
         _prepared, text = prepared_text(
-            directory, TRACERS.replace("change(i,j,s) = change(i,j,s) - 0.25d0 * tracer(i,j,s) * s", line)
+            directory,
+            TRACERS.replace(
+                "change(i,j,s) = change(i,j,s) - 0.25d0 * tracer(i,j,s) * s",
+                line,
+            ),
         )
         sources = procedure(text, "sources")
         assert "resident%bind_real64(tracer,lbound(tracer),.true." in sources
         assert "resident%bind_real64(change(:,:,s), &" in sources
 
 
-def test_an_array_is_bound_whole_where_a_function_of_the_nests_names_it(tmp_path):
+def test_an_array_is_bound_whole_where_a_function_of_the_nests_names_it(
+    tmp_path,
+):
     # The entry takes in the function, which reads another part: one binding of the array serves both.
     text = TRACERS.replace(
         "change(i,j,s) = change(i,j,s) - 0.25d0 * tracer(i,j,s) * s",
@@ -113,7 +150,9 @@ def test_an_array_is_bound_whole_where_a_function_of_the_nests_names_it(tmp_path
     assert "fort_part" not in sources
 
 
-def test_a_part_handed_on_is_one_plane_and_not_the_planes_an_array_of_indices_names(tmp_path):
+def test_a_part_handed_on_is_one_plane_and_not_the_planes_an_array_of_indices_names(
+    tmp_path,
+):
     from fparser.two.Fortran2003 import Call_Stmt, Part_Ref
     from fparser.two.utils import walk
 

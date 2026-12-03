@@ -43,7 +43,9 @@ def _body_subscripts(block: Block) -> Iterator[Expr]:
         if isinstance(statement, Assignment):
             expressions: tuple[Expr, ...] = (statement.target, statement.value)
         else:
-            expressions = (statement.condition,) if isinstance(statement, If) else ()
+            expressions = (
+                (statement.condition,) if isinstance(statement, If) else ()
+            )
         for expression in expressions:
             for node in walk_expr(expression):
                 if isinstance(node, ArrayAccess):
@@ -56,15 +58,26 @@ def _mapped_references(expression: Expr, mapped: set[Symbol]) -> set[Symbol]:
     if isinstance(expression, Unary):
         return _mapped_references(expression.operand, mapped)
     if isinstance(expression, Binary):
-        return _mapped_references(expression.left, mapped) | _mapped_references(expression.right, mapped)
+        return _mapped_references(expression.left, mapped) | _mapped_references(
+            expression.right, mapped
+        )
     if isinstance(expression, IntrinsicCall):
-        return set[Symbol]().union(*(_mapped_references(argument, mapped) for argument in expression.arguments))
+        return set[Symbol]().union(
+            *(
+                _mapped_references(argument, mapped)
+                for argument in expression.arguments
+            )
+        )
     # An array load is one source-width value. Its subscripts are separate sites.
     return set()
 
 
-def _region_addressing(region: ParallelRegion, *, enabled: bool) -> RegionAddressing:
-    ranges = tuple((loop.iterator, iterator_range(loop)) for loop in region.loops)
+def _region_addressing(
+    region: ParallelRegion, *, enabled: bool
+) -> RegionAddressing:
+    ranges = tuple(
+        (loop.iterator, iterator_range(loop)) for loop in region.loops
+    )
     environment = dict(ranges)
     mapped = set(environment)
     body = region.body
@@ -85,23 +98,45 @@ def _region_addressing(region: ParallelRegion, *, enabled: bool) -> RegionAddres
         elif proof.interval is not None:
             mode = "wide"
             wide_iterators.update(references)
-        decisions.append(SubscriptDecision(expression, mode, proof.interval, reason, count))
+        decisions.append(
+            SubscriptDecision(expression, mode, proof.interval, reason, count)
+        )
     return RegionAddressing(
-        tuple(decisions), ranges, tuple(loop.iterator for loop in region.loops if loop.iterator in wide_iterators)
+        tuple(decisions),
+        ranges,
+        tuple(
+            loop.iterator
+            for loop in region.loops
+            if loop.iterator in wide_iterators
+        ),
     )
 
 
-def plan_addressing(plan: ExecutionPlan, *, options: CompilerOptions) -> ExecutionPlan:
+def plan_addressing(
+    plan: ExecutionPlan, *, options: CompilerOptions
+) -> ExecutionPlan:
     """Select wide-safe subscripts after scheduling, retaining all source IR."""
 
     def address(region: ParallelRegion) -> tuple[ParallelRegion, list[str]]:
-        addressing = _region_addressing(region, enabled=options.resolved_indexing == "auto")
+        addressing = _region_addressing(
+            region, enabled=options.resolved_indexing == "auto"
+        )
         total = sum(decision.occurrences for decision in addressing.decisions)
-        wide = sum(decision.occurrences for decision in addressing.decisions if decision.mode == "wide")
-        reports = [f"region {region.id}: {options.resolved_indexing} indexing, {wide}/{total} subscripts widened"]
+        wide = sum(
+            decision.occurrences
+            for decision in addressing.decisions
+            if decision.mode == "wide"
+        )
+        reports = [
+            f"region {region.id}: {options.resolved_indexing} indexing, {wide}/{total} subscripts widened"
+        ]
         for decision in addressing.decisions:
             interval = decision.interval
-            bounds = f" [{interval.lower}, {interval.upper}]" if interval is not None else ""
+            bounds = (
+                f" [{interval.lower}, {interval.upper}]"
+                if interval is not None
+                else ""
+            )
             reports.append(
                 f"  {format_expr(decision.expression, _SOURCE_NAME)}: {decision.mode}{bounds}; {decision.reason} "
                 f"({decision.occurrences} occurrence(s))"

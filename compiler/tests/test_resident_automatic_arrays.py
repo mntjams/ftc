@@ -34,7 +34,9 @@ def columns(declared="real(8) :: az(0:n+1)", *, prefix="", marker=""):
 
 def test_the_array_is_allocated_with_the_bounds_of_the_call_and_kept():
     text, records = keep_automatic_arrays(columns(), ["columns::diffuse"])
-    assert records == [{"procedure": "columns::diffuse", "array": "az", "line": 9}]
+    assert records == [
+        {"procedure": "columns::diffuse", "array": "az", "line": 9}
+    ]
     # It is allocated before the first statement, and anew where a call comes with other bounds; what an entry
     # keeps of the old one is released first.
     assert (
@@ -54,15 +56,24 @@ az = 1 / dz
 
 
 def test_each_array_of_a_declaration_is_judged_for_itself():
-    declared = "real(8) :: az(0:n+1), weights(levels), plane(n, 2:n), idle(n), s"
-    body = columns(declared).replace("az(k) *", "az(k) * weights(1) * plane(1, 2) *")
-    text, records = keep_automatic_arrays(body, ["columns::diffuse"], constants=["levels"])
+    declared = (
+        "real(8) :: az(0:n+1), weights(levels), plane(n, 2:n), idle(n), s"
+    )
+    body = columns(declared).replace(
+        "az(k) *", "az(k) * weights(1) * plane(1, 2) *"
+    )
+    text, records = keep_automatic_arrays(
+        body, ["columns::diffuse"], constants=["levels"]
+    )
     assert [record["array"] for record in records] == ["az", "plane"]
     # What the loop does not name, and what has the bounds of constants, stays on the stack.
     assert "REAL(KIND = 8) :: weights(levels), idle(n), s\n" in text
     assert "REAL(KIND = 8), allocatable, save :: az(:)\n" in text
     assert "REAL(KIND = 8), allocatable, save :: plane(:, :)\n" in text
-    assert "if (any(lbound(plane) /= [1, 2]) .or. any(ubound(plane) /= [n, n])) then\n" in text
+    assert (
+        "if (any(lbound(plane) /= [1, 2]) .or. any(ubound(plane) /= [n, n])) then\n"
+        in text
+    )
     assert "if (.not. allocated(plane)) allocate(plane(1:n, 2:n))\n" in text
 
 
@@ -77,14 +88,22 @@ def test_each_array_of_a_declaration_is_judged_for_itself():
         {"prefix": "pure "},
     ],
 )
-def test_an_array_that_is_not_one_calls_own_storage_of_real_values_stays(changes):
+def test_an_array_that_is_not_one_calls_own_storage_of_real_values_stays(
+    changes,
+):
     constants = ["levels"]
     source = columns(**changes)
-    assert keep_automatic_arrays(source, ["columns::diffuse"], constants) == (source, [])
+    assert keep_automatic_arrays(source, ["columns::diffuse"], constants) == (
+        source,
+        [],
+    )
 
 
 def test_a_procedure_that_is_not_selected_keeps_its_arrays():
-    assert keep_automatic_arrays(columns(), ["columns::other"]) == (columns(), [])
+    assert keep_automatic_arrays(columns(), ["columns::other"]) == (
+        columns(),
+        [],
+    )
     assert keep_automatic_arrays(columns(), ["*::diffuse"])[1] != []
 
 
@@ -160,31 +179,55 @@ end module
 def prepare_transport(directory, fortran):
     module = directory / "transport.f90"
     module.write_text(TRANSPORT)
-    selection = Selection(("transport::advect", "transport::take"), minimum_nests=3)
-    return module, prepare(ResidentProject((module,), selection), directory / "prepared", fortran=fortran)
+    selection = Selection(
+        ("transport::advect", "transport::take"), minimum_nests=3
+    )
+    return module, prepare(
+        ResidentProject((module,), selection),
+        directory / "prepared",
+        fortran=fortran,
+    )
 
 
-def test_a_step_with_an_automatic_array_a_shorter_reference_and_a_mask_becomes_entries(tmp_path):
+def test_a_step_with_an_automatic_array_a_shorter_reference_and_a_mask_becomes_entries(
+    tmp_path,
+):
     _module, prepared = prepare_transport(tmp_path, required_fortran())
     summary = prepared["selection"]
     assert summary["rejected"] == []
-    assert [(record["procedure"], record["array"]) for record in prepared["automatic"]] == [("transport::advect", "az")]
-    assert [record["version"] for record in prepared["helpers"] if "version" in record] == ["limited_fort_1"]
+    assert [
+        (record["procedure"], record["array"])
+        for record in prepared["automatic"]
+    ] == [("transport::advect", "az")]
+    assert [
+        record["version"]
+        for record in prepared["helpers"]
+        if "version" in record
+    ] == ["limited_fort_1"]
     # The statement that fills the kept array is a nest too: the array has the shape of its declaration.
-    assert [record.get("lowered") for record in prepared["array_statements"]] == [True]
+    assert [
+        record.get("lowered") for record in prepared["array_statements"]
+    ] == [True]
     text = (tmp_path / "prepared/sources/transport.f90").read_text()
     # The kept array is released where the bounds of a call differ, as a statement of the domain.
     assert re.search(
-        r"if \(any\(lbound\(az\) /= \[0\]\)[^\n]*\n\s*block\n(?:[^\n]*\n){2}\s*call resident%release\(az\)", text
+        r"if \(any\(lbound\(az\) /= \[0\]\)[^\n]*\n\s*block\n(?:[^\n]*\n){2}\s*call resident%release\(az\)",
+        text,
     )
     # The mask is bound as the words a default LOGICAL is stored in, and an entry reads a word for what it says.
     assert re.search(r"resident%bind_logical32\(open_face\b", text)
-    entries = [(Path(entry) / "shared_entry.cu").read_text() for entry in prepared["entries"]]
+    entries = [
+        (Path(entry) / "shared_entry.cu").read_text()
+        for entry in prepared["entries"]
+    ]
     masked = [entry for entry in entries if "open_face" in entry]
     (masked,) = (entry for entry in entries if "open_face" in entry)
     assert re.search(r"if \(\(\w*open_face\[.*\] != 0\)\) \{", masked)
     # The smallest of three values is taken two at a time, in the order they are written in.
-    assert "numeric::minimum(::generated_kernels::numeric::minimum((2 * ::fabs(" in masked
+    assert (
+        "numeric::minimum(::generated_kernels::numeric::minimum((2 * ::fabs("
+        in masked
+    )
 
 
 def test_a_function_result_stays_and_a_product_in_a_bound_is_no_assumed_size():
@@ -209,5 +252,8 @@ end module
 """
     text, records = keep_automatic_arrays(source, ["m::f", "m::s"])
     # The result is the caller's; w(2*n) is as automatic as v(1:2*n).
-    assert [(record["procedure"], record["array"]) for record in records] == [("m::s", "w"), ("m::s", "v")]
+    assert [(record["procedure"], record["array"]) for record in records] == [
+        ("m::s", "w"),
+        ("m::s", "v"),
+    ]
     assert "real :: a(n), r(n)" in text

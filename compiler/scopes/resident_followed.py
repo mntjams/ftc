@@ -10,10 +10,21 @@ from typing import NamedTuple, TypedDict
 from fparser.two.utils import Base, walk
 
 from compiler.frontend.source_effects import Binding, Routine
-from compiler.frontend.syntax import ancestors, children_of, item_span, kind_of, statement_of
+from compiler.frontend.syntax import (
+    ancestors,
+    children_of,
+    item_span,
+    kind_of,
+    statement_of,
+)
 from compiler.ir import CompilationError
 from compiler.scopes.reach import closure, inverse
-from compiler.scopes.resident_calls import call_sites, called, followable, procedure_of
+from compiler.scopes.resident_calls import (
+    call_sites,
+    called,
+    followable,
+    procedure_of,
+)
 from compiler.scopes.resident_facts import ExportFacts
 from compiler.scopes.resident_loops import holds_entries
 from compiler.scopes.resident_syntax import DO_CONSTRUCT, OPAQUE
@@ -21,7 +32,9 @@ from compiler.scopes.resident_uses import ArrayUses, array_uses, fields_inside
 from compiler.scopes.segments import directive, grouped_nodes, statement_span
 
 
-def launching_procedures(facts: ExportFacts, selected: Collection[str]) -> set[str]:
+def launching_procedures(
+    facts: ExportFacts, selected: Collection[str]
+) -> set[str]:
     """The procedures in whose calls an entry may run.
 
     Those are the selected procedures that hold a loop, which is what becomes
@@ -33,7 +46,11 @@ def launching_procedures(facts: ExportFacts, selected: Collection[str]) -> set[s
     calls: dict[str, set[str]] = {}
 
     def followed(name: str) -> set[str]:
-        calls[name] = {callee for callee in called(facts, name) if followable(analysis, callee)}
+        calls[name] = {
+            callee
+            for callee in called(facts, name)
+            if followable(analysis, callee)
+        }
         return calls[name]
 
     closure(selected, followed)
@@ -42,7 +59,9 @@ def launching_procedures(facts: ExportFacts, selected: Collection[str]) -> set[s
         for name in selected
         if (routine := analysis.routines.get(name)) is not None
         and routine.execution is not None
-        and any(kind_of(item) == DO_CONSTRUCT for item in walk(routine.execution))
+        and any(
+            kind_of(item) == DO_CONSTRUCT for item in walk(routine.execution)
+        )
     ]
     callers = inverse(calls)
     return set(closure(holders, lambda name: callers.get(name, ())))
@@ -111,7 +130,12 @@ class Followed(NamedTuple):
 
 
 def _beside_entries(
-    facts: ExportFacts, routine: Routine, call: Base, launching: Collection[str], nests: bool, entered: dict[int, bool]
+    facts: ExportFacts,
+    routine: Routine,
+    call: Base,
+    launching: Collection[str],
+    nests: bool,
+    entered: dict[int, bool],
 ) -> bool:
     """Whether a call stands in a loop that holds no entries (see ``holds_entries``).
 
@@ -122,14 +146,19 @@ def _beside_entries(
             break
         if kind_of(above) == DO_CONSTRUCT:
             if id(above) not in entered:
-                entered[id(above)] = holds_entries(facts, routine, above, launching, nests)
+                entered[id(above)] = holds_entries(
+                    facts, routine, above, launching, nests
+                )
             if not entered[id(above)]:
                 return True
     return False
 
 
 def _reach(
-    facts: ExportFacts, selected: Collection[str], launching: Collection[str], serialized: Collection[str] = ()
+    facts: ExportFacts,
+    selected: Collection[str],
+    launching: Collection[str],
+    serialized: Collection[str] = (),
 ) -> _Reach:
     """Follow the calls of the selected procedures, and of what they call where entries may run around the call.
 
@@ -144,7 +173,9 @@ def _reach(
         routine = analysis.routines.get(current)
         if routine is None or routine.execution is None:
             continue
-        threaded, orphaned = (set(), False) if current in serialized else _threads_of(routine)
+        threaded, orphaned = (
+            (set(), False) if current in serialized else _threads_of(routine)
+        )
         if orphaned:
             reach.threaded.add(current)
         entered: dict[int, bool] = {}
@@ -155,7 +186,14 @@ def _reach(
                 reach.threaded
                 if id(call) in threaded
                 else reach.looped
-                if _beside_entries(facts, routine, call, launching, current in selected, entered)
+                if _beside_entries(
+                    facts,
+                    routine,
+                    call,
+                    launching,
+                    current in selected,
+                    entered,
+                )
                 else None
             )
             for name in names:
@@ -169,7 +207,9 @@ def _reach(
     return reach
 
 
-def _naming_arrays(facts: ExportFacts, names: Collection[str]) -> tuple[set[str], set[str]]:
+def _naming_arrays(
+    facts: ExportFacts, names: Collection[str]
+) -> tuple[set[str], set[str]]:
     """Of the given procedures, those that name an array that is not a local of their own, and those not understood.
 
     A procedure that formats a number names none. The call of one that is
@@ -180,7 +220,9 @@ def _naming_arrays(facts: ExportFacts, names: Collection[str]) -> tuple[set[str]
     for name in sorted(names):
         routine = facts.analysis.routines[name]
         try:
-            arrays = array_uses(facts, routine, tuple(children_of(routine.execution))).arrays
+            arrays = array_uses(
+                facts, routine, tuple(children_of(routine.execution))
+            ).arrays
         except CompilationError:
             unknown.add(name)
             continue
@@ -189,7 +231,9 @@ def _naming_arrays(facts: ExportFacts, names: Collection[str]) -> tuple[set[str]
     return naming, unknown
 
 
-def reached_selection(facts: ExportFacts, selected: Collection[str]) -> list[str]:
+def reached_selection(
+    facts: ExportFacts, selected: Collection[str]
+) -> list[str]:
     """The procedures that a selection reaches by calls where its entries run, to be selected with it.
 
     Those are what ``followed_procedures`` would follow, once they are
@@ -217,15 +261,26 @@ def reached_selection(facts: ExportFacts, selected: Collection[str]) -> list[str
         and _threads_of(routine)[1]
     }
     called = _callers(facts)
-    callers = {name: called.get(name, set()) | naming for name, naming in _naming(facts, orphaned).items()}
+    callers = {
+        name: called.get(name, set()) | naming
+        for name, naming in _naming(facts, orphaned).items()
+    }
     team = _team_bound(facts, anticipated)
     serialized = set(anticipated) - team - _handed_to_c(facts, anticipated)
     while True:
         followed = followed_procedures(
-            facts, selected, anticipated=anticipated, serialized=serialized, excluded=team
+            facts,
+            selected,
+            anticipated=anticipated,
+            serialized=serialized,
+            excluded=team,
         ).followed
         chosen = {*selected, *followed}
-        settled = {name for name in serialized & chosen if name not in orphaned or callers.get(name, set()) <= chosen}
+        settled = {
+            name
+            for name in serialized & chosen
+            if name not in orphaned or callers.get(name, set()) <= chosen
+        }
         if settled == serialized:
             return followed
         serialized = settled
@@ -243,7 +298,8 @@ def _team_bound(facts: ExportFacts, procedures: Collection[str]) -> set[str]:
     asking = {
         name
         for name, routine in analysis.routines.items()
-        if routine.execution is not None and _TEAM.search(str(routine.execution))
+        if routine.execution is not None
+        and _TEAM.search(str(routine.execution))
     }
     found = asking & set(procedures)
     for name in sorted(set(procedures) - found) if asking else ():
@@ -252,7 +308,10 @@ def _team_bound(facts: ExportFacts, procedures: Collection[str]) -> set[str]:
             continue
         threaded, orphaned = _threads_of(routine)
         by_threads = {
-            callee for call, names in call_sites(facts, routine) if orphaned or id(call) in threaded for callee in names
+            callee
+            for call, names in call_sites(facts, routine)
+            if orphaned or id(call) in threaded
+            for callee in names
         }
         if _with_their_calls(facts, by_threads) & asking:
             found.add(name)
@@ -272,12 +331,23 @@ def _handed_to_c(facts: ExportFacts, procedures: Collection[str]) -> set[str]:
         if routine.execution is not None
         for match in _TO_C.finditer(str(routine.execution))
     }
-    return {name for name in procedures if name.rsplit("::", 1)[-1].lower() in handed}
+    return {
+        name
+        for name in procedures
+        if name.rsplit("::", 1)[-1].lower() in handed
+    }
 
 
-def _naming(facts: ExportFacts, procedures: Collection[str]) -> dict[str, set[str]]:
+def _naming(
+    facts: ExportFacts, procedures: Collection[str]
+) -> dict[str, set[str]]:
     """The procedures whose statements name each of the given ones, by its name in the source."""
-    words = {name: re.compile(rf"\b{re.escape(name.rsplit('::', 1)[-1])}\b", re.IGNORECASE) for name in procedures}
+    words = {
+        name: re.compile(
+            rf"\b{re.escape(name.rsplit('::', 1)[-1])}\b", re.IGNORECASE
+        )
+        for name in procedures
+    }
     found: dict[str, set[str]] = {name: set() for name in procedures}
     if not words:
         return found
@@ -289,17 +359,25 @@ def _naming(facts: ExportFacts, procedures: Collection[str]) -> dict[str, set[st
     return found
 
 
-def reachable_procedures(facts: ExportFacts, selected: Collection[str]) -> set[str]:
+def reachable_procedures(
+    facts: ExportFacts, selected: Collection[str]
+) -> set[str]:
     """The procedures of the sources that the selected ones reach by calls that could be followed, in turn.
 
     Selecting what the selected procedures reach needs the procedures that
     will launch entries once selected: a loop that calls one holds entries
     then, and the calls in it are followed.
     """
-    return {name for name in _with_their_calls(facts, selected) if followable(facts.analysis, name)}
+    return {
+        name
+        for name in _with_their_calls(facts, selected)
+        if followable(facts.analysis, name)
+    }
 
 
-def _with_their_calls(facts: ExportFacts, procedures: Collection[str]) -> set[str]:
+def _with_their_calls(
+    facts: ExportFacts, procedures: Collection[str]
+) -> set[str]:
     """The given procedures with all that they call in turn, by whatever call."""
     return set(closure(sorted(procedures), lambda name: called(facts, name)))
 
@@ -352,7 +430,12 @@ def followed_procedures(
     ) - chosen
     seen = reach.seen - unknown - barred
     callers = inverse(reach.calls)
-    kept = set(closure((chosen | naming) - barred, lambda name: callers.get(name, set()) & seen))
+    kept = set(
+        closure(
+            (chosen | naming) - barred,
+            lambda name: callers.get(name, set()) & seen,
+        )
+    )
     followed = kept - chosen
     return Followed(sorted(followed), sorted(followed & launching), launching)
 
@@ -383,7 +466,9 @@ def _callers(facts: ExportFacts) -> dict[str, set[str]]:
 
 # The residency directives that open a stay, and those that may end one (see ``compiler.resident.directives``).
 _OPENING = re.compile(r"^\s*!\$fort\s+(?:enter|stay)\b", re.IGNORECASE)
-_CLOSING = re.compile(r"^\s*!\$fort\s+(?:leave|close|end\s+stay)\b", re.IGNORECASE)
+_CLOSING = re.compile(
+    r"^\s*!\$fort\s+(?:leave|close|end\s+stay)\b", re.IGNORECASE
+)
 
 
 def _own_nodes(routine: Routine) -> list[Base]:
@@ -396,11 +481,17 @@ def _own_nodes(routine: Routine) -> list[Base]:
         if kind_of(node) == "Internal_Subprogram_Part":
             continue
         found.append(node)
-        pending += [child for child in reversed(getattr(node, "content", None) or ()) if isinstance(child, Base)]
+        pending += [
+            child
+            for child in reversed(getattr(node, "content", None) or ())
+            if isinstance(child, Base)
+        ]
     return found
 
 
-def stay_spans(facts: ExportFacts, procedure: str, opening: Collection[str]) -> list[tuple[int, int]] | None:
+def stay_spans(
+    facts: ExportFacts, procedure: str, opening: Collection[str]
+) -> list[tuple[int, int]] | None:
     """The lines of a procedure whose statements may run while a stay is open; None where none can be told apart.
 
     A stay opens at an ``enter`` or ``stay`` directive, and comes back from a
@@ -415,7 +506,9 @@ def stay_spans(facts: ExportFacts, procedure: str, opening: Collection[str]) -> 
     places = [
         item_span(node)[0]
         for node in nodes
-        if kind_of(node) == "Comment" and node.item is not None and _OPENING.match(str(node))
+        if kind_of(node) == "Comment"
+        and node.item is not None
+        and _OPENING.match(str(node))
     ]
     places += [
         statement_span(statement_of(site.node))[0]
@@ -443,7 +536,10 @@ def stay_spans(facts: ExportFacts, procedure: str, opening: Collection[str]) -> 
 
 
 def held_procedures(
-    facts: ExportFacts, stays: Stays, launching: Collection[str], looked_at: Collection[str]
+    facts: ExportFacts,
+    stays: Stays,
+    launching: Collection[str],
+    looked_at: Collection[str],
 ) -> tuple[list[str], list[str]]:
     """The procedures whose statements may run while a stay is open, other than those ``looked_at`` already.
 
@@ -457,11 +553,25 @@ def held_procedures(
     if not stays.entering and not stays.staying:
         return [], []
     callers = _callers(facts)
-    opening = {name for name in stays.entering | stays.staying if name in facts.analysis.routines}
+    opening = {
+        name
+        for name in stays.entering | stays.staying
+        if name in facts.analysis.routines
+    }
     entering = opening & stays.entering
     # One that only stays closes its stay again: what calls it is in none.
-    held = opening | set(closure(sorted(entering), lambda name: callers.get(name, set()) - (opening - entering)))
-    reaching = set(closure(sorted(set(launching) | entering), lambda name: callers.get(name, set()) & held))
+    held = opening | set(
+        closure(
+            sorted(entering),
+            lambda name: callers.get(name, set()) - (opening - entering),
+        )
+    )
+    reaching = set(
+        closure(
+            sorted(set(launching) | entering),
+            lambda name: callers.get(name, set()) & held,
+        )
+    )
     held -= set(looked_at)
     return sorted(held), sorted(held & reaching)
 
@@ -518,20 +628,30 @@ def host_procedure_records(
                 facts, routine, tuple(children_of(routine.execution))
             )
         except CompilationError:
-            arrays, calls, elsewhere, written, released, _sections = ArrayUses({}, {OPAQUE}, set(), set(), set(), set())
+            arrays, calls, elsewhere, written, released, _sections = ArrayUses(
+                {}, {OPAQUE}, set(), set(), set(), set()
+            )
         outside: dict[str, OutsideArray] = {}
         for root, binding in arrays.items():
             # An array of an object the procedure is handed is the object's: whoever hands it on names it.
             entity = root.rsplit("::", 1)[-1].split("%", 1)[0]
-            own = root.startswith(name + "::") or (root.startswith("argument::") and entity in routine.arguments)
+            own = root.startswith(name + "::") or (
+                root.startswith("argument::") and entity in routine.arguments
+            )
             if own:
                 continue
             # A variable of a module, or an array component of one object of a module, is everyone's; any other is
             # the host procedure's.
-            variable = root.split("%", 1)[0] if "element_field" not in binding.attributes else root
+            variable = (
+                root.split("%", 1)[0]
+                if "element_field" not in binding.attributes
+                else root
+            )
             host = (
                 None
-                if variable.count("::") == 1 and variable.split("::", 1)[0] in analysis.modules and "%" not in variable
+                if variable.count("::") == 1
+                and variable.split("::", 1)[0] in analysis.modules
+                and "%" not in variable
                 else name.rsplit("::", 1)[0]
             )
             outside[root] = {
@@ -542,7 +662,9 @@ def host_procedure_records(
                 "released": root in released,
             }
         try:
-            inside = fields_inside(analysis, routine, tuple(children_of(routine.execution)))
+            inside = fields_inside(
+                analysis, routine, tuple(children_of(routine.execution))
+            )
         except CompilationError:
             inside, calls = [], calls | {OPAQUE}
         records[name] = {

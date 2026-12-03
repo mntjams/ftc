@@ -28,18 +28,51 @@ def package(tmp_path, *, rejected=()):
         "procedure": "example::update",
         "resources": [
             {"resource": "argument::u", "name": "u", "type": "real", "kind": 8},
-            {"resource": "argument::mask", "name": "mask", "type": "integer", "kind": 4},
-            {"resource": "argument::n", "name": "n", "type": "integer", "kind": 4},
+            {
+                "resource": "argument::mask",
+                "name": "mask",
+                "type": "integer",
+                "kind": 4,
+            },
+            {
+                "resource": "argument::n",
+                "name": "n",
+                "type": "integer",
+                "kind": 4,
+            },
         ],
         "parameters": [
-            {"resource": "argument::u", "name": "u", "rank": 3, "lower_bound_dimension": None},
-            {"resource": "argument::u", "name": "u_lb_2", "rank": 0, "lower_bound_dimension": 2},
-            {"resource": "argument::mask", "name": "mask", "rank": 3, "lower_bound_dimension": None},
-            {"resource": "argument::n", "name": "n", "rank": 0, "lower_bound_dimension": None},
+            {
+                "resource": "argument::u",
+                "name": "u",
+                "rank": 3,
+                "lower_bound_dimension": None,
+            },
+            {
+                "resource": "argument::u",
+                "name": "u_lb_2",
+                "rank": 0,
+                "lower_bound_dimension": 2,
+            },
+            {
+                "resource": "argument::mask",
+                "name": "mask",
+                "rank": 3,
+                "lower_bound_dimension": None,
+            },
+            {
+                "resource": "argument::n",
+                "name": "n",
+                "rank": 0,
+                "lower_bound_dimension": None,
+            },
         ],
         "runtime_guards": ["n > 2"],
     }
-    entry = {"fortran_module": "fort_example", "argument_order": ["context", "mode", "u", "u_lb_2", "mask", "n"]}
+    entry = {
+        "fortran_module": "fort_example",
+        "argument_order": ["context", "mode", "u", "u_lb_2", "mask", "n"],
+    }
     return source, {
         "source_inputs": {str(source): sha256(source.read_bytes()).hexdigest()},
         "entries": [{"region": region, "entry": entry}],
@@ -47,10 +80,15 @@ def package(tmp_path, *, rejected=()):
     }
 
 
-def test_a_compiled_span_becomes_a_guarded_entry_call_with_the_original_as_fallback(tmp_path):
+def test_a_compiled_span_becomes_a_guarded_entry_call_with_the_original_as_fallback(
+    tmp_path,
+):
     source, compiled = package(tmp_path)
     result = splice_resident_entries([compiled], tmp_path / "generated")
-    assert json.loads((tmp_path / "generated/source-edits.json").read_text()) == result
+    assert (
+        json.loads((tmp_path / "generated/source-edits.json").read_text())
+        == result
+    )
     (record,) = result["sources"]
     assert record["original"]["path"] == str(source)
     assert record["region_count"] == 1
@@ -59,7 +97,10 @@ def test_a_compiled_span_becomes_a_guarded_entry_call_with_the_original_as_fallb
     # Everything outside the span is untouched.
     assert lines[0] == "subroutine update(u, mask, n)"
     assert lines[-3:] == ["  mask=0", "  n=n+1", "end subroutine"]
-    assert "      use fort_resident_application, only: resident, resident_require" in lines
+    assert (
+        "      use fort_resident_application, only: resident, resident_require"
+        in lines
+    )
     assert "      use fort_example, only: fort_device_run => run" in lines
     assert "      integer(c_int64_t) :: fort_handle_u,fort_handle_mask" in lines
     # Where the nest is not of the shape the entry was compiled for, the original statement runs.
@@ -75,7 +116,9 @@ def test_a_compiled_span_becomes_a_guarded_entry_call_with_the_original_as_fallb
         in generated
     )
     # Arrays pass as handles, lower bounds as inquiries and scalars by name, in the entry's order.
-    call = generated.split("call resident_require(fort_device_run( &\n", 1)[1].split("))", 1)[0]
+    call = generated.split("call resident_require(fort_device_run( &\n", 1)[
+        1
+    ].split("))", 1)[0]
     assert [argument.strip() for argument in call.split(", &\n")] == [
         "resident%context",
         "FORT_SCOPE_GPU",
@@ -93,7 +136,9 @@ def test_a_compiled_span_becomes_a_guarded_entry_call_with_the_original_as_fallb
     ]
 
 
-def test_where_the_device_does_not_run_an_entry_its_statements_get_what_they_need_as_host_code(tmp_path):
+def test_where_the_device_does_not_run_an_entry_its_statements_get_what_they_need_as_host_code(
+    tmp_path,
+):
     source, compiled = package(tmp_path)
     region = compiled["entries"][0]["region"]
     region["fallback"] = {
@@ -147,10 +192,15 @@ def test_where_the_device_does_not_run_an_entry_its_statements_get_what_they_nee
         region["fallback"] = judged
         splice_resident_entries([compiled], tmp_path / action)
         text = (tmp_path / action / "example.f90").read_text()
-        assert f"      else\n        if (resident%active) call resident%{action}()\n  u=1\n" in text
+        assert (
+            f"      else\n        if (resident%active) call resident%{action}()\n  u=1\n"
+            in text
+        )
 
 
-def test_a_rejected_span_publishes_first_unless_the_caller_supplies_its_text(tmp_path):
+def test_a_rejected_span_publishes_first_unless_the_caller_supplies_its_text(
+    tmp_path,
+):
     source = str(tmp_path / "example.f90")
     rejected = [
         {
@@ -167,9 +217,15 @@ def test_a_rejected_span_publishes_first_unless_the_caller_supplies_its_text(tmp
 
     def native(region, original):
         seen.append((region["first_line"], original))
-        return "  ! kept by the caller\n" + original if region["first_line"] == 4 else None
+        return (
+            "  ! kept by the caller\n" + original
+            if region["first_line"] == 4
+            else None
+        )
 
-    result = splice_resident_entries([compiled], tmp_path / "generated", native=native)
+    result = splice_resident_entries(
+        [compiled], tmp_path / "generated", native=native
+    )
     assert result["sources"][0]["region_count"] == 3
     assert sorted(seen) == [(3, "  mask=0\n"), (4, "  n=n+1\n")]
     generated = (tmp_path / "generated/example.f90").read_text()
@@ -300,9 +356,14 @@ end module
 """
 
 
-def test_a_dummy_array_gets_target_from_its_declaration_in_whichever_source(tmp_path):
+def test_a_dummy_array_gets_target_from_its_declaration_in_whichever_source(
+    tmp_path,
+):
     # The source whose arrays are bound declares the interfaces; another holds the procedures that conform.
-    solver, walls = addressable_arrays(INTERFACES), addressable_arrays(CONFORMING, own=False)
+    solver, walls = (
+        addressable_arrays(INTERFACES),
+        addressable_arrays(CONFORMING, own=False),
+    )
     assert solver.count("REAL(KIND = 8), INTENT(INOUT), TARGET :: a(:)") == 3
     assert "REAL(KIND = 8), ALLOCATABLE, TARGET :: residual(:)" in solver
     # A body that describes an external procedure is that procedure's, which is defined without the attribute.
@@ -313,13 +374,21 @@ def test_a_dummy_array_gets_target_from_its_declaration_in_whichever_source(tmp_
     for name, text in (("solver.f90", solver), ("walls.f90", walls)):
         (tmp_path / name).write_text(text)
         result = subprocess.run(
-            [fortran, "-fsyntax-only", name], cwd=tmp_path, capture_output=True, text=True, check=False
+            [fortran, "-fsyntax-only", name],
+            cwd=tmp_path,
+            capture_output=True,
+            text=True,
+            check=False,
         )
         assert result.returncode == 0, result.stderr
 
 
-@pytest.mark.parametrize("line", ["if (n > 0) a(1) = 1; n = n + 1", "10 if (n > 0) a(1) = 1"])
-def test_the_access_of_a_one_line_if_goes_inside_its_condition_unless_it_is_labelled(tmp_path, line):
+@pytest.mark.parametrize(
+    "line", ["if (n > 0) a(1) = 1; n = n + 1", "10 if (n > 0) a(1) = 1"]
+)
+def test_the_access_of_a_one_line_if_goes_inside_its_condition_unless_it_is_labelled(
+    tmp_path, line
+):
     # Inside the condition the access writes the IF anew, which would lose its label. A statement that shared
     # its line stands on a line of its own once the source is prepared, and is no part of the IF.
     from compiler.resident.project import ResidentProject, Selection, prepare
@@ -329,7 +398,11 @@ def test_the_access_of_a_one_line_if_goes_inside_its_condition_unless_it_is_labe
         "module m\nimplicit none\ncontains\nsubroutine s(a, n)\ninteger :: n, i\nreal :: a(10)\n"
         f"do i = 1, 10\n  a(i) = a(i) + 1\nend do\n{line}\nend subroutine\nend module\n"
     )
-    prepare(ResidentProject((source,), Selection(("m::s",))), tmp_path / "prepared", fortran=required_fortran())
+    prepare(
+        ResidentProject((source,), Selection(("m::s",))),
+        tmp_path / "prepared",
+        fortran=required_fortran(),
+    )
     text = (tmp_path / "prepared/sources/m.f90").read_text()
     # The array is taken before the statement, and nothing is handed back after it. The loop's entry takes
     # it as well where the loop runs on the host.
@@ -356,8 +429,19 @@ def test_statements_that_share_lines_bring_the_fields_of_both_their_tables_up_to
             "last_line": line,
             "kind": "Assignment_Stmt",
             "arrays": [],
-            "through": [{"table": table, "rank": 2, "component": "points", "field": "ustar", "exists": "associated"}],
+            "through": [
+                {
+                    "table": table,
+                    "rank": 2,
+                    "component": "points",
+                    "field": "ustar",
+                    "exists": "associated",
+                }
+            ],
         }
 
     (merged,) = _on_shared_lines([statement("faces", 4), statement("cells", 4)])
-    assert sorted(item["table"] for item in merged["through"]) == ["cells", "faces"]
+    assert sorted(item["table"] for item in merged["through"]) == [
+        "cells",
+        "faces",
+    ]

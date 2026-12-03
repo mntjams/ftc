@@ -111,12 +111,22 @@ def resource_program(tmp_path_factory):
 
 
 @pytest.mark.parametrize("mode", ["pools", "failures", "no-pools"])
-def test_context_resources_are_created_and_destroyed_whole(resource_program, mode):
-    result = subprocess.run([str(resource_program), mode], capture_output=True, text=True, timeout=10)
+def test_context_resources_are_created_and_destroyed_whole(
+    resource_program, mode
+):
+    result = subprocess.run(
+        [str(resource_program), mode],
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
     assert result.returncode == 0, result.stderr
 
 
 def test_resource_header_is_published_by_independent_runtime_interface():
     sources, manifest = read_scoped_runtime()
-    assert sources["scoped_cuda_resources.hpp"] == (RUNTIME / "scoped_cuda_resources.hpp").read_text()
+    assert (
+        sources["scoped_cuda_resources.hpp"]
+        == (RUNTIME / "scoped_cuda_resources.hpp").read_text()
+    )
     assert "scoped_cuda_resources.hpp" in manifest["headers"]

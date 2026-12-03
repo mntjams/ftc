@@ -8,7 +8,12 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-OUTPUTS = {"shared_entry.cu", "shared_interface.f90", "scoped-runtime.json", "common_functions.cuh"}
+OUTPUTS = {
+    "shared_entry.cu",
+    "shared_interface.f90",
+    "scoped-runtime.json",
+    "common_functions.cuh",
+}
 
 
 def compile_report(tmp_path, body, *arguments, entry="advance"):
@@ -43,7 +48,9 @@ def compile_report(tmp_path, body, *arguments, entry="advance"):
     return result, json.loads(result.stdout), output
 
 
-def test_json_generation_preserves_ordered_dependences_and_verbose_stderr(tmp_path):
+def test_json_generation_preserves_ordered_dependences_and_verbose_stderr(
+    tmp_path,
+):
     result, report, output = compile_report(
         tmp_path,
         """
@@ -111,10 +118,17 @@ endif
     ("entry", "body", "reason", "arguments"),
     [
         ("advance", "do i=2,n\na(i,1)=a(i-1,1)\nenddo", "RAW", ()),
-        ("advance", "do i=1,n\na(i,1)=2.0_8\nenddo", "conflicts", ("--common-header", "shared_entry.cu")),
+        (
+            "advance",
+            "do i=1,n\na(i,1)=2.0_8\nenddo",
+            "conflicts",
+            ("--common-header", "shared_entry.cu"),
+        ),
     ],
 )
-def test_json_rejection_does_not_publish_or_replace_outputs(tmp_path, entry, body, reason, arguments):
+def test_json_rejection_does_not_publish_or_replace_outputs(
+    tmp_path, entry, body, reason, arguments
+):
     output = tmp_path / "generated"
     output.mkdir()
     before = {filename: "existing " + filename for filename in OUTPUTS}
@@ -138,7 +152,15 @@ def test_json_generation_distinguishes_valid_host_only_entry(tmp_path):
 def test_json_candidate_list_retains_existing_record_shape(tmp_path):
     compile_report(tmp_path, "do i=1,n\na(i,1)=2.0_8\nenddo")
     result = subprocess.run(
-        [sys.executable, "-m", "compiler", "--input", str(tmp_path / "input.f90"), "--list-candidates", "--json"],
+        [
+            sys.executable,
+            "-m",
+            "compiler",
+            "--input",
+            str(tmp_path / "input.f90"),
+            "--list-candidates",
+            "--json",
+        ],
         cwd=ROOT,
         capture_output=True,
         text=True,
@@ -146,7 +168,16 @@ def test_json_candidate_list_retains_existing_record_shape(tmp_path):
         timeout=30,
     )
     (record,) = json.loads(result.stdout)
-    assert set(record) == {"module", "name", "qualified_name", "path", "line", "annotated", "supported", "reason"}
+    assert set(record) == {
+        "module",
+        "name",
+        "qualified_name",
+        "path",
+        "line",
+        "annotated",
+        "supported",
+        "reason",
+    }
     assert record["supported"]
     # A host-thread budget the compiler cannot use is the command's error, not every candidate's reason.
     refused = subprocess.run(
@@ -167,4 +198,6 @@ def test_json_candidate_list_retains_existing_record_shape(tmp_path):
         timeout=30,
     )
     assert refused.returncode != 0
-    assert "Host thread budget must be positive" in refused.stdout + refused.stderr
+    assert (
+        "Host thread budget must be positive" in refused.stdout + refused.stderr
+    )

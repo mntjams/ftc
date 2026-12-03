@@ -74,12 +74,16 @@ end program
 """
 
 
-def test_the_entry_runs_for_the_values_it_was_compiled_for_and_the_host_for_the_others(tmp_path):
+def test_the_entry_runs_for_the_values_it_was_compiled_for_and_the_host_for_the_others(
+    tmp_path,
+):
     nvcc, host, fortran, architecture = cuda_toolchain()
     module, source = tmp_path / "levels.f90", tmp_path / "march.f90"
     module.write_text(MODULE)
     source.write_text(MAIN)
-    project = ResidentProject((module, source), Selection(("levels::*",), minimum_nests=2))
+    project = ResidentProject(
+        (module, source), Selection(("levels::*",), minimum_nests=2)
+    )
     prepared = prepare(project, tmp_path / "prepared", fortran=fortran)
     binaries = build(
         prepared,
@@ -94,8 +98,14 @@ def test_the_entry_runs_for_the_values_it_was_compiled_for_and_the_host_for_the_
     )
 
     def run(name, **variables):
-        environment = {key: value for key, value in os.environ.items() if not key.startswith("FORT_")}
-        environment.update(OMP_NUM_THREADS="2", OMP_DYNAMIC="FALSE", **variables)
+        environment = {
+            key: value
+            for key, value in os.environ.items()
+            if not key.startswith("FORT_")
+        }
+        environment.update(
+            OMP_NUM_THREADS="2", OMP_DYNAMIC="FALSE", **variables
+        )
         result = subprocess.run(
             [str(binaries[name])],
             cwd=tmp_path,
@@ -110,12 +120,20 @@ def test_the_entry_runs_for_the_values_it_was_compiled_for_and_the_host_for_the_
 
     output, trace = run("march", FORT_RUNTIME_TRACE="1")
     assert output == run("march-native")[0]
-    launches = sum(line.startswith(("FORT_SCOPED launch ", "FORT_SCOPED graph_kernel ")) for line in trace.splitlines())
+    launches = sum(
+        line.startswith(("FORT_SCOPED launch ", "FORT_SCOPED graph_kernel "))
+        for line in trace.splitlines()
+    )
     # Seven calls with two different levels run on the device; the one with equal levels runs on the host.
     # So does the doubling of a strided section, which the entry could only take for adjacent elements, and
     # every value comes back for it; of an empty section there is nothing to do. The array is doubled on the
     # device as a whole, then a part of it, then as a whole again.
     assert launches == 7 + 3
     # The whole array was bound while the domain kept the part: the part came back, which is said once.
-    assert trace.count("Resident array is kept on the device anew as it is bound at levels::double::v") == 1
+    assert (
+        trace.count(
+            "Resident array is kept on the device anew as it is bound at levels::double::v"
+        )
+        == 1
+    )
     assert "cannot be kept" not in trace

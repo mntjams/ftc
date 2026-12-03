@@ -53,7 +53,10 @@ def test_an_anchor_survives_reformatting_and_comments_but_must_be_unique():
         find_unique_span(STEP, "call missing()", message="no flux call")
     # The anchor's own text counts as code only: not inside a longer name, and not in a comment.
     assert find_unique_span("  max = 10\n  x = 1\n", "x = 1") == (13, 18)
-    assert find_unique_span("  ! x = 1 was here\n  x = 1\n", "x = 1") == (21, 26)
+    assert find_unique_span("  ! x = 1 was here\n  x = 1\n", "x = 1") == (
+        21,
+        26,
+    )
     assert find_unique_span("  ! halo\n  x = 1\n", "! halo") == (2, 8)
 
 
@@ -68,10 +71,14 @@ def test_procedures_and_calls_are_located_through_the_parse():
     # A call without arguments ends with its name, whatever follows on the line; a call of a procedure bound
     # to an object of the name is none of the procedure.
     text = "  call start ! now\n  call start%run(1)\n  call stop; n = 1\n"
-    assert [call.text for call in find_all_calls(text, "start")] == ["  call start"]
+    assert [call.text for call in find_all_calls(text, "start")] == [
+        "  call start"
+    ]
     # A procedure that an element of an array binds is no call of the array.
     bound = "call cells(i)%update(x)\ncall cells(n)\n"
-    assert [call.text for call in find_all_calls(bound, "cells")] == ["call cells(n)"]
+    assert [call.text for call in find_all_calls(bound, "cells")] == [
+        "call cells(n)"
+    ]
     assert find_call_span(text, "stop").text == "  call stop"
     with pytest.raises(ValueError, match="one complete original"):
         find_routine_span(STEP, "absent")
@@ -97,7 +104,9 @@ end module exchange
     start, end = find_routine_span(source, "halo")
     assert source[start:end].lstrip().startswith("subroutine halo(a)")
     # Where the branches do not parse together, the procedure is found by its first and last lines.
-    unbalanced = source.replace("exchange_with_neighbours(a)", "exchange_with_neighbours(a")
+    unbalanced = source.replace(
+        "exchange_with_neighbours(a)", "exchange_with_neighbours(a"
+    )
     start, end = find_routine_span(unbalanced, "halo")
     assert unbalanced[start:end].lstrip().startswith("subroutine halo(a)")
     assert unbalanced[start:end].endswith("end subroutine halo")
@@ -116,7 +125,9 @@ def test_a_text_holds_a_selected_procedure_only_where_it_declares_one_of_its_nam
     selected = Selected.of(["Walls::*", "$program::driver"])
     assert "walls::stress" in selected
     assert "flow::stress" not in selected
-    assert [scope.qualified for scope in selected.within(parse_fortran(text))] == ["walls::stress", "$program::driver"]
+    assert [
+        scope.qualified for scope in selected.within(parse_fortran(text))
+    ] == ["walls::stress", "$program::driver"]
     assert "flow::stress" in selected.with_(["flow::*"])
 
 
@@ -145,7 +156,9 @@ end module numerics
 """
 
 
-def test_sources_are_preprocessed_and_only_selected_procedures_lose_their_directives(tmp_path):
+def test_sources_are_preprocessed_and_only_selected_procedures_lose_their_directives(
+    tmp_path,
+):
     fortran = shutil.which("gfortran")
     if fortran is None:
         pytest.skip("GNU Fortran is required for preprocessing")
@@ -175,10 +188,14 @@ def test_sources_are_preprocessed_and_only_selected_procedures_lose_their_direct
     selected, other = text.split("subroutine other", 1)
     assert "!$omp" not in selected
     assert other.count("!$omp") == 2
-    assert [row["procedure"] for row in item["serialized_directives"]] == ["numerics::selected"] * 2
+    assert [row["procedure"] for row in item["serialized_directives"]] == [
+        "numerics::selected"
+    ] * 2
     assert record["procedures"] == ["numerics::selected"]
     with pytest.raises(FileExistsError):
-        configure_sources([source], [], tmp_path / "configured", fortran=fortran)
+        configure_sources(
+            [source], [], tmp_path / "configured", fortran=fortran
+        )
 
 
 HALO = """module halo
@@ -198,12 +215,19 @@ end module
 def test_an_entry_checks_what_the_loop_bounds_do_not_show(tmp_path):
     source = tmp_path / "halo.f90"
     source.write_text(HALO)
-    exported = export_resident_entries([source], ["halo::wrap"], tmp_path / "exported")
+    exported = export_resident_entries(
+        [source], ["halo::wrap"], tmp_path / "exported"
+    )
     (entry,) = exported["entries"]
     # Whether the copied cells meet depends on nx, which the bounds do not constrain. The entry is
     # compiled for the values of nx for which they do not, and declines the others.
-    report = compile_resident_entry(entry["input_path"], entry["entry"], tmp_path / "entry")
-    assert all(region["gpu_available"] for region in report["scoped"]["region_execution"])
+    report = compile_resident_entry(
+        entry["input_path"], entry["entry"], tmp_path / "entry"
+    )
+    assert all(
+        region["gpu_available"]
+        for region in report["scoped"]["region_execution"]
+    )
     (condition,) = report["scoped"]["conditions"]
     assert "nx" in condition
     text = (tmp_path / "entry/shared_entry.cu").read_text()
@@ -225,16 +249,28 @@ end module
 """
 
 
-def test_a_whole_section_that_an_if_statement_assigns_becomes_a_loop_inside_an_if_construct(tmp_path):
+def test_a_whole_section_that_an_if_statement_assigns_becomes_a_loop_inside_an_if_construct(
+    tmp_path,
+):
     # An IF statement takes one action; the loop the section becomes is none.
     source = tmp_path / "columns.f90"
     source.write_text(GUARDED_SECTION)
-    exported = export_resident_entries([source], ["columns::clear"], tmp_path / "exported")
+    exported = export_resident_entries(
+        [source], ["columns::clear"], tmp_path / "exported"
+    )
     (entry,) = exported["entries"]
     text = Path(entry["input_path"]).read_text()
-    assert "IF (b((j) - fort_region_lb_b_1 + 1) > 0) THEN\n    DO fort_section_index_1 = " in text
-    report = compile_resident_entry(entry["input_path"], entry["entry"], tmp_path / "entry")
-    assert all(region["gpu_available"] for region in report["scoped"]["region_execution"])
+    assert (
+        "IF (b((j) - fort_region_lb_b_1 + 1) > 0) THEN\n    DO fort_section_index_1 = "
+        in text
+    )
+    report = compile_resident_entry(
+        entry["input_path"], entry["entry"], tmp_path / "entry"
+    )
+    assert all(
+        region["gpu_available"]
+        for region in report["scoped"]["region_execution"]
+    )
 
 
 RENAMED = """module fields
@@ -258,17 +294,26 @@ end module
 """
 
 
-def test_two_arrays_that_their_modules_name_alike_are_given_to_an_entry_under_names_of_their_own(tmp_path):
+def test_two_arrays_that_their_modules_name_alike_are_given_to_an_entry_under_names_of_their_own(
+    tmp_path,
+):
     source = tmp_path / "step.f90"
     source.write_text(RENAMED)
-    exported = export_resident_entries([source], ["step::copy"], tmp_path / "exported")
+    exported = export_resident_entries(
+        [source], ["step::copy"], tmp_path / "exported"
+    )
     (entry,) = exported["entries"]
     text = Path(entry["input_path"]).read_text()
     # The array that the procedure calls v is other's u: it gets a name of its own, and the nest reads it.
     assert "real(8), intent(in) :: fort_region_capture_2(:)\n" in text
     assert "u((i) - fort_region_lb_u_1 + 1) = fort_region_capture_2(" in text
-    report = compile_resident_entry(entry["input_path"], entry["entry"], tmp_path / "entry")
-    assert all(region["gpu_available"] for region in report["scoped"]["region_execution"])
+    report = compile_resident_entry(
+        entry["input_path"], entry["entry"], tmp_path / "entry"
+    )
+    assert all(
+        region["gpu_available"]
+        for region in report["scoped"]["region_execution"]
+    )
 
 
 TIME_LOOP = """module march
@@ -291,15 +336,25 @@ end module
 """
 
 
-def test_nests_that_share_an_entry_inside_a_loop_the_host_runs_are_exported_one_by_one_again(tmp_path):
+def test_nests_that_share_an_entry_inside_a_loop_the_host_runs_are_exported_one_by_one_again(
+    tmp_path,
+):
     # Where the shared entry does not compile, each nest is tried on its own, wherever the nests stand.
     source = tmp_path / "march.f90"
     source.write_text(TIME_LOOP)
-    exported = export_resident_entries([source], ["march::run"], tmp_path / "exported")
+    exported = export_resident_entries(
+        [source], ["march::run"], tmp_path / "exported"
+    )
     (entry,) = exported["entries"]
-    assert (entry["first_line"], entry["last_line"], len(entry["source_loop_spans"])) == (9, 14, 2)
+    assert (
+        entry["first_line"],
+        entry["last_line"],
+        len(entry["source_loop_spans"]),
+    ) == (9, 14, 2)
     retried = exported["retry"]("march::run", 9, 14)
-    assert [(item["first_line"], item["last_line"]) for item in retried["entries"]] == [(9, 11), (12, 14)]
+    assert [
+        (item["first_line"], item["last_line"]) for item in retried["entries"]
+    ] == [(9, 11), (12, 14)]
 
 
 def test_a_form_feed_ends_no_line_of_a_prepared_source(tmp_path):
@@ -315,9 +370,13 @@ def test_a_form_feed_ends_no_line_of_a_prepared_source(tmp_path):
         "end subroutine\nend module\n"
     )
     prepared = prepare(
-        ResidentProject((source,), Selection(("paged::s",))), tmp_path / "prepared", fortran=required_fortran()
+        ResidentProject((source,), Selection(("paged::s",))),
+        tmp_path / "prepared",
+        fortran=required_fortran(),
     )
     assert prepared["selection"]["entries"] == 1
     text = (tmp_path / "prepared/sources/paged.f90").read_text()
     assert "\x0c" not in text
-    assert text.index("call resident_require(fort_device_run(") < text.index("do i = 1, n\n  a(i) = 2 * a(i)\nend do")
+    assert text.index("call resident_require(fort_device_run(") < text.index(
+        "do i = 1, n\n  a(i) = 2 * a(i)\nend do"
+    )

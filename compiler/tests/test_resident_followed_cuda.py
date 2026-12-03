@@ -59,17 +59,23 @@ end program
 """
 
 
-def test_a_part_of_a_kept_array_that_followed_host_code_changes_is_the_hosts_for_the_call(tmp_path):
+def test_a_part_of_a_kept_array_that_followed_host_code_changes_is_the_hosts_for_the_call(
+    tmp_path,
+):
     nvcc, host, fortran, architecture = cuda_toolchain()
     module, source = tmp_path / "sweeps.f90", tmp_path / "sweeping.f90"
     module.write_text(SWEEPS)
     source.write_text(MAIN)
-    project = ResidentProject((module, source), Selection(("sweeps::step", "sweeps::relax")))
+    project = ResidentProject(
+        (module, source), Selection(("sweeps::step", "sweeps::relax"))
+    )
     prepared = prepare(project, tmp_path / "prepared", fortran=fortran)
     # The main program runs in the stay it enters, and is looked at like a followed procedure.
     assert prepared["followed"] == ["$program::sweeping", "sweeps::clear"]
     found = {
-        finding["text"]: finding["access"] for finding in prepared["audit"] if finding["procedure"] == "sweeps::step"
+        finding["text"]: finding["access"]
+        for finding in prepared["audit"]
+        if finding["procedure"] == "sweeps::step"
     }
     # The procedure asks for the array it is handed where its statements stand, so nothing can be held for the
     # host across the call that gives it a part: the array comes up to date before the call and is the host's
@@ -88,8 +94,14 @@ def test_a_part_of_a_kept_array_that_followed_host_code_changes_is_the_hosts_for
     )
 
     def run(name, **variables):
-        environment = {key: value for key, value in os.environ.items() if not key.startswith("FORT_")}
-        environment.update(OMP_NUM_THREADS="2", OMP_DYNAMIC="FALSE", **variables)
+        environment = {
+            key: value
+            for key, value in os.environ.items()
+            if not key.startswith("FORT_")
+        }
+        environment.update(
+            OMP_NUM_THREADS="2", OMP_DYNAMIC="FALSE", **variables
+        )
         result = subprocess.run(
             [str(binaries[name])],
             cwd=tmp_path,
@@ -104,7 +116,15 @@ def test_a_part_of_a_kept_array_that_followed_host_code_changes_is_the_hosts_for
 
     values, trace = run("sweeping", FORT_RUNTIME_TRACE="1")
     assert values == run("sweeping-native")[0]
-    assert sum(line.startswith(("FORT_SCOPED launch ", "FORT_SCOPED graph_kernel ")) for line in trace.splitlines()) > 0
+    assert (
+        sum(
+            line.startswith(
+                ("FORT_SCOPED launch ", "FORT_SCOPED graph_kernel ")
+            )
+            for line in trace.splitlines()
+        )
+        > 0
+    )
 
 
 # A field of several components: one procedure takes a component at a time, another all of them, and host code
@@ -176,13 +196,18 @@ end program
 """
 
 
-def test_an_array_that_is_bound_whole_and_part_by_part_is_kept_as_it_was_bound_last(tmp_path):
+def test_an_array_that_is_bound_whole_and_part_by_part_is_kept_as_it_was_bound_last(
+    tmp_path,
+):
     nvcc, host, fortran, architecture = cuda_toolchain()
     module, source = tmp_path / "components.f90", tmp_path / "fields.f90"
     module.write_text(COMPONENTS)
     source.write_text(FIELDS)
     project = ResidentProject(
-        (module, source), Selection(("components::step", "components::smooth", "components::scale"))
+        (module, source),
+        Selection(
+            ("components::step", "components::smooth", "components::scale")
+        ),
     )
     prepared = prepare(project, tmp_path / "prepared", fortran=fortran)
     summary = prepared["selection"]
@@ -200,8 +225,14 @@ def test_an_array_that_is_bound_whole_and_part_by_part_is_kept_as_it_was_bound_l
     )
 
     def run(name, **variables):
-        environment = {key: value for key, value in os.environ.items() if not key.startswith("FORT_")}
-        environment.update(OMP_NUM_THREADS="2", OMP_DYNAMIC="FALSE", **variables)
+        environment = {
+            key: value
+            for key, value in os.environ.items()
+            if not key.startswith("FORT_")
+        }
+        environment.update(
+            OMP_NUM_THREADS="2", OMP_DYNAMIC="FALSE", **variables
+        )
         result = subprocess.run(
             [str(binaries[name])],
             cwd=tmp_path,
@@ -217,11 +248,24 @@ def test_an_array_that_is_bound_whole_and_part_by_part_is_kept_as_it_was_bound_l
     values, trace = run("fields", FORT_RUNTIME_TRACE="1")
     # The sum that host code prints in every step is of all components, of which the last smoothing kept one.
     assert values == run("fields-native")[0]
-    launches = sum(line.startswith(("FORT_SCOPED launch ", "FORT_SCOPED graph_kernel ")) for line in trace.splitlines())
+    launches = sum(
+        line.startswith(("FORT_SCOPED launch ", "FORT_SCOPED graph_kernel "))
+        for line in trace.splitlines()
+    )
     # Every nest ran on the device: four smoothings and a scaling in each of the two steps. The mask is not
     # allocated, and one element stands for it.
     assert launches == 2 * 5
     # Each of the two places said once that it took the array from the other.
-    assert trace.count("Resident array is kept on the device anew as it is bound at components::smooth::a") == 1
-    assert trace.count("Resident array is kept on the device anew as it is bound at components::scale::c") == 1
+    assert (
+        trace.count(
+            "Resident array is kept on the device anew as it is bound at components::smooth::a"
+        )
+        == 1
+    )
+    assert (
+        trace.count(
+            "Resident array is kept on the device anew as it is bound at components::scale::c"
+        )
+        == 1
+    )
     assert "cannot be kept" not in trace

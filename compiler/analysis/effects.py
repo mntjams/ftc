@@ -21,7 +21,12 @@ from compiler.ir.nodes import block_read_expressions, walk_statements
 
 
 def header_reads(loop: Loop) -> frozenset[Symbol]:
-    return frozenset().union(*(referenced_symbols(expression) for expression in loop.header_expressions()))
+    return frozenset().union(
+        *(
+            referenced_symbols(expression)
+            for expression in loop.header_expressions()
+        )
+    )
 
 
 def header_values(loop: Loop) -> frozenset[Symbol]:
@@ -35,11 +40,19 @@ def header_values(loop: Loop) -> frozenset[Symbol]:
 
 
 def all_loops(block: Block) -> Iterator[Loop]:
-    return (statement for statement in walk_statements(block) if isinstance(statement, Loop))
+    return (
+        statement
+        for statement in walk_statements(block)
+        if isinstance(statement, Loop)
+    )
 
 
 def assignments(block: Block) -> Iterator[Assignment]:
-    return (statement for statement in walk_statements(block) if isinstance(statement, Assignment))
+    return (
+        statement
+        for statement in walk_statements(block)
+        if isinstance(statement, Assignment)
+    )
 
 
 def mapped_prefix(loop: Loop) -> tuple[tuple[Loop, ...], Block]:
@@ -59,10 +72,15 @@ def definite_writes(block: Block) -> frozenset[Symbol]:
     """Scalars defined on every control-flow path, excluding possibly empty loops."""
     defined: set[Symbol] = set()
     for statement in block.statements:
-        if isinstance(statement, Assignment) and isinstance(statement.target, Reference):
+        if isinstance(statement, Assignment) and isinstance(
+            statement.target, Reference
+        ):
             defined.add(statement.target.symbol)
         elif isinstance(statement, If):
-            defined.update(definite_writes(statement.then_body) & definite_writes(statement.else_body))
+            defined.update(
+                definite_writes(statement.then_body)
+                & definite_writes(statement.else_body)
+            )
         elif isinstance(statement, Loop):
             defined.add(statement.iterator)
     return frozenset(defined)
@@ -82,15 +100,22 @@ def upward_reads(block: Block) -> frozenset[Symbol]:
                 | upward_reads(statement.else_body)
             )
             reads.update(incoming - defined)
-            defined.update(definite_writes(statement.then_body) & definite_writes(statement.else_body))
+            defined.update(
+                definite_writes(statement.then_body)
+                & definite_writes(statement.else_body)
+            )
         else:
-            incoming = header_reads(statement) | (upward_reads(statement.body) - {statement.iterator})
+            incoming = header_reads(statement) | (
+                upward_reads(statement.body) - {statement.iterator}
+            )
             reads.update(incoming - defined)
             defined.add(statement.iterator)
     return frozenset(reads)
 
 
-def array_effects(block: Block) -> tuple[tuple[Symbol, ...], tuple[Symbol, ...]]:
+def array_effects(
+    block: Block,
+) -> tuple[tuple[Symbol, ...], tuple[Symbol, ...]]:
     """Read data, excluding SIZE metadata; writes conservatively union branches."""
     reads = {
         node.symbol
@@ -98,5 +123,11 @@ def array_effects(block: Block) -> tuple[tuple[Symbol, ...], tuple[Symbol, ...]]
         for node in walk_expr(expression)
         if isinstance(node, ArrayAccess)
     }
-    writes = {statement.target.symbol for statement in assignments(block) if isinstance(statement.target, ArrayAccess)}
-    return tuple(sorted(reads, key=lambda s: s.id)), tuple(sorted(writes, key=lambda s: s.id))
+    writes = {
+        statement.target.symbol
+        for statement in assignments(block)
+        if isinstance(statement.target, ArrayAccess)
+    }
+    return tuple(sorted(reads, key=lambda s: s.id)), tuple(
+        sorted(writes, key=lambda s: s.id)
+    )

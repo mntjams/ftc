@@ -8,7 +8,11 @@ from hashlib import sha256
 from importlib.resources import files
 from typing import NamedTuple, NotRequired, TypedDict
 
-from compiler.emission.numerical_contract import NumericalContract, numerical_build_contract, numerical_source_prologue
+from compiler.emission.numerical_contract import (
+    NumericalContract,
+    numerical_build_contract,
+    numerical_source_prologue,
+)
 
 
 class RuntimeSource(TypedDict):
@@ -70,11 +74,22 @@ def _runtime_file(name: str) -> str:
 
 def read_common_header() -> str:
     """Keep a single distributable support header with separately maintained units."""
-    base = files(__spec__.parent).joinpath("templates").joinpath("common_functions.cuh").read_text(encoding="utf-8")
+    base = (
+        files(__spec__.parent)
+        .joinpath("templates")
+        .joinpath("common_functions.cuh")
+        .read_text(encoding="utf-8")
+    )
     units = _runtime_file("numeric.hpp")
     units += "\n" + _runtime_file("floating_environment.hpp")
-    units += "\n#ifdef FORT_OFFLOAD_ENABLED\n" + _runtime_file("offload.hpp") + "\n#endif\n"
-    return numerical_source_prologue() + base.replace("// FORT_RUNTIME_UNITS", units)
+    units += (
+        "\n#ifdef FORT_OFFLOAD_ENABLED\n"
+        + _runtime_file("offload.hpp")
+        + "\n#endif\n"
+    )
+    return numerical_source_prologue() + base.replace(
+        "// FORT_RUNTIME_UNITS", units
+    )
 
 
 def read_scoped_runtime() -> tuple[dict[str, str], RuntimeManifest]:
@@ -88,18 +103,28 @@ def read_scoped_runtime() -> tuple[dict[str, str], RuntimeManifest]:
 def _scoped_runtime() -> tuple[dict[str, str], RuntimeManifest]:
     """The runtime's files and manifest, read and hashed once in a process: every entry carries them."""
     outputs = {
-        published: (numerical_source_prologue() if file.contract else "") + _runtime_file(file.name)
+        published: (numerical_source_prologue() if file.contract else "")
+        + _runtime_file(file.name)
         for published, file in _RUNTIME_FILES.items()
     }
-    hashes = {name: sha256(content.encode()).hexdigest() for name, content in outputs.items()}
-    identity = sha256("\n".join(f"{name}:{digest}" for name, digest in sorted(hashes.items())).encode()).hexdigest()
+    hashes = {
+        name: sha256(content.encode()).hexdigest()
+        for name, content in outputs.items()
+    }
+    identity = sha256(
+        "\n".join(
+            f"{name}:{digest}" for name, digest in sorted(hashes.items())
+        ).encode()
+    ).hexdigest()
     manifest: RuntimeManifest = {
         "schema_version": 1,
         "abi_version": 1,
         "runtime_id": identity,
         "link_once": True,
         "numerical_contract": numerical_build_contract(),
-        "headers": sorted(name for name in outputs if name.endswith((".h", ".hpp", ".cuh"))),
+        "headers": sorted(
+            name for name in outputs if name.endswith((".h", ".hpp", ".cuh"))
+        ),
         "sources": [
             {
                 "path": "scoped_runtime.cu",
@@ -108,7 +133,11 @@ def _scoped_runtime() -> tuple[dict[str, str], RuntimeManifest]:
                 "host_openmp": True,
                 "numerical_contract": numerical_build_contract(),
             },
-            {"path": "fort_scoped_memory.f90", "language": "fortran", "module": "fort_scoped_memory"},
+            {
+                "path": "fort_scoped_memory.f90",
+                "language": "fortran",
+                "module": "fort_scoped_memory",
+            },
         ],
         "source_sha256": hashes,
         "rectangle_limit": _RECTANGLE_LIMIT,
