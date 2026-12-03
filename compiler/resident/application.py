@@ -101,13 +101,12 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
+import tomllib
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Any, TypedDict
-
-import tomllib
 
 from compiler.resident.anchors import find_call_span, find_routine_span, find_unique_span
 from compiler.resident.configure import Identity

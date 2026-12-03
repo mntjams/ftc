@@ -1,9 +1,7 @@
 from collections.abc import Sequence
-from typing import Any, Self, TypeVar, overload
+from typing import Any, Self, overload
 
 from fparser.common.readfortran import Comment, FortranReaderBase, Line
-
-_T = TypeVar("_T")
 
 class FparserException(Exception): ...
 class NoMatchError(FparserException): ...
@@ -48,8 +46,10 @@ def walk(
     node_list: Base | Sequence[Any] | None, types: None = None, indent: int = 0, debug: bool = False
 ) -> list[Base]: ...
 @overload
-def walk(node_list: Base | Sequence[Any] | None, types: type[_T], indent: int = 0, debug: bool = False) -> list[_T]: ...
+def walk[T](
+    node_list: Base | Sequence[Any] | None, types: type[T], indent: int = 0, debug: bool = False
+) -> list[T]: ...
 @overload
-def walk(
-    node_list: Base | Sequence[Any] | None, types: tuple[type[_T], ...], indent: int = 0, debug: bool = False
-) -> list[_T]: ...
+def walk[T](
+    node_list: Base | Sequence[Any] | None, types: tuple[type[T], ...], indent: int = 0, debug: bool = False
+) -> list[T]: ...

@@ -11,7 +11,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from io import StringIO
 from pathlib import Path
-from typing import Any, ClassVar, Generic, TypeGuard, TypeVar
+from typing import Any, ClassVar, TypeGuard
 
 from fparser.common.readfortran import FortranFileReader
 from fparser.two.Fortran2003 import Program
@@ -129,9 +129,6 @@ class _Routine:
     pure: bool = False
 
 
-_Element = TypeVar("_Element")
-
-
 def _names(node: object, name: str) -> bool:
     return any(type(item).__name__ == "Name" and str(item).lower() == name for item in walk(node))
 
@@ -162,7 +159,7 @@ def _indexes_bounded(node: object, iterator: str, bindings: Mapping[str, object]
 
 
 @dataclass(frozen=True)
-class _BoundedArray(ABC, Generic[_Element]):
+class _BoundedArray[Element](ABC):
     """A Fortran array of constant bounds whose elements are known one by one."""
 
     # What the array is, as diagnostics name it.
@@ -171,7 +168,7 @@ class _BoundedArray(ABC, Generic[_Element]):
     name: str
     dtype: ScalarType
     bounds: tuple[tuple[int, int], ...]
-    elements: tuple[_Element, ...]
+    elements: tuple[Element, ...]
 
     @property
     def rank(self) -> int:
@@ -188,7 +185,7 @@ class _BoundedArray(ABC, Generic[_Element]):
         return offset
 
     @abstractmethod
-    def element(self, indices: Sequence[int], location: SourceLocation) -> _Element: ...
+    def element(self, indices: Sequence[int], location: SourceLocation) -> Element: ...
 
     @abstractmethod
     def value(self, indices: Sequence[int], location: SourceLocation) -> Expr:
