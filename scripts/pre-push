@@ -1,0 +1,52 @@
+#!/bin/sh
+# Stops a push when a test fails.
+#
+# The tests run on the files in the working folder, not on the pushed commits.
+# The hook warns when the two may differ.
+
+root=$(git rev-parse --show-toplevel) || exit 1
+python="$root/.venv/bin/python"
+
+cd "$root" || exit 1
+
+# Git may set GIT_DIR and similar variables for a hook.
+# Some tests create their own repositories,
+# and with GIT_DIR set their `git commit` would go to this repository instead.
+unset $(git rev-parse --local-env-vars)
+
+head=$(git rev-parse --verify --quiet HEAD)
+sends_commits=false
+
+# Git writes one line per pushed ref to standard input.
+while read -r local_ref local_object _remote_ref _remote_object; do
+    # `git push origin --delete branch` sends no code.
+    if [ "$local_ref" = "(delete)" ]; then
+        continue
+    fi
+    sends_commits=true
+
+    # An annotated tag is an object of its own; `^{commit}` follows it.
+    commit=$(git rev-parse --verify --quiet "$local_object^{commit}")
+    if [ "$commit" != "$head" ]; then
+        echo "pre-push: warning: you are pushing $local_ref, but the tests run on the checked-out commit." >&2
+    fi
+done
+
+if [ "$sends_commits" = false ]; then
+    exit 0
+fi
+
+if [ ! -x "$python" ]; then
+    echo "pre-push: $python not found; create the virtual environment as README.md describes." >&2
+    exit 1
+fi
+
+if [ -n "$(git status --porcelain)" ]; then
+    echo "pre-push: warning: the tests include your uncommitted changes, which are not pushed." >&2
+fi
+
+# `-rfE` lists failures and errors only, not the many skipped CUDA tests.
+if ! "$python" -m pytest -n auto -q -rfE; then
+    echo "pre-push: the tests failed, nothing was pushed." >&2
+    exit 1
+fi
