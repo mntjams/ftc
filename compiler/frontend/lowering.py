@@ -268,16 +268,23 @@ class _FixedVector:
 _Storage = Symbol | _PrivateArray | _ConstantArray
 # The value of an expression while it is lowered: a scalar, or a fixed vector of them.
 _Value = Expr | _FixedVector
-# A routine being inlined: the routine, what its names stand for, their declarations, the routines it is inlined
-# into, its call provenance and the iterators of the loops it is called in.
-_Frame = tuple[
-    _Routine,
-    dict[str, _Storage],
-    dict[str, _Declaration],
-    tuple[str, ...],
-    tuple[str, ...],
-    frozenset[Symbol],
-]
+
+
+@dataclass(frozen=True)
+class _Frame:
+    """Where lowering is: the routine it reads, and what holds at that point."""
+
+    routine: _Routine
+    # What each name stands for.
+    bindings: Mapping[str, _Storage]
+    declarations: Mapping[str, _Declaration]
+    # The keys of the entry and of the helpers inlined on the way here. The
+    # routine's own key is added when its statements are lowered.
+    ancestors: tuple[str, ...]
+    inlined_through_chain: tuple[str, ...]
+    # The counters of the loops around this point. A frame in `active_frames`
+    # has only those around the call that its routine was inlined for.
+    active_iterators: frozenset[Symbol]
 
 
 def _constant(values: tuple[int | None, ...]) -> TypeGuard[tuple[int, ...]]:
@@ -598,7 +605,7 @@ class _Lowerer:
                         self.register_routine(child, module, key)
 
     def resolve_routine(
-        self, key: tuple[str, str], provenance: tuple[str, ...] = ()
+        self, key: tuple[str, str], inlined_through_chain: tuple[str, ...] = ()
     ) -> _Routine:
         if key not in self.routines:
             module, node = self.routine_nodes[key]
@@ -608,7 +615,7 @@ class _Lowerer:
                 location = error.location
                 if location is not None:
                     location = SourceLocation(
-                        location.path, location.line, provenance
+                        location.path, location.line, inlined_through_chain
                     )
                 raise CompilationError(error.message, location) from error
         return self.routines[key]
@@ -1105,7 +1112,16 @@ class _Lowerer:
             for name in routine.arguments
         }
         parameters = tuple(bindings[name] for name in routine.arguments)
-        body = self.inline(routine, bindings, (), (), frozenset())
+        body = self.inline(
+            _Frame(
+                routine=routine,
+                bindings=bindings,
+                declarations=declarations,
+                ancestors=(),
+                inlined_through_chain=(),
+                active_iterators=frozenset(),
+            )
+        )
         return FunctionIR(
             routine.name,
             routine.module,
@@ -1116,21 +1132,22 @@ class _Lowerer:
             requires_numerical_environment=self.requires_numerical_environment,
         )
 
-    def inline(
-        self,
-        routine: _Routine,
-        parameters: Mapping[str, _Storage],
-        ancestors: tuple[str, ...],
-        provenance: tuple[str, ...],
-        active_iterators: frozenset[Symbol],
-    ) -> Block:
+    def inline(self, frame: _Frame) -> Block:
+        """
+        Lower the routine of `frame`.
+
+        So far, `frame` binds only the arguments and the function result, and
+        its ancestors do not include the routine itself.
+        """
+        routine = frame.routine
+        parameters = frame.bindings
         key = "::".join(routine.key)
-        if key in ancestors:
+        if key in frame.ancestors:
             raise CompilationError(
                 "recursive kernel calls are unsupported", routine.location
             )
         if (
-            len(ancestors) >= _HELPER_DEPTH
+            len(frame.ancestors) >= _HELPER_DEPTH
             or self.inline_calls >= _HELPER_CALLS
         ):
             raise CompilationError(
@@ -1138,16 +1155,13 @@ class _Lowerer:
             )
         self.inline_calls += 1
         bindings: dict[str, _Storage] = dict(parameters)
-        declarations = {
-            declaration.name: declaration
-            for declaration in routine.declarations
-        }
+        declarations = frame.declarations
         if routine.parent is not None:
             host = next(
                 (
-                    frame
-                    for frame in reversed(self.active_frames)
-                    if frame[0].key == routine.parent
+                    active_frame
+                    for active_frame in reversed(self.active_frames)
+                    if active_frame.routine.key == routine.parent
                 ),
                 None,
             )
@@ -1156,11 +1170,11 @@ class _Lowerer:
                     "internal helper requires its lexical host activation",
                     routine.location,
                 )
-            bindings = {**host[1], **bindings}
+            bindings = {**host.bindings, **bindings}
             declarations = {
                 **{
                     name: replace(value, intent="in") if routine.pure else value
-                    for name, value in host[2].items()
+                    for name, value in host.declarations.items()
                 },
                 **declarations,
             }
@@ -1179,13 +1193,13 @@ class _Lowerer:
                     bindings[declaration.name] = self.new_symbol(declaration)
         previous_kinds = self.active_kinds
         self.active_kinds = routine.kinds
-        frame = (
-            routine,
-            bindings,
-            declarations,
-            (*ancestors, key),
-            provenance,
-            active_iterators,
+        # The frame shares the `bindings` dict, so it also sees the elements
+        # that PARAMETER vectors get below.
+        frame = replace(
+            frame,
+            bindings=bindings,
+            declarations=declarations,
+            ancestors=(*frame.ancestors, key),
         )
         self.active_frames.append(frame)
         try:
@@ -1262,15 +1276,7 @@ class _Lowerer:
                             declaration.location,
                         )
                     )
-            body = self.block(
-                routine.execution,
-                routine,
-                bindings,
-                declarations,
-                (*ancestors, key),
-                provenance,
-                active_iterators,
-            )
+            body = self.block(routine.execution, frame)
             return Block(tuple(initializers) + body.statements)
         finally:
             self.active_frames.pop()
@@ -1291,28 +1297,19 @@ class _Lowerer:
         finally:
             self.pending = previous
 
-    def block(
-        self,
-        nodes: Sequence[Base],
-        routine: _Routine,
-        bindings: Mapping[str, _Storage],
-        declarations: Mapping[str, _Declaration],
-        ancestors: tuple[str, ...],
-        provenance: tuple[str, ...],
-        active_iterators: frozenset[Symbol],
-    ) -> Block:
+    def block(self, nodes: Sequence[Base], frame: _Frame) -> Block:
         statements: list[Statement] = []
         for node in nodes:
             kind = type(node).__name__
             if kind in {"Comment", "Continue_Stmt"}:
                 continue
-            location = self.location(node, provenance)
+            location = self.location(node, frame.inlined_through_chain)
             if kind == "Assignment_Stmt":
                 target_node, _, value_node = node.items
                 self.target_node = id(target_node)
                 try:
                     target, target_prelude = self.evaluated(
-                        target_node, bindings, location
+                        target_node, frame.bindings, location
                     )
                 finally:
                     self.target_node = None
@@ -1332,8 +1329,8 @@ class _Lowerer:
                     else target_node.items[0]
                 ).lower()
                 if (
-                    declarations[name].intent == "in"
-                    or declarations[name].constant
+                    frame.declarations[name].intent == "in"
+                    or frame.declarations[name].constant
                     or any(
                         item.symbol.intent == "in"
                         or item.symbol in self.read_only
@@ -1343,12 +1340,14 @@ class _Lowerer:
                     raise CompilationError(
                         f"cannot write INTENT(IN) variable {name}", location
                     )
-                if any(item.symbol in active_iterators for item in targets):
+                if any(
+                    item.symbol in frame.active_iterators for item in targets
+                ):
                     raise CompilationError(
                         f"cannot modify active loop iterator {name}", location
                     )
                 value, value_prelude = self.evaluated(
-                    value_node, bindings, location
+                    value_node, frame.bindings, location
                 )
                 if (self.dtype(target) is ScalarType.LOGICAL) != (
                     self.dtype(value) is ScalarType.LOGICAL
@@ -1410,19 +1409,11 @@ class _Lowerer:
             elif kind in {"If_Stmt", "If_Construct"}:
 
                 def lower_branch(children: Iterable[Base]) -> Block:
-                    return self.block(
-                        tuple(children),
-                        routine,
-                        bindings,
-                        declarations,
-                        ancestors,
-                        provenance,
-                        active_iterators,
-                    )
+                    return self.block(tuple(children), frame)
 
                 if kind == "If_Stmt":
                     condition, prelude = self.evaluated(
-                        node.items[0], bindings, location
+                        node.items[0], frame.bindings, location
                     )
                     then_body = lower_branch((node.items[1],))
                     else_body = Block(())
@@ -1461,9 +1452,11 @@ class _Lowerer:
                         if type(header).__name__ == "Else_Stmt":
                             else_body = branch_body
                             continue
-                        branch_location = self.location(header, provenance)
+                        branch_location = self.location(
+                            header, frame.inlined_through_chain
+                        )
                         condition, prelude = self.evaluated(
-                            header.items[0], bindings, branch_location
+                            header.items[0], frame.bindings, branch_location
                         )
                         if (
                             isinstance(condition, _FixedVector)
@@ -1502,7 +1495,7 @@ class _Lowerer:
                     if type(child).__name__ != "Comment"
                 ]
                 header = loop_nodes[0]
-                location = self.location(header, provenance)
+                location = self.location(header, frame.inlined_through_chain)
                 if type(header).__name__ != "Nonlabel_Do_Stmt":
                     raise CompilationError(
                         "only nonlabel counted DO loops are supported", location
@@ -1518,7 +1511,7 @@ class _Lowerer:
                         "only counted DO loops are supported", location
                     )
                 iterator_node, ranges = control.items[1]
-                iterator = self.lookup(iterator_node, bindings, location)
+                iterator = self.lookup(iterator_node, frame.bindings, location)
                 if (
                     isinstance(iterator, _BoundedArray)
                     or iterator.rank
@@ -1529,20 +1522,21 @@ class _Lowerer:
                     )
                 if (
                     iterator.intent == "in"
-                    or declarations[str(iterator_node).lower()].intent == "in"
+                    or frame.declarations[str(iterator_node).lower()].intent
+                    == "in"
                 ):
                     raise CompilationError(
                         "loop iterators must be writable local INTEGER scalars",
                         location,
                     )
-                if iterator in active_iterators:
+                if iterator in frame.active_iterators:
                     raise CompilationError(
                         "nested loops cannot reuse an active iterator", location
                     )
                 step: _Value | int = 1
                 if len(ranges) == 3:
                     step, prelude = self.evaluated(
-                        ranges[2], bindings, location
+                        ranges[2], frame.bindings, location
                     )
                     statements.extend(prelude)
                     if (
@@ -1562,9 +1556,13 @@ class _Lowerer:
                         raise CompilationError(
                             "loop stride must not be zero", location
                         )
-                lower, prelude = self.evaluated(ranges[0], bindings, location)
+                lower, prelude = self.evaluated(
+                    ranges[0], frame.bindings, location
+                )
                 statements.extend(prelude)
-                upper, prelude = self.evaluated(ranges[1], bindings, location)
+                upper, prelude = self.evaluated(
+                    ranges[1], frame.bindings, location
+                )
                 statements.extend(prelude)
                 if (
                     isinstance(lower, _FixedVector)
@@ -1577,8 +1575,11 @@ class _Lowerer:
                     raise CompilationError(
                         "loop bounds must be INTEGER expressions", location
                     )
+                body_frame = replace(
+                    frame, active_iterators=frame.active_iterators | {iterator}
+                )
                 private_index = _indexes_bounded(
-                    loop_nodes[1:-1], str(iterator_node).lower(), bindings
+                    loop_nodes[1:-1], str(iterator_node).lower(), frame.bindings
                 )
                 if private_index:
                     start, stop = (
@@ -1601,7 +1602,7 @@ class _Lowerer:
                             and point == other
                             and all(
                                 isinstance(term, Reference)
-                                and term.symbol in active_iterators
+                                and term.symbol in frame.active_iterators
                                 for term in point
                             )
                         ):
@@ -1670,13 +1671,7 @@ class _Lowerer:
                             self.unrolled_values[iterator] = value
                             statements.extend(
                                 self.block(
-                                    tuple(loop_nodes[1:-1]),
-                                    routine,
-                                    bindings,
-                                    declarations,
-                                    ancestors,
-                                    provenance,
-                                    active_iterators | {iterator},
+                                    tuple(loop_nodes[1:-1]), body_frame
                                 ).statements
                             )
                     finally:
@@ -1689,15 +1684,7 @@ class _Lowerer:
                         )
                     )
                     continue
-                body = self.block(
-                    tuple(loop_nodes[1:-1]),
-                    routine,
-                    bindings,
-                    declarations,
-                    ancestors,
-                    provenance,
-                    active_iterators | {iterator},
-                )
+                body = self.block(tuple(loop_nodes[1:-1]), body_frame)
                 statements.append(
                     Loop(iterator, lower, upper, body, location, step)
                 )
@@ -1708,21 +1695,14 @@ class _Lowerer:
                         "only direct calls to module subroutines are supported",
                         location,
                     )
-                callee = self.call_target(str(name_node), routine, location)
+                callee = self.call_target(
+                    str(name_node), frame.routine, location
+                )
                 if callee.result is not None:
                     raise CompilationError(
                         "function used as a subroutine", location
                     )
-                block, _ = self.call(
-                    callee,
-                    argument_list,
-                    bindings,
-                    declarations,
-                    ancestors,
-                    provenance,
-                    active_iterators,
-                    location,
-                )
+                block, _ = self.call(callee, argument_list, frame, location)
                 statements.extend(block.statements)
             else:
                 raise CompilationError(
@@ -1743,7 +1723,7 @@ class _Lowerer:
     def call_target(
         self, name: str, routine: _Routine, location: SourceLocation
     ) -> _Routine:
-        provenance = (
+        inlined_through_chain = (
             *location.call_stack,
             f"{routine.name} at {self.path}:{location.line} -> {name}",
         )
@@ -1752,22 +1732,18 @@ class _Lowerer:
             raise CompilationError(
                 f"call to unknown or external kernel {name}", location
             )
-        return self.resolve_routine(key, provenance)
+        return self.resolve_routine(key, inlined_through_chain)
 
     def call(
         self,
         callee: _Routine,
         argument_list: Base | None,
-        bindings: Mapping[str, _Storage],
-        declarations: Mapping[str, _Declaration],
-        ancestors: tuple[str, ...],
-        provenance: tuple[str, ...],
-        active_iterators: frozenset[Symbol],
+        frame: _Frame,
         location: SourceLocation,
     ) -> tuple[Block, _Storage | None]:
         """Inline a source-backed call after binding its actual storage."""
         key = "::".join(callee.key)
-        if key in ancestors:
+        if key in frame.ancestors:
             raise CompilationError(
                 f"recursive kernel call to {callee.name} is unsupported",
                 location,
@@ -1810,11 +1786,7 @@ class _Lowerer:
                 f"call to {callee.name} has the wrong number of arguments",
                 location,
             )
-        if (
-            self.active_frames
-            and self.active_frames[-1][0].pure
-            and not callee.pure
-        ):
+        if frame.routine.pure and not callee.pure:
             raise CompilationError(
                 f"PURE procedure cannot call non-pure helper {callee.name}",
                 location,
@@ -1850,8 +1822,8 @@ class _Lowerer:
                     origin.path,
                     origin.line,
                     (
-                        *provenance,
-                        f"{self.active_frames[-1][0].name} at {self.path}:{location.line} -> {callee.name}",
+                        *frame.inlined_through_chain,
+                        f"{frame.routine.name} at {self.path}:{location.line} -> {callee.name}",
                     ),
                 )
                 raise CompilationError(
@@ -1863,7 +1835,7 @@ class _Lowerer:
                 if type(actual_node).__name__ == "Name"
                 else None
             )
-            actual = bindings.get(name) if name is not None else None
+            actual = frame.bindings.get(name) if name is not None else None
             if type(actual_node).__name__ == "Actual_Arg_Spec" or (
                 name is None and not callee.pure
             ):
@@ -1885,7 +1857,9 @@ class _Lowerer:
             ):
                 # An expression for a fixed INTENT(IN) array, such as an array constructor: its values go into
                 # an array of the dummy's shape first.
-                value, prefix = self.evaluated(actual_node, bindings, location)
+                value, prefix = self.evaluated(
+                    actual_node, frame.bindings, location
+                )
                 copy = self.private_array(replace(expected, intent=None))
                 if (
                     not isinstance(value, _FixedVector)
@@ -1908,8 +1882,8 @@ class _Lowerer:
                     ]
                     if (
                         len(elements) != len(value.elements)
-                        or declarations[array].intent == "in"
-                        or declarations[array].constant
+                        or frame.declarations[array].intent == "in"
+                        or frame.declarations[array].constant
                         or any(item.symbol.intent == "in" for item in elements)
                     ):
                         raise CompilationError(
@@ -1971,13 +1945,13 @@ class _Lowerer:
                 # An array element: the helper works on a copy, which goes back to the element after the call.
                 # A conforming call cannot reach the element by another way while the copy is changed.
                 element, element_prelude = self.evaluated(
-                    actual_node, bindings, location
+                    actual_node, frame.bindings, location
                 )
                 array = str(actual_node.items[0]).lower()
                 if (
                     not isinstance(element, ArrayAccess)
-                    or declarations[array].intent == "in"
-                    or declarations[array].constant
+                    or frame.declarations[array].intent == "in"
+                    or frame.declarations[array].constant
                     or element.symbol.intent == "in"
                 ):
                     raise CompilationError(
@@ -2006,7 +1980,9 @@ class _Lowerer:
                         "writable scalar helper arguments require private whole variables",
                         location,
                     )
-                value, prefix = self.evaluated(actual_node, bindings, location)
+                value, prefix = self.evaluated(
+                    actual_node, frame.bindings, location
+                )
                 if isinstance(value, _FixedVector):
                     raise CompilationError(
                         "scalar helper argument requires a scalar expression",
@@ -2038,7 +2014,7 @@ class _Lowerer:
                 else {actual}
             )
             actual_declaration = (
-                declarations.get(name) if name is not None else None
+                frame.declarations.get(name) if name is not None else None
             )
             actual_readonly = (
                 isinstance(actual, _ConstantArray)
@@ -2050,7 +2026,7 @@ class _Lowerer:
                     )
                 )
                 or any(
-                    symbol.intent == "in" or symbol in active_iterators
+                    symbol.intent == "in" or symbol in frame.active_iterators
                     for symbol in symbols
                 )
             )
@@ -2145,16 +2121,21 @@ class _Lowerer:
                     replace(element, indices=tuple(indices)),
                     copy,
                 )
-        call_provenance = (
-            *provenance,
-            f"{self.active_frames[-1][0].name} at {self.path}:{location.line} -> {callee.name}",
+        callee_frame = _Frame(
+            routine=callee,
+            bindings=actuals,
+            declarations=formal_declarations,
+            ancestors=frame.ancestors,
+            inlined_through_chain=(
+                *frame.inlined_through_chain,
+                f"{frame.routine.name} at {self.path}:{location.line} -> {callee.name}",
+            ),
+            active_iterators=frame.active_iterators,
         )
         read_only -= self.read_only
         self.read_only |= read_only
         try:
-            body = self.inline(
-                callee, actuals, ancestors, call_provenance, active_iterators
-            )
+            body = self.inline(callee_frame)
         finally:
             self.read_only -= read_only
         # INTENT(OUT) kills prior definitions, including values from a previous
@@ -2177,7 +2158,7 @@ class _Lowerer:
             from compiler.analysis.semantics import validate_block
 
             defined = validate_block(
-                body, set(self.symbols) - output_symbols, active_iterators
+                body, set(self.symbols) - output_symbols, frame.active_iterators
             )
             if not output_symbols <= defined:
                 raise CompilationError(
@@ -3214,7 +3195,7 @@ class _Lowerer:
                     "intrinsic name is shadowed by local storage: " + name,
                     location,
                 )
-            if self.call_key(name, self.active_frames[-1][0]) is not None:
+            if self.call_key(name, self.active_frames[-1].routine) is not None:
                 return self.function_call(node, bindings, location)
             return self.intrinsic(node, bindings, location)
         items = getattr(node, "items", ())
@@ -3346,21 +3327,16 @@ class _Lowerer:
         bindings: Mapping[str, _Storage],
         location: SourceLocation,
     ) -> _Value:
-        routine, _, declarations, ancestors, provenance, active_iterators = (
-            self.active_frames[-1]
-        )
-        callee = self.call_target(str(node.items[0]), routine, location)
+        # The active iterators of this frame do not include the loops opened
+        # since its routine was inlined. A CALL statement in the same place sees
+        # those too. This difference is kept on purpose: removing it could
+        # change which calls are accepted.
+        frame = self.active_frames[-1]
+        callee = self.call_target(str(node.items[0]), frame.routine, location)
         if callee.result is None:
             raise CompilationError("subroutine used as a function", location)
         body, result = self.call(
-            callee,
-            node.items[1],
-            bindings,
-            declarations,
-            ancestors,
-            provenance,
-            active_iterators,
-            location,
+            callee, node.items[1], replace(frame, bindings=bindings), location
         )
         self.pending.extend(body.statements)
         if isinstance(result, _PrivateArray):
