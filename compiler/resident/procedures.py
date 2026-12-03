@@ -34,18 +34,28 @@ def optional_line_span(node: Base) -> tuple[int, int] | None:
         return item.span
     spans = [
         span
-        for span in (optional_line_span(child) for child in node.content if kind_of(child) != "Comment")
+        for span in (
+            optional_line_span(child)
+            for child in node.content
+            if kind_of(child) != "Comment"
+        )
         if span is not None
     ]
     # A part that holds nothing but comments has no statement to place it by.
-    return (min(first for first, _ in spans), max(last for _, last in spans)) if spans else None
+    return (
+        (min(first for first, _ in spans), max(last for _, last in spans))
+        if spans
+        else None
+    )
 
 
 def line_span(node: Base) -> tuple[int, int]:
     """First and last source line of a statement or construct."""
     span = optional_line_span(node)
     if span is None:
-        raise ValueError(f"A {kind_of(node)} of nothing but comments has no source lines")
+        raise ValueError(
+            f"A {kind_of(node)} of nothing but comments has no source lines"
+        )
     return span
 
 
@@ -80,18 +90,29 @@ class Procedure:
 
 def heading_of(node: Base) -> Base:
     """The statement that opens a procedure or a main program."""
-    heading = part_of(node, "Subroutine_Stmt") or part_of(node, "Function_Stmt") or part_of(node, "Program_Stmt")
+    heading = (
+        part_of(node, "Subroutine_Stmt")
+        or part_of(node, "Function_Stmt")
+        or part_of(node, "Program_Stmt")
+    )
     if heading is None:
-        raise ValueError(f"A {kind_of(node)} has no SUBROUTINE, FUNCTION or PROGRAM statement")
+        raise ValueError(
+            f"A {kind_of(node)} has no SUBROUTINE, FUNCTION or PROGRAM statement"
+        )
     return heading
 
 
 def dummy_names(node: Base) -> tuple[str, ...]:
     """Lower-case dummy argument names of a subroutine or function node."""
     heading = heading_of(node)
-    if kind_of(heading) not in {"Subroutine_Stmt", "Function_Stmt"} or heading.items[2] is None:
+    if (
+        kind_of(heading) not in {"Subroutine_Stmt", "Function_Stmt"}
+        or heading.items[2] is None
+    ):
         return ()
-    return tuple(str(item).lower() for item in getattr(heading.items[2], "items", ()))
+    return tuple(
+        str(item).lower() for item in getattr(heading.items[2], "items", ())
+    )
 
 
 def escaping_names(node: Base) -> set[str]:
@@ -117,7 +138,10 @@ def unit_names(text: str) -> set[str]:
     return {
         "$external",
         "$program",
-        *(match.group(1).lower() for match in re.finditer(r"(?im)^\s*module\s+([a-z_]\w*)\b", text)),
+        *(
+            match.group(1).lower()
+            for match in re.finditer(r"(?im)^\s*module\s+([a-z_]\w*)\b", text)
+        ),
     }
 
 
@@ -136,58 +160,87 @@ def holds_selected(text: str, patterns: Collection[str]) -> bool:
         if any(fnmatchcase(item, unit) for item in units) and (
             not name
             or any(mark in name for mark in "*?[")
-            or re.search(rf"(?i)\b(?:subroutine|function|program)[ \t]+{re.escape(name)}\b", text)
+            or re.search(
+                rf"(?i)\b(?:subroutine|function|program)[ \t]+{re.escape(name)}\b",
+                text,
+            )
         ):
             return True
     return False
 
 
 def procedures_of(tree: Base) -> Iterator[Procedure]:
-    def subprograms(nodes: Iterable[Base], prefix: str, hosts: tuple[Base, ...]) -> Iterator[Procedure]:
+    def subprograms(
+        nodes: Iterable[Base], prefix: str, hosts: tuple[Base, ...]
+    ) -> Iterator[Procedure]:
         for node in nodes:
-            statement = heading_of(node) if kind_of(node) in {"Subroutine_Subprogram", "Function_Subprogram"} else None
+            statement = (
+                heading_of(node)
+                if kind_of(node)
+                in {"Subroutine_Subprogram", "Function_Subprogram"}
+                else None
+            )
             if statement is None:
                 continue
-            scope = Procedure(prefix + "::" + str(statement.items[1]).lower(), node, hosts)
+            scope = Procedure(
+                prefix + "::" + str(statement.items[1]).lower(), node, hosts
+            )
             yield scope
             yield from internal(scope)
 
     def internal(scope: Procedure) -> Iterator[Procedure]:
         container = part_of(scope.node, "Internal_Subprogram_Part")
         yield from subprograms(
-            container.content if container is not None else (), scope.qualified, (scope.node, *scope.hosts)
+            container.content if container is not None else (),
+            scope.qualified,
+            (scope.node, *scope.hosts),
         )
 
     for module in (node for node in walk(tree) if kind_of(node) == "Module"):
         name = str(required_part(module, "Module_Stmt").items[1]).lower()
         container = part_of(module, "Module_Subprogram_Part")
-        yield from subprograms(container.content if container is not None else (), name, (module,))
+        yield from subprograms(
+            container.content if container is not None else (), name, (module,)
+        )
     # Program units of their own: external procedures and the main program.
     yield from subprograms(tree.content, "$external", ())
-    for program in (node for node in tree.content if kind_of(node) == "Main_Program"):
+    for program in (
+        node for node in tree.content if kind_of(node) == "Main_Program"
+    ):
         if (statement := part_of(program, "Program_Stmt")) is not None:
-            scope = Procedure("$program::" + str(statement.items[1]).lower(), program, ())
+            scope = Procedure(
+                "$program::" + str(statement.items[1]).lower(), program, ()
+            )
             yield scope
             yield from internal(scope)
 
 
 # A character literal, to the end of the line where it is continued on the next.
-_CHARACTER_LITERAL = re.compile(r"'(?:[^']|'')*(?:'|$)|\"(?:[^\"]|\"\")*(?:\"|$)")
+_CHARACTER_LITERAL = re.compile(
+    r"'(?:[^']|'')*(?:'|$)|\"(?:[^\"]|\"\")*(?:\"|$)"
+)
 # What code is read as when names are replaced: a dotted operator or logical constant (.and., .eq., .true.), a
 # number (1, 1.5, 1.e3, .5d0, 2_8; the dot of 1.eq.n is the operator's), or a name.
 _TOKENS = re.compile(
-    r"\.[a-z]+\.|(?:\d+(?:\.(?![a-z]+\.)\d*)?|\.\d+)(?:[edq][+-]?\d+)?(?:_\w+)?|[a-z_]\w*", re.IGNORECASE
+    r"\.[a-z]+\.|(?:\d+(?:\.(?![a-z]+\.)\d*)?|\.\d+)(?:[edq][+-]?\d+)?(?:_\w+)?|[a-z_]\w*",
+    re.IGNORECASE,
 )
 
 
-def renamed_lines(lines: Iterable[str], mapping: Mapping[str, str]) -> list[str]:
+def renamed_lines(
+    lines: Iterable[str], mapping: Mapping[str, str]
+) -> list[str]:
     """Replace whole names outside comments and character literals; a name after ``%`` is a field and stays."""
     if not mapping:
         return list(lines)
 
     def rename(match: re.Match[str], code: str) -> str:
         token = match.group(0)
-        replacement = mapping.get(token.lower()) if token[0].isalpha() or token[0] == "_" else None
+        replacement = (
+            mapping.get(token.lower())
+            if token[0].isalpha() or token[0] == "_"
+            else None
+        )
         if replacement is None or code[: match.start()].rstrip().endswith("%"):
             return token
         return replacement
@@ -216,7 +269,10 @@ class Code:
         self.text = "\n".join(code for code, _comment in parts)
         # Character constants hold no names: found places are those of the code around them.
         self.masked = "\n".join(
-            _CHARACTER_LITERAL.sub(lambda match: " " * len(match.group(0)), code) for code, _comment in parts
+            _CHARACTER_LITERAL.sub(
+                lambda match: " " * len(match.group(0)), code
+            )
+            for code, _comment in parts
         )
         self.edits: list[tuple[int, int, int, str]] = []
 
@@ -227,7 +283,9 @@ class Code:
             depth += (self.masked[place] == "(") - (self.masked[place] == ")")
             if depth == 0:
                 return place
-        raise ValueError("A parenthesis is not closed in the lines of one statement")
+        raise ValueError(
+            "A parenthesis is not closed in the lines of one statement"
+        )
 
     def after(self, place: int) -> int:
         """The first place at or after ``place`` that holds more than a blank."""
@@ -251,9 +309,16 @@ class Code:
 
     def lines(self) -> list[str]:
         text = self.text
-        for first, last, _order, replacement in sorted(self.edits, reverse=True):
+        for first, last, _order, replacement in sorted(
+            self.edits, reverse=True
+        ):
             text = text[:first] + replacement + text[last:]
-        return [code + comment + "\n" for code, comment in zip(text.split("\n"), self.comments, strict=True)]
+        return [
+            code + comment + "\n"
+            for code, comment in zip(
+                text.split("\n"), self.comments, strict=True
+            )
+        ]
 
 
 def _extract_dimension(attrs: str) -> tuple[str | None, str]:
@@ -290,12 +355,29 @@ def integer_variables(texts: Iterable[str]) -> dict[str, str]:
     for text in texts:
         if not re.search(r"(?im)^\s*module\s+(?!procedure\b)\w", text):
             continue
-        for module in (node for node in parse_fortran(text).content if kind_of(node) == "Module"):
-            for name, (dtype, attributes, bounds, _initialized) in declarations_of(module).items():
+        for module in (
+            node
+            for node in parse_fortran(text).content
+            if kind_of(node) == "Module"
+        ):
+            for name, (
+                dtype,
+                attributes,
+                bounds,
+                _initialized,
+            ) in declarations_of(module).items():
                 dtype = normalized(dtype)
-                if bounds is None and "parameter" not in attributes and types.setdefault(name, dtype) != dtype:
+                if (
+                    bounds is None
+                    and "parameter" not in attributes
+                    and types.setdefault(name, dtype) != dtype
+                ):
                     conflicting.add(name)
-    return {name: dtype for name, dtype in types.items() if dtype.startswith("integer") and name not in conflicting}
+    return {
+        name: dtype
+        for name, dtype in types.items()
+        if dtype.startswith("integer") and name not in conflicting
+    }
 
 
 def declarations_of(node: Base) -> dict[str, Declaration]:
@@ -325,6 +407,7 @@ def declarations_end(node: Base) -> int:
     ends = [
         span[1]
         for item in (specification.content if specification is not None else ())
-        if kind_of(item) != "Comment" and (span := optional_line_span(item)) is not None
+        if kind_of(item) != "Comment"
+        and (span := optional_line_span(item)) is not None
     ]
     return max([line_span(heading_of(node))[1], *ends])

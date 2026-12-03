@@ -75,7 +75,9 @@ end program
 """
 
 
-def test_field_copies_step_around_memory_a_freed_array_left_registered(tmp_path):
+def test_field_copies_step_around_memory_a_freed_array_left_registered(
+    tmp_path,
+):
     nvcc = shutil.which("nvcc") or "/usr/local/cuda/bin/nvcc"
     host = shutil.which("g++-14") or shutil.which("g++")
     fc = shutil.which("gfortran-15") or shutil.which("gfortran")
@@ -86,27 +88,62 @@ def test_field_copies_step_around_memory_a_freed_array_left_registered(tmp_path)
     source.write_text(FORTRAN)
 
     def run(command):
-        result = subprocess.run(command, cwd=tmp_path, text=True, capture_output=True, timeout=300)
+        result = subprocess.run(
+            command, cwd=tmp_path, text=True, capture_output=True, timeout=300
+        )
         assert result.returncode == 0, result.stdout + result.stderr
 
     objects = []
     for path in (cuda, RUNTIME / "scoped_runtime.cu"):
         obj = tmp_path / (path.stem + ".o")
-        run([nvcc, "-std=c++17", "-ccbin", host, "-I", str(RUNTIME), "-c", str(path), "-o", str(obj)])
+        run(
+            [
+                nvcc,
+                "-std=c++17",
+                "-ccbin",
+                host,
+                "-I",
+                str(RUNTIME),
+                "-c",
+                str(path),
+                "-o",
+                str(obj),
+            ]
+        )
         objects.append(str(obj))
-    for path in (RUNTIME / "scoped_memory.f90", RUNTIME / "resident_domain.f90", source):
+    for path in (
+        RUNTIME / "scoped_memory.f90",
+        RUNTIME / "resident_domain.f90",
+        source,
+    ):
         obj = tmp_path / (path.stem + ".o")
-        run([fc, "-ffree-line-length-none", "-fcheck=all", "-c", str(path), "-o", str(obj)])
+        run(
+            [
+                fc,
+                "-ffree-line-length-none",
+                "-fcheck=all",
+                "-c",
+                str(path),
+                "-o",
+                str(obj),
+            ]
+        )
         objects.append(str(obj))
     binary = tmp_path / "run"
     run([nvcc, "-ccbin", host, *objects, "-lgfortran", "-o", str(binary)])
-    result = subprocess.run([str(binary)], text=True, capture_output=True, timeout=60)
+    result = subprocess.run(
+        [str(binary)], text=True, capture_output=True, timeout=60
+    )
     if result.returncode == 77:
         pytest.skip("CUDA device unavailable")
     assert result.returncode == 0, result.stdout + result.stderr
     assert "PASS field copies avoid stale registrations" in result.stdout
     # Each round reports the first block it had to leave alone, with the array that still holds it.
-    reports = [line for line in result.stderr.splitlines() if line.startswith("Resident storage overlap:")]
+    reports = [
+        line
+        for line in result.stderr.splitlines()
+        if line.startswith("Resident storage overlap:")
+    ]
     assert len(reports) == 2, result.stderr
     assert all("origin=test::points%cell" in line for line in reports)
     assert result.stderr.count("  registered: origin=test::gone") == 2

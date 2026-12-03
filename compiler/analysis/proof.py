@@ -17,7 +17,12 @@ class ProofFailure:
 
 class ParallelizationError(CompilationError):
     def __init__(
-        self, reason: str, location: SourceLocation, *, witness: str | None = None, conservative: bool = False
+        self,
+        reason: str,
+        location: SourceLocation,
+        *,
+        witness: str | None = None,
+        conservative: bool = False,
     ):
         self.failure = ProofFailure(reason, location, witness, conservative)
         super().__init__(reason, location)

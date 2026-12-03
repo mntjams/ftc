@@ -16,7 +16,9 @@ def _cpu_worker(unit: Unit, signature: str, name: str) -> list[str]:
         for a in range(len(region.loops))
     )
     extra = (
-        f", {bound_params}, std::size_t fort_internal_total" if bound_params else ", std::size_t fort_internal_total"
+        f", {bound_params}, std::size_t fort_internal_total"
+        if bound_params
+        else ", std::size_t fort_internal_total"
     )
     lines = [
         f"static void {name}({signature}{extra}, int tid, int team) {{",
@@ -29,13 +31,19 @@ def _cpu_worker(unit: Unit, signature: str, name: str) -> list[str]:
     axis_order = region_schedule(region).axis_order
     for position, axis in enumerate(axis_order):
         if position + 1 == len(axis_order):
-            lines += [f"        const std::size_t fort_internal_ordinal{axis} = remainder;"]
+            lines += [
+                f"        const std::size_t fort_internal_ordinal{axis} = remainder;"
+            ]
         else:
             lines += [
                 f"        const std::size_t fort_internal_ordinal{axis} = remainder % fort_internal_extent{axis};",
                 f"        remainder /= fort_internal_extent{axis};",
             ]
     lines += indent(mapped_coordinates(region), 2)
-    lines += indent([f"{cpp_type(s)} {s.cpp_name};" for s in region.private_symbols], 2)
-    lines += sequential_block(region_body(region), 2, [0], addressing=region.addressing)
+    lines += indent(
+        [f"{cpp_type(s)} {s.cpp_name};" for s in region.private_symbols], 2
+    )
+    lines += sequential_block(
+        region_body(region), 2, [0], addressing=region.addressing
+    )
     return [*lines, "    }", "}"]

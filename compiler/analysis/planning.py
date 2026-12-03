@@ -28,7 +28,9 @@ from .proof import ParallelizationError
 from .semantics import validate_block, validate_function
 
 
-def build_execution_plan(function: FunctionIR, *, options: CompilerOptions = DEFAULT_OPTIONS) -> ExecutionPlan:
+def build_execution_plan(
+    function: FunctionIR, *, options: CompilerOptions = DEFAULT_OPTIONS
+) -> ExecutionPlan:
     validate_function(function)
     environment = {
         symbol: Affine(terms=((f"p{symbol.id}", 1),))
@@ -45,10 +47,16 @@ def build_execution_plan(function: FunctionIR, *, options: CompilerOptions = DEF
         return value
 
     def build(
-        block: Block, environment: Mapping[Symbol, Affine], defined: AbstractSet[Symbol], continuation: Block
+        block: Block,
+        environment: Mapping[Symbol, Affine],
+        defined: AbstractSet[Symbol],
+        continuation: Block,
     ) -> ExecutionPlan:
         environment, defined = dict(environment), set(defined)
-        steps, host = list[HostBlock | ParallelRegion | ConditionalRegion](), list[Assignment]()
+        steps, host = (
+            list[HostBlock | ParallelRegion | ConditionalRegion](),
+            list[Assignment](),
+        )
 
         def flush_host() -> None:
             if host:
@@ -57,14 +65,19 @@ def build_execution_plan(function: FunctionIR, *, options: CompilerOptions = DEF
                 host.clear()
 
         for index, statement in enumerate(block.statements):
-            later = Block((*block.statements[index + 1 :], *continuation.statements))
+            later = Block(
+                (*block.statements[index + 1 :], *continuation.statements)
+            )
             if isinstance(statement, Assignment):
                 if isinstance(statement.target, Reference):
                     symbol = statement.target.symbol
                     if symbol.dtype is ScalarType.INTEGER:
                         try:
                             environment[symbol] = affine_expression(
-                                statement.value, environment, {}, statement.location
+                                statement.value,
+                                environment,
+                                {},
+                                statement.location,
                             )
                         except CompilationError:
                             environment[symbol] = snapshot(symbol)
@@ -73,14 +86,27 @@ def build_execution_plan(function: FunctionIR, *, options: CompilerOptions = DEF
                 continue
             flush_host()
             if isinstance(statement, If):
-                then_plan = build(statement.then_body, environment, defined, later)
-                else_plan = build(statement.else_body, environment, defined, later)
+                then_plan = build(
+                    statement.then_body, environment, defined, later
+                )
+                else_plan = build(
+                    statement.else_body, environment, defined, later
+                )
                 reads, writes = array_effects(Block((statement,)))
                 steps.append(
-                    ConditionalRegion(statement.condition, then_plan, else_plan, statement.location, reads, writes)
+                    ConditionalRegion(
+                        statement.condition,
+                        then_plan,
+                        else_plan,
+                        statement.location,
+                        reads,
+                        writes,
+                    )
                 )
                 defined = validate_block(Block((statement,)), defined)
-                written = block_writes(statement.then_body) | block_writes(statement.else_body)
+                written = block_writes(statement.then_body) | block_writes(
+                    statement.else_body
+                )
             else:
                 region_id = next_region[0]
                 next_region[0] += 1
@@ -90,19 +116,28 @@ def build_execution_plan(function: FunctionIR, *, options: CompilerOptions = DEF
                     environment,
                     defined,
                     later,
-                    injective=frozenset(name.lower() for name in options.injective_arrays),
+                    injective=frozenset(
+                        name.lower() for name in options.injective_arrays
+                    ),
                 )
                 if proof.region is None:
                     failure = proof.failure
                     raise ParallelizationError(
-                        failure.reason, failure.location, witness=failure.witness, conservative=failure.conservative
+                        failure.reason,
+                        failure.location,
+                        witness=failure.witness,
+                        conservative=failure.conservative,
                     )
                 steps.append(proof.region)
                 defined = validate_block(Block((statement,)), defined)
                 written = block_writes(Block((statement,)))
             for symbol in written:
                 environment.pop(symbol, None)
-                if symbol in defined and symbol.dtype is ScalarType.INTEGER and not symbol.rank:
+                if (
+                    symbol in defined
+                    and symbol.dtype is ScalarType.INTEGER
+                    and not symbol.rank
+                ):
                     environment[symbol] = snapshot(symbol)
         flush_host()
         return ExecutionPlan(tuple(steps))
@@ -114,18 +149,38 @@ def format_plan(plan: ExecutionPlan) -> str:
     lines = list(plan.reports)
     for step in plan.steps:
         if isinstance(step, HostBlock):
-            lines.append(f"host block: {len(step.assignments)} ordered assignment(s)")
-            lines.append(f"  array reads: {', '.join(s.name for s in step.read_symbols) or '(none)'}")
-            lines.append(f"  array writes: {', '.join(s.name for s in step.write_symbols) or '(none)'}")
+            lines.append(
+                f"host block: {len(step.assignments)} ordered assignment(s)"
+            )
+            lines.append(
+                f"  array reads: {', '.join(s.name for s in step.read_symbols) or '(none)'}"
+            )
+            lines.append(
+                f"  array writes: {', '.join(s.name for s in step.write_symbols) or '(none)'}"
+            )
         elif isinstance(step, ConditionalRegion):
             lines.append(f"host conditional at {step.location}")
-            lines.extend("  then: " + line for line in format_plan(step.then_plan).splitlines())
-            lines.extend("  else: " + line for line in format_plan(step.else_plan).splitlines())
+            lines.extend(
+                "  then: " + line
+                for line in format_plan(step.then_plan).splitlines()
+            )
+            lines.extend(
+                "  else: " + line
+                for line in format_plan(step.else_plan).splitlines()
+            )
         elif isinstance(step, ParallelRegion):
-            lines.append(f"region {step.id}: {len(step.loops)} mapped dimensions, parallel legality PROVEN")
-            lines.append(f"  retained sequential loops: {len(tuple(all_loops(step.body)))}")
-            lines.append(f"  dependence model: {'conservative' if step.report.conservative else 'exact'}")
-            lines.append(f"  private: {', '.join(s.cpp_name for s in step.private_symbols) or '(none)'}")
+            lines.append(
+                f"region {step.id}: {len(step.loops)} mapped dimensions, parallel legality PROVEN"
+            )
+            lines.append(
+                f"  retained sequential loops: {len(tuple(all_loops(step.body)))}"
+            )
+            lines.append(
+                f"  dependence model: {'conservative' if step.report.conservative else 'exact'}"
+            )
+            lines.append(
+                f"  private: {', '.join(s.cpp_name for s in step.private_symbols) or '(none)'}"
+            )
             for name in ("domain", "schedule", "raw", "war", "waw"):
                 lines.append(
                     f"  {name.upper() if name in {'raw', 'war', 'waw'} else name}: {getattr(step.report, name)}"

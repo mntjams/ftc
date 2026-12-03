@@ -8,7 +8,9 @@ import pytest
 
 
 @pytest.mark.parametrize("sanitize", [False, True])
-def test_section_index_round_trip_preserves_results_validity_and_exception_flags(tmp_path, sanitize):
+def test_section_index_round_trip_preserves_results_validity_and_exception_flags(
+    tmp_path, sanitize
+):
     cxx = shutil.which("g++-14") or shutil.which("g++")
     if cxx is None:
         pytest.skip("C++ compiler required")
@@ -27,10 +29,15 @@ def test_section_index_round_trip_preserves_results_validity_and_exception_flags
         str(tmp_path / "check"),
     ]
     if sanitize:
-        command += ["-fsanitize=undefined,float-cast-overflow", "-fno-sanitize-recover=all"]
+        command += [
+            "-fsanitize=undefined,float-cast-overflow",
+            "-fno-sanitize-recover=all",
+        ]
     build = subprocess.run(command, text=True, capture_output=True, timeout=60)
     assert build.returncode == 0, build.stdout + build.stderr
-    run = subprocess.run([str(tmp_path / "check")], text=True, capture_output=True, timeout=30)
+    run = subprocess.run(
+        [str(tmp_path / "check")], text=True, capture_output=True, timeout=30
+    )
     assert run.returncode == 0, run.stdout + run.stderr
     assert run.stdout.strip() == "CHECKS 640168 FLAG_DIFFERENCES 0"
 

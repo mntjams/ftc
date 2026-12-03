@@ -14,7 +14,13 @@ import pytest
 
 from compiler.analysis.semantics import expression_type
 from compiler.frontend import lower_file
-from compiler.ir import Assignment, CompilationError, FunctionIR, ScalarType, format_ir
+from compiler.ir import (
+    Assignment,
+    CompilationError,
+    FunctionIR,
+    ScalarType,
+    format_ir,
+)
 from compiler.tests.test_frontend import source_file
 
 
@@ -25,17 +31,28 @@ class Rejected:
     message: str
 
 
-INTEGER, LOGICAL, REAL32, REAL = ScalarType.INTEGER, ScalarType.LOGICAL, ScalarType.REAL32, ScalarType.REAL
+INTEGER, LOGICAL, REAL32, REAL = (
+    ScalarType.INTEGER,
+    ScalarType.LOGICAL,
+    ScalarType.REAL32,
+    ScalarType.REAL,
+)
 
 # Raised by `declaration`.
-NOT_A_DECLARATION_TYPE = Rejected("only default INTEGER, LOGICAL, and REAL kinds 4 and 8 are supported")
+NOT_A_DECLARATION_TYPE = Rejected(
+    "only default INTEGER, LOGICAL, and REAL kinds 4 and 8 are supported"
+)
 # Raised by `routine`, which reads a function's header.
 NOT_A_RESULT_TYPE = Rejected("unsupported function result type")
 # Raised by `array_constructor`.
-NOT_A_CONSTRUCTOR_TYPE = Rejected("array constructors require a supported numeric type")
+NOT_A_CONSTRUCTOR_TYPE = Rejected(
+    "array constructors require a supported numeric type"
+)
 # Raised by `_KindScope.real_type`, which all three places use for the kind
 # of a REAL.
-NOT_A_REAL_KIND = Rejected("unsupported REAL kind 16; supported kinds are 4 and 8")
+NOT_A_REAL_KIND = Rejected(
+    "unsupported REAL kind 16; supported kinds are 4 and 8"
+)
 
 
 class Row(NamedTuple):
@@ -52,9 +69,19 @@ class Row(NamedTuple):
 # literal, whose kind is 8, so there `real(knd)` means `real(8)`.
 TYPES = [
     Row("integer", INTEGER, INTEGER, INTEGER),
-    Row("integer(8)", NOT_A_DECLARATION_TYPE, NOT_A_RESULT_TYPE, NOT_A_CONSTRUCTOR_TYPE),
+    Row(
+        "integer(8)",
+        NOT_A_DECLARATION_TYPE,
+        NOT_A_RESULT_TYPE,
+        NOT_A_CONSTRUCTOR_TYPE,
+    ),
     Row("logical", LOGICAL, LOGICAL, NOT_A_CONSTRUCTOR_TYPE),
-    Row("logical(4)", NOT_A_DECLARATION_TYPE, NOT_A_RESULT_TYPE, NOT_A_CONSTRUCTOR_TYPE),
+    Row(
+        "logical(4)",
+        NOT_A_DECLARATION_TYPE,
+        NOT_A_RESULT_TYPE,
+        NOT_A_CONSTRUCTOR_TYPE,
+    ),
     Row("real", REAL32, REAL32, REAL32),
     Row("real(4)", REAL32, REAL32, REAL32),
     Row("real(8)", REAL, REAL, REAL),
@@ -62,7 +89,12 @@ TYPES = [
     Row("real(knd)", REAL, REAL, REAL),
     Row("real*8", REAL, REAL, REAL),
     Row("double precision", REAL, REAL, REAL),
-    Row("complex", NOT_A_DECLARATION_TYPE, NOT_A_RESULT_TYPE, NOT_A_CONSTRUCTOR_TYPE),
+    Row(
+        "complex",
+        NOT_A_DECLARATION_TYPE,
+        NOT_A_RESULT_TYPE,
+        NOT_A_CONSTRUCTOR_TYPE,
+    ),
     Row("real(16)", NOT_A_REAL_KIND, NOT_A_REAL_KIND, NOT_A_REAL_KIND),
     # A derived type, which the module never defines: each place rejects it
     # before it reads the type. A function header rejects it even earlier, as
@@ -117,7 +149,9 @@ def function_result(type_spec: str) -> Source:
     a(1) = f(1)
     end subroutine entry
     """
-    header = " ".join(word for word in ("pure", type_spec, "function f(i)") if word)
+    header = " ".join(
+        word for word in ("pure", type_spec, "function f(i)") if word
+    )
     # Lowering rejects assigning a number to a LOGICAL or a LOGICAL to a number,
     # so a LOGICAL `f` is set to `.true.` and its result goes to `flag`.
     logical = type_spec.startswith("logical")
@@ -149,7 +183,11 @@ def array_constructor(type_spec: str) -> Source:
     """
     # Fortran names a derived type in a constructor as `[pair :: ...]`,
     # without TYPE( ).
-    written = type_spec.removeprefix("type(").removesuffix(")") if type_spec.startswith("type(") else type_spec
+    written = (
+        type_spec.removeprefix("type(").removesuffix(")")
+        if type_spec.startswith("type(")
+        else type_spec
+    )
     # The elements must not already have the constructor's type. Otherwise the
     # row passes even when lowering ignores the type the constructor names,
     # because an untyped `[1, 2]` takes its type from its elements: INTEGER.
@@ -165,7 +203,9 @@ def array_constructor(type_spec: str) -> Source:
 
 
 def symbol_type(function: FunctionIR, name: str) -> ScalarType:
-    return next(symbol.dtype for symbol in function.symbols if symbol.name == name)
+    return next(
+        symbol.dtype for symbol in function.symbols if symbol.name == name
+    )
 
 
 def first_assigned_value_type(function: FunctionIR) -> ScalarType:
@@ -206,17 +246,30 @@ class Place:
         return self.name
 
 
-DECLARATION = Place("declaration", declaration, lambda function: symbol_type(function, "x"))
+DECLARATION = Place(
+    "declaration", declaration, lambda function: symbol_type(function, "x")
+)
 # Lowering inlines `f` into the entry; its result becomes a symbol named `f`.
-FUNCTION_RESULT = Place("function_result", function_result, lambda function: symbol_type(function, "f"))
-ARRAY_CONSTRUCTOR = Place("array_constructor", array_constructor, first_assigned_value_type)
+FUNCTION_RESULT = Place(
+    "function_result",
+    function_result,
+    lambda function: symbol_type(function, "f"),
+)
+ARRAY_CONSTRUCTOR = Place(
+    "array_constructor", array_constructor, first_assigned_value_type
+)
 PLACES = (DECLARATION, FUNCTION_RESULT, ARRAY_CONSTRUCTOR)
 
 
 def cases(outcome: type) -> list:
     """One test case for each type in each place where the type gives this kind of outcome."""
     return [
-        pytest.param(place, row.type_spec, getattr(row, place.name), id=f"{place}-{row.type_spec}")
+        pytest.param(
+            place,
+            row.type_spec,
+            getattr(row, place.name),
+            id=f"{place}-{row.type_spec}",
+        )
         for row in TYPES
         for place in PLACES
         if isinstance(getattr(row, place.name), outcome)
@@ -228,7 +281,12 @@ def test_accepted_type_gives_expected_compiler_type(
     tmp_path: Path, place: Place, type_spec: str, expected: ScalarType
 ) -> None:
     source = place.write(type_spec)
-    assert place.compiler_type(lower_file(source_file(tmp_path, source.routines), "entry")) is expected
+    assert (
+        place.compiler_type(
+            lower_file(source_file(tmp_path, source.routines), "entry")
+        )
+        is expected
+    )
 
 
 @pytest.mark.parametrize(
@@ -254,4 +312,7 @@ def test_rejected_type_raises_expected_message(
         lower_file(path, "entry")
     assert failure.value.message == expected.message
     assert failure.value.location is not None
-    assert failure.value.location.line == path.read_text().splitlines().index(source.type_line) + 1
+    assert (
+        failure.value.location.line
+        == path.read_text().splitlines().index(source.type_line) + 1
+    )

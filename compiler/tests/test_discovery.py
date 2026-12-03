@@ -14,7 +14,9 @@ from compiler.ir import CompilationError, ScalarType
 
 def write_module(tmp_path, routines, specification=""):
     path = tmp_path / "ordinary.f90"
-    path.write_text(f"module ordinary\n{specification}\nimplicit none\ncontains\n{routines}\nend module\n")
+    path.write_text(
+        f"module ordinary\n{specification}\nimplicit none\ncontains\n{routines}\nend module\n"
+    )
     return path
 
 
@@ -57,12 +59,26 @@ end subroutine
         ("", "4", ScalarType.REAL32),
         ("", "8", ScalarType.REAL),
         ("integer,parameter::knd=kind(1.0)", "knd", ScalarType.REAL32),
-        ("integer,parameter::precision=kind(1.0d0), wp=precision", "wp", ScalarType.REAL),
-        ("use, intrinsic::iso_fortran_env, only: wp=>real64", "wp", ScalarType.REAL),
-        ("use, intrinsic::iso_c_binding, only: wp=>c_float", "wp", ScalarType.REAL32),
+        (
+            "integer,parameter::precision=kind(1.0d0), wp=precision",
+            "wp",
+            ScalarType.REAL,
+        ),
+        (
+            "use, intrinsic::iso_fortran_env, only: wp=>real64",
+            "wp",
+            ScalarType.REAL,
+        ),
+        (
+            "use, intrinsic::iso_c_binding, only: wp=>c_float",
+            "wp",
+            ScalarType.REAL32,
+        ),
     ],
 )
-def test_real_precision_comes_from_declarations(tmp_path, specification, kind, expected):
+def test_real_precision_comes_from_declarations(
+    tmp_path, specification, kind, expected
+):
     # USE precedes IMPLICIT NONE; PARAMETER follows it in ordinary source.
     path = tmp_path / "kinds.f90"
     path.write_text(
@@ -80,12 +96,18 @@ def test_real_precision_comes_from_declarations(tmp_path, specification, kind, e
     [
         ("", "knd", "unresolved INTEGER kind parameter knd"),
         ("integer,parameter::wp=16", "wp", "unsupported REAL kind 16"),
-        ("integer,parameter::wp=unknown", "wp", "unresolved INTEGER kind parameter unknown"),
+        (
+            "integer,parameter::wp=unknown",
+            "wp",
+            "unresolved INTEGER kind parameter unknown",
+        ),
         ("integer,parameter::wp=other,other=wp", "wp", "cyclic kind parameter"),
         ("real::wp", "wp", "unresolved INTEGER kind parameter wp"),
     ],
 )
-def test_unresolved_or_unsupported_kind_is_never_assumed_double(tmp_path, specification, selector, message):
+def test_unresolved_or_unsupported_kind_is_never_assumed_double(
+    tmp_path, specification, selector, message
+):
     path = tmp_path / "kinds.f90"
     path.write_text(
         f"module example\n{specification}\ncontains\nsubroutine entry(a)\n"
@@ -114,14 +136,18 @@ end subroutine
 """,
     )
     function = lower_file(source, "entry")
-    assert [stmt.value.dtype for stmt in function.body.statements] == [ScalarType.REAL32, ScalarType.REAL]
+    assert [stmt.value.dtype for stmt in function.body.statements] == [
+        ScalarType.REAL32,
+        ScalarType.REAL,
+    ]
 
 
 def test_module_qualification_disambiguates_same_named_entries(tmp_path):
     path = tmp_path / "modules.f90"
     path.write_text(
         "\n".join(
-            f"module {module}\ncontains\nsubroutine entry\nend subroutine\nend module" for module in ("left", "right")
+            f"module {module}\ncontains\nsubroutine entry\nend subroutine\nend module"
+            for module in ("left", "right")
         )
     )
     with pytest.raises(CompilationError, match="ambiguous"):

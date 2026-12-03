@@ -7,7 +7,12 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-OUTPUTS = ("generated_code.cu", "generated_cpp_impl.cpp", "generated_interface.f90", "common_functions.cuh")
+OUTPUTS = (
+    "generated_code.cu",
+    "generated_cpp_impl.cpp",
+    "generated_interface.f90",
+    "common_functions.cuh",
+)
 
 
 @pytest.mark.parametrize(
@@ -38,7 +43,17 @@ def test_rejection_keeps_existing_output_files(tmp_path, body, reason):
     for filename, value in before.items():
         (output / filename).write_text(value)
     result = subprocess.run(
-        [sys.executable, "-m", "compiler", "-i", str(source), "-k", "entry", "-o", str(output)],
+        [
+            sys.executable,
+            "-m",
+            "compiler",
+            "-i",
+            str(source),
+            "-k",
+            "entry",
+            "-o",
+            str(output),
+        ],
         cwd=ROOT,
         capture_output=True,
         text=True,

@@ -239,7 +239,9 @@ project = ResidentProject(
         src / "main.f90",
     ),
     selections=(
-        Selection("step", ("stepper::diffuse", "stepper::store"), minimum_nests=2),
+        Selection(
+            "step", ("stepper::diffuse", "stepper::store"), minimum_nests=2
+        ),
         Selection("halo", ("boundaries::*",)),
     ),
     defines=("DOUBLE",),
@@ -558,7 +560,11 @@ comparisons `<expression> == <integer constant>`, bounds such as
 negation (`.not. buoyant`):
 
 ```python
-Selection("faces", ("boundaries::apply",), assume=("kind(west) == PERIODIC", "kind(east) == PERIODIC"))
+Selection(
+    "faces",
+    ("boundaries::apply",),
+    assume=("kind(west) == PERIODIC", "kind(east) == PERIODIC"),
+)
 ```
 
 Each procedure of the selection then gets a second version of its body with

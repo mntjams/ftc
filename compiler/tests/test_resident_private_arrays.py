@@ -33,13 +33,38 @@ BODY = """  line = u(:, j)
   end do"""
 
 
-def line(body=BODY, *, bounds="0:n", loop="1, m", more="", first="", private="", after=""):
-    return LINE.format(body=body, bounds=bounds, loop=loop, more=more, first=first, private=private, after=after)
+def line(
+    body=BODY,
+    *,
+    bounds="0:n",
+    loop="1, m",
+    more="",
+    first="",
+    private="",
+    after="",
+):
+    return LINE.format(
+        body=body,
+        bounds=bounds,
+        loop=loop,
+        more=more,
+        first=first,
+        private=private,
+        after=after,
+    )
 
 
 def test_the_array_gets_a_dimension_for_the_loop_and_its_statements_get_the_loop_each_for_itself():
     text, records = expand_private_arrays(line(), ["lines::smooth"])
-    assert records == [{"procedure": "lines::smooth", "array": "line", "line": 11, "expanded": True, "loops": 1}]
+    assert records == [
+        {
+            "procedure": "lines::smooth",
+            "array": "line",
+            "line": 11,
+            "expanded": True,
+            "loops": 1,
+        }
+    ]
     assert "REAL, allocatable :: line(:, :)\n" in text
     assert "integer :: fort_prv1_1\n" in text
     # It is allocated around the loop, for the loop's iterations, and no longer named as private.
@@ -67,7 +92,10 @@ deallocate(line)
     assert idle in text
     # Nothing of it for a procedure that is not selected, nor for an array of constant size.
     assert expand_private_arrays(line(), ["lines::other"]) == (line(), [])
-    assert expand_private_arrays(line(bounds="0:8"), ["lines::smooth"]) == (line(bounds="0:8"), [])
+    assert expand_private_arrays(line(bounds="0:8"), ["lines::smooth"]) == (
+        line(bounds="0:8"),
+        [],
+    )
 
 
 def test_two_loops_that_stand_directly_in_one_another_both_carry_the_array():
@@ -80,7 +108,10 @@ def test_two_loops_that_stand_directly_in_one_another_both_carry_the_array():
     assert "REAL, allocatable :: line(:, :, :)\n" in text
     assert "allocate(line(0:n, 1:m, 1:n - 1))\n" in text
     # The bounds of its own dimension are what they were.
-    assert "    u(i, j) = line(0, j, i) + size(line, 1) + ubound(line, 1)\n" in text
+    assert (
+        "    u(i, j) = line(0, j, i) + size(line, 1) + ubound(line, 1)\n"
+        in text
+    )
     # One statement gives the element its value and the next reads it. The element is the iteration's own, so
     # each statement gets the two loops.
     assert (
@@ -102,12 +133,26 @@ def test_a_logical_array_is_kept_as_ones_and_zeros():
     if (on(i) .and. .not. on(i-1)) u(i, j) = 0
     on(i) = on(i+1)
   end do"""
-    text, records = expand_private_arrays(line(body, more="logical :: on(0:n)\n", private=", on"), ["lines::smooth"])
-    assert [(record["array"], record.get("expanded")) for record in records] == [("on", True)]
+    text, records = expand_private_arrays(
+        line(body, more="logical :: on(0:n)\n", private=", on"),
+        ["lines::smooth"],
+    )
+    assert [
+        (record["array"], record.get("expanded")) for record in records
+    ] == [("on", True)]
     assert "integer, allocatable :: on(:, :)\n" in text
-    assert "    on(fort_prv1_1, j) = merge(1, 0, u(fort_prv1_1 - (lbound(on,1)) + (lbound(u,1)), j) > 0)\n" in text
-    assert "  if (j == 1) then\n    do fort_prv2_1 = 0, 1\n      on(fort_prv2_1, j) = merge(1, 0, .FALSE.)\n" in text
-    assert "    if ((on(i, j) /= 0) .and. .not. (on(i-1, j) /= 0)) u(i, j) = 0\n" in text
+    assert (
+        "    on(fort_prv1_1, j) = merge(1, 0, u(fort_prv1_1 - (lbound(on,1)) + (lbound(u,1)), j) > 0)\n"
+        in text
+    )
+    assert (
+        "  if (j == 1) then\n    do fort_prv2_1 = 0, 1\n      on(fort_prv2_1, j) = merge(1, 0, .FALSE.)\n"
+        in text
+    )
+    assert (
+        "    if ((on(i, j) /= 0) .and. .not. (on(i-1, j) /= 0)) u(i, j) = 0\n"
+        in text
+    )
     assert "    on(i, j) = merge(1, 0, (on(i+1, j) /= 0))\n" in text
     # A bit of each element is a value of each element.
     text, records = expand_private_arrays(
@@ -143,7 +188,9 @@ def test_a_logical_array_is_kept_as_ones_and_zeros():
         ({"body": "  m = m\n" + BODY}, "bounds of a loop"),
     ],
 )
-def test_an_array_that_is_more_than_an_iterations_own_stays_as_it_is(changes, reason):
+def test_an_array_that_is_more_than_an_iterations_own_stays_as_it_is(
+    changes, reason
+):
     source = line(**changes)
     text, records = expand_private_arrays(source, ["lines::smooth"])
     if reason is None:
@@ -152,15 +199,22 @@ def test_an_array_that_is_more_than_an_iterations_own_stays_as_it_is(changes, re
         assert text.count("do j = 1, m  !$fort private(i, j)") == 1
         return
     assert text == source
-    assert [(record["array"], reason in record["reason"]) for record in records] == [("line", True)]
+    assert [
+        (record["array"], reason in record["reason"]) for record in records
+    ] == [("line", True)]
 
 
 def test_a_logical_array_that_is_used_as_a_whole_stays_and_the_others_do_not():
     body = """  on = u(:, j) > 0
   line = u(:, j)
   if (any(on)) u(1, j) = line(1)"""
-    text, records = expand_private_arrays(line(body, more="logical :: on(0:n)\n", private=", on"), ["lines::smooth"])
-    assert {record["array"]: record.get("reason", "expanded") for record in records} == {
+    text, records = expand_private_arrays(
+        line(body, more="logical :: on(0:n)\n", private=", on"),
+        ["lines::smooth"],
+    )
+    assert {
+        record["array"]: record.get("reason", "expanded") for record in records
+    } == {
         "line": "expanded",
         "on": "the LOGICAL array is used other than by its elements",
     }
@@ -170,10 +224,15 @@ def test_a_logical_array_that_is_used_as_a_whole_stays_and_the_others_do_not():
 
 
 def test_bounds_that_may_change_are_taken_when_the_procedure_starts():
-    text, _records = expand_private_arrays(line(bounds="0:nmod", first="call resize()\n"), ["lines::smooth"])
+    text, _records = expand_private_arrays(
+        line(bounds="0:nmod", first="call resize()\n"), ["lines::smooth"]
+    )
     # The array was declared with the value the module's variable had then.
     assert "integer :: fort_prvb1\n" in text
-    assert "fort_prvb1 = nmod\ncall resize()\nallocate(line(0:fort_prvb1, 1:m))\n" in text
+    assert (
+        "fort_prvb1 = nmod\ncall resize()\nallocate(line(0:fort_prvb1, 1:m))\n"
+        in text
+    )
 
 
 def test_statements_stay_in_one_run_of_the_loop_where_one_needs_what_another_leaves():
@@ -185,7 +244,10 @@ def test_statements_stay_in_one_run_of_the_loop_where_one_needs_what_another_lea
   end do"""
     text, _records = expand_private_arrays(line(body), ["lines::smooth"])
     assert text.count("do j = 1, m  !$fort private(i, j)") == 2
-    assert "end do\ndo j = 1, m  !$fort private(i, j)\n  s = line(0, j)\n  do i = 1, n - 1\n" in text
+    assert (
+        "end do\ndo j = 1, m  !$fort private(i, j)\n  s = line(0, j)\n  do i = 1, n - 1\n"
+        in text
+    )
     # The array that is assigned belongs to another iteration than the one that reads it.
     body = """  line = u(:, j)
   do i = 1, n - 1
@@ -211,7 +273,10 @@ def test_a_statement_alone_under_a_condition_the_loops_leave_alone_takes_it_outs
     source = (
         line(body)
         .replace("subroutine smooth(u, n, m)", "subroutine smooth(u, n, m, w)")
-        .replace("real :: s\n", "real :: s\nreal, intent(in), optional :: w(0:n, m)\n")
+        .replace(
+            "real :: s\n",
+            "real :: s\nreal, intent(in), optional :: w(0:n, m)\n",
+        )
     )
     text, _records = expand_private_arrays(source, ["lines::smooth"])
     # A scalar the loops give no value, and whether an optional argument is there, are known before the loops.
@@ -230,7 +295,10 @@ do j = 1, m  !$fort private(i, j)
         in text
     )
     # The loop's own variable is not.
-    assert "do j = 1, m  !$fort private(i, j)\n  if (j > 3) then\n    do fort_prv4_1 = 1, 2\n" in text
+    assert (
+        "do j = 1, m  !$fort private(i, j)\n  if (j > 3) then\n    do fort_prv4_1 = 1, 2\n"
+        in text
+    )
 
 
 FILTER = """module filters
@@ -288,7 +356,9 @@ end module
 """
 
 
-def test_a_filter_with_a_line_buffer_becomes_entries_whose_loops_all_run_at_once(tmp_path):
+def test_a_filter_with_a_line_buffer_becomes_entries_whose_loops_all_run_at_once(
+    tmp_path,
+):
     source = tmp_path / "filters.f90"
     source.write_text(FILTER)
     result = prepare(
@@ -296,7 +366,10 @@ def test_a_filter_with_a_line_buffer_becomes_entries_whose_loops_all_run_at_once
         tmp_path / "prepared",
         fortran=required_fortran(),
     )
-    assert [(record["array"], record["expanded"], record["loops"]) for record in result["private_arrays"]] == [
+    assert [
+        (record["array"], record["expanded"], record["loops"])
+        for record in result["private_arrays"]
+    ] == [
         ("tmp", True, 2),
         ("tmp", True, 2),
     ]
@@ -304,19 +377,33 @@ def test_a_filter_with_a_line_buffer_becomes_entries_whose_loops_all_run_at_once
     (summary,) = result["selections"]
     assert (summary["nests"], summary["rejected"]) == (4, [])
     plans = [
-        json.loads((Path(entry) / "compiler-report.json").read_text())["execution_plan"] for entry in result["entries"]
+        json.loads((Path(entry) / "compiler-report.json").read_text())[
+            "execution_plan"
+        ]
+        for entry in result["entries"]
     ]
-    schedules = [names.split(",") for plan in plans for names in re.findall(r"schedule fastest-first \[(.*?)\]", plan)]
+    schedules = [
+        names.split(",")
+        for plan in plans
+        for names in re.findall(r"schedule fastest-first \[(.*?)\]", plan)
+    ]
     assert [len(names) for names in schedules] == [3, 3, 3, 3]
     # Each branch allocates the buffer for its own loops; the domain lends both.
-    assert result["temporaries"] == [{"procedure": "filters::smooth", "name": "tmp"}]
+    assert result["temporaries"] == [
+        {"procedure": "filters::smooth", "name": "tmp"}
+    ]
     assert result["audit"] == []
     text = (tmp_path / "prepared/sources/filters.f90").read_text()
-    assert text.count("call resident%work(") == text.count("call resident%work_done(tmp)") == 2
+    assert (
+        text.count("call resident%work(")
+        == text.count("call resident%work_done(tmp)")
+        == 2
+    )
     # The copy gives every element of the buffer a value, which the entry says: what reads it next needs no more.
     for entry in result["entries"]:
         assert not re.search(
-            r"fort_effect_\w*_tmp\.flags \|= FORT_SCOPE_WRITE_ALL;", (Path(entry) / "shared_entry.cu").read_text()
+            r"fort_effect_\w*_tmp\.flags \|= FORT_SCOPE_WRITE_ALL;",
+            (Path(entry) / "shared_entry.cu").read_text(),
         )
 
 
@@ -387,13 +474,27 @@ end module
 """
 
 
-def test_a_line_handed_to_an_internal_procedure_is_filtered_by_entries_too(tmp_path):
+def test_a_line_handed_to_an_internal_procedure_is_filtered_by_entries_too(
+    tmp_path,
+):
     source = tmp_path / "exchange.f90"
     source.write_text(EXCHANGE)
-    selection = Selection("all", ("exchange::smooth",), inline=("*::smooth::line",))
-    result = prepare(ResidentProject((source,), (selection,)), tmp_path / "prepared", fortran=required_fortran())
-    assert [record.get("inlined") for record in result["inlined"]] == [True, True]
-    assert [(record["array"], record["loops"]) for record in result["private_arrays"]] == [
+    selection = Selection(
+        "all", ("exchange::smooth",), inline=("*::smooth::line",)
+    )
+    result = prepare(
+        ResidentProject((source,), (selection,)),
+        tmp_path / "prepared",
+        fortran=required_fortran(),
+    )
+    assert [record.get("inlined") for record in result["inlined"]] == [
+        True,
+        True,
+    ]
+    assert [
+        (record["array"], record["loops"])
+        for record in result["private_arrays"]
+    ] == [
         ("act", 2),
         ("tmp", 2),
         ("act", 2),
@@ -411,9 +512,14 @@ def test_a_line_handed_to_an_internal_procedure_is_filtered_by_entries_too(tmp_p
     # The copies and the filtering run all their loops at once, and so do the two that close a line at a
     # boundary of the field: their conditions are those of the whole call, and stand outside the loops.
     plans = [
-        json.loads((Path(entry) / "compiler-report.json").read_text())["execution_plan"] for entry in result["entries"]
+        json.loads((Path(entry) / "compiler-report.json").read_text())[
+            "execution_plan"
+        ]
+        for entry in result["entries"]
     ]
     schedules = [
-        len(names.split(",")) for plan in plans for names in re.findall(r"schedule fastest-first \[(.*?)\]", plan)
+        len(names.split(","))
+        for plan in plans
+        for names in re.findall(r"schedule fastest-first \[(.*?)\]", plan)
     ]
     assert schedules == [3] * 10

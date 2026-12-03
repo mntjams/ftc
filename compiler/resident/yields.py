@@ -51,7 +51,9 @@ def _named(procedure: str) -> str:
 
 
 def yield_of(
-    packages: Iterable[Mapping[str, Any]], selections: Iterable[Mapping[str, Any]], audit: Iterable[Mapping[str, Any]]
+    packages: Iterable[Mapping[str, Any]],
+    selections: Iterable[Mapping[str, Any]],
+    audit: Iterable[Mapping[str, Any]],
 ) -> Yield:
     """The yield of a preparation: of its packages of entries, its selection summaries and its audit."""
     compiled: Counter[str] = Counter()
@@ -60,26 +62,37 @@ def yield_of(
     found: dict[str, list[str]] = {"leave": [], "publish": []}
     for package in packages:
         for item in package["entries"]:
-            compiled[_named(item["region"]["procedure"])] += len(item["region"]["source_loop_spans"])
+            compiled[_named(item["region"]["procedure"])] += len(
+                item["region"]["source_loop_spans"]
+            )
             sequential[_named(item["region"]["procedure"])] += sum(
-                region["sequential_loops"] for region in item["entry"]["region_execution"]
+                region["sequential_loops"]
+                for region in item["entry"]["region_execution"]
             )
     for summary in selections:
         for region in summary["rejected"]:
             host[_named(region["procedure"])] += 1
             for access in found:
                 if region.get(access):
-                    found[access].append(f"{_named(region['procedure'])}: {_NEST}")
+                    found[access].append(
+                        f"{_named(region['procedure'])}: {_NEST}"
+                    )
     accesses: Counter[str] = Counter()
     for finding in audit:
         if finding["access"] in found:
-            found[finding["access"]].append(f"{_named(finding['procedure'])}: {' '.join(finding['text'].split())}")
+            found[finding["access"]].append(
+                f"{_named(finding['procedure'])}: {' '.join(finding['text'].split())}"
+            )
         else:
             accesses[_named(finding["procedure"])] += 1
     return {
         "compiled": dict(sorted(compiled.items())),
         "host": dict(sorted(host.items())),
-        "sequential": {procedure: loops for procedure, loops in sorted(sequential.items()) if loops},
+        "sequential": {
+            procedure: loops
+            for procedure, loops in sorted(sequential.items())
+            if loops
+        },
         "accesses": dict(sorted(accesses.items())),
         "leaves": sorted(found["leave"]),
         "publishes": sorted(found["publish"]),
@@ -92,7 +105,11 @@ def reasons_of(selections: Iterable[Mapping[str, Any]]) -> dict[str, list[str]]:
     for summary in selections:
         for region in summary["rejected"]:
             # A reason of the entry's compilation begins with the file and line it was compiled from.
-            reason = re.sub(r"^/\S+:\d+(?: \(inlined through [^)]*\))?: ", "", str(region["reason"]))
+            reason = re.sub(
+                r"^/\S+:\d+(?: \(inlined through [^)]*\))?: ",
+                "",
+                str(region["reason"]),
+            )
             known = reasons.setdefault(_named(region["procedure"]), [])
             if reason not in known:
                 known.append(reason)
@@ -104,7 +121,9 @@ def statements_of(audit: Iterable[Mapping[str, Any]]) -> dict[str, list[str]]:
     statements: dict[str, list[str]] = {}
     for finding in audit:
         if finding["access"] not in {"leave", "publish"}:
-            statements.setdefault(_named(finding["procedure"]), []).append(" ".join(finding["text"].split()))
+            statements.setdefault(_named(finding["procedure"]), []).append(
+                " ".join(finding["text"].split())
+            )
     return statements
 
 
@@ -129,7 +148,10 @@ def compare(
     worse: list[str] = []
     better: list[str] = []
     for procedure in sorted({*before["host"], *found["host"]}):
-        now, earlier = found["host"].get(procedure, 0), before["host"].get(procedure, 0)
+        now, earlier = (
+            found["host"].get(procedure, 0),
+            before["host"].get(procedure, 0),
+        )
         if now != earlier:
             why = "; ".join(reasons.get(procedure, ())[:3])
             (worse if now > earlier else better).append(
@@ -137,22 +159,34 @@ def compare(
                 + (f" ({why})" if why and now > earlier else "")
             )
     for procedure in sorted({*before["sequential"], *found["sequential"]}):
-        now, earlier = found["sequential"].get(procedure, 0), before["sequential"].get(procedure, 0)
+        now, earlier = (
+            found["sequential"].get(procedure, 0),
+            before["sequential"].get(procedure, 0),
+        )
         if now != earlier:
             # A loop that no longer runs its iterations at once costs time and nothing else: no nest is lost.
             (worse if now > earlier else better).append(
                 f"{procedure}: entries run {now} loops one iteration after another, {earlier} before"
             )
     for procedure in sorted({*before["accesses"], *found["accesses"]}):
-        now, earlier = found["accesses"].get(procedure, 0), before["accesses"].get(procedure, 0)
+        now, earlier = (
+            found["accesses"].get(procedure, 0),
+            before["accesses"].get(procedure, 0),
+        )
         if now != earlier:
             # A yield keeps their number, not their text: which are new is for the reader to tell.
-            shown = "".join(f"\n      {statement}" for statement in statements.get(procedure, ())[:12])
+            shown = "".join(
+                f"\n      {statement}"
+                for statement in statements.get(procedure, ())[:12]
+            )
             (worse if now > earlier else better).append(
                 f"{procedure}: {now} host statements take arrays from the device, {earlier} before"
                 + (shown if now > earlier else "")
             )
-    for key, effect in (("leaves", "ends the stay on the device"), ("publishes", "brings every value back")):
+    for key, effect in (
+        ("leaves", "ends the stay on the device"),
+        ("publishes", "brings every value back"),
+    ):
         now, earlier = Counter(found[key]), Counter(before[key])
         for statement in sorted((now - earlier).elements()):
             procedure, text = statement.split(": ", 1)

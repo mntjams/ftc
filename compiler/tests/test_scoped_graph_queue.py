@@ -8,12 +8,26 @@ import ctypes as c
 import pytest
 
 from compiler.tests.test_scoped_access_batch import Binding, pack
-from compiler.tests.test_scoped_graph_replay import Kernel, Task, graphs, kernel  # noqa: F401
-from compiler.tests.test_scoped_runtime import SIZE, TOKEN, Scope, access, runtime  # noqa: F401
+from compiler.tests.test_scoped_graph_replay import (  # noqa: F401
+    Kernel,
+    Task,
+    graphs,
+    kernel,
+)
+from compiler.tests.test_scoped_runtime import (  # noqa: F401
+    SIZE,
+    TOKEN,
+    Scope,
+    access,
+    runtime,
+)
 
 
 class QueueStats(c.Structure):
-    _fields_ = [(name, c.c_uint32) for name in ("version", "queue_enabled", "graphs_enabled", "reserved")] + [
+    _fields_ = [
+        (name, c.c_uint32)
+        for name in ("version", "queue_enabled", "graphs_enabled", "reserved")
+    ] + [
         (name, TOKEN)
         for name in (
             "accepted_tasks",
@@ -36,7 +50,12 @@ class Member(c.Structure):
 
 @pytest.fixture
 def queue(graphs):
-    graphs.fort_scope_graph_enqueue_v1.argtypes = [TOKEN, TOKEN, c.POINTER(Task), c.POINTER(SIZE)]
+    graphs.fort_scope_graph_enqueue_v1.argtypes = [
+        TOKEN,
+        TOKEN,
+        c.POINTER(Task),
+        c.POINTER(SIZE),
+    ]
     graphs.fort_scope_graph_enqueue_members_v1.argtypes = [
         TOKEN,
         TOKEN,
@@ -45,24 +64,39 @@ def queue(graphs):
         c.POINTER(Member),
         SIZE,
     ]
-    graphs.fort_scope_graph_flush_v1.argtypes = graphs.fort_scope_graph_queue_cancel_v1.argtypes = [TOKEN]
-    graphs.fort_scope_graph_queue_stats_get_v1.argtypes = [TOKEN, c.POINTER(QueueStats)]
+    graphs.fort_scope_graph_flush_v1.argtypes = (
+        graphs.fort_scope_graph_queue_cancel_v1.argtypes
+    ) = [TOKEN]
+    graphs.fort_scope_graph_queue_stats_get_v1.argtypes = [
+        TOKEN,
+        c.POINTER(QueueStats),
+    ]
     return graphs
 
 
 def stats(scope):
     out = QueueStats()
-    scope.check(scope.lib.fort_scope_graph_queue_stats_get_v1(scope.handle, c.byref(out)))
+    scope.check(
+        scope.lib.fort_scope_graph_queue_stats_get_v1(
+            scope.handle, c.byref(out)
+        )
+    )
     assert out.version == 1
     return out
 
 
 def reserve(scope, identity, *, initialized=False):
     values = (c.c_double * 8)(*range(8))
-    status, handle = scope.register(values, [8], identity=identity, initialized=initialized)
+    status, handle = scope.register(
+        values, [8], identity=identity, initialized=initialized
+    )
     scope.check(status)
     pointer = c.c_void_p()
-    scope.check(scope.lib.fort_scope_device_reserve_v1(scope.handle, handle, c.byref(pointer)))
+    scope.check(
+        scope.lib.fort_scope_device_reserve_v1(
+            scope.handle, handle, c.byref(pointer)
+        )
+    )
     return values, handle
 
 
@@ -73,7 +107,9 @@ def enqueue(scope, key, bindings, *, scalar=7):
     descriptor.arguments, descriptor.argument_count = arguments, 1
     task = Task(descriptor, bindings, len(bindings))
     sizes = (SIZE * 1)(c.sizeof(value))
-    return scope.lib.fort_scope_graph_enqueue_v1(scope.handle, key, c.byref(task), sizes)
+    return scope.lib.fort_scope_graph_enqueue_v1(
+        scope.handle, key, c.byref(task), sizes
+    )
 
 
 def enqueue_members(scope, key, *members):
@@ -81,9 +117,16 @@ def enqueue_members(scope, key, *members):
     arguments = (c.c_void_p * 1)(c.addressof(value))
     descriptor = kernel()
     descriptor.arguments, descriptor.argument_count = arguments, 1
-    packed = (Member * len(members))(*(Member(bindings, len(bindings)) for bindings in members))
+    packed = (Member * len(members))(
+        *(Member(bindings, len(bindings)) for bindings in members)
+    )
     return scope.lib.fort_scope_graph_enqueue_members_v1(
-        scope.handle, key, c.byref(descriptor), (SIZE * 1)(c.sizeof(value)), packed, len(members)
+        scope.handle,
+        key,
+        c.byref(descriptor),
+        (SIZE * 1)(c.sizeof(value)),
+        packed,
+        len(members),
     )
 
 
@@ -109,7 +152,14 @@ def test_independent_members_queue_as_one_launch_with_united_effects(queue):
     # The one queued launch reads both halves: a host write to either half
     # must run it first, which the reference backend cannot do.
     for lower in (1, 6):
-        assert queue.fort_scope_host_begin(scope.handle, shared, c.byref(access(write=[([lower], [lower + 1])]))) == 4
+        assert (
+            queue.fort_scope_host_begin(
+                scope.handle,
+                shared,
+                c.byref(access(write=[([lower], [lower + 1])])),
+            )
+            == 4
+        )
     # Work on an unrelated array leaves it queued, as does reading the shared one.
     scope.cpu_begin(other, access(flags=3))
     host[0] = 5
@@ -125,17 +175,35 @@ def test_independent_members_queue_as_one_launch_with_united_effects(queue):
 def test_members_of_one_array_are_judged_on_their_actual_sections(queue):
     scope = Scope(queue)
     _, a = reserve(scope, 1, initialized=True)
-    halves = [access(write=[([0], [4])], overwrite=[([0], [4])]), access(write=[([4], [8])], overwrite=[([4], [8])])]
-    scope.check(enqueue_members(scope, 21, pack((a, halves[0])), pack((a, halves[1]))))
+    halves = [
+        access(write=[([0], [4])], overwrite=[([0], [4])]),
+        access(write=[([4], [8])], overwrite=[([4], [8])]),
+    ]
+    scope.check(
+        enqueue_members(scope, 21, pack((a, halves[0])), pack((a, halves[1])))
+    )
     assert stats(scope).pending_tasks == 1
     before = bytes(stats(scope))
     # Overlapping writes, and a read of what another member writes, are refused whole.
     overlap = access(write=[([3], [5])], overwrite=[([3], [5])])
-    assert enqueue_members(scope, 22, pack((a, halves[0])), pack((a, overlap))) == 5
-    assert enqueue_members(scope, 23, pack((a, halves[0])), pack((a, access(read=[([2], [3])])))) == 5
+    assert (
+        enqueue_members(scope, 22, pack((a, halves[0])), pack((a, overlap)))
+        == 5
+    )
+    assert (
+        enqueue_members(
+            scope,
+            23,
+            pack((a, halves[0])),
+            pack((a, access(read=[([2], [3])]))),
+        )
+        == 5
+    )
     assert bytes(stats(scope)) == before
     # A refused launch leaves no trace in the definitions later work sees.
-    scope.check(enqueue_members(scope, 24, pack((a, access(read=[([0], [8])])))))
+    scope.check(
+        enqueue_members(scope, 24, pack((a, access(read=[([0], [8])]))))
+    )
     assert stats(scope).pending_tasks == 2
     scope.check(queue.fort_scope_graph_queue_cancel_v1(scope.handle))
     scope.close()
@@ -148,8 +216,18 @@ def test_member_launch_validates_like_a_single_task(queue):
     _, b = reserve(scope, 2)
     # No members, a repeated buffer inside one member, and an undefined read.
     assert enqueue_members(scope, 31) == 1
-    assert enqueue_members(scope, 32, pack((a, access(flags=6)), (a, access(flags=1)))) == 3
-    assert enqueue_members(scope, 33, pack((a, access(flags=6))), pack((b, access(flags=1)))) == 7
+    assert (
+        enqueue_members(
+            scope, 32, pack((a, access(flags=6)), (a, access(flags=1)))
+        )
+        == 3
+    )
+    assert (
+        enqueue_members(
+            scope, 33, pack((a, access(flags=6))), pack((b, access(flags=1)))
+        )
+        == 7
+    )
     assert stats(scope).pending_tasks == stats(scope).accepted_tasks == 0
     scope.close()
 
@@ -161,20 +239,35 @@ def test_virtual_definitions_span_entries_and_native_independent_work(queue):
     _, b = reserve(scope, 2)
     _, out = reserve(scope, 3)
     host, x = reserve(scope, 4, initialized=True)
-    scope.check(enqueue(scope, 101, pack((a, access(flags=1)), (b, access(flags=6)))))
+    scope.check(
+        enqueue(scope, 101, pack((a, access(flags=1)), (b, access(flags=6))))
+    )
     scope.cpu_begin(x, access(flags=3))
     host[0] = 999
     scope.cpu_end(x)
     assert stats(scope).pending_tasks == 1
-    scope.check(enqueue(scope, 102, pack((b, access(flags=1)), (out, access(flags=6)))))
-    assert scope.stats().launches == scope.stats().uploads == scope.stats().downloads == 0
+    scope.check(
+        enqueue(scope, 102, pack((b, access(flags=1)), (out, access(flags=6))))
+    )
+    assert (
+        scope.stats().launches
+        == scope.stats().uploads
+        == scope.stats().downloads
+        == 0
+    )
     assert stats(scope).accepted_tasks == stats(scope).pending_tasks == 2
     # The reference backend cannot execute CUDA. Failed drain must retain all
     # accepted work and leave physical/semantic execution state uncommitted.
-    assert queue.fort_scope_host_begin(scope.handle, out, c.byref(access(flags=1))) == 4
+    assert (
+        queue.fort_scope_host_begin(scope.handle, out, c.byref(access(flags=1)))
+        == 4
+    )
     assert stats(scope).pending_tasks == 2
     scope.check(queue.fort_scope_graph_queue_cancel_v1(scope.handle))
-    assert queue.fort_scope_host_begin(scope.handle, out, c.byref(access(flags=1))) == 7
+    assert (
+        queue.fort_scope_host_begin(scope.handle, out, c.byref(access(flags=1)))
+        == 7
+    )
     scope.close()
 
 
@@ -190,10 +283,15 @@ def test_invalid_enqueue_preserves_previously_accepted_tasks(queue):
     assert enqueue(scope, 3, pack((TOKEN(2**63), access(flags=1)))) == 2
     assert bytes(stats(scope)) == before
     # Failed validation cannot leave its private candidate definitions cached.
-    scope.check(enqueue(scope, 4, pack((a, access(flags=1)), (b, access(flags=6)))))
+    scope.check(
+        enqueue(scope, 4, pack((a, access(flags=1)), (b, access(flags=6))))
+    )
     assert stats(scope).pending_tasks == 2
     scope.check(queue.fort_scope_graph_queue_cancel_v1(scope.handle))
-    assert queue.fort_scope_host_begin(scope.handle, a, c.byref(access(flags=1))) == 7
+    assert (
+        queue.fort_scope_host_begin(scope.handle, a, c.byref(access(flags=1)))
+        == 7
+    )
     scope.close()
 
 
@@ -202,9 +300,21 @@ def test_deferred_chain_exceeds_old_source_windows_without_executing(queue):
     scope = Scope(queue)
     host, handle = reserve(scope, 1)
     for index in range(100):
-        scope.check(enqueue(scope, index + 1, pack((handle, access(flags=6 if index == 0 else 3))), scalar=index))
+        scope.check(
+            enqueue(
+                scope,
+                index + 1,
+                pack((handle, access(flags=6 if index == 0 else 3))),
+                scalar=index,
+            )
+        )
     result = stats(scope)
-    assert result.accepted_tasks == result.pending_tasks == result.peak_pending_tasks == 100
+    assert (
+        result.accepted_tasks
+        == result.pending_tasks
+        == result.peak_pending_tasks
+        == 100
+    )
     assert result.copied_argument_bytes == 100 * c.sizeof(c.c_int)
     assert scope.stats().launches == 0
     scope.check(queue.fort_scope_graph_queue_cancel_v1(scope.handle))
@@ -231,9 +341,26 @@ def test_enqueue_requires_owned_sizes_and_reserved_storage(queue):
     bindings = pack((handle, access(flags=6)))
     value = c.c_int(7)
     arguments = (c.c_void_p * 1)(c.addressof(value))
-    descriptor = Kernel(1, 0, 1, (c.c_uint32 * 3)(1, 1, 1), (c.c_uint32 * 3)(32, 1, 1), 0, arguments, 1)
+    descriptor = Kernel(
+        1,
+        0,
+        1,
+        (c.c_uint32 * 3)(1, 1, 1),
+        (c.c_uint32 * 3)(32, 1, 1),
+        0,
+        arguments,
+        1,
+    )
     task = Task(descriptor, bindings, 1)
-    assert queue.fort_scope_graph_enqueue_v1(scope.handle, 7, c.byref(task), None) == 1
-    assert queue.fort_scope_graph_enqueue_v1(scope.handle, 7, c.byref(task), (SIZE * 1)(0)) == 1
+    assert (
+        queue.fort_scope_graph_enqueue_v1(scope.handle, 7, c.byref(task), None)
+        == 1
+    )
+    assert (
+        queue.fort_scope_graph_enqueue_v1(
+            scope.handle, 7, c.byref(task), (SIZE * 1)(0)
+        )
+        == 1
+    )
     assert stats(scope).pending_tasks == 0
     scope.close()

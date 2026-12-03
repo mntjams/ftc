@@ -161,19 +161,43 @@ def resource_programs(tmp_path_factory):
 
 
 @pytest.mark.parametrize(
-    "mode", ["reuse", "failures", "pending", "poisoned", "live-allocation", "oversize", "no-pools"]
+    "mode",
+    [
+        "reuse",
+        "failures",
+        "pending",
+        "poisoned",
+        "live-allocation",
+        "oversize",
+        "no-pools",
+    ],
 )
-def test_completed_resources_are_reused_with_strict_idle_bound(resource_programs, mode):
-    result = subprocess.run([str(resource_programs[11020]), mode], capture_output=True, text=True, timeout=10)
+def test_completed_resources_are_reused_with_strict_idle_bound(
+    resource_programs, mode
+):
+    result = subprocess.run(
+        [str(resource_programs[11020]), mode],
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
     assert result.returncode == 0, result.stderr
 
 
 def test_stream_only_reuse_on_older_cuda(resource_programs):
-    result = subprocess.run([str(resource_programs[11000]), "reuse"], capture_output=True, text=True, timeout=10)
+    result = subprocess.run(
+        [str(resource_programs[11000]), "reuse"],
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
     assert result.returncode == 0, result.stderr
 
 
 def test_resource_cache_is_published_by_independent_runtime_interface():
     sources, manifest = read_scoped_runtime()
-    assert sources["scoped_cuda_resources.hpp"] == (RUNTIME / "scoped_cuda_resources.hpp").read_text()
+    assert (
+        sources["scoped_cuda_resources.hpp"]
+        == (RUNTIME / "scoped_cuda_resources.hpp").read_text()
+    )
     assert "scoped_cuda_resources.hpp" in manifest["headers"]

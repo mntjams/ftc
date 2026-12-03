@@ -19,7 +19,9 @@ from compiler.ir import (
 )
 
 
-def _query_expression(expression: Expr, scalar_indices: Mapping[Symbol, int]) -> str:
+def _query_expression(
+    expression: Expr, scalar_indices: Mapping[Symbol, int]
+) -> str:
     """Render source-width checked operations; invalid preparation stops reads."""
 
     def q(value: Expr) -> str:
@@ -36,7 +38,10 @@ def _query_expression(expression: Expr, scalar_indices: Mapping[Symbol, int]) ->
     elif isinstance(expression, Size):
         result = f"offload::query_size({dimension_name(expression.symbol, expression.dimension)}, d.valid)"
     elif isinstance(expression, ArrayAccess):
-        dims = ", ".join(dimension_name(expression.symbol, a + 1) for a in range(expression.symbol.rank))
+        dims = ", ".join(
+            dimension_name(expression.symbol, a + 1)
+            for a in range(expression.symbol.rank)
+        )
         indices = ", ".join(q(value) for value in expression.indices)
         result = f"offload::query_load({expression.symbol.cpp_name}, {{{dims}}}, {{{indices}}}, d.valid)"
     elif isinstance(expression, Unary):

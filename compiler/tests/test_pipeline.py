@@ -12,27 +12,49 @@ import pytest
 from compiler.driver.options import CompilerOptions
 from compiler.driver.pipeline import prepare_function
 from compiler.frontend import lower_file
-from compiler.ir import ArrayAccess, Assignment, Binary, Literal, Loop, Reference, Size, Unary
+from compiler.ir import (
+    ArrayAccess,
+    Assignment,
+    Binary,
+    Literal,
+    Loop,
+    Reference,
+    Size,
+    Unary,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
-OUTPUT_FILES = ("generated_code.cu", "generated_cpp_impl.cpp", "generated_interface.f90", "common_functions.cuh")
+OUTPUT_FILES = (
+    "generated_code.cu",
+    "generated_cpp_impl.cpp",
+    "generated_interface.f90",
+    "common_functions.cuh",
+)
 
 
 @pytest.mark.parametrize("opt_level", [-1, 2])
 def test_invalid_optimization_level_is_rejected(opt_level: int) -> None:
     from compiler.ir import CompilationError
 
-    with pytest.raises(CompilationError, match="optimization level must be 0 or 1"):
+    with pytest.raises(
+        CompilationError, match="optimization level must be 0 or 1"
+    ):
         CompilerOptions(opt_level=opt_level)
 
 
-@pytest.mark.parametrize("existing_outputs", [False, True], ids=["new-directory", "existing-outputs"])
+@pytest.mark.parametrize(
+    "existing_outputs", [False, True], ids=["new-directory", "existing-outputs"]
+)
 @pytest.mark.parametrize("opt_level", ["-1", "2", "x"])
 def test_invalid_optimization_options_preserve_outputs(
     tmp_path: Path, opt_level: str, *, existing_outputs: bool
 ) -> None:
     output = tmp_path / "generated"
-    expected = {name: f"original {name}" for name in OUTPUT_FILES} if existing_outputs else {}
+    expected = (
+        {name: f"original {name}" for name in OUTPUT_FILES}
+        if existing_outputs
+        else {}
+    )
     if existing_outputs:
         output.mkdir()
         for name, contents in expected.items():
@@ -58,19 +80,30 @@ def test_invalid_optimization_options_preserve_outputs(
     )
     assert result.returncode != 0
     assert "opt-level" in result.stderr.lower()
-    actual = {path.name: path.read_text() for path in output.iterdir()} if output.exists() else {}
+    actual = (
+        {path.name: path.read_text() for path in output.iterdir()}
+        if output.exists()
+        else {}
+    )
     assert actual == expected
 
 
 def _evaluate(expression, scalars, arrays, extents):
     if isinstance(expression, Literal):
-        return int(expression.value) if expression.dtype.value == "integer" else float(expression.value)
+        return (
+            int(expression.value)
+            if expression.dtype.value == "integer"
+            else float(expression.value)
+        )
     if isinstance(expression, Reference):
         return scalars[expression.symbol.name]
     if isinstance(expression, Size):
         return extents[expression.symbol.name][expression.dimension - 1]
     if isinstance(expression, ArrayAccess):
-        coordinates = tuple(_evaluate(index, scalars, arrays, extents) for index in expression.indices)
+        coordinates = tuple(
+            _evaluate(index, scalars, arrays, extents)
+            for index in expression.indices
+        )
         return arrays[expression.symbol.name][coordinates]
     if isinstance(expression, Unary):
         value = _evaluate(expression.operand, scalars, arrays, extents)
@@ -78,7 +111,11 @@ def _evaluate(expression, scalars, arrays, extents):
     if isinstance(expression, Binary):
         left = _evaluate(expression.left, scalars, arrays, extents)
         right = _evaluate(expression.right, scalars, arrays, extents)
-        return {"+": lambda: left + right, "-": lambda: left - right, "*": lambda: left * right}[expression.operator]()
+        return {
+            "+": lambda: left + right,
+            "-": lambda: left - right,
+            "*": lambda: left * right,
+        }[expression.operator]()
     raise AssertionError(type(expression))
 
 
@@ -89,7 +126,10 @@ def _interpret(block, scalars, arrays, extents):
             if isinstance(statement.target, Reference):
                 scalars[statement.target.symbol.name] = value
             else:
-                coordinates = tuple(_evaluate(index, scalars, arrays, extents) for index in statement.target.indices)
+                coordinates = tuple(
+                    _evaluate(index, scalars, arrays, extents)
+                    for index in statement.target.indices
+                )
                 arrays[statement.target.symbol.name][coordinates] = value
         elif isinstance(statement, Loop):
             lower = _evaluate(statement.lower, scalars, arrays, extents)
@@ -99,7 +139,9 @@ def _interpret(block, scalars, arrays, extents):
                 if isinstance(statement.step, int)
                 else _evaluate(statement.step, scalars, arrays, extents)
             )
-            for index in range(lower, upper + (1 if stride > 0 else -1), stride):
+            for index in range(
+                lower, upper + (1 if stride > 0 else -1), stride
+            ):
                 scalars[statement.iterator.name] = index
                 _interpret(statement.body, scalars, arrays, extents)
         else:
@@ -112,15 +154,32 @@ def _ordered_points(region, scalars, arrays, extents):
     for loop in region.loops:
         lower = _evaluate(loop.lower, scalars, arrays, extents)
         upper = _evaluate(loop.upper, scalars, arrays, extents)
-        stride = loop.step if isinstance(loop.step, int) else _evaluate(loop.step, scalars, arrays, extents)
-        ranges.append(tuple(range(lower, upper + (1 if stride > 0 else -1), stride)))
-    coordinates = list(itertools.product(*(range(len(axis)) for axis in ranges)))
-    coordinates.sort(key=lambda point: tuple(point[axis] for axis in reversed(schedule.axis_order)))
-    return [tuple(ranges[axis][coordinate] for axis, coordinate in enumerate(point)) for point in coordinates]
+        stride = (
+            loop.step
+            if isinstance(loop.step, int)
+            else _evaluate(loop.step, scalars, arrays, extents)
+        )
+        ranges.append(
+            tuple(range(lower, upper + (1 if stride > 0 else -1), stride))
+        )
+    coordinates = list(
+        itertools.product(*(range(len(axis)) for axis in ranges))
+    )
+    coordinates.sort(
+        key=lambda point: tuple(
+            point[axis] for axis in reversed(schedule.axis_order)
+        )
+    )
+    return [
+        tuple(ranges[axis][coordinate] for axis, coordinate in enumerate(point))
+        for point in coordinates
+    ]
 
 
 @pytest.mark.parametrize("stride", [1, -1, 2, -2])
-def test_fusion_and_schedule_match_brute_force_source_execution(tmp_path: Path, stride: int) -> None:
+def test_fusion_and_schedule_match_brute_force_source_execution(
+    tmp_path: Path, stride: int
+) -> None:
     source = tmp_path / "small_domain.f90"
     lower, upper = ("1", "n") if stride > 0 else ("n", "1")
     source.write_text(f"""! kernels
@@ -151,7 +210,11 @@ end module
     for n in range(5):
         shape = {"a": (n, n), "b": (n, n)}
         initial = {
-            name: {(i, j): seed + 10 * i + j for i in range(1, n + 1) for j in range(1, n + 1)}
+            name: {
+                (i, j): seed + 10 * i + j
+                for i in range(1, n + 1)
+                for j in range(1, n + 1)
+            }
             for name, seed in (("a", 7), ("b", -3))
         }
         expected = {name: dict(values) for name, values in initial.items()}
@@ -161,13 +224,17 @@ end module
             scalars = {"n": n}
             for statement in optimized.body.statements:
                 if isinstance(statement, Assignment):
-                    scalars[statement.target.symbol.name] = _evaluate(statement.value, scalars, actual, shape)
+                    scalars[statement.target.symbol.name] = _evaluate(
+                        statement.value, scalars, actual, shape
+                    )
             region = plan.regions[0]
             points = _ordered_points(region, scalars, actual, shape)
             if reverse:
                 points.reverse()
             for coordinates in points:
-                for loop, coordinate in zip(region.loops, coordinates, strict=True):
+                for loop, coordinate in zip(
+                    region.loops, coordinates, strict=True
+                ):
                     scalars[loop.iterator.name] = coordinate
                 _interpret(region.body, scalars, actual, shape)
             assert actual == expected

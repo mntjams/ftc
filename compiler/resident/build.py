@@ -29,7 +29,12 @@ if TYPE_CHECKING:
     # Only a type: importing it would load the whole preparation with the build.
     from compiler.resident.project import PreparedProject
 
-FAST_CUDA_OPTIONS = ("--fmad=true", "--ftz=false", "--prec-div=false", "--prec-sqrt=false")
+FAST_CUDA_OPTIONS = (
+    "--fmad=true",
+    "--ftz=false",
+    "--prec-div=false",
+    "--prec-sqrt=false",
+)
 HIDDEN_OPTIONS = (
     "CFLAGS",
     "CXXFLAGS",
@@ -65,7 +70,9 @@ class Executable:
 
 def cmake_path(path: Path) -> str:
     value = str(path.resolve())
-    if any(character in value for character in ('"', ";", "\n", "\r", "$", "\\")):
+    if any(
+        character in value for character in ('"', ";", "\n", "\r", "$", "\\")
+    ):
         raise ValueError("Unsupported CMake path: " + value)
     return '"' + value + '"'
 
@@ -77,7 +84,12 @@ def cmake_lists(
     *,
     include_directories: Iterable[Path] = (),
     definitions: Sequence[str] = (),
-    fortran_options: Sequence[str] = ("-O3", "-fopenmp", "-ffree-line-length-none", "-g"),
+    fortran_options: Sequence[str] = (
+        "-O3",
+        "-fopenmp",
+        "-ffree-line-length-none",
+        "-g",
+    ),
     c_options: Sequence[str] = ("-O3", "-fopenmp", "-g"),
     prologue: Iterable[str] = (),
     source_options: Mapping[Path, Sequence[str]] = _NO_SOURCE_OPTIONS,
@@ -115,13 +127,17 @@ def cmake_lists(
         target = lib.name + "_objects"
         modules = "${CMAKE_BINARY_DIR}/" + lib.name + "-modules"
         lines += [
-            f"add_library({target} OBJECT\n  " + "\n  ".join(cmake_path(path) for path in lib.sources) + "\n)",
+            f"add_library({target} OBJECT\n  "
+            + "\n  ".join(cmake_path(path) for path in lib.sources)
+            + "\n)",
             f'file(MAKE_DIRECTORY "{modules}")',
             f'set_target_properties({target} PROPERTIES Fortran_MODULE_DIRECTORY "{modules}")',
             f'target_include_directories({target} PUBLIC "{modules}" {includes})',
         ]
         if definitions:
-            lines.append(f"target_compile_definitions({target} PRIVATE {' '.join(definitions)})")
+            lines.append(
+                f"target_compile_definitions({target} PRIVATE {' '.join(definitions)})"
+            )
         lines += [
             f"target_compile_options({target} PRIVATE "
             f'"$<$<COMPILE_LANGUAGE:Fortran>:-cpp;{";".join(fortran_options)}{host_cmake}>" '
@@ -133,12 +149,16 @@ def cmake_lists(
 
     for source, options in source_options.items():
         lines.append(
-            f'set_source_files_properties({cmake_path(source)} PROPERTIES COMPILE_OPTIONS "' + ";".join(options) + '")'
+            f'set_source_files_properties({cmake_path(source)} PROPERTIES COMPILE_OPTIONS "'
+            + ";".join(options)
+            + '")'
         )
 
     by_name = {library.name: library for library in libraries}
     for executable in executables:
-        lines += [f"add_executable({executable.name} {cmake_path(executable.source)})"]
+        lines += [
+            f"add_executable({executable.name} {cmake_path(executable.source)})"
+        ]
         if executable.library in empty:
             extra_link = " ".join(by_name[executable.library].link)
             lines += [
@@ -147,13 +167,23 @@ def cmake_lists(
                 + ")"
             ]
             if includes:
-                lines.append(f"target_include_directories({executable.name} PRIVATE {includes})")
+                lines.append(
+                    f"target_include_directories({executable.name} PRIVATE {includes})"
+                )
         else:
-            lines += [f"target_link_libraries({executable.name} PRIVATE {executable.library}_objects)"]
-        lines += [f"target_compile_options({executable.name} PRIVATE -cpp {' '.join(fortran_options)}{host_space})"]
+            lines += [
+                f"target_link_libraries({executable.name} PRIVATE {executable.library}_objects)"
+            ]
+        lines += [
+            f"target_compile_options({executable.name} PRIVATE -cpp {' '.join(fortran_options)}{host_space})"
+        ]
         if definitions:
-            lines.append(f"target_compile_definitions({executable.name} PRIVATE {' '.join(definitions)})")
-        lines.append(f"set_target_properties({executable.name} PROPERTIES LINKER_LANGUAGE Fortran)")
+            lines.append(
+                f"target_compile_definitions({executable.name} PRIVATE {' '.join(definitions)})"
+            )
+        lines.append(
+            f"set_target_properties({executable.name} PROPERTIES LINKER_LANGUAGE Fortran)"
+        )
     return "\n".join(lines) + "\n"
 
 
@@ -161,7 +191,9 @@ def _hashes(root: Path) -> dict[str, str]:
     return {
         str(path.relative_to(root)): sha256(path.read_bytes()).hexdigest()
         for path in sorted(root.rglob("*"))
-        if path.is_file() and "__pycache__" not in path.parts and path.suffix not in {".o", ".mod", ".py"}
+        if path.is_file()
+        and "__pycache__" not in path.parts
+        and path.suffix not in {".o", ".mod", ".py"}
     }
 
 
@@ -169,9 +201,18 @@ def snapshot_directory(source: Path, target: Path) -> Path:
     """Copy a source directory into the build, or check an earlier copy is still what the source holds."""
     if target.exists():
         if _hashes(source) != _hashes(target):
-            raise ValueError("Build dependency changed; prepare a fresh build: " + str(source))
+            raise ValueError(
+                "Build dependency changed; prepare a fresh build: "
+                + str(source)
+            )
     else:
-        shutil.copytree(source, target, ignore=shutil.ignore_patterns("__pycache__", "*.o", "*.mod", "*.py"))
+        shutil.copytree(
+            source,
+            target,
+            ignore=shutil.ignore_patterns(
+                "__pycache__", "*.o", "*.mod", "*.py"
+            ),
+        )
     return target
 
 
@@ -186,19 +227,35 @@ class _Receipt(TypedDict):
     seconds: NotRequired[float]
 
 
-def run_logged(argv: Iterable[str | Path], directory: Path, label: str, *, timeout: float) -> None:
+def run_logged(
+    argv: Iterable[str | Path], directory: Path, label: str, *, timeout: float
+) -> None:
     """Run one build step in its own process group, with its output in ``<label>.log``."""
-    record: _Receipt = {"argv": [str(item) for item in argv], "cwd": str(directory), "status": "running"}
-    receipt, log = directory / (label + "-command.json"), directory / (label + ".log")
+    record: _Receipt = {
+        "argv": [str(item) for item in argv],
+        "cwd": str(directory),
+        "status": "running",
+    }
+    receipt, log = (
+        directory / (label + "-command.json"),
+        directory / (label + ".log"),
+    )
     receipt.write_text(json.dumps(record, indent=2) + "\n")
     start, process = time.monotonic(), None
     try:
         with log.open("w") as stream:
             process = subprocess.Popen(
-                record["argv"], cwd=directory, stdout=stream, stderr=subprocess.STDOUT, start_new_session=True
+                record["argv"],
+                cwd=directory,
+                stdout=stream,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
             )
             returncode = process.wait(timeout=timeout)
-        record.update(returncode=returncode, status="passed" if returncode == 0 else "failed")
+        record.update(
+            returncode=returncode,
+            status="passed" if returncode == 0 else "failed",
+        )
         if returncode:
             raise RuntimeError(f"{label} failed; inspect {log}")
     except BaseException as error:
@@ -240,10 +297,14 @@ def configure_and_compile(
         raise ValueError("Build jobs must be positive")
     for key in HIDDEN_OPTIONS:
         if os.environ.get(key):
-            raise ValueError("Hidden compiler options are not supported: " + key)
+            raise ValueError(
+                "Hidden compiler options are not supported: " + key
+            )
     directory = directory.resolve()
     output = directory / "build"
-    fortran_path, cxx_path, nvcc_path = (compiler_path(tool) for tool in (fortran, cxx, nvcc))
+    fortran_path, cxx_path, nvcc_path = (
+        compiler_path(tool) for tool in (fortran, cxx, nvcc)
+    )
     run_logged(
         [
             "cmake",
@@ -264,17 +325,28 @@ def configure_and_compile(
         "configure",
         timeout=configure_timeout,
     )
-    run_logged(["cmake", "--build", output, "--parallel", str(jobs)], directory, "compile", timeout=compile_timeout)
+    run_logged(
+        ["cmake", "--build", output, "--parallel", str(jobs)],
+        directory,
+        "compile",
+        timeout=compile_timeout,
+    )
     return output
 
 
-def resident_sources(prepared: PreparedProject, runtime: Path, *, programs: Iterable[str | Path] = ()) -> list[Path]:
+def resident_sources(
+    prepared: PreparedProject,
+    runtime: Path,
+    *,
+    programs: Iterable[str | Path] = (),
+) -> list[Path]:
     """The sources of the resident object library: prepared sources, runtime and compiled entries."""
     programs = {str(Path(path).resolve()) for path in programs}
     sources = [
         Path(item["resident"])
         for item in prepared["sources"]
-        if item["original"] is None or str(Path(item["original"]).resolve()) not in programs
+        if item["original"] is None
+        or str(Path(item["original"]).resolve()) not in programs
     ]
     sources += [runtime / name for name in RESIDENT_SOURCES]
     if prepared["domain"]["default"]:
@@ -296,7 +368,12 @@ def build(
     architecture: str,
     jobs: int = 2,
     native: bool = True,
-    fortran_options: Sequence[str] = ("-O3", "-fopenmp", "-ffree-line-length-none", "-g"),
+    fortran_options: Sequence[str] = (
+        "-O3",
+        "-fopenmp",
+        "-ffree-line-length-none",
+        "-g",
+    ),
     strict_fp: bool = True,
 ) -> dict[str, Path]:
     """Build the prepared application into ``directory/build``.
@@ -308,25 +385,46 @@ def build(
     """
     directory = directory.resolve()
     directory.mkdir(parents=True, exist_ok=True)
-    runtime = snapshot_directory(Path(__file__).resolve().parents[1] / "runtime", directory / "runtime")
+    runtime = snapshot_directory(
+        Path(__file__).resolve().parents[1] / "runtime", directory / "runtime"
+    )
     known = {
         str(Path(item["original"]).resolve()): Path(item["resident"])
         for item in prepared["sources"]
         if item["original"] is not None
     }
-    mains = {target: str(source.resolve()) for target, source in programs.items()}
+    mains = {
+        target: str(source.resolve()) for target, source in programs.items()
+    }
     missing = [source for source in mains.values() if source not in known]
     if missing:
-        raise ValueError("Program sources are not project sources: " + ", ".join(missing))
+        raise ValueError(
+            "Program sources are not project sources: " + ", ".join(missing)
+        )
     libraries = [
         ObjectLibrary(
-            "resident", tuple(resident_sources(prepared, runtime, programs=mains.values())), link=("CUDA::cudart",)
+            "resident",
+            tuple(resident_sources(prepared, runtime, programs=mains.values())),
+            link=("CUDA::cudart",),
         )
     ]
-    executables = [Executable(target, known[source], "resident") for target, source in mains.items()]
+    executables = [
+        Executable(target, known[source], "resident")
+        for target, source in mains.items()
+    ]
     if native:
-        libraries.append(ObjectLibrary("native", tuple(Path(path) for path in known if path not in mains.values())))
-        executables += [Executable(target + "-native", Path(source), "native") for target, source in mains.items()]
+        libraries.append(
+            ObjectLibrary(
+                "native",
+                tuple(
+                    Path(path) for path in known if path not in mains.values()
+                ),
+            )
+        )
+        executables += [
+            Executable(target + "-native", Path(source), "native")
+            for target, source in mains.items()
+        ]
     include = sorted({Path(path).parent for path in known}) + [runtime]
     (directory / "CMakeLists.txt").write_text(
         cmake_lists(
@@ -339,5 +437,14 @@ def build(
             strict_fp=strict_fp,
         )
     )
-    output = configure_and_compile(directory, fortran=fortran, cxx=cxx, nvcc=nvcc, architecture=architecture, jobs=jobs)
-    return {executable.name: output / executable.name for executable in executables}
+    output = configure_and_compile(
+        directory,
+        fortran=fortran,
+        cxx=cxx,
+        nvcc=nvcc,
+        architecture=architecture,
+        jobs=jobs,
+    )
+    return {
+        executable.name: output / executable.name for executable in executables
+    }

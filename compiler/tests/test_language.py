@@ -5,7 +5,14 @@ import pytest
 from compiler.analysis import ParallelizationError, build_execution_plan
 from compiler.driver.options import CompilerOptions
 from compiler.frontend import lower_file
-from compiler.ir import CompilationError, ConditionalRegion, If, IntrinsicCall, ScalarType, walk_expr
+from compiler.ir import (
+    CompilationError,
+    ConditionalRegion,
+    If,
+    IntrinsicCall,
+    ScalarType,
+    walk_expr,
+)
 
 
 def lower(tmp_path, body, declarations="", arguments="a,n"):
@@ -43,13 +50,26 @@ def test_logical_expressions_and_scalar_arguments(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "call", ["abs(-2)", "abs(-2.0)", "abs(-2.d0)", "min(1,2,3)", "max(1.d0,2.d0)", "sqrt(4.0)", "sqrt(4.d0)"]
+    "call",
+    [
+        "abs(-2)",
+        "abs(-2.0)",
+        "abs(-2.d0)",
+        "min(1,2,3)",
+        "max(1.d0,2.d0)",
+        "sqrt(4.0)",
+        "sqrt(4.d0)",
+    ],
 )
 def test_intrinsics_have_resolved_numeric_result_types(tmp_path, call):
     function = lower(tmp_path, "a(1)=" + call)
     node = function.body.statements[0].value
     assert isinstance(node, IntrinsicCall)
-    assert node.dtype in (ScalarType.INTEGER, ScalarType.REAL32, ScalarType.REAL)
+    assert node.dtype in (
+        ScalarType.INTEGER,
+        ScalarType.REAL32,
+        ScalarType.REAL,
+    )
     assert tuple(walk_expr(node))[0] is node
     build_execution_plan(function)
 
@@ -68,14 +88,18 @@ def test_intrinsics_have_resolved_numeric_result_types(tmp_path, call):
 )
 def test_invalid_types_are_rejected(tmp_path, body, declarations, message):
     with pytest.raises(CompilationError, match=message):
-        build_execution_plan(lower(tmp_path, body, declarations), options=CompilerOptions())
+        build_execution_plan(
+            lower(tmp_path, body, declarations), options=CompilerOptions()
+        )
 
 
 def test_branch_definition_join_uses_intersection(tmp_path):
     function = lower(tmp_path, "if(n>0) t=1\na(1)=t", "real(knd)::t")
     with pytest.raises(CompilationError, match="read before definition"):
         build_execution_plan(function, options=CompilerOptions())
-    function = lower(tmp_path, "if(n>0) then\nt=1\nelse\nt=2\nendif\na(1)=t", "real(knd)::t")
+    function = lower(
+        tmp_path, "if(n>0) then\nt=1\nelse\nt=2\nendif\na(1)=t", "real(knd)::t"
+    )
     assert len(build_execution_plan(function).steps) == 2
 
 
@@ -97,7 +121,9 @@ def test_predicate_array_access_participates_in_dependence_proof(tmp_path):
 
 
 def test_recursive_host_plan_retains_parallel_regions(tmp_path):
-    function = lower(tmp_path, "if(n>0)then\ndo i=1,n\na(i)=1\nenddo\nelse\na(1)=2\nendif")
+    function = lower(
+        tmp_path, "if(n>0)then\ndo i=1,n\na(i)=1\nenddo\nelse\na(1)=2\nendif"
+    )
     plan = build_execution_plan(function)
     assert isinstance(plan.steps[0], ConditionalRegion)
     assert len(plan.regions) == 1
@@ -124,10 +150,16 @@ def test_many_argument_minmax_rendering_grows_linearly():
 
     def rendered(count):
         arguments = tuple(
-            Binary("-", Literal(str(i) + ".0", ScalarType.REAL32), Literal("40.0", ScalarType.REAL32))
+            Binary(
+                "-",
+                Literal(str(i) + ".0", ScalarType.REAL32),
+                Literal("40.0", ScalarType.REAL32),
+            )
             for i in range(1, count + 1)
         )
-        return render_expression(IntrinsicCall("max", arguments, ScalarType.REAL32))
+        return render_expression(
+            IntrinsicCall("max", arguments, ScalarType.REAL32)
+        )
 
     assert len(rendered(64)) < 10 * len(rendered(8))
     assert rendered(64).count("- 40.0f") == 64

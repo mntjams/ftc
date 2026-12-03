@@ -29,10 +29,18 @@ def _sanitize_for_parse(text: str, undefined: tuple[str, ...] = ()) -> str:
             directive = stripped[1:].strip().lower()
             if directive.startswith("if"):
                 depth += 1
-                if not skip_inactive and inactive and re.match(rf"ifdef\s+(?:{inactive})\b", directive):
+                if (
+                    not skip_inactive
+                    and inactive
+                    and re.match(rf"ifdef\s+(?:{inactive})\b", directive)
+                ):
                     skip_inactive = True
                     inactive_depth = depth
-            elif directive.startswith("else") and skip_inactive and depth == inactive_depth:
+            elif (
+                directive.startswith("else")
+                and skip_inactive
+                and depth == inactive_depth
+            ):
                 skip_inactive = False
             elif directive.startswith("endif"):
                 if skip_inactive and depth == inactive_depth:
@@ -44,7 +52,9 @@ def _sanitize_for_parse(text: str, undefined: tuple[str, ...] = ()) -> str:
         if skip_inactive:
             lines.append("\n" if line.endswith("\n") else "")
             continue
-        cleaned = line.replace("__FILE__", "'__FILE__'").replace("__LINE__", "0")
+        cleaned = line.replace("__FILE__", "'__FILE__'").replace(
+            "__LINE__", "0"
+        )
         lines.append(cleaned)
     return "".join(lines)
 
@@ -106,7 +116,11 @@ def _logical_lines(text: str) -> list[str]:
         if has_cont:
             piece = piece[:-1].rstrip()
         if continuing:
-            current = f"{current} {piece}".strip() if current and piece else (current or piece)
+            current = (
+                f"{current} {piece}".strip()
+                if current and piece
+                else (current or piece)
+            )
         else:
             current = piece + (comment if not has_cont and comment else "")
         if has_cont:
@@ -137,12 +151,24 @@ _TOKEN_SPEC = re.compile(
 )
 
 _COMPOUND_NEXT = {
-    "end": {"do", "if", "subroutine", "function", "module", "block", "select", "associate", "type"},
+    "end": {
+        "do",
+        "if",
+        "subroutine",
+        "function",
+        "module",
+        "block",
+        "select",
+        "associate",
+        "type",
+    },
     "else": {"if"},
 }
 
 
-def _tokenize_line(line: str, *, preserve_comments: bool) -> list[tuple[str, str]]:
+def _tokenize_line(
+    line: str, *, preserve_comments: bool
+) -> list[tuple[str, str]]:
     """Tokenize one logical Fortran line into (kind, raw_text) pairs."""
     tokens: list[tuple[str, str]] = []
     raw_tokens: list[tuple[str, str]] = []
@@ -160,9 +186,16 @@ def _tokenize_line(line: str, *, preserve_comments: bool) -> list[tuple[str, str
     i = 0
     while i < len(raw_tokens):
         kind, value = raw_tokens[i]
-        if kind == "word" and value.lower() in _COMPOUND_NEXT and i + 1 < len(raw_tokens):
+        if (
+            kind == "word"
+            and value.lower() in _COMPOUND_NEXT
+            and i + 1 < len(raw_tokens)
+        ):
             nkind, nval = raw_tokens[i + 1]
-            if nkind == "word" and nval.lower() in _COMPOUND_NEXT[value.lower()]:
+            if (
+                nkind == "word"
+                and nval.lower() in _COMPOUND_NEXT[value.lower()]
+            ):
                 tokens.append(("compound", f"{value.lower()}:{nval.lower()}"))
                 i += 2
                 continue
@@ -193,7 +226,10 @@ def _token_to_regex(kind: str, value: str) -> str:
         prefix, suffix = value.split(":", 1)
         return rf"\b{re.escape(prefix)}\s*{re.escape(suffix)}\b"
     if kind == "omp":
-        sub = [_token_to_regex(k, v) for k, v in _tokenize_line(value[5:], preserve_comments=False)]
+        sub = [
+            _token_to_regex(k, v)
+            for k, v in _tokenize_line(value[5:], preserve_comments=False)
+        ]
         return r"!\$omp" + (r"\s+" + r"\s*".join(sub) if sub else r"")
     if kind == "comment":
         body = " ".join(value[1:].split())
@@ -257,7 +293,9 @@ def _comment_mask(text: str) -> list[bool]:
     return mask
 
 
-def _find_token_matches(text: str, anchor: str, *, preserve_comments: bool) -> list[tuple[int, int]]:
+def _find_token_matches(
+    text: str, anchor: str, *, preserve_comments: bool
+) -> list[tuple[int, int]]:
     logical = _logical_lines(anchor)
     stmt_regexes: list[str] = []
     for line in logical:
@@ -283,7 +321,9 @@ def _find_token_matches(text: str, anchor: str, *, preserve_comments: bool) -> l
         suffix = r""
 
     pattern = re.compile(prefix + body + suffix)
-    anchor_has_comment = anchor.lstrip().startswith("!") and not anchor.lstrip().lower().startswith("!$omp")
+    anchor_has_comment = anchor.lstrip().startswith(
+        "!"
+    ) and not anchor.lstrip().lower().startswith("!$omp")
     mask = None if anchor_has_comment else _comment_mask(text)
 
     matches: list[tuple[int, int]] = []
@@ -292,22 +332,33 @@ def _find_token_matches(text: str, anchor: str, *, preserve_comments: bool) -> l
         if mask is not None and start < len(mask) and mask[start]:
             continue
         # Ensure inline expression anchors do not match starting inside a comment.
-        if mask is not None and not whole_line and any(mask[pos] for pos in range(start, end)):
+        if (
+            mask is not None
+            and not whole_line
+            and any(mask[pos] for pos in range(start, end))
+        ):
             continue
         matches.append((start, end))
     return matches
 
 
-def find_unique_span(text: str, anchor: str, *, message: str | None = None) -> tuple[int, int]:
+def find_unique_span(
+    text: str, anchor: str, *, message: str | None = None
+) -> tuple[int, int]:
     """Locate ``anchor`` uniquely in ``text``, tolerating formatting and comment edits."""
     exact_count = text.count(anchor)
     if exact_count == 1:
         idx = text.index(anchor)
         return idx, idx + len(anchor)
     if exact_count > 1:
-        raise ValueError(message or f"Expected exactly one occurrence of the anchor: {anchor!r}")
+        raise ValueError(
+            message
+            or f"Expected exactly one occurrence of the anchor: {anchor!r}"
+        )
 
-    has_plain_comment = any(_strip_inline_comment(line)[1].strip() for line in anchor.splitlines())
+    has_plain_comment = any(
+        _strip_inline_comment(line)[1].strip() for line in anchor.splitlines()
+    )
     if has_plain_comment:
         matches = _find_token_matches(text, anchor, preserve_comments=True)
         if len(matches) == 1:
@@ -329,11 +380,15 @@ def find_unique_span(text: str, anchor: str, *, message: str | None = None) -> t
             anchor,
             flags=re.IGNORECASE,
         )
-        matches = _find_token_matches(text, stripped_anchor, preserve_comments=False)
+        matches = _find_token_matches(
+            text, stripped_anchor, preserve_comments=False
+        )
         if len(matches) == 1:
             return matches[0]
 
-    raise ValueError(message or f"Expected exactly one occurrence of the anchor: {anchor!r}")
+    raise ValueError(
+        message or f"Expected exactly one occurrence of the anchor: {anchor!r}"
+    )
 
 
 def find_once(text: str, anchor: str, *, message: str | None = None) -> int:
@@ -370,13 +425,23 @@ def _line_char_offsets(text: str) -> list[tuple[int, int]]:
 
 
 def find_routine_span(
-    text: str, name: str, *, kind: str = "subroutine", undefined: tuple[str, ...] = ()
+    text: str,
+    name: str,
+    *,
+    kind: str = "subroutine",
+    undefined: tuple[str, ...] = (),
 ) -> tuple[int, int]:
     """Return ``(start_char, end_char)`` for the named Fortran subroutine or function."""
     target = name.lower()
-    sub_kind = "Subroutine_Subprogram" if kind == "subroutine" else "Function_Subprogram"
+    sub_kind = (
+        "Subroutine_Subprogram"
+        if kind == "subroutine"
+        else "Function_Subprogram"
+    )
     stmt_kind = "Subroutine_Stmt" if kind == "subroutine" else "Function_Stmt"
-    end_kind = "End_Subroutine_Stmt" if kind == "subroutine" else "End_Function_Stmt"
+    end_kind = (
+        "End_Subroutine_Stmt" if kind == "subroutine" else "End_Function_Stmt"
+    )
 
     try:
         tree = parse_fortran(text, undefined=undefined)
@@ -390,8 +455,17 @@ def find_routine_span(
         for node in walk(tree):
             if type(node).__name__ != sub_kind:
                 continue
-            stmt = next((c for c in node.content if type(c).__name__ == stmt_kind), None)
-            end_stmt = next((c for c in reversed(node.content) if type(c).__name__ == end_kind), None)
+            stmt = next(
+                (c for c in node.content if type(c).__name__ == stmt_kind), None
+            )
+            end_stmt = next(
+                (
+                    c
+                    for c in reversed(node.content)
+                    if type(c).__name__ == end_kind
+                ),
+                None,
+            )
             if stmt is None or end_stmt is None or len(stmt.items) < 2:
                 continue
             if str(stmt.items[1]).lower() != target:
@@ -477,10 +551,14 @@ def _split_top_level_args(arg_str: str) -> list[str]:
     return args
 
 
-def find_all_calls(text: str, callee_name: str) -> list[tuple[int, int, str, list[str]]]:
+def find_all_calls(
+    text: str, callee_name: str
+) -> list[tuple[int, int, str, list[str]]]:
     """Find all non-comment ``call <callee_name>(...)`` occurrences in ``text``."""
     mask = _comment_mask(text)
-    pattern = re.compile(rf"(?im)(?:^[ \t]*|(?<=\))[ \t]*)call\s+{re.escape(callee_name)}\b")
+    pattern = re.compile(
+        rf"(?im)(?:^[ \t]*|(?<=\))[ \t]*)call\s+{re.escape(callee_name)}\b"
+    )
     results: list[tuple[int, int, str, list[str]]] = []
     n = len(text)
     for m in pattern.finditer(text):
@@ -506,7 +584,9 @@ def find_all_calls(text: str, callee_name: str) -> list[tuple[int, int, str, lis
             # Argumentless CALL
             end_line = text.find("\n", m.end())
             stmt_end = n if end_line == -1 else end_line
-            results.append((call_start, stmt_end, text[call_start:stmt_end], []))
+            results.append(
+                (call_start, stmt_end, text[call_start:stmt_end], [])
+            )
             continue
         depth = 0
         in_single = False
@@ -563,7 +643,9 @@ def find_call_span(
         r_lo, r_hi = find_routine_span(text, within_routine)
         sub = find_all_calls(text[r_lo:r_hi], callee_name)
         if len(sub) != 1:
-            raise ValueError(f"Expected one call to {callee_name} in {within_routine}")
+            raise ValueError(
+                f"Expected one call to {callee_name} in {within_routine}"
+            )
         s, e, raw, args = sub[0]
         return r_lo + s, r_lo + e, raw, args
     matches = find_all_calls(text, callee_name)

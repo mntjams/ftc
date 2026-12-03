@@ -12,7 +12,11 @@ from typing import TypedDict
 
 from compiler.frontend.syntax import item_span, parse_fortran
 from compiler.resident.anchors import _strip_inline_comment
-from compiler.resident.procedures import heading_of, holds_selected, procedures_of
+from compiler.resident.procedures import (
+    heading_of,
+    holds_selected,
+    procedures_of,
+)
 from compiler.scopes.segments import license_line, parse_license, private_marker
 
 
@@ -45,7 +49,10 @@ class Configured(TypedDict):
 
 def _identity(path: Path) -> Identity:
     path = path.resolve(strict=True)
-    return {"path": str(path), "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+    return {
+        "path": str(path),
+        "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+    }
 
 
 def distinct_name(path: Path) -> str:
@@ -96,27 +103,52 @@ def configure_sources(
             *("-I" + str(item.resolve()) for item in include),
             str(source),
         ]
-        result = subprocess.run(command, text=True, capture_output=True, timeout=120)
+        result = subprocess.run(
+            command, text=True, capture_output=True, timeout=120
+        )
         if result.returncode:
-            raise RuntimeError("Preprocessing failed: " + str(source) + "\n" + result.stderr)
+            raise RuntimeError(
+                "Preprocessing failed: " + str(source) + "\n" + result.stderr
+            )
         lines = result.stdout.splitlines(keepends=True)
         removed: list[dict[str, int | str]] = []
-        if holds_selected(result.stdout, [name for name in selected if "::" in name]):
+        if holds_selected(
+            result.stdout, [name for name in selected if "::" in name]
+        ):
             tree = parse_fortran(result.stdout)
             for scope in procedures_of(tree):
-                if not any(fnmatchcase(scope.qualified, pattern) for pattern in selected):
+                if not any(
+                    fnmatchcase(scope.qualified, pattern)
+                    for pattern in selected
+                ):
                     continue
-                first, last = item_span(heading_of(scope.node))[0], item_span(scope.node.content[-1])[1]
+                first, last = (
+                    item_span(heading_of(scope.node))[0],
+                    item_span(scope.node.content[-1])[1],
+                )
                 removed += [
-                    {"line": index + 1, "directive": directive, "procedure": scope.qualified}
-                    for index, directive in serialize_openmp(lines, first - 1, last)
+                    {
+                        "line": index + 1,
+                        "directive": directive,
+                        "procedure": scope.qualified,
+                    }
+                    for index, directive in serialize_openmp(
+                        lines, first - 1, last
+                    )
                 ]
         target = directory / distinct_name(source)
         target.write_text("".join(lines))
         if _identity(source) != before:
-            raise ValueError("Source changed while it was preprocessed: " + str(source))
+            raise ValueError(
+                "Source changed while it was preprocessed: " + str(source)
+            )
         records.append(
-            {"original": before, "prepared": _identity(target), "command": command, "serialized_directives": removed}
+            {
+                "original": before,
+                "prepared": _identity(target),
+                "command": command,
+                "serialized_directives": removed,
+            }
         )
     return {
         "version": 1,
@@ -127,7 +159,9 @@ def configure_sources(
     }
 
 
-def serialize_openmp(lines: list[str], first: int, last: int) -> list[tuple[int, str]]:
+def serialize_openmp(
+    lines: list[str], first: int, last: int
+) -> list[tuple[int, str]]:
     """Blank the OpenMP directives in ``lines[first:last]``; return ``(index, text)`` of each removed line.
 
     The loop nests of a selected procedure become entries that one serial
@@ -151,7 +185,10 @@ def serialize_openmp(lines: list[str], first: int, last: int) -> list[tuple[int,
             and re.match(r"\s*!\$omp\b", lines[group[-1] + 1], re.IGNORECASE)
         ):
             group.append(group[-1] + 1)
-        text = " ".join(re.sub(r"(?i)^\s*!\$omp&?", "", lines[item]).strip().rstrip("&") for item in group)
+        text = " ".join(
+            re.sub(r"(?i)^\s*!\$omp&?", "", lines[item]).strip().rstrip("&")
+            for item in group
+        )
         indent = lines[index][: len(lines[index]) - len(lines[index].lstrip())]
         for item in group:
             removed.append((item, lines[item].rstrip()))

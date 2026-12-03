@@ -12,7 +12,12 @@ from hashlib import sha256
 from typing import TypedDict
 
 CONTRACT_ID = "separate-arithmetic-v1"
-CUDA_OPTIONS = ("--fmad=false", "--ftz=false", "--prec-div=true", "--prec-sqrt=true")
+CUDA_OPTIONS = (
+    "--fmad=false",
+    "--ftz=false",
+    "--prec-div=true",
+    "--prec-sqrt=true",
+)
 HOST_OPTIONS = ("-ffp-contract=off",)
 
 
@@ -37,7 +42,9 @@ def numerical_build_contract() -> NumericalContract:
         "required_cuda_options": list(CUDA_OPTIONS),
         "required_host_options": list(HOST_OPTIONS),
     }
-    identity = sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    identity = sha256(
+        json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
     return {**payload, "identity": identity}
 
 
@@ -50,7 +57,11 @@ def numerical_source_prologue() -> str:
     """Bind requirements into source/artifact identity without a false guard."""
     contract = numerical_build_contract()
     return (
-        "// Compiler numerical build contract: " + contract["id"] + " " + contract["identity"] + "\n"
+        "// Compiler numerical build contract: "
+        + contract["id"]
+        + " "
+        + contract["identity"]
+        + "\n"
         "// Required NVCC options: " + " ".join(cuda_compile_options()) + "\n"
         "// Consumers must enforce the public contract in the actual compile command.\n"
     )

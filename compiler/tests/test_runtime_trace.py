@@ -53,8 +53,14 @@ int main() {
     )
     for enabled in ("1", "0"):
         result = subprocess.run(
-            [str(binary)], capture_output=True, text=True, timeout=30, env={**os.environ, "FORT_OFFLOAD_TRACE": enabled}
+            [str(binary)],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            env={**os.environ, "FORT_OFFLOAD_TRACE": enabled},
         )
         assert result.returncode == 0, result.stderr
         assert not result.stdout
-        assert Counter(result.stderr.splitlines()) == (expected if enabled == "1" else Counter())
+        assert Counter(result.stderr.splitlines()) == (
+            expected if enabled == "1" else Counter()
+        )

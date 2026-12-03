@@ -11,7 +11,12 @@ from dataclasses import dataclass
 
 from fparser.two import Fortran2003 as F
 
-from compiler.frontend.source_effects import Binding, Routine, Scope, SourceEffects
+from compiler.frontend.source_effects import (
+    Binding,
+    Routine,
+    Scope,
+    SourceEffects,
+)
 from compiler.ir import CompilationError
 
 # The types an entry takes as arrays and scalar values: REAL of either kind and default INTEGER.
@@ -28,20 +33,29 @@ class Parameter:
     lower_bound_dimension: int | None = None
 
 
-def resource_binding(analysis: SourceEffects, routine: Routine, resource: str) -> Binding:
+def resource_binding(
+    analysis: SourceEffects, routine: Routine, resource: str
+) -> Binding:
     """Resolve a source resource through actual visible bindings, including aliases."""
     if "%" in resource:
         base, fields = resource.split("%", 1)
         owner = resource_binding(analysis, routine, base)
-        binding = analysis._binding(routine.scope, F.Data_Ref(owner.name + "%" + fields))
+        binding = analysis._binding(
+            routine.scope, F.Data_Ref(owner.name + "%" + fields)
+        )
         if binding is None or binding.root != resource:
-            raise CompilationError("numerical component resource differs from its original source binding")
+            raise CompilationError(
+                "numerical component resource differs from its original source binding"
+            )
         return binding
     if resource.startswith("argument::"):
         name = resource.split("::", 1)[1]
         binding = routine.scope.bindings.get(name)
         if name not in routine.arguments or binding is None:
-            raise CompilationError("numerical source resource is not an original argument: " + resource)
+            raise CompilationError(
+                "numerical source resource is not an original argument: "
+                + resource
+            )
         return binding
     candidates = {resource.rsplit("::", 1)[-1]}
     visited: set[str] = set()
@@ -67,4 +81,7 @@ def resource_binding(analysis: SourceEffects, routine: Routine, resource: str) -
         binding = analysis._binding(routine.scope, name)
         if binding and binding.root == resource:
             return binding
-    raise CompilationError("numerical source resource is unavailable in original procedure: " + resource)
+    raise CompilationError(
+        "numerical source resource is unavailable in original procedure: "
+        + resource
+    )

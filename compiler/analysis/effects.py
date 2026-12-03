@@ -21,7 +21,11 @@ from compiler.ir import (
 
 
 def header_reads(loop: Loop) -> frozenset[Symbol]:
-    return referenced_symbols(loop.lower) | referenced_symbols(loop.upper) | referenced_symbols(loop.step_expression())
+    return (
+        referenced_symbols(loop.lower)
+        | referenced_symbols(loop.upper)
+        | referenced_symbols(loop.step_expression())
+    )
 
 
 def all_loops(block: Block) -> Iterator[Loop]:
@@ -53,7 +57,11 @@ def mapped_prefix(loop: Loop) -> tuple[tuple[Loop, ...], Block]:
         inner = body.statements[0]
         header_values = frozenset(
             node.symbol
-            for expression in (inner.lower, inner.upper, inner.step_expression())
+            for expression in (
+                inner.lower,
+                inner.upper,
+                inner.step_expression(),
+            )
             for node in walk_expr(expression)
             if isinstance(node, (Reference, ArrayAccess))
         )
@@ -68,10 +76,15 @@ def definite_writes(block: Block) -> frozenset[Symbol]:
     """Scalars defined on every control-flow path, excluding possibly empty loops."""
     defined: set[Symbol] = set()
     for statement in block.statements:
-        if isinstance(statement, Assignment) and isinstance(statement.target, Reference):
+        if isinstance(statement, Assignment) and isinstance(
+            statement.target, Reference
+        ):
             defined.add(statement.target.symbol)
         elif isinstance(statement, If):
-            defined.update(definite_writes(statement.then_body) & definite_writes(statement.else_body))
+            defined.update(
+                definite_writes(statement.then_body)
+                & definite_writes(statement.else_body)
+            )
         elif isinstance(statement, Loop):
             defined.add(statement.iterator)
     return frozenset(defined)
@@ -91,20 +104,31 @@ def upward_reads(block: Block) -> frozenset[Symbol]:
                 | upward_reads(statement.else_body)
             )
             reads.update(incoming - defined)
-            defined.update(definite_writes(statement.then_body) & definite_writes(statement.else_body))
+            defined.update(
+                definite_writes(statement.then_body)
+                & definite_writes(statement.else_body)
+            )
         else:
-            incoming = header_reads(statement) | (upward_reads(statement.body) - {statement.iterator})
+            incoming = header_reads(statement) | (
+                upward_reads(statement.body) - {statement.iterator}
+            )
             reads.update(incoming - defined)
             defined.add(statement.iterator)
     return frozenset(reads)
 
 
-def array_effects(block: Block) -> tuple[tuple[Symbol, ...], tuple[Symbol, ...]]:
+def array_effects(
+    block: Block,
+) -> tuple[tuple[Symbol, ...], tuple[Symbol, ...]]:
     """Read data, excluding SIZE metadata; writes conservatively union branches."""
     reads, writes = set[Symbol](), set[Symbol]()
 
     def add_reads(expression: Expr) -> None:
-        reads.update(node.symbol for node in walk_expr(expression) if isinstance(node, ArrayAccess))
+        reads.update(
+            node.symbol
+            for node in walk_expr(expression)
+            if isinstance(node, ArrayAccess)
+        )
 
     for statement in block.statements:
         if isinstance(statement, Assignment):
@@ -120,9 +144,15 @@ def array_effects(block: Block) -> tuple[tuple[Symbol, ...], tuple[Symbol, ...]]
                 reads.update(branch_reads)
                 writes.update(branch_writes)
         else:
-            for expression in (statement.lower, statement.upper, statement.step_expression()):
+            for expression in (
+                statement.lower,
+                statement.upper,
+                statement.step_expression(),
+            ):
                 add_reads(expression)
             body_reads, body_writes = array_effects(statement.body)
             reads.update(body_reads)
             writes.update(body_writes)
-    return tuple(sorted(reads, key=lambda s: s.id)), tuple(sorted(writes, key=lambda s: s.id))
+    return tuple(sorted(reads, key=lambda s: s.id)), tuple(
+        sorted(writes, key=lambda s: s.id)
+    )

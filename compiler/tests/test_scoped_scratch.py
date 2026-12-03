@@ -10,7 +10,14 @@ from pathlib import Path
 
 import pytest
 
-from compiler.tests.test_scoped_runtime import TOKEN, Access, Layout, Scope, Stats, access
+from compiler.tests.test_scoped_runtime import (
+    TOKEN,
+    Access,
+    Layout,
+    Scope,
+    Stats,
+    access,
+)
 
 RUNTIME = Path(__file__).resolve().parents[1] / "runtime"
 
@@ -78,8 +85,20 @@ def scratch_runtime(tmp_path_factory):
     signatures = {
         "create": [c.c_int, c.POINTER(TOKEN)],
         "set_device_budget": [TOKEN, c.c_size_t],
-        "register": [TOKEN, TOKEN, TOKEN, c.POINTER(Layout), c.c_int, c.POINTER(TOKEN)],
-        "device_begin": [TOKEN, TOKEN, c.POINTER(Access), c.POINTER(c.c_void_p)],
+        "register": [
+            TOKEN,
+            TOKEN,
+            TOKEN,
+            c.POINTER(Layout),
+            c.c_int,
+            c.POINTER(TOKEN),
+        ],
+        "device_begin": [
+            TOKEN,
+            TOKEN,
+            c.POINTER(Access),
+            c.POINTER(c.c_void_p),
+        ],
         "device_end": [TOKEN, TOKEN],
         "cancel_access": [TOKEN, TOKEN],
         "unregister": [TOKEN, TOKEN],
@@ -100,7 +119,11 @@ def scratch_runtime(tmp_path_factory):
 
 def acquire(scope, size):
     lease = Lease()
-    scope.check(scope.lib.fort_scope_scratch_acquire_v1(scope.handle, size, c.byref(lease)))
+    scope.check(
+        scope.lib.fort_scope_scratch_acquire_v1(
+            scope.handle, size, c.byref(lease)
+        )
+    )
     assert lease.version == 1
     assert lease.reserved == 0
     assert lease.token != 0
@@ -110,18 +133,24 @@ def acquire(scope, size):
 
 
 def release(scope, lease):
-    scope.check(scope.lib.fort_scope_scratch_release_v1(scope.handle, lease.token))
+    scope.check(
+        scope.lib.fort_scope_scratch_release_v1(scope.handle, lease.token)
+    )
 
 
 def scratch_stats(scope):
     out = ScratchStats()
-    scope.check(scope.lib.fort_scope_scratch_stats_get_v1(scope.handle, c.byref(out)))
+    scope.check(
+        scope.lib.fort_scope_scratch_stats_get_v1(scope.handle, c.byref(out))
+    )
     assert out.version == 1
     return out
 
 
 @pytest.mark.native
-def test_empty_lease_does_not_initialize_or_allocate(scratch_runtime, monkeypatch, capfd):
+def test_empty_lease_does_not_initialize_or_allocate(
+    scratch_runtime, monkeypatch, capfd
+):
     scope = Scope(scratch_runtime)
     monkeypatch.setenv("FORT_RUNTIME_TRACE", "1")
     monkeypatch.setenv("FORT_SCOPE_TEST_FAIL_ALLOC", "1")
@@ -131,7 +160,12 @@ def test_empty_lease_does_not_initialize_or_allocate(scratch_runtime, monkeypatc
     # Budget remains configurable, proving no device initialization occurred.
     scope.check(scope.lib.fort_scope_set_device_budget(scope.handle, 0))
     stats = scratch_stats(scope)
-    assert (stats.active, stats.acquisitions, stats.allocations, stats.capacity_bytes) == (1, 1, 0, 0)
+    assert (
+        stats.active,
+        stats.acquisitions,
+        stats.allocations,
+        stats.capacity_bytes,
+    ) == (1, 1, 0, 0)
     release(scope, lease)
     scope.close()
     stderr = capfd.readouterr().err
@@ -140,7 +174,9 @@ def test_empty_lease_does_not_initialize_or_allocate(scratch_runtime, monkeypatc
 
 
 @pytest.mark.native
-@pytest.mark.parametrize(("budget", "requested_bytes"), [(0, 1), (64, c.c_size_t(-1).value)])
+@pytest.mark.parametrize(
+    ("budget", "requested_bytes"), [(0, 1), (64, c.c_size_t(-1).value)]
+)
 def test_invalid_capacity_fails_before_device_initialization(
     scratch_runtime,
     monkeypatch,
@@ -150,9 +186,16 @@ def test_invalid_capacity_fails_before_device_initialization(
 ):
     scope = Scope(scratch_runtime)
     monkeypatch.setenv("FORT_RUNTIME_TRACE", "1")
-    scope.check(scratch_runtime.fort_scope_set_device_budget(scope.handle, budget))
+    scope.check(
+        scratch_runtime.fort_scope_set_device_budget(scope.handle, budget)
+    )
     out = Lease()
-    assert scratch_runtime.fort_scope_scratch_acquire_v1(scope.handle, requested_bytes, c.byref(out)) == 4
+    assert (
+        scratch_runtime.fort_scope_scratch_acquire_v1(
+            scope.handle, requested_bytes, c.byref(out)
+        )
+        == 4
+    )
     assert bytes(out) == bytes(Lease())
     scope.check(scratch_runtime.fort_scope_set_device_budget(scope.handle, 0))
     scope.close()
@@ -162,26 +205,57 @@ def test_invalid_capacity_fails_before_device_initialization(
 @pytest.mark.native
 def test_one_active_lease_stale_foreign_and_missing_outputs(scratch_runtime):
     first, second = Scope(scratch_runtime), Scope(scratch_runtime)
-    assert scratch_runtime.fort_scope_scratch_acquire_v1(first.handle, 0, None) == 1
-    assert scratch_runtime.fort_scope_scratch_stats_get_v1(first.handle, None) == 1
+    assert (
+        scratch_runtime.fort_scope_scratch_acquire_v1(first.handle, 0, None)
+        == 1
+    )
+    assert (
+        scratch_runtime.fort_scope_scratch_stats_get_v1(first.handle, None) == 1
+    )
     lease = acquire(first, 0)
     other = acquire(second, 0)
     rejected = Lease(9, 9, 99, 17, 23, 23)
-    assert scratch_runtime.fort_scope_scratch_acquire_v1(first.handle, 0, c.byref(rejected)) == 8
+    assert (
+        scratch_runtime.fort_scope_scratch_acquire_v1(
+            first.handle, 0, c.byref(rejected)
+        )
+        == 8
+    )
     assert bytes(rejected) == bytes(Lease())
-    assert scratch_runtime.fort_scope_scratch_release_v1(second.handle, lease.token) == 2
+    assert (
+        scratch_runtime.fort_scope_scratch_release_v1(
+            second.handle, lease.token
+        )
+        == 2
+    )
     assert scratch_runtime.fort_scope_scratch_release_v1(first.handle, 0) == 2
     release(first, lease)
-    assert scratch_runtime.fort_scope_scratch_release_v1(first.handle, lease.token) == 2
+    assert (
+        scratch_runtime.fort_scope_scratch_release_v1(first.handle, lease.token)
+        == 2
+    )
     renewed = acquire(first, 0)
     assert len({lease.token, other.token, renewed.token}) == 3
-    assert scratch_runtime.fort_scope_scratch_release_v1(first.handle, lease.token) == 2
+    assert (
+        scratch_runtime.fort_scope_scratch_release_v1(first.handle, lease.token)
+        == 2
+    )
     release(first, renewed)
     release(second, other)
     first.close()
     second.close()
-    assert scratch_runtime.fort_scope_scratch_release_v1(first.handle, renewed.token) == 2
-    assert scratch_runtime.fort_scope_scratch_stats_get_v1(first.handle, c.byref(ScratchStats())) == 2
+    assert (
+        scratch_runtime.fort_scope_scratch_release_v1(
+            first.handle, renewed.token
+        )
+        == 2
+    )
+    assert (
+        scratch_runtime.fort_scope_scratch_stats_get_v1(
+            first.handle, c.byref(ScratchStats())
+        )
+        == 2
+    )
 
 
 @pytest.mark.native
@@ -204,18 +278,36 @@ def test_reuse_retains_capacity_and_does_not_wait_or_publish(scratch_runtime):
     release(scope, empty)
     assert scope.stats().waits == before.waits == 0
     stats = scratch_stats(scope)
-    assert (stats.acquisitions, stats.allocations, stats.reuses, stats.releases, stats.grows) == (3, 1, 1, 3, 0)
-    assert stats.capacity_bytes == stats.peak_scratch_bytes == stats.peak_total_device_bytes == 64
+    assert (
+        stats.acquisitions,
+        stats.allocations,
+        stats.reuses,
+        stats.releases,
+        stats.grows,
+    ) == (3, 1, 1, 3, 0)
+    assert (
+        stats.capacity_bytes
+        == stats.peak_scratch_bytes
+        == stats.peak_total_device_bytes
+        == 64
+    )
     assert not stats.active
     assert stats.active_bytes == 0
     legacy = scope.stats()
-    assert legacy.allocations == legacy.allocated_bytes == legacy.peak_device_bytes == 0
+    assert (
+        legacy.allocations
+        == legacy.allocated_bytes
+        == legacy.peak_device_bytes
+        == 0
+    )
     assert legacy.uploads == legacy.downloads == 0
     scope.close()
 
 
 @pytest.mark.native
-def test_growth_completes_pending_work_and_retires_old_capacity(scratch_runtime):
+def test_growth_completes_pending_work_and_retires_old_capacity(
+    scratch_runtime,
+):
     scope = Scope(scratch_runtime)
     scope.check(scratch_runtime.fort_scope_set_device_budget(scope.handle, 96))
     initial = acquire(scope, 64)
@@ -224,7 +316,12 @@ def test_growth_completes_pending_work_and_retires_old_capacity(scratch_runtime)
     grown = acquire(scope, 96)
     assert grown.capacity == 96
     stats = scratch_stats(scope)
-    assert (stats.allocations, stats.grows, stats.capacity_bytes, stats.peak_total_device_bytes) == (2, 1, 96, 96)
+    assert (
+        stats.allocations,
+        stats.grows,
+        stats.capacity_bytes,
+        stats.peak_total_device_bytes,
+    ) == (2, 1, 96, 96)
     assert scope.stats().waits == 1
     release(scope, grown)
     scope.close()
@@ -232,7 +329,9 @@ def test_growth_completes_pending_work_and_retires_old_capacity(scratch_runtime)
 
 @pytest.mark.native
 @pytest.mark.parametrize("scratch_first", [False, True])
-def test_cached_scratch_and_fields_share_device_budget(scratch_runtime, scratch_first):
+def test_cached_scratch_and_fields_share_device_budget(
+    scratch_runtime, scratch_first
+):
     scope = Scope(scratch_runtime)
     scope.check(scratch_runtime.fort_scope_set_device_budget(scope.handle, 160))
     values = (c.c_double * 16)(*range(16))
@@ -243,7 +342,9 @@ def test_cached_scratch_and_fields_share_device_budget(scratch_runtime, scratch_
         release(scope, lease)
         pointer = c.c_void_p()
         assert (
-            scratch_runtime.fort_scope_device_begin(scope.handle, handle, c.byref(access(flags=1)), c.byref(pointer))
+            scratch_runtime.fort_scope_device_begin(
+                scope.handle, handle, c.byref(access(flags=1)), c.byref(pointer)
+            )
             == 4
         )
         assert scope.stats().allocations == 0
@@ -252,7 +353,12 @@ def test_cached_scratch_and_fields_share_device_budget(scratch_runtime, scratch_
         scope.gpu(handle, access(flags=1))
         scope.gpu_end(handle)
         rejected = Lease()
-        assert scratch_runtime.fort_scope_scratch_acquire_v1(scope.handle, 64, c.byref(rejected)) == 4
+        assert (
+            scratch_runtime.fort_scope_scratch_acquire_v1(
+                scope.handle, 64, c.byref(rejected)
+            )
+            == 4
+        )
         assert bytes(rejected) == bytes(Lease())
         assert scratch_stats(scope).capacity_bytes == 0
         lease = acquire(scope, 32)
@@ -264,7 +370,9 @@ def test_cached_scratch_and_fields_share_device_budget(scratch_runtime, scratch_
 
 
 @pytest.mark.native
-def test_field_release_preserves_scratch_cache_and_recovers_budget(scratch_runtime):
+def test_field_release_preserves_scratch_cache_and_recovers_budget(
+    scratch_runtime,
+):
     scope = Scope(scratch_runtime)
     scope.check(scratch_runtime.fort_scope_set_device_budget(scope.handle, 160))
     values = (c.c_double * 16)(*range(16))
@@ -303,14 +411,21 @@ def test_active_close_fails_before_field_publication(scratch_runtime):
 
 @pytest.mark.native
 @pytest.mark.parametrize("growing", [False, True])
-def test_allocation_failure_acquires_no_lease_and_allows_native_continuation(scratch_runtime, monkeypatch, growing):
+def test_allocation_failure_acquires_no_lease_and_allows_native_continuation(
+    scratch_runtime, monkeypatch, growing
+):
     scope = Scope(scratch_runtime)
     if growing:
         lease = acquire(scope, 32)
         release(scope, lease)
     monkeypatch.setenv("FORT_SCOPE_TEST_FAIL_SCRATCH_ALLOC", "1")
     failed = Lease(1, 0, 9, 1, 64, 64)
-    assert scratch_runtime.fort_scope_scratch_acquire_v1(scope.handle, 64, c.byref(failed)) == 4
+    assert (
+        scratch_runtime.fort_scope_scratch_acquire_v1(
+            scope.handle, 64, c.byref(failed)
+        )
+        == 4
+    )
     assert bytes(failed) == bytes(Lease())
     stats = scratch_stats(scope)
     assert stats.active == stats.capacity_bytes == 0
@@ -327,7 +442,12 @@ def test_budget_failure_keeps_previous_idle_arena(scratch_runtime):
     initial = acquire(scope, 64)
     release(scope, initial)
     out = Lease()
-    assert scratch_runtime.fort_scope_scratch_acquire_v1(scope.handle, 65, c.byref(out)) == 4
+    assert (
+        scratch_runtime.fort_scope_scratch_acquire_v1(
+            scope.handle, 65, c.byref(out)
+        )
+        == 4
+    )
     assert bytes(out) == bytes(Lease())
     renewed = acquire(scope, 64)
     assert renewed.device == initial.device
@@ -336,27 +456,46 @@ def test_budget_failure_keeps_previous_idle_arena(scratch_runtime):
 
 
 @pytest.mark.native
-def test_failed_growth_wait_poison_prohibits_replay(scratch_runtime, monkeypatch):
+def test_failed_growth_wait_poison_prohibits_replay(
+    scratch_runtime, monkeypatch
+):
     scope = Scope(scratch_runtime)
     lease = acquire(scope, 32)
     scope.check(scratch_runtime.fort_scope_note_launch(scope.handle))
     release(scope, lease)
     monkeypatch.setenv("FORT_SCOPE_TEST_FAIL_WAIT", "1")
     out = Lease()
-    assert scratch_runtime.fort_scope_scratch_acquire_v1(scope.handle, 64, c.byref(out)) == 6
+    assert (
+        scratch_runtime.fort_scope_scratch_acquire_v1(
+            scope.handle, 64, c.byref(out)
+        )
+        == 6
+    )
     assert bytes(out) == bytes(Lease())
     assert scratch_runtime.fort_scope_close(scope.handle) == 6
-    assert scratch_runtime.fort_scope_scratch_acquire_v1(scope.handle, 0, c.byref(out)) == 6
+    assert (
+        scratch_runtime.fort_scope_scratch_acquire_v1(
+            scope.handle, 0, c.byref(out)
+        )
+        == 6
+    )
     scope.check(scratch_runtime.fort_scope_abandon(scope.handle))
-    assert scratch_runtime.fort_scope_scratch_release_v1(scope.handle, lease.token) == 2
+    assert (
+        scratch_runtime.fort_scope_scratch_release_v1(scope.handle, lease.token)
+        == 2
+    )
 
 
 @pytest.mark.native
-def test_scope_close_publishes_multiple_fields_and_retires_idle_scratch(scratch_runtime):
+def test_scope_close_publishes_multiple_fields_and_retires_idle_scratch(
+    scratch_runtime,
+):
     scope = Scope(scratch_runtime)
     fields = [(c.c_double * 8)(*range(8)), (c.c_double * 8)(*range(8))]
     for identity, host in enumerate(fields, 1):
-        status, handle = scope.register(host, [8], identity=identity, lower=[-identity])
+        status, handle = scope.register(
+            host, [8], identity=identity, lower=[-identity]
+        )
         scope.check(status)
         device = scope.gpu(handle, access(flags=3))
         for i in range(8):
@@ -365,12 +504,16 @@ def test_scope_close_publishes_multiple_fields_and_retires_idle_scratch(scratch_
     lease = acquire(scope, 256)
     release(scope, lease)
     scope.close()
-    assert [list(host) for host in fields] == [[100 * identity + i for i in range(8)] for identity in (1, 2)]
+    assert [list(host) for host in fields] == [
+        [100 * identity + i for i in range(8)] for identity in (1, 2)
+    ]
     assert scratch_runtime.fort_scope_wait(scope.handle) == 2
 
 
 @pytest.mark.native
-def test_scope_close_wait_failure_prohibits_replay(scratch_runtime, monkeypatch):
+def test_scope_close_wait_failure_prohibits_replay(
+    scratch_runtime, monkeypatch
+):
     scope = Scope(scratch_runtime)
     host = (c.c_double * 8)(*range(8))
     status, handle = scope.register(host, [8])
@@ -382,14 +525,21 @@ def test_scope_close_wait_failure_prohibits_replay(scratch_runtime, monkeypatch)
     release(scope, lease)
     monkeypatch.setenv("FORT_SCOPE_TEST_FAIL_WAIT", "1")
     assert scratch_runtime.fort_scope_close(scope.handle) == 6
-    assert scratch_runtime.fort_scope_host_begin(scope.handle, handle, c.byref(access(flags=1))) == 6
+    assert (
+        scratch_runtime.fort_scope_host_begin(
+            scope.handle, handle, c.byref(access(flags=1))
+        )
+        == 6
+    )
     scope.check(scratch_runtime.fort_scope_abandon(scope.handle))
     assert scratch_runtime.fort_scope_wait(scope.handle) == 2
 
 
 @pytest.mark.native
 @pytest.mark.parametrize("active", [False, True])
-def test_abandon_retires_scratch_without_publishing_failed_fields(scratch_runtime, active):
+def test_abandon_retires_scratch_without_publishing_failed_fields(
+    scratch_runtime, active
+):
     scope = Scope(scratch_runtime)
     values = (c.c_double * 4)(*range(4))
     status, handle = scope.register(values, [4])
@@ -402,8 +552,16 @@ def test_abandon_retires_scratch_without_publishing_failed_fields(scratch_runtim
     if not active:
         release(scope, lease)
     assert scratch_runtime.fort_scope_abandon(scope.handle) == 8
-    assert scratch_runtime.fort_scope_execution_error(scope.handle, b"injected numerical failure") == 6
-    assert scratch_runtime.fort_scope_scratch_release_v1(scope.handle, lease.token) == 6
+    assert (
+        scratch_runtime.fort_scope_execution_error(
+            scope.handle, b"injected numerical failure"
+        )
+        == 6
+    )
+    assert (
+        scratch_runtime.fort_scope_scratch_release_v1(scope.handle, lease.token)
+        == 6
+    )
     scope.check(scratch_runtime.fort_scope_abandon(scope.handle))
     assert list(values) == list(range(4))
 
@@ -468,7 +626,9 @@ end program
         timeout=60,
     )
     assert result.returncode == 0, result.stderr
-    result = subprocess.run([str(tmp_path / "caller")], capture_output=True, text=True, timeout=15)
+    result = subprocess.run(
+        [str(tmp_path / "caller")], capture_output=True, text=True, timeout=15
+    )
     assert result.returncode == 0, result.stderr
 
 
@@ -638,7 +798,17 @@ def scratch_cuda(tmp_path_factory):
 
 
 @pytest.mark.cuda
-@pytest.mark.parametrize("mode", ["empty", "zero_budget", "fail_before", "stream", "poison_active", "poison_idle"])
+@pytest.mark.parametrize(
+    "mode",
+    [
+        "empty",
+        "zero_budget",
+        "fail_before",
+        "stream",
+        "poison_active",
+        "poison_idle",
+    ],
+)
 def test_cuda_context_scratch(scratch_cuda, mode):
     environment = os.environ.copy()
     environment.pop("FORT_SCOPE_TEST_FAIL_SCRATCH_ALLOC", None)
@@ -646,7 +816,13 @@ def test_cuda_context_scratch(scratch_cuda, mode):
         environment["CUDA_VISIBLE_DEVICES"] = ""
     if mode == "fail_before":
         environment["FORT_SCOPE_TEST_FAIL_SCRATCH_ALLOC"] = "1"
-    result = subprocess.run([str(scratch_cuda), mode], env=environment, capture_output=True, text=True, timeout=30)
+    result = subprocess.run(
+        [str(scratch_cuda), mode],
+        env=environment,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
     if result.returncode == 77:
         pytest.skip("selected CUDA device unavailable")
     assert result.returncode == 0, result.stdout + result.stderr

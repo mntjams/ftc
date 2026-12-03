@@ -22,7 +22,11 @@ if TYPE_CHECKING:
 
 
 def _step_symbols(loop: Loop) -> frozenset[Symbol]:
-    return frozenset() if isinstance(loop.step, int) else referenced_symbols(loop.step)
+    return (
+        frozenset()
+        if isinstance(loop.step, int)
+        else referenced_symbols(loop.step)
+    )
 
 
 def _block_symbols(block: Block) -> set[Symbol]:
@@ -46,7 +50,9 @@ def _block_symbols(block: Block) -> set[Symbol]:
     return used
 
 
-def host_symbols(function: FunctionIR, plan: ExecutionPlan) -> tuple[Symbol, ...]:
+def host_symbols(
+    function: FunctionIR, plan: ExecutionPlan
+) -> tuple[Symbol, ...]:
     """Only locals used by host blocks or captured by a launch need host storage."""
     used: set[Symbol] = set()
     for step in plan.steps:
@@ -55,7 +61,9 @@ def host_symbols(function: FunctionIR, plan: ExecutionPlan) -> tuple[Symbol, ...
                 used.update(referenced_symbols(loop.lower))
                 used.update(referenced_symbols(loop.upper))
                 used.update(_step_symbols(loop))
-            used.update(symbol for symbol in step.captured_symbols if not symbol.rank)
+            used.update(
+                symbol for symbol in step.captured_symbols if not symbol.rank
+            )
         elif isinstance(step, ConditionalRegion):
             used.update(referenced_symbols(step.condition))
             used.update(host_symbols(function, step.then_plan))
@@ -66,7 +74,11 @@ def host_symbols(function: FunctionIR, plan: ExecutionPlan) -> tuple[Symbol, ...
                 used.update(referenced_symbols(assignment.target))
         else:
             raise TypeError(f"Unknown execution step: {type(step).__name__}")
-    return tuple(symbol for symbol in function.symbols if symbol in used and not symbol.parameter)
+    return tuple(
+        symbol
+        for symbol in function.symbols
+        if symbol in used and not symbol.parameter
+    )
 
 
 def region_body(region: ParallelRegion) -> Block:

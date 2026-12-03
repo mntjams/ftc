@@ -10,7 +10,14 @@ lowering and dependence analysis before it can execute on a device.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
+from collections.abc import (
+    Callable,
+    Collection,
+    Iterable,
+    Iterator,
+    Mapping,
+    Sequence,
+)
 from dataclasses import replace
 from fnmatch import fnmatchcase
 from hashlib import sha256
@@ -33,14 +40,29 @@ from fparser.two.Fortran2003 import (
 from fparser.two.utils import Base, walk
 
 from compiler.frontend.call_bindings import resolve_original_call
-from compiler.frontend.component_bindings import ComponentAccess, component_access
-from compiler.frontend.source_effects import Binding, Routine, Scope, SourceEffects
+from compiler.frontend.component_bindings import (
+    ComponentAccess,
+    component_access,
+)
+from compiler.frontend.source_effects import (
+    Binding,
+    Routine,
+    Scope,
+    SourceEffects,
+)
 from compiler.frontend.syntax import children_of, kind_of
 from compiler.ir import CompilationError
 from compiler.scopes.numerical import NUMERIC_TYPES, Parameter, resource_binding
 from compiler.scopes.region_context import Summary, original_region_context
 from compiler.scopes.regions import extract_region
-from compiler.scopes.segments import Group, Spans, directive, grouped_nodes, is_residency_directive, statement_span
+from compiler.scopes.segments import (
+    Group,
+    Spans,
+    directive,
+    grouped_nodes,
+    is_residency_directive,
+    statement_span,
+)
 
 if TYPE_CHECKING:
     from concurrent.futures import Future, ProcessPoolExecutor
@@ -61,7 +83,9 @@ _INQUIRIES = {
 _CONSTRUCT_HEADERS = {"If_Then_Stmt", "Else_If_Stmt", "Associate_Stmt"}
 
 
-def _entry_groups(sequence: Sequence[Base], acknowledged: set[int]) -> Iterator[Group]:
+def _entry_groups(
+    sequence: Sequence[Base], acknowledged: set[int]
+) -> Iterator[Group]:
     """Share an entry across adjacent serial nests in one control region.
 
     Calls, assignments, branch boundaries, OpenMP constructs and residency
@@ -77,12 +101,18 @@ def _entry_groups(sequence: Sequence[Base], acknowledged: set[int]) -> Iterator[
     def mark(group: Group) -> Group:
         nonlocal follows_directive
         if follows_directive:
-            acknowledged.add(id(group[0] if isinstance(group, tuple) else group))
+            acknowledged.add(
+                id(group[0] if isinstance(group, tuple) else group)
+            )
         follows_directive = False
         return group
 
     for group in grouped_nodes(sequence):
-        if not isinstance(group, tuple) and kind_of(group) == "Comment" and directive(group) is None:
+        if (
+            not isinstance(group, tuple)
+            and kind_of(group) == "Comment"
+            and directive(group) is None
+        ):
             if is_residency_directive(group):
                 if pending:
                     yield mark(tuple(pending))
@@ -110,9 +140,20 @@ def _entry_groups(sequence: Sequence[Base], acknowledged: set[int]) -> Iterator[
 
 def _counted(loop: Base) -> tuple[str | None, tuple[Base, ...]]:
     """The variable and the bounds of a counted DO construct; (None, ()) for any other loop."""
-    statement = next((item for item in children_of(loop) if kind_of(item) == "Nonlabel_Do_Stmt"), None)
+    statement = next(
+        (
+            item
+            for item in children_of(loop)
+            if kind_of(item) == "Nonlabel_Do_Stmt"
+        ),
+        None,
+    )
     control = statement.items[1] if statement is not None else None
-    counted = control.items[1] if control is not None and len(control.items) > 1 else None
+    counted = (
+        control.items[1]
+        if control is not None and len(control.items) > 1
+        else None
+    )
     if not counted:
         return None, ()
     return str(counted[0]).lower(), tuple(counted[1])
@@ -138,7 +179,9 @@ def _carries(loop: Base) -> bool:
     depends, grown = {variable}, True
     assignments = list(walk(loop, Assignment_Stmt))
     inner = [
-        _counted(item) for item in walk(loop) if kind_of(item) == "Block_Nonlabel_Do_Construct" and item is not loop
+        _counted(item)
+        for item in walk(loop)
+        if kind_of(item) == "Block_Nonlabel_Do_Construct" and item is not loop
     ]
 
     def named(node: Base) -> set[str]:
@@ -148,31 +191,49 @@ def _carries(loop: Base) -> bool:
         grown = False
         for statement in assignments:
             target = statement.items[0]
-            if kind_of(target) == "Name" and str(target).lower() not in depends and named(statement.items[2]) & depends:
+            if (
+                kind_of(target) == "Name"
+                and str(target).lower() not in depends
+                and named(statement.items[2]) & depends
+            ):
                 depends.add(str(target).lower())
                 grown = True
         for name, bounds in inner:
-            if name is not None and name not in depends and any(named(bound) & depends for bound in bounds):
+            if (
+                name is not None
+                and name not in depends
+                and any(named(bound) & depends for bound in bounds)
+            ):
                 depends.add(name)
                 grown = True
 
     def subscripts(reference: Base) -> tuple[Any, ...]:
         listed = reference.items[1]
-        return tuple(children_of(listed)) if kind_of(listed) == "Section_Subscript_List" else (listed,)
+        return (
+            tuple(children_of(listed))
+            if kind_of(listed) == "Section_Subscript_List"
+            else (listed,)
+        )
 
     uses: dict[str, list[tuple[Any, ...]]] = {}
     for reference in walk(loop, Part_Ref):
-        uses.setdefault(str(reference.items[0]).lower(), []).append(subscripts(reference))
+        uses.setdefault(str(reference.items[0]).lower(), []).append(
+            subscripts(reference)
+        )
     for statement in assignments:
         target = statement.items[0]
         if kind_of(target) != "Part_Ref":
             continue
         written = subscripts(target)
-        places = [index for index, item in enumerate(written) if named(item) & depends]
+        places = [
+            index for index, item in enumerate(written) if named(item) & depends
+        ]
         if not places:
             return True
         for other in uses[str(target.items[0]).lower()]:
-            if len(other) != len(written) or any(_text(other[index]) != _text(written[index]) for index in places):
+            if len(other) != len(written) or any(
+                _text(other[index]) != _text(written[index]) for index in places
+            ):
                 return True
     return False
 
@@ -184,7 +245,11 @@ def _around_nests(loop: Base) -> bool:
     or nests), or its body is one nest and its iterations may depend on each
     other (see ``_carries``).
     """
-    body = [item for item in children_of(loop) if kind_of(item) not in {"Nonlabel_Do_Stmt", "End_Do_Stmt", "Comment"}]
+    body = [
+        item
+        for item in children_of(loop)
+        if kind_of(item) not in {"Nonlabel_Do_Stmt", "End_Do_Stmt", "Comment"}
+    ]
     if not any(kind_of(item) == "Block_Nonlabel_Do_Construct" for item in body):
         return False
     return len(body) > 1 or _carries(loop)
@@ -195,11 +260,25 @@ def _text(node: Base) -> str:
 
 
 # The inquiry that says whether an array with the attribute exists.
-_EXISTS = {"allocatable": "allocated", "pointer": "associated", "optional": "present"}
-_LEAVING = {"Return_Stmt", "Goto_Stmt", "Computed_Goto_Stmt", "Stop_Stmt", "Error_Stop_Stmt", "Exit_Stmt", "Cycle_Stmt"}
+_EXISTS = {
+    "allocatable": "allocated",
+    "pointer": "associated",
+    "optional": "present",
+}
+_LEAVING = {
+    "Return_Stmt",
+    "Goto_Stmt",
+    "Computed_Goto_Stmt",
+    "Stop_Stmt",
+    "Error_Stop_Stmt",
+    "Exit_Stmt",
+    "Cycle_Stmt",
+}
 
 
-def _runs(analysis: SourceEffects, routine: Routine, nodes: Sequence[Base]) -> str | None:
+def _runs(
+    analysis: SourceEffects, routine: Routine, nodes: Sequence[Base]
+) -> str | None:
     """A condition under which any of the given counted loops runs at all, or None.
 
     Each loop has no stated step. The condition is asked before the first of
@@ -211,8 +290,14 @@ def _runs(analysis: SourceEffects, routine: Routine, nodes: Sequence[Base]) -> s
     for loop in nodes:
         if kind_of(loop) != "Block_Nonlabel_Do_Construct":
             return None
-        control = next(item for item in loop.content if kind_of(item) == "Nonlabel_Do_Stmt").items[1]
-        counted = control.items[1] if control is not None and kind_of(control) == "Loop_Control" else None
+        control = next(
+            item for item in loop.content if kind_of(item) == "Nonlabel_Do_Stmt"
+        ).items[1]
+        counted = (
+            control.items[1]
+            if control is not None and kind_of(control) == "Loop_Control"
+            else None
+        )
         if not counted or len(counted) != 2 or len(counted[1]) != 2:
             return None
         for bound in counted[1]:
@@ -225,7 +310,11 @@ def _runs(analysis: SourceEffects, routine: Routine, nodes: Sequence[Base]) -> s
             }
             for name in walk(bound, Name):
                 binding = analysis._binding(routine.scope, name)
-                if binding is not None and binding.rank and id(name) not in inquired:
+                if (
+                    binding is not None
+                    and binding.rank
+                    and id(name) not in inquired
+                ):
                     return None
         lower, upper = _text(counted[1][0]), _text(counted[1][1])
         if lower.isdigit() and upper.isdigit() and int(upper) >= int(lower):
@@ -245,22 +334,32 @@ def _statement_form(nodes: Sequence[Base]) -> dict[str, Any]:
     ``leaves`` says that control can leave from inside (RETURN, GOTO, EXIT
     ...), past whatever follows.
     """
-    several = "group" if any(kind_of(node) in _CONSTRUCT_HEADERS for node in nodes) else "statements"
+    several = (
+        "group"
+        if any(kind_of(node) in _CONSTRUCT_HEADERS for node in nodes)
+        else "statements"
+    )
     form: dict[str, Any] = {
         "kind": kind_of(nodes[0]) if len(nodes) == 1 else several,
-        "leaves": any(kind_of(item) in _LEAVING for node in nodes for item in walk(node)),
+        "leaves": any(
+            kind_of(item) in _LEAVING for node in nodes for item in walk(node)
+        ),
     }
     if form["kind"] == "If_Stmt":
         condition, action = nodes[0].items[0], nodes[0].items[1]
         form.update(
             condition=_text(condition),
             action=_text(action),
-            condition_names=sorted({str(name).lower() for name in walk(condition, Name)}),
+            condition_names=sorted(
+                {str(name).lower() for name in walk(condition, Name)}
+            ),
         )
     return form
 
 
-def _structure_fields(analysis: SourceEffects, scope: Scope, node: Base | Sequence[Base]) -> dict[str, ComponentAccess]:
+def _structure_fields(
+    analysis: SourceEffects, scope: Scope, node: Base | Sequence[Base]
+) -> dict[str, ComponentAccess]:
     """The element fields of arrays of derived type that ``node`` reads or writes, by resource."""
     fields: dict[str, ComponentAccess] = {}
     for reference in walk(node, Data_Ref):
@@ -273,8 +372,13 @@ def _structure_fields(analysis: SourceEffects, scope: Scope, node: Base | Sequen
     return fields
 
 
-def _structure_objects(analysis: SourceEffects, scope: Scope, node: Base | Sequence[Base]) -> frozenset[str]:
-    return frozenset(access.root_binding.root for access in _structure_fields(analysis, scope, node).values())
+def _structure_objects(
+    analysis: SourceEffects, scope: Scope, node: Base | Sequence[Base]
+) -> frozenset[str]:
+    return frozenset(
+        access.root_binding.root
+        for access in _structure_fields(analysis, scope, node).values()
+    )
 
 
 class _Accesses(TypedDict):
@@ -285,7 +389,9 @@ class _Accesses(TypedDict):
     written: set[str]
 
 
-def _indirect_writes(analysis: SourceEffects, routine: Routine, loops: Sequence[Base]) -> list[dict[str, Any]]:
+def _indirect_writes(
+    analysis: SourceEffects, routine: Routine, loops: Sequence[Base]
+) -> list[dict[str, Any]]:
     """Arrays written through index values, and what a caller must check before running the nests.
 
     A nest such as ``a(idx(i)) = a(idx(i)) + v(i)`` is independent across
@@ -311,18 +417,36 @@ def _indirect_writes(analysis: SourceEffects, routine: Routine, loops: Sequence[
         forwarded = _forwarded(analysis, routine, loop, computed)
         accesses: dict[str, _Accesses] = {}
         for reference in walk(loop, Part_Ref):
-            if kind_of(reference.parent) == "Data_Ref" and reference.parent.items[0] is reference:
+            if (
+                kind_of(reference.parent) == "Data_Ref"
+                and reference.parent.items[0] is reference
+            ):
                 continue  # objects(i)%field: the element, not an access to a numeric array
             binding = analysis._binding(routine.scope, reference.items[0])
-            if binding is None or not binding.rank or str(binding.dtype).lower().startswith("type"):
+            if (
+                binding is None
+                or not binding.rank
+                or str(binding.dtype).lower().startswith("type")
+            ):
                 continue
-            item = accesses.setdefault(binding.root, {"name": binding.name, "tuples": {}, "written": set()})
-            item["tuples"].setdefault(_text(reference.items[1]).lower(), reference)
+            item = accesses.setdefault(
+                binding.root,
+                {"name": binding.name, "tuples": {}, "written": set()},
+            )
+            item["tuples"].setdefault(
+                _text(reference.items[1]).lower(), reference
+            )
         for statement in walk(loop, Assignment_Stmt):
             target = statement.items[0]
-            binding = analysis._binding(routine.scope, target.items[0]) if kind_of(target) == "Part_Ref" else None
+            binding = (
+                analysis._binding(routine.scope, target.items[0])
+                if kind_of(target) == "Part_Ref"
+                else None
+            )
             if binding is not None and binding.root in accesses:
-                accesses[binding.root]["written"].add(_text(target.items[1]).lower())
+                accesses[binding.root]["written"].add(
+                    _text(target.items[1]).lower()
+                )
         for root, item in accesses.items():
             if not item["written"]:
                 continue
@@ -331,15 +455,30 @@ def _indirect_writes(analysis: SourceEffects, routine: Routine, loops: Sequence[
             for reference in item["tuples"].values():
                 subscripts = children_of(reference.items[1])
                 indexed: dict[str, str] = {}
-                named = {str(name).lower() for part in subscripts for name in walk(part, Name)} & computed
+                named = {
+                    str(name).lower()
+                    for part in subscripts
+                    for name in walk(part, Name)
+                } & computed
                 # A scalar set from index values at the top of the iteration stands for those values.
                 uses_computed |= any(
-                    name not in forwarded or not _after(loop, forwarded[name], reference) for name in named
+                    name not in forwarded
+                    or not _after(loop, forwarded[name], reference)
+                    for name in named
                 )
-                for part in (*subscripts, *(forwarded[name].items[2] for name in named if name in forwarded)):
+                for part in (
+                    *subscripts,
+                    *(
+                        forwarded[name].items[2]
+                        for name in named
+                        if name in forwarded
+                    ),
+                ):
                     indexed.update(
                         (root_, access.binding.name)
-                        for root_, access in _structure_fields(analysis, routine.scope, part).items()
+                        for root_, access in _structure_fields(
+                            analysis, routine.scope, part
+                        ).items()
                     )
                     for inner in walk(part, Part_Ref):
                         index = analysis._binding(routine.scope, inner.items[0])
@@ -347,13 +486,23 @@ def _indirect_writes(analysis: SourceEffects, routine: Routine, loops: Sequence[
                             index is not None
                             and index.rank
                             and not str(index.dtype).lower().startswith("type")
-                            and not (kind_of(inner.parent) == "Data_Ref" and inner.parent.items[0] is inner)
+                            and not (
+                                kind_of(inner.parent) == "Data_Ref"
+                                and inner.parent.items[0] is inner
+                            )
                         ):
                             indexed[index.root] = index.name
                 by_tuple.append((reference, indexed))
-            if not any(indexed for _, indexed in by_tuple) and not uses_computed:
+            if (
+                not any(indexed for _, indexed in by_tuple)
+                and not uses_computed
+            ):
                 continue  # Subscripts of loop variables only: the ordinary dependence proof decides.
-            if uses_computed or not all(indexed for _, indexed in by_tuple) or set(item["tuples"]) != item["written"]:
+            if (
+                uses_computed
+                or not all(indexed for _, indexed in by_tuple)
+                or set(item["tuples"]) != item["written"]
+            ):
                 # A tuple that is only read names elements the check says nothing about.
                 refused.add(root)
                 continue
@@ -363,7 +512,13 @@ def _indirect_writes(analysis: SourceEffects, routine: Routine, loops: Sequence[
                 while node is not None:
                     if kind_of(node) == "Block_Nonlabel_Do_Construct":
                         enclosing.append(
-                            _text(next(part for part in node.content if kind_of(part) == "Nonlabel_Do_Stmt"))
+                            _text(
+                                next(
+                                    part
+                                    for part in node.content
+                                    if kind_of(part) == "Nonlabel_Do_Stmt"
+                                )
+                            )
                         )
                     if node is loop:
                         break
@@ -372,7 +527,10 @@ def _indirect_writes(analysis: SourceEffects, routine: Routine, loops: Sequence[
                     "resource": root,
                     "array": item["name"],
                     "loops": enclosing[::-1],
-                    "indices": [_substituted(_text(part), forwarded) for part in children_of(reference.items[1])],
+                    "indices": [
+                        _substituted(_text(part), forwarded)
+                        for part in children_of(reference.items[1])
+                    ],
                     "index_resources": sorted(indexed),
                 }
                 if requirement not in found.setdefault(root, []):
@@ -385,7 +543,12 @@ def _indirect_writes(analysis: SourceEffects, routine: Routine, loops: Sequence[
     ]
 
 
-def _forwarded(analysis: SourceEffects, routine: Routine, loop: Base, computed: Collection[str]) -> dict[str, Base]:
+def _forwarded(
+    analysis: SourceEffects,
+    routine: Routine,
+    loop: Base,
+    computed: Collection[str],
+) -> dict[str, Base]:
     """Scalars that the body of ``loop`` sets once, at its top level, from values the loop does not change.
 
     Each maps to its assignment. The values are those of loop variables,
@@ -393,33 +556,52 @@ def _forwarded(analysis: SourceEffects, routine: Routine, loop: Base, computed: 
     so the scalar is the same function of the iteration wherever the loop
     reads it after the assignment.
     """
-    body = [item for item in loop.content if kind_of(item) not in {"Nonlabel_Do_Stmt", "End_Do_Stmt", "Comment"}]
+    body = [
+        item
+        for item in loop.content
+        if kind_of(item) not in {"Nonlabel_Do_Stmt", "End_Do_Stmt", "Comment"}
+    ]
     written: set[str] = set()
     for statement in walk(loop, Assignment_Stmt):
         target = statement.items[0]
         while kind_of(target) in {"Part_Ref", "Data_Ref"}:
             target = target.items[0]
-        binding = analysis._binding(routine.scope, target) if kind_of(target) == "Name" else None
+        binding = (
+            analysis._binding(routine.scope, target)
+            if kind_of(target) == "Name"
+            else None
+        )
         if binding is not None and binding.rank:
             written.add(binding.root)
     counts: dict[str, int] = {}
     for statement in walk(loop, Assignment_Stmt):
         if kind_of(statement.items[0]) == "Name":
-            counts[str(statement.items[0]).lower()] = counts.get(str(statement.items[0]).lower(), 0) + 1
+            counts[str(statement.items[0]).lower()] = (
+                counts.get(str(statement.items[0]).lower(), 0) + 1
+            )
     found: dict[str, Base] = {}
     for statement in body:
-        if kind_of(statement) != "Assignment_Stmt" or kind_of(statement.items[0]) != "Name":
+        if (
+            kind_of(statement) != "Assignment_Stmt"
+            or kind_of(statement.items[0]) != "Name"
+        ):
             continue
         name = str(statement.items[0]).lower()
         if counts.get(name) != 1 or any(
-            kind_of(item) in {"Call_Stmt", "Function_Reference"} for item in walk(statement)
+            kind_of(item) in {"Call_Stmt", "Function_Reference"}
+            for item in walk(statement)
         ):
             continue
         others = _other_names(statement.items[2])
-        names = [item for item in walk(statement.items[2], Name) if id(item) not in others]
+        names = [
+            item
+            for item in walk(statement.items[2], Name)
+            if id(item) not in others
+        ]
         values = [analysis._binding(routine.scope, item) for item in names]
         if any(str(item).lower() in computed for item in names) or any(
-            binding is not None and binding.rank and binding.root in written for binding in values
+            binding is not None and binding.rank and binding.root in written
+            for binding in values
         ):
             continue
         found[name] = statement
@@ -433,14 +615,23 @@ def _after(loop: Base, assignment: Base, reference: Base) -> bool:
         node = getattr(node, "parent", None)
     body = list(loop.content)
     return node is not None and any(
-        item is assignment for item in body[: next(position for position, item in enumerate(body) if item is node)]
+        item is assignment
+        for item in body[
+            : next(
+                position for position, item in enumerate(body) if item is node
+            )
+        ]
     )
 
 
 def _substituted(text: str, forwarded: Mapping[str, Base]) -> str:
     """A subscript with each forwarded scalar written as the value it was set to."""
     for name, statement in forwarded.items():
-        text = re.sub(rf"(?i)(?<![\w%]){re.escape(name)}(?!\w)", f"({_text(statement.items[2])})", text)
+        text = re.sub(
+            rf"(?i)(?<![\w%]){re.escape(name)}(?!\w)",
+            f"({_text(statement.items[2])})",
+            text,
+        )
     return text
 
 
@@ -450,7 +641,10 @@ def _other_names(node: Base) -> set[int]:
     for item in walk(node):
         kind = kind_of(item)
         if kind == "Data_Ref":
-            found.update(id(part.items[0] if kind_of(part) == "Part_Ref" else part) for part in item.items[1:])
+            found.update(
+                id(part.items[0] if kind_of(part) == "Part_Ref" else part)
+                for part in item.items[1:]
+            )
         elif kind == "Procedure_Designator":
             found.add(id(item.items[2]))
         elif kind in {"Actual_Arg_Spec", "Component_Spec"}:
@@ -492,34 +686,62 @@ def _bound_procedures(analysis: SourceEffects) -> _BoundProcedures:
                 continue
             header = definition.content[0]
             owner = str(header.items[1]).lower()
-            extended = re.search(r"\bextends\s*\(\s*(\w+)\s*\)", str(header.items[0] or "").lower())
+            extended = re.search(
+                r"\bextends\s*\(\s*(\w+)\s*\)",
+                str(header.items[0] or "").lower(),
+            )
             if extended:
                 parents.setdefault(owner, set()).add(extended[1])
             for binding in walk(definition):
                 if kind_of(binding) == "Generic_Binding":
                     names = binding.items[2]
-                    generics.setdefault((owner, str(binding.items[1]).lower()), set()).update(
-                        str(item).lower() for item in (children_of(names) if kind_of(names) != "Name" else (names,))
+                    generics.setdefault(
+                        (owner, str(binding.items[1]).lower()), set()
+                    ).update(
+                        str(item).lower()
+                        for item in (
+                            children_of(names)
+                            if kind_of(names) != "Name"
+                            else (names,)
+                        )
                     )
                     continue
                 if kind_of(binding) != "Specific_Binding":
                     continue
                 key = owner, str(binding.items[3]).lower()
-                attributes = {item.split("(")[0].strip() for item in str(binding.items[1] or "").lower().split(",")}
+                attributes = {
+                    item.split("(")[0].strip()
+                    for item in str(binding.items[1] or "").lower().split(",")
+                }
                 if "deferred" in attributes:
                     # Its implementations are the bindings of the same name in the extending types.
                     found.setdefault(key, set())
                     continue
-                procedure = module + "::" + str(binding.items[4] or binding.items[3]).lower()
-                known = procedure in analysis.routines or procedure in analysis.numerical_helpers
-                if not known or "pass" in attributes or found.get(key, set()) is None:
+                procedure = (
+                    module
+                    + "::"
+                    + str(binding.items[4] or binding.items[3]).lower()
+                )
+                known = (
+                    procedure in analysis.routines
+                    or procedure in analysis.numerical_helpers
+                )
+                if (
+                    not known
+                    or "pass" in attributes
+                    or found.get(key, set()) is None
+                ):
                     found[key] = None
                 else:
-                    found.setdefault(key, set()).add((procedure, "nopass" not in attributes))
+                    found.setdefault(key, set()).add(
+                        (procedure, "nopass" not in attributes)
+                    )
     return {"specific": found, "generic": generics, "parents": parents}
 
 
-def _reached(analysis: SourceEffects, declared: str | None, name: str) -> set[tuple[str, bool]] | None:
+def _reached(
+    analysis: SourceEffects, declared: str | None, name: str
+) -> set[tuple[str, bool]] | None:
     """What a call through the binding ``name`` of an object declared ``declared`` may reach, or None if unknown.
 
     The object may be of the declared type, where the binding may be inherited
@@ -540,7 +762,11 @@ def _reached(analysis: SourceEffects, declared: str | None, name: str) -> set[tu
         pending = [declared]
         while pending:
             owner = pending.pop()
-            children = [child for child, above in bound["parents"].items() if owner in above and child not in family]
+            children = [
+                child
+                for child, above in bound["parents"].items()
+                if owner in above and child not in family
+            ]
             family.update(children)
             pending += children
         owners &= family
@@ -582,8 +808,16 @@ def _array_uses(
     others: set[int] = set()
 
     def named(node: Base) -> set[str]:
-        found = (analysis._binding(routine.scope, name) for name in walk(node, Name) if id(name) not in others)
-        return {binding.root for binding in found if binding is not None and binding.rank}
+        found = (
+            analysis._binding(routine.scope, name)
+            for name in walk(node, Name)
+            if id(name) not in others
+        )
+        return {
+            binding.root
+            for binding in found
+            if binding is not None and binding.rank
+        }
 
     def component(reference: Base) -> set[str]:
         """The component array that a reference such as ``flow%u(i)`` names, as a set of at most one root."""
@@ -593,36 +827,61 @@ def _array_uses(
             access = component_access(analysis, routine.scope, reference)
         except CompilationError:
             return set()
-        return {access.binding.root} if access is not None and access.binding.rank else set()
+        return (
+            {access.binding.root}
+            if access is not None and access.binding.rank
+            else set()
+        )
 
-    def may_write(procedure: str | None, arguments: Base | None, first: int = 0) -> None:
+    def may_write(
+        procedure: str | None, arguments: Base | None, first: int = 0
+    ) -> None:
         """The arrays among the actual arguments that the called procedure may change.
 
         ``first`` is the position of the first actual argument among the dummies: one
         where the object of a type-bound call is passed ahead of them.
         """
         callee = (
-            analysis.routines.get(procedure) or analysis.numerical_helpers.get(procedure)
+            analysis.routines.get(procedure)
+            or analysis.numerical_helpers.get(procedure)
             if procedure is not None
             else None
         )
-        for position, argument in enumerate(children_of(arguments) if arguments is not None else (), first):
-            keyword = str(argument.items[0]).lower() if kind_of(argument) == "Actual_Arg_Spec" else None
+        for position, argument in enumerate(
+            children_of(arguments) if arguments is not None else (), first
+        ):
+            keyword = (
+                str(argument.items[0]).lower()
+                if kind_of(argument) == "Actual_Arg_Spec"
+                else None
+            )
             value = argument.items[1] if keyword is not None else argument
             formal = None
             if callee is not None:
                 formal = (
                     keyword
                     if keyword is not None
-                    else (callee.arguments[position] if position < len(callee.arguments) else None)
+                    else (
+                        callee.arguments[position]
+                        if position < len(callee.arguments)
+                        else None
+                    )
                 )
-            binding = callee.scope.bindings.get(formal) if callee is not None and formal is not None else None
+            binding = (
+                callee.scope.bindings.get(formal)
+                if callee is not None and formal is not None
+                else None
+            )
             if binding is None or binding.intent != "in":
                 written.update(named(value) | component(value))
 
     def whole_arguments(arguments: Base | None) -> None:
         for argument in children_of(arguments) if arguments is not None else ():
-            value = argument.items[1] if kind_of(argument) == "Actual_Arg_Spec" else argument
+            value = (
+                argument.items[1]
+                if kind_of(argument) == "Actual_Arg_Spec"
+                else argument
+            )
             if kind_of(value) == "Name":
                 passed.add(id(value))
 
@@ -635,13 +894,24 @@ def _array_uses(
                 # Through a type-bound procedure: every procedure bound under the name, if they are known.
                 base = call.items[0].items[0]
                 base = base.items[0] if kind_of(base) == "Part_Ref" else base
-                declared = analysis._binding(routine.scope, base) if kind_of(base) == "Name" else None
                 declared = (
-                    re.fullmatch(r"(?:type|class)\((\w+)\)", (declared.dtype or "").replace(" ", ""))
+                    analysis._binding(routine.scope, base)
+                    if kind_of(base) == "Name"
+                    else None
+                )
+                declared = (
+                    re.fullmatch(
+                        r"(?:type|class)\((\w+)\)",
+                        (declared.dtype or "").replace(" ", ""),
+                    )
                     if declared is not None
                     else None
                 )
-                targets = _reached(analysis, declared[1] if declared else None, str(call.items[0].items[2]).lower())
+                targets = _reached(
+                    analysis,
+                    declared[1] if declared else None,
+                    str(call.items[0].items[2]).lower(),
+                )
                 if not targets:
                     calls.update(("$unresolved", "$opaque"))
                     may_write(None, call.items[1])
@@ -650,12 +920,16 @@ def _array_uses(
                     may_write(procedure, call.items[1], int(object_first))
                 continue
             try:
-                procedure = resolve_original_call(analysis, routine.scope, call).qualified
+                procedure = resolve_original_call(
+                    analysis, routine.scope, call
+                ).qualified
                 calls.add(procedure)
             except CompilationError:
                 procedure = None
                 candidates = analysis._candidates(routine.scope, call.items[0])
-                given = _given_procedures(analysis, routine, str(call.items[0]).lower())
+                given = _given_procedures(
+                    analysis, routine, str(call.items[0]).lower()
+                )
                 if given:
                     # Through a dummy procedure: each procedure that a call of this one gives it.
                     calls.update(given)
@@ -663,11 +937,15 @@ def _array_uses(
                         may_write(item, call.items[1])
                     continue
                 calls.update(candidates or ("$unresolved",))
-                if not candidates and _may_be_ours(analysis, routine, str(call.items[0]).lower()):
+                if not candidates and _may_be_ours(
+                    analysis, routine, str(call.items[0]).lower()
+                ):
                     calls.add("$opaque")
             may_write(procedure, call.items[1])
         for reference in walk(node, Part_Ref):
-            candidates = analysis._candidates(routine.scope, reference.items[0]) or ()
+            candidates = (
+                analysis._candidates(routine.scope, reference.items[0]) or ()
+            )
             if (
                 len(candidates) == 1
                 and candidates[0] in analysis.functions
@@ -695,7 +973,9 @@ def _array_uses(
             and reference.items[1] is not None
             and reference.items[1].items
         }
-        inquired |= {id(allocation.items[0]) for allocation in walk(node, Allocation)}
+        inquired |= {
+            id(allocation.items[0]) for allocation in walk(node, Allocation)
+        }
         for ref in walk(node, Data_Ref):
             if id(ref) in inquired:
                 continue
@@ -703,21 +983,38 @@ def _array_uses(
                 access = component_access(analysis, routine.scope, ref)
             except CompilationError:
                 access = None
-            if access is not None and access.binding.rank and getattr(access.root_binding, "rank", 0) == 0:
+            if (
+                access is not None
+                and access.binding.rank
+                and getattr(access.root_binding, "rank", 0) == 0
+            ):
                 arrays[access.binding.root] = access.binding
                 elsewhere.add(access.binding.root)
         for name in walk(node, Name):
             binding = analysis._binding(routine.scope, name)
-            if binding is not None and binding.rank and id(name) not in inquired and id(name) not in others:
+            if (
+                binding is not None
+                and binding.rank
+                and id(name) not in inquired
+                and id(name) not in others
+            ):
                 arrays[binding.root] = _spelled(binding, name)
                 if id(name) not in passed:
                     elsewhere.add(binding.root)
-    return arrays, calls, elsewhere, written & set(arrays), released & set(arrays)
+    return (
+        arrays,
+        calls,
+        elsewhere,
+        written & set(arrays),
+        released & set(arrays),
+    )
 
 
 def _spelled(binding: Binding, name: Base) -> Binding:
     """The binding under the name the source gives the array here: a USE may have renamed it."""
-    if binding.name.lower() == str(name).lower() or hasattr(binding, "component_object"):
+    if binding.name.lower() == str(name).lower() or hasattr(
+        binding, "component_object"
+    ):
         return binding
     return replace(binding, name=str(name))
 
@@ -731,12 +1028,18 @@ def _may_be_ours(analysis: SourceEffects, routine: Routine, name: str) -> bool:
     """
     if not hasattr(analysis, "procedure_names"):
         analysis.procedure_names = {
-            key.rsplit("::", 1)[-1] for key in (*analysis.routines, *analysis.numerical_helpers)
+            key.rsplit("::", 1)[-1]
+            for key in (*analysis.routines, *analysis.numerical_helpers)
         }
-    return name in routine.scope.procedure_arguments or name in analysis.procedure_names
+    return (
+        name in routine.scope.procedure_arguments
+        or name in analysis.procedure_names
+    )
 
 
-def _given_procedures(analysis: SourceEffects, routine: Routine, name: str) -> tuple[str, ...]:
+def _given_procedures(
+    analysis: SourceEffects, routine: Routine, name: str
+) -> tuple[str, ...]:
     """The procedures a dummy procedure of ``routine`` stands for: what each call of the routine gives it.
 
     The sources are the whole application, so the calls of a procedure are
@@ -745,7 +1048,10 @@ def _given_procedures(analysis: SourceEffects, routine: Routine, name: str) -> t
     of the sources, where no call is found, or where the routine's own name
     is given to another procedure, which may then call it with anything.
     """
-    if name not in routine.arguments or name not in routine.scope.procedure_arguments:
+    if (
+        name not in routine.arguments
+        or name not in routine.scope.procedure_arguments
+    ):
         return ()
     known = getattr(analysis, "given_procedures", None)
     if known is None:
@@ -758,10 +1064,24 @@ def _given_procedures(analysis: SourceEffects, routine: Routine, name: str) -> t
     simple = routine.qualified.rsplit("::", 1)[-1]
     found: set[str] = set()
     for caller in {**analysis.routines, **analysis.numerical_helpers}.values():
-        for call in walk(caller.execution, Call_Stmt) if caller.execution is not None else ():
-            arguments = list(children_of(call.items[1])) if call.items[1] is not None else []
-            if kind_of(call.items[0]) != "Name" or str(call.items[0]).lower() != simple:
-                if any(kind_of(item) == "Name" and str(item).lower() == simple for item in walk(arguments)):
+        for call in (
+            walk(caller.execution, Call_Stmt)
+            if caller.execution is not None
+            else ()
+        ):
+            arguments = (
+                list(children_of(call.items[1]))
+                if call.items[1] is not None
+                else []
+            )
+            if (
+                kind_of(call.items[0]) != "Name"
+                or str(call.items[0]).lower() != simple
+            ):
+                if any(
+                    kind_of(item) == "Name" and str(item).lower() == simple
+                    for item in walk(arguments)
+                ):
                     return ()
                 continue
             targets = analysis._candidates(caller.scope, call.items[0])
@@ -773,14 +1093,30 @@ def _given_procedures(analysis: SourceEffects, routine: Routine, name: str) -> t
                 (
                     item.items[1]
                     for item in arguments
-                    if kind_of(item) == "Actual_Arg_Spec" and str(item.items[0]).lower() == name
+                    if kind_of(item) == "Actual_Arg_Spec"
+                    and str(item.items[0]).lower() == name
                 ),
                 None,
             )
-            plain = [item for item in arguments if kind_of(item) != "Actual_Arg_Spec"]
-            actual = keyword if keyword is not None else plain[position] if position < len(plain) else None
-            given = analysis._candidates(caller.scope, actual) if kind_of(actual) == "Name" else []
-            if len(given) != 1 or str(actual).lower() in caller.scope.procedure_arguments:
+            plain = [
+                item for item in arguments if kind_of(item) != "Actual_Arg_Spec"
+            ]
+            actual = (
+                keyword
+                if keyword is not None
+                else plain[position]
+                if position < len(plain)
+                else None
+            )
+            given = (
+                analysis._candidates(caller.scope, actual)
+                if kind_of(actual) == "Name"
+                else []
+            )
+            if (
+                len(given) != 1
+                or str(actual).lower() in caller.scope.procedure_arguments
+            ):
                 return ()
             found.add(given[0])
     known[key] = tuple(sorted(found))
@@ -827,7 +1163,9 @@ def _host_procedures(
     def scan(name: str) -> _HostRecord | None:
         if name in records:
             return records[name]
-        routine = analysis.routines.get(name) or analysis.numerical_helpers.get(name)
+        routine = analysis.routines.get(name) or analysis.numerical_helpers.get(
+            name
+        )
         if name in selected or routine is None or routine.execution is None:
             return None
         arrays: dict[str, Binding]
@@ -840,17 +1178,27 @@ def _host_procedures(
                 analysis, routine, tuple(children_of(routine.execution))
             )
         except CompilationError:
-            arrays, calls, elsewhere, written, released = {}, {"$opaque"}, set(), set(), set()
+            arrays, calls, elsewhere, written, released = (
+                {},
+                {"$opaque"},
+                set(),
+                set(),
+                set(),
+            )
         outside: dict[str, _Outside] = {}
         for root, binding in arrays.items():
             entity = root.rsplit("::", 1)[-1]
-            own = root.startswith(name + "::") or (root.startswith("argument::") and entity in routine.arguments)
+            own = root.startswith(name + "::") or (
+                root.startswith("argument::") and entity in routine.arguments
+            )
             if own:
                 continue
             module = root.split("::", 1)[0]
             host = (
                 None
-                if root.count("::") == 1 and module in analysis.modules and "%" not in root
+                if root.count("::") == 1
+                and module in analysis.modules
+                and "%" not in root
                 else name.rsplit("::", 1)[0]
             )
             outside[root] = {
@@ -895,7 +1243,9 @@ _PLAIN = {
 }
 
 
-def _fixed_elements(analysis: SourceEffects, routine: Routine, nodes: Sequence[Base]) -> dict[str, list[Base]]:
+def _fixed_elements(
+    analysis: SourceEffects, routine: Routine, nodes: Sequence[Base]
+) -> dict[str, list[Base]]:
     """Elements of arrays that nests only read, at subscripts that stay the same while the nests run.
 
     Such an element is one value for the whole entry: the call can read it on
@@ -909,7 +1259,9 @@ def _fixed_elements(analysis: SourceEffects, routine: Routine, nodes: Sequence[B
     optional). Returns the references, grouped by array resource.
     """
     try:
-        arrays, _calls, _elsewhere, written, released = _array_uses(analysis, routine, nodes)
+        arrays, _calls, _elsewhere, written, released = _array_uses(
+            analysis, routine, nodes
+        )
     except CompilationError:
         return {}
     assigned: set[str | None] = set()
@@ -928,20 +1280,27 @@ def _fixed_elements(analysis: SourceEffects, routine: Routine, nodes: Sequence[B
     for node in nodes:
         for reference in walk(node, Part_Ref):
             binding = (
-                analysis._binding(routine.scope, reference.items[0]) if kind_of(reference.items[0]) == "Name" else None
+                analysis._binding(routine.scope, reference.items[0])
+                if kind_of(reference.items[0]) == "Name"
+                else None
             )
             if binding is None or not binding.rank:
                 continue
             root = binding.root
             subscripts = reference.items[1]
-            parts = list(children_of(subscripts)) if kind_of(subscripts) == "Section_Subscript_List" else [subscripts]
+            parts = (
+                list(children_of(subscripts))
+                if kind_of(subscripts) == "Section_Subscript_List"
+                else [subscripts]
+            )
             fixed = len(parts) == binding.rank and all(
                 kind_of(item) in _PLAIN
                 and (
                     kind_of(item) != "Name"
                     or (
                         str(item).lower() not in assigned
-                        and (scalar := analysis._binding(routine.scope, item)) is not None
+                        and (scalar := analysis._binding(routine.scope, item))
+                        is not None
                         and not scalar.rank
                         and scalar.dtype == "integer"
                     )
@@ -957,11 +1316,16 @@ def _fixed_elements(analysis: SourceEffects, routine: Routine, nodes: Sequence[B
                 guarded.setdefault(root, []).append(reference)
             elif fixed and above is not None:
                 found.setdefault(root, []).append(reference)
-                reached.setdefault(root, set()).add(_text(reference).lower().replace(" ", ""))
+                reached.setdefault(root, set()).add(
+                    _text(reference).lower().replace(" ", "")
+                )
             else:
                 refused.add(root)
     for root, references in guarded.items():
-        if all(_text(reference).lower().replace(" ", "") in reached.get(root, ()) for reference in references):
+        if all(
+            _text(reference).lower().replace(" ", "") in reached.get(root, ())
+            for reference in references
+        ):
             found[root] += references
         else:
             refused.add(root)
@@ -979,7 +1343,8 @@ def _fixed_elements(analysis: SourceEffects, routine: Routine, nodes: Sequence[B
             1
             for node in nodes
             for name in walk(node, Name)
-            if (seen := analysis._binding(routine.scope, name)) is not None and seen.root == root
+            if (seen := analysis._binding(routine.scope, name)) is not None
+            and seen.root == root
         )
         == len(references)
     }
@@ -995,13 +1360,17 @@ def _with(held: Any, old: Base, new: Base) -> Any:
         return new
     if isinstance(held, (tuple, list)):
         parts = [_with(part, old, new) for part in held]
-        if any(part is not before for part, before in zip(parts, held, strict=True)):
+        if any(
+            part is not before for part, before in zip(parts, held, strict=True)
+        ):
             return type(held)(parts)
     return held
 
 
 def _as_values(
-    analysis: SourceEffects, routine: Routine, elements: Mapping[str, Sequence[Base]]
+    analysis: SourceEffects,
+    routine: Routine,
+    elements: Mapping[str, Sequence[Base]],
 ) -> tuple[Callable[[], None], dict[str, str]]:
     """Put a scalar in place of each of the ``elements`` in the parse tree; returns how to undo it, and the scalars.
 
@@ -1016,22 +1385,34 @@ def _as_values(
     for _root, references in sorted(elements.items()):
         for reference in references:
             text = _text(reference)
-            name = texts.setdefault(text.lower().replace(" ", ""), f"fort_fixed_{len(texts) + 1}")
+            name = texts.setdefault(
+                text.lower().replace(" ", ""), f"fort_fixed_{len(texts) + 1}"
+            )
             binding = analysis._binding(routine.scope, reference.items[0])
             routine.scope.bindings[name] = Binding(
-                name, routine.qualified + "::" + name, binding.dtype, binding.kind, 0
+                name,
+                routine.qualified + "::" + name,
+                binding.dtype,
+                binding.kind,
+                0,
             )
             values[routine.qualified + "::" + name] = text
             parent, new = reference.parent, Name(name)
             new.parent = parent
             items = getattr(parent, "items", None)
-            replaced = _with(items, reference, new) if isinstance(items, tuple) else items
+            replaced = (
+                _with(items, reference, new)
+                if isinstance(items, tuple)
+                else items
+            )
             if replaced is not items:
                 parent.items = replaced
                 changes.append((parent, "items", items))
             else:
                 before = list(parent.content)
-                parent.content[:] = [new if item is reference else item for item in before]
+                parent.content[:] = [
+                    new if item is reference else item for item in before
+                ]
                 changes.append((parent, "content", before))
 
     def undo() -> None:
@@ -1046,7 +1427,9 @@ def _as_values(
     return undo, values
 
 
-def _readable(analysis: SourceEffects, routine: Routine, parameter: Parameter) -> bool:
+def _readable(
+    analysis: SourceEffects, routine: Routine, parameter: Parameter
+) -> bool:
     """Whether a scalar input can be read wherever its nest is reached, whatever the nest then does with it.
 
     A scalar that only a branch of a nest uses may be undefined where no
@@ -1055,7 +1438,11 @@ def _readable(analysis: SourceEffects, routine: Routine, parameter: Parameter) -
     allocatable scalar may not be; pointers and optional arguments are no
     inputs of a nest at all. A component is not looked into.
     """
-    if parameter.rank or parameter.lower_bound_dimension is not None or "%" in parameter.resource:
+    if (
+        parameter.rank
+        or parameter.lower_bound_dimension is not None
+        or "%" in parameter.resource
+    ):
         return False
     if parameter.resource.endswith(")"):
         # An element of a short local array whose values the entry takes one by one: it is always there.
@@ -1072,7 +1459,14 @@ def _readable(analysis: SourceEffects, routine: Routine, parameter: Parameter) -
 
 # Statements that divide the statements of one construct into branches.
 _BRANCHES = frozenset(
-    {"Else_If_Stmt", "Else_Stmt", "Case_Stmt", "Type_Guard_Stmt", "Masked_Elsewhere_Stmt", "Elsewhere_Stmt"}
+    {
+        "Else_If_Stmt",
+        "Else_Stmt",
+        "Case_Stmt",
+        "Type_Guard_Stmt",
+        "Masked_Elsewhere_Stmt",
+        "Elsewhere_Stmt",
+    }
 )
 
 
@@ -1083,8 +1477,15 @@ def _leaves(nodes: Iterable[Base]) -> bool:
         kind = kind_of(node)
         if kind in {"Exit_Stmt", "Cycle_Stmt"}:
             return not loops or children_of(node)[1] is not None
-        loops += kind == "Block_Nonlabel_Do_Construct" or kind == "Block_Label_Do_Construct"
-        return any(left(item, loops) for item in children_of(node) if isinstance(item, Base))
+        loops += (
+            kind == "Block_Nonlabel_Do_Construct"
+            or kind == "Block_Label_Do_Construct"
+        )
+        return any(
+            left(item, loops)
+            for item in children_of(node)
+            if isinstance(item, Base)
+        )
 
     return any(left(node, 0) for node in nodes)
 
@@ -1098,7 +1499,9 @@ def _paired(allocations: Sequence[Base], deallocations: Sequence[Base]) -> bool:
     """
     if not allocations or len(allocations) != len(deallocations):
         return False
-    ordered = sorted([*allocations, *deallocations], key=lambda item: statement_span(item)[0])
+    ordered = sorted(
+        [*allocations, *deallocations], key=lambda item: statement_span(item)[0]
+    )
     for first, second in zip(ordered[::2], ordered[1::2], strict=True):
         if (
             kind_of(first) != "Allocate_Stmt"
@@ -1108,16 +1511,21 @@ def _paired(allocations: Sequence[Base], deallocations: Sequence[Base]) -> bool:
             return False
         siblings = list(children_of(first.parent))
         between = siblings[
-            next(index for index, item in enumerate(siblings) if item is first) + 1 : next(
+            next(index for index, item in enumerate(siblings) if item is first)
+            + 1 : next(
                 index for index, item in enumerate(siblings) if item is second
             )
         ]
-        if any(kind_of(item) in _BRANCHES for item in between) or _leaves(between):
+        if any(kind_of(item) in _BRANCHES for item in between) or _leaves(
+            between
+        ):
             return False
     return True
 
 
-def _temporaries(analysis: SourceEffects, routine: Routine, procedure: str) -> list[dict[str, Any]]:
+def _temporaries(
+    analysis: SourceEffects, routine: Routine, procedure: str
+) -> list[dict[str, Any]]:
     """The temporary arrays of a procedure: locals that its own statements allocate and deallocate in pairs.
 
     Between the two statements of a pair such an array belongs to one call,
@@ -1134,11 +1542,18 @@ def _temporaries(analysis: SourceEffects, routine: Routine, procedure: str) -> l
     """
     node = routine.scope.node
     execution = routine.execution
-    if any(kind_of(item) in {"Return_Stmt", "Goto_Stmt", "Computed_Goto_Stmt"} for item in walk(execution)):
+    if any(
+        kind_of(item) in {"Return_Stmt", "Goto_Stmt", "Computed_Goto_Stmt"}
+        for item in walk(execution)
+    ):
         return []
     # What the internal procedures name of this one's: not what they declare themselves.
     inner: set[str] = set()
-    for part in (item for item in children_of(node) if kind_of(item) == "Internal_Subprogram_Part"):
+    for part in (
+        item
+        for item in children_of(node)
+        if kind_of(item) == "Internal_Subprogram_Part"
+    ):
         for internal in children_of(part):
             own = {
                 str(entity.items[0]).lower()
@@ -1150,16 +1565,21 @@ def _temporaries(analysis: SourceEffects, routine: Routine, procedure: str) -> l
         name: binding
         for name, binding in routine.scope.bindings.items()
         if binding.rank == 3
-        and (binding.dtype, binding.kind) in {("real", 4), ("real", 8), ("integer", 4)}
+        and (binding.dtype, binding.kind)
+        in {("real", 4), ("real", 8), ("integer", 4)}
         and binding.intent is None
         and "allocatable" in binding.attributes
-        and not binding.attributes & {"save", "pointer", "target", "optional", "parameter"}
+        and not binding.attributes
+        & {"save", "pointer", "target", "optional", "parameter"}
         and name not in routine.arguments
         and name not in inner
     }
     if not candidates:
         return []
-    statements: dict[str, dict[str, list[Base]]] = {"Allocate_Stmt": {}, "Deallocate_Stmt": {}}
+    statements: dict[str, dict[str, list[Base]]] = {
+        "Allocate_Stmt": {},
+        "Deallocate_Stmt": {},
+    }
     allowed: set[int] = set()
     refused: set[str] = set()
     for statement in walk(execution, (Allocate_Stmt, Deallocate_Stmt)):
@@ -1170,13 +1590,23 @@ def _temporaries(analysis: SourceEffects, routine: Routine, procedure: str) -> l
             plain = (
                 statement.items[0] is None
                 and statement.items[2] is None
-                and all(item.items[1] is not None and len(children_of(item.items[1])) == 3 for item in objects)
+                and all(
+                    item.items[1] is not None
+                    and len(children_of(item.items[1])) == 3
+                    for item in objects
+                )
             )
         else:
             listed = statement.items[0]
-            parts = [listed] if kind_of(listed) == "Name" else list(children_of(listed))
+            parts = (
+                [listed]
+                if kind_of(listed) == "Name"
+                else list(children_of(listed))
+            )
             named = [str(item).lower() for item in parts]
-            plain = statement.items[1] is None and all(kind_of(item) == "Name" for item in parts)
+            plain = statement.items[1] is None and all(
+                kind_of(item) == "Name" for item in parts
+            )
         mine = [name for name in named if name in candidates]
         if not mine:
             continue
@@ -1190,16 +1620,32 @@ def _temporaries(analysis: SourceEffects, routine: Routine, procedure: str) -> l
     for reference in walk(execution, Part_Ref):
         allowed.add(id(reference.items[0]))
     for reference in walk(execution, Intrinsic_Function_Reference):
-        if str(reference.items[0]).lower() in {"lbound", "ubound", "size", "shape"} and reference.items[1] is not None:
-            allowed.update(id(item) for item in children_of(reference.items[1])[:1])
+        if (
+            str(reference.items[0]).lower()
+            in {"lbound", "ubound", "size", "shape"}
+            and reference.items[1] is not None
+        ):
+            allowed.update(
+                id(item) for item in children_of(reference.items[1])[:1]
+            )
     for call in walk(execution, Call_Stmt):
         try:
             callee = resolve_original_call(analysis, routine.scope, call)
         except CompilationError:
             callee = None
-        for position, argument in enumerate(children_of(call.items[1]) if call.items[1] is not None else ()):
-            formal = callee.arguments[position] if callee is not None and position < len(callee.arguments) else None
-            binding = callee.scope.bindings.get(formal) if callee is not None and formal is not None else None
+        for position, argument in enumerate(
+            children_of(call.items[1]) if call.items[1] is not None else ()
+        ):
+            formal = (
+                callee.arguments[position]
+                if callee is not None and position < len(callee.arguments)
+                else None
+            )
+            binding = (
+                callee.scope.bindings.get(formal)
+                if callee is not None and formal is not None
+                else None
+            )
             if (
                 kind_of(argument) == "Name"
                 and binding is not None
@@ -1223,8 +1669,12 @@ def _temporaries(analysis: SourceEffects, routine: Routine, procedure: str) -> l
                 "name": binding.name,
                 "resource": binding.root,
                 "kind": binding.kind,
-                "allocate": [list(statement_span(item)) for item in allocations],
-                "deallocate": [list(statement_span(item)) for item in deallocations],
+                "allocate": [
+                    list(statement_span(item)) for item in allocations
+                ],
+                "deallocate": [
+                    list(statement_span(item)) for item in deallocations
+                ],
             }
         )
     # Arrays that share a statement go together or not at all.
@@ -1246,7 +1696,9 @@ def host_statement_id(procedure: str, text: str) -> str:
     return sha256((procedure + "\n" + text).encode()).hexdigest()[:16]
 
 
-def _resolve_procedures(analysis: SourceEffects, procedures: Iterable[str] | None) -> list[str]:
+def _resolve_procedures(
+    analysis: SourceEffects, procedures: Iterable[str] | None
+) -> list[str]:
     available = sorted(analysis.routines)
     if procedures is None:
         return available
@@ -1257,27 +1709,36 @@ def _resolve_procedures(analysis: SourceEffects, procedures: Iterable[str] | Non
         if any(ch in pattern for ch in "*?["):
             matches = [name for name in available if fnmatchcase(name, pattern)]
             if not matches:
-                raise CompilationError("Resident procedure pattern matched no routines: " + spec)
+                raise CompilationError(
+                    "Resident procedure pattern matched no routines: " + spec
+                )
             for name in matches:
                 if name not in seen:
                     seen.add(name)
                     selected.append(name)
         else:
             if pattern not in analysis.routines:
-                raise CompilationError("Resident procedure is unavailable: " + spec)
+                raise CompilationError(
+                    "Resident procedure is unavailable: " + spec
+                )
             if pattern not in seen:
                 seen.add(pattern)
                 selected.append(pattern)
     return selected
 
 
-def _alternative(outer: Sequence[tuple[int, int]]) -> dict[str, list[list[int]]]:
+def _alternative(
+    outer: Sequence[tuple[int, int]],
+) -> dict[str, list[list[int]]]:
     """Marks what is used only where the loops of the given spans did not compile as entries."""
     return {"alternative_of": [list(span) for span in outer]} if outer else {}
 
 
 def _touched(
-    arrays: Mapping[str, Binding], written: Collection[str], released: Collection[str], elsewhere: Collection[str]
+    arrays: Mapping[str, Binding],
+    written: Collection[str],
+    released: Collection[str],
+    elsewhere: Collection[str],
 ) -> list[dict[str, Any]]:
     return [
         {
@@ -1290,8 +1751,14 @@ def _touched(
             # All the code does with the array is pass it whole to procedures.
             "handed": root not in elsewhere,
             # What must hold for the array to exist when the statements start.
-            "exists": sorted(_EXISTS[name] for name in binding.attributes if name in _EXISTS),
-            "access": "release" if root in released else "write" if root in written else "read",
+            "exists": sorted(
+                _EXISTS[name] for name in binding.attributes if name in _EXISTS
+            ),
+            "access": "release"
+            if root in released
+            else "write"
+            if root in written
+            else "read",
         }
         for root, binding in sorted(arrays.items())
     ]
@@ -1321,17 +1788,33 @@ class _ProcedureExport:
         procedure: str,
         splitting: Collection[tuple[int, int]] | None = None,
     ) -> None:
-        self.analysis, self.directory, self.host_procedure = analysis, directory, host_procedure
-        self.procedure, self.routine, self.splitting = procedure, analysis.routines[procedure], splitting
+        self.analysis, self.directory, self.host_procedure = (
+            analysis,
+            directory,
+            host_procedure,
+        )
+        self.procedure, self.routine, self.splitting = (
+            procedure,
+            analysis.routines[procedure],
+            splitting,
+        )
         self.entries, self.rejected, self.host_statements = [], [], []
         # The procedure's tree changes only for the while that _as_values passes elements as values.
         self.spans, self.context = Spans(), {}
         self.scan(tuple(children_of(self.routine.execution)))
 
-    def emit(self, nodes: Sequence[Base], sequence: Sequence[Base], outer: _Outer = ()) -> None:
+    def emit(
+        self,
+        nodes: Sequence[Base],
+        sequence: Sequence[Base],
+        outer: _Outer = (),
+    ) -> None:
         if len(nodes) > 1:
             # Nests over different arrays of derived type bind, and are skipped when empty, separately.
-            objects = [_structure_objects(self.analysis, self.routine.scope, node) for node in nodes]
+            objects = [
+                _structure_objects(self.analysis, self.routine.scope, node)
+                for node in nodes
+            ]
             if len(set(objects)) > 1:
                 start = 0
                 for index in range(1, len(nodes) + 1):
@@ -1343,8 +1826,16 @@ class _ProcedureExport:
         last = max(self.spans(node)[1] for node in nodes)
         # Grouping can peel directive prefixes. Recover the actual
         # source nodes instead of supplying manufactured syntax.
-        selected = tuple(node for node in sequence if first <= self.spans(node)[0] and self.spans(node)[1] <= last)
-        loops = [node for node in nodes if kind_of(node) == "Block_Nonlabel_Do_Construct"]
+        selected = tuple(
+            node
+            for node in sequence
+            if first <= self.spans(node)[0] and self.spans(node)[1] <= last
+        )
+        loops = [
+            node
+            for node in nodes
+            if kind_of(node) == "Block_Nonlabel_Do_Construct"
+        ]
         if self.splitting is not None:
             if (first, last) in self.splitting and len(loops) > 1:
                 for node in loops:
@@ -1353,10 +1844,16 @@ class _ProcedureExport:
             if not outer:
                 return
         # Elements that are one value for the whole entry are read at the call and passed as scalars.
-        fixed = _fixed_elements(self.analysis, self.routine, selected) if len(loops) == len(nodes) else {}
+        fixed = (
+            _fixed_elements(self.analysis, self.routine, selected)
+            if len(loops) == len(nodes)
+            else {}
+        )
         undo, values = _as_values(self.analysis, self.routine, fixed)
         try:
-            surroundings = original_region_context(self.routine, selected, self.context)
+            surroundings = original_region_context(
+                self.routine, selected, self.context
+            )
             extracted = extract_region(
                 self.analysis,
                 self.routine,
@@ -1373,7 +1870,8 @@ class _ProcedureExport:
             readable = sorted(
                 parameter.name
                 for parameter in extracted.parameters
-                if parameter.resource in evaluated or _readable(self.analysis, self.routine, parameter)
+                if parameter.resource in evaluated
+                or _readable(self.analysis, self.routine, parameter)
             )
         except CompilationError as error:
             undo()
@@ -1401,7 +1899,10 @@ class _ProcedureExport:
             )
             return
         undo()
-        arrays_named = {root: str(references[0].items[0]) for root, references in fixed.items()}
+        arrays_named = {
+            root: str(references[0].items[0])
+            for root, references in fixed.items()
+        }
         structures: list[dict[str, str]] = []
         # Variables that a USE renamed: the call names them as the nests do. An element passed as a
         # value is named as the nests write it.
@@ -1409,10 +1910,20 @@ class _ProcedureExport:
         for node in nodes:
             for name in walk(node, Name):
                 binding = self.analysis._binding(self.routine.scope, name)
-                if binding is not None and _spelled(binding, name) is not binding:
+                if (
+                    binding is not None
+                    and _spelled(binding, name) is not binding
+                ):
                     spelled[binding.root] = str(name)
-        for root in sorted(_structure_objects(self.analysis, self.routine.scope, nodes)):
-            structures.append({"name": spelled.get(root, root.rsplit("::", 1)[-1]), "resource": root})
+        for root in sorted(
+            _structure_objects(self.analysis, self.routine.scope, nodes)
+        ):
+            structures.append(
+                {
+                    "name": spelled.get(root, root.rsplit("::", 1)[-1]),
+                    "resource": root,
+                }
+            )
         runs = _runs(self.analysis, self.routine, nodes)
         self.entries.append(
             {
@@ -1420,9 +1931,13 @@ class _ProcedureExport:
                 "source": str(self.routine.scope.path),
                 "input_path": str(path.resolve()),
                 **public,
-                "source_loop_spans": [list(statement_span(node)) for node in loops],
+                "source_loop_spans": [
+                    list(statement_span(node)) for node in loops
+                ],
                 "structures": structures,
-                "injective": _indirect_writes(self.analysis, self.routine, loops),
+                "injective": _indirect_writes(
+                    self.analysis, self.routine, loops
+                ),
                 # For the case that the entry does not compile and the nests stay host code.
                 "host_code": self.host_code(nodes),
                 # Where no nest has an iteration, there is nothing to bind and nothing to launch.
@@ -1430,7 +1945,14 @@ class _ProcedureExport:
                 **({"spelled": spelled} if spelled else {}),
                 # Arrays whose elements the call reads on the host: their values must be there.
                 **(
-                    {"observed": sorted({*(arrays_named[root] for root in fixed), *extracted.valued})}
+                    {
+                        "observed": sorted(
+                            {
+                                *(arrays_named[root] for root in fixed),
+                                *extracted.valued,
+                            }
+                        )
+                    }
                     if fixed or extracted.valued
                     else {}
                 ),
@@ -1445,10 +1967,17 @@ class _ProcedureExport:
             self.within(nodes[0], (*outer, (first, last)))
 
     def within(self, loop: Base, outer: _Outer) -> None:
-        statement = next(item for item in loop.content if kind_of(item) == "Nonlabel_Do_Stmt")
+        statement = next(
+            item for item in loop.content if kind_of(item) == "Nonlabel_Do_Stmt"
+        )
         self.host((statement,), False, outer)
         self.scan(
-            tuple(item for item in children_of(loop) if kind_of(item) not in {"Nonlabel_Do_Stmt", "End_Do_Stmt"}), outer
+            tuple(
+                item
+                for item in children_of(loop)
+                if kind_of(item) not in {"Nonlabel_Do_Stmt", "End_Do_Stmt"}
+            ),
+            outer,
         )
 
     def uses(self, nodes: Sequence[Base]) -> dict[str, Any]:
@@ -1461,7 +1990,9 @@ class _ProcedureExport:
         name here, or as ``unnameable``. Which of them count is decided
         where the selected and the kept arrays are known.
         """
-        arrays, calls, elsewhere, written, released = _array_uses(self.analysis, self.routine, nodes)
+        arrays, calls, elsewhere, written, released = _array_uses(
+            self.analysis, self.routine, nodes
+        )
         found: dict[str, Binding] = {}
         pending = sorted(calls)
         seen: set[str] = set()
@@ -1474,7 +2005,9 @@ class _ProcedureExport:
             pending += record["calls"]
             for root, item in record["outside"].items():
                 # A variable of another procedure is that procedure's business.
-                if item["host"] is None or (self.procedure + "::").startswith(item["host"] + "::"):
+                if item["host"] is None or (self.procedure + "::").startswith(
+                    item["host"] + "::"
+                ):
                     found[root] = item["binding"]
         reached: list[dict[str, Any]] = []
         for root, binding in sorted(found.items()):
@@ -1489,7 +2022,11 @@ class _ProcedureExport:
                 "rank": binding.rank,
                 "field": False,
                 "handed": False,
-                "exists": sorted(_EXISTS[name] for name in binding.attributes if name in _EXISTS),
+                "exists": sorted(
+                    _EXISTS[name]
+                    for name in binding.attributes
+                    if name in _EXISTS
+                ),
             }
             if root in arrays:
                 item["name"] = arrays[root].name
@@ -1499,11 +2036,15 @@ class _ProcedureExport:
                 module in self.analysis.modules
                 and root.count("::") == 1
                 and not self.procedure.startswith(module + "::")
-                and self.analysis._exported(self.analysis.modules[module], entity)
+                and self.analysis._exported(
+                    self.analysis.modules[module], entity
+                )
             ):
                 alias = f"fort_{module}_{entity}"
                 item.update(
-                    name=alias if len(alias) <= 63 else "fort_" + sha256(root.encode()).hexdigest()[:16],
+                    name=alias
+                    if len(alias) <= 63
+                    else "fort_" + sha256(root.encode()).hexdigest()[:16],
                     use=[module, entity],
                 )
             else:
@@ -1523,12 +2064,18 @@ class _ProcedureExport:
             return {
                 **self.uses(nodes),
                 **_statement_form(nodes),
-                **({"runs": runs} if (runs := _runs(self.analysis, self.routine, nodes)) else {}),
+                **(
+                    {"runs": runs}
+                    if (runs := _runs(self.analysis, self.routine, nodes))
+                    else {}
+                ),
             }
         except CompilationError:
             return {}
 
-    def host(self, nodes: Sequence[Base], acknowledged: bool, outer: _Outer = ()) -> None:
+    def host(
+        self, nodes: Sequence[Base], acknowledged: bool, outer: _Outer = ()
+    ) -> None:
         """Record host code that touches arrays: it runs beside entries that may hold newer values."""
         if self.splitting is not None and not outer:
             return
@@ -1557,19 +2104,40 @@ class _ProcedureExport:
         for group in _entry_groups(sequence, follows):
             nodes = tuple(group) if isinstance(group, tuple) else (group,)
             carries = any(
-                is_residency_directive(item) for node in nodes for item in walk(node) if kind_of(item) == "Comment"
+                is_residency_directive(item)
+                for node in nodes
+                for item in walk(node)
+                if kind_of(item) == "Comment"
             )
-            if len(nodes) == 1 and kind_of(nodes[0]) in {"If_Construct", "Associate_Construct", "Block_Construct"}:
+            if len(nodes) == 1 and kind_of(nodes[0]) in {
+                "If_Construct",
+                "Associate_Construct",
+                "Block_Construct",
+            }:
                 # The construct's own statements (its conditions, selectors) are host code as well.
                 self.host(
-                    tuple(item for item in nodes[0].content if kind_of(item) in _CONSTRUCT_HEADERS),
+                    tuple(
+                        item
+                        for item in nodes[0].content
+                        if kind_of(item) in _CONSTRUCT_HEADERS
+                    ),
                     id(nodes[0]) in follows or carries,
                     outer,
                 )
                 self.scan(tuple(children_of(nodes[0])), outer)
-            elif any(kind_of(node) == "Block_Nonlabel_Do_Construct" for node in nodes) and not carries:
+            elif (
+                any(
+                    kind_of(node) == "Block_Nonlabel_Do_Construct"
+                    for node in nodes
+                )
+                and not carries
+            ):
                 self.emit(nodes, sequence, outer)
-            elif len(nodes) == 1 and kind_of(nodes[0]) == "Block_Nonlabel_Do_Construct" and _around_nests(nodes[0]):
+            elif (
+                len(nodes) == 1
+                and kind_of(nodes[0]) == "Block_Nonlabel_Do_Construct"
+                and _around_nests(nodes[0])
+            ):
                 # A loop around nests, with directives between them: the host runs it.
                 self.within(nodes[0], outer)
             else:
@@ -1577,7 +2145,9 @@ class _ProcedureExport:
                 self.host(nodes, id(nodes[0]) in follows or carries, outer)
 
 
-def export_resident_entries(paths: Iterable[Path], procedures: Sequence[str] | None, directory: Path) -> dict[str, Any]:
+def export_resident_entries(
+    paths: Iterable[Path], procedures: Sequence[str] | None, directory: Path
+) -> dict[str, Any]:
     """Export resident numerical entries for explicit procedures or glob patterns.
 
     Besides ``entries`` and ``rejected``, the result lists ``host_statements``:
@@ -1607,7 +2177,11 @@ def export_resident_entries(paths: Iterable[Path], procedures: Sequence[str] | N
             {
                 match.group(1)
                 for name in procedures or ()
-                if (match := re.match(r"(\$program::[a-z][a-z0-9_]*)(?:::|$)", name.lower()))
+                if (
+                    match := re.match(
+                        r"(\$program::[a-z][a-z0-9_]*)(?:::|$)", name.lower()
+                    )
+                )
             }
         )
     )
@@ -1622,7 +2196,11 @@ def export_resident_entries(paths: Iterable[Path], procedures: Sequence[str] | N
     for name in programs:
         routine = analysis.routines.get(name)
         if routine is not None:
-            routine.issues[:] = [issue for issue in routine.issues if not issue.startswith("original program frame")]
+            routine.issues[:] = [
+                issue
+                for issue in routine.issues
+                if not issue.startswith("original program frame")
+            ]
             # A scalar of the frame is working storage of its nests like a procedure's local: nothing
             # returns to find it changed, and a later read in the frame is seen by the liveness check.
             for binding in routine.scope.bindings.values():
@@ -1631,18 +2209,32 @@ def export_resident_entries(paths: Iterable[Path], procedures: Sequence[str] | N
     directory.mkdir(parents=True, exist_ok=False)
     resolved_procedures = _resolve_procedures(analysis, procedures)
     temporaries: list[dict[str, Any]] = []
-    host_procedure, host_procedures = _host_procedures(analysis, set(resolved_procedures))
+    host_procedure, host_procedures = _host_procedures(
+        analysis, set(resolved_procedures)
+    )
     exports: list[_ProcedureExport] = []
     for procedure in resolved_procedures:
-        exports.append(_ProcedureExport(analysis, directory, host_procedure, procedure))
-        temporaries += _temporaries(analysis, analysis.routines[procedure], procedure)
+        exports.append(
+            _ProcedureExport(analysis, directory, host_procedure, procedure)
+        )
+        temporaries += _temporaries(
+            analysis, analysis.routines[procedure], procedure
+        )
     entries = [item for export in exports for item in export.entries]
     rejected = [item for export in exports for item in export.rejected]
-    host_statements = [item for export in exports for item in export.host_statements]
+    host_statements = [
+        item for export in exports for item in export.host_statements
+    ]
 
     def retry(procedure: str, first: int, last: int) -> dict[str, Any]:
         """The nests of a span that was exported as one entry, each as an entry of its own."""
-        export = _ProcedureExport(analysis, directory, host_procedure, procedure, splitting={(first, last)})
+        export = _ProcedureExport(
+            analysis,
+            directory,
+            host_procedure,
+            procedure,
+            splitting={(first, last)},
+        )
         return {
             "source_inputs": analysis.sources,
             "entries": export.entries,
@@ -1663,7 +2255,11 @@ def export_resident_entries(paths: Iterable[Path], procedures: Sequence[str] | N
             name: {
                 **record,
                 "outside": {
-                    root: {key: value for key, value in item.items() if key != "binding"}
+                    root: {
+                        key: value
+                        for key, value in item.items()
+                        if key != "binding"
+                    }
                     for root, item in record["outside"].items()
                 },
             }
@@ -1672,7 +2268,9 @@ def export_resident_entries(paths: Iterable[Path], procedures: Sequence[str] | N
     }
 
 
-def pass_scalars_by_value(extracted: Mapping[str, Any], directory: Path) -> dict[str, Any]:
+def pass_scalars_by_value(
+    extracted: Mapping[str, Any], directory: Path
+) -> dict[str, Any]:
     """Rewrite exported entries so that the scalar inputs that can be read early are passed by VALUE.
 
     Those are the lower bounds of the bound arrays, which the caller evaluates
@@ -1690,7 +2288,9 @@ def pass_scalars_by_value(extracted: Mapping[str, Any], directory: Path) -> dict
     entries: list[dict[str, Any]] = []
     for original in extracted["entries"]:
         bounds = {
-            parameter["name"] for parameter in original["parameters"] if parameter["lower_bound_dimension"] is not None
+            parameter["name"]
+            for parameter in original["parameters"]
+            if parameter["lower_bound_dimension"] is not None
         }
         source = Path(original["input_path"])
         text = source.read_text()
@@ -1699,16 +2299,23 @@ def pass_scalars_by_value(extracted: Mapping[str, Any], directory: Path) -> dict
             pattern = (
                 r"(?im)^([ \t]*(?:integer(?:\s*\([^)]+\))?|real(?:\s*\([^)]+\))?|double\s+precision"
                 r"|logical(?:\s*\([^)]+\))?)"
-                r"(?:(?!\bvalue\b)[^\n])*?),\s*intent\s*\(\s*in\s*\)\s*::\s*(" + re.escape(name) + r")\s*$"
+                r"(?:(?!\bvalue\b)[^\n])*?),\s*intent\s*\(\s*in\s*\)\s*::\s*("
+                + re.escape(name)
+                + r")\s*$"
             )
-            if re.search(rf"(?im)^[ \t]*[^\n]*\bvalue\b[^\n]*::\s*{re.escape(name)}\s*$", text):
+            if re.search(
+                rf"(?im)^[ \t]*[^\n]*\bvalue\b[^\n]*::\s*{re.escape(name)}\s*$",
+                text,
+            ):
                 values.append(name)
                 continue
             text, count = re.subn(pattern, r"\1, value, intent(in) :: \2", text)
             if count == 1:
                 values.append(name)
             elif name in bounds:
-                raise CompilationError("Unexpected resident scalar declaration: " + name)
+                raise CompilationError(
+                    "Unexpected resident scalar declaration: " + name
+                )
         path = directory / source.name
         path.write_text(text)
         entries.append(
@@ -1726,7 +2333,12 @@ def pass_scalars_by_value(extracted: Mapping[str, Any], directory: Path) -> dict
 
 
 def compile_resident_entry(
-    source: str, entry: str, directory: Path, *, host_threads: int = 4, injective: tuple[str, ...] = ()
+    source: str,
+    entry: str,
+    directory: Path,
+    *,
+    host_threads: int = 4,
+    injective: tuple[str, ...] = (),
 ) -> dict[str, Any]:
     """Compile one entry for forced device placement and write its sources.
 
@@ -1751,12 +2363,18 @@ def compile_resident_entry(
         raise CompilationError(str(error)) from error
     options = CompilerOptions(opt_level=1, injective_arrays=injective)
     _function, plan, sources = compile_kernel_entry(
-        Path(source).resolve(), entry, options=options, offload_config=config, common_header="runtime.hpp"
+        Path(source).resolve(),
+        entry,
+        options=options,
+        offload_config=config,
+        common_header="runtime.hpp",
     )
     outputs = kernel_entry_outputs(sources, common_header="runtime.hpp")
     report = kernel_entry_report(entry, plan, sources, outputs)
     directory = write_kernel_entry(outputs, directory)
-    (directory / "compiler-report.json").write_text(json.dumps(report, indent=2) + "\n")
+    (directory / "compiler-report.json").write_text(
+        json.dumps(report, indent=2) + "\n"
+    )
     return report
 
 
@@ -1770,7 +2388,13 @@ def _attempt(arguments: _Job) -> _Outcome:
     """Compile one entry: its report and None, or None and why it does not compile."""
     source, entry, directory, host_threads, injective = arguments
     try:
-        return compile_resident_entry(source, entry, directory, host_threads=host_threads, injective=injective), None
+        return compile_resident_entry(
+            source,
+            entry,
+            directory,
+            host_threads=host_threads,
+            injective=injective,
+        ), None
     except CompilationError as error:
         return None, str(error)
 
@@ -1805,7 +2429,9 @@ class _Attempts:
 
     def start(self, arguments: _Job) -> None:
         # Two attempts that would write one directory are not made at once.
-        if self.pool is not None and not any(arguments[2] == other[2] for other in self.started):
+        if self.pool is not None and not any(
+            arguments[2] == other[2] for other in self.started
+        ):
             self.started[arguments] = self.pool.submit(_attempt, arguments)
 
     def result(self, arguments: _Job) -> _Outcome:
@@ -1861,17 +2487,30 @@ def compile_resident_entries(
     entries: list[dict[str, Any]] = []
     rejected: list[dict[str, Any]] = []
     # The spans that did not compile as entries but hold others, with their rejection and host code.
-    tried: dict[tuple[str, int, int], tuple[dict[str, Any], dict[str, Any]]] = {}
+    tried: dict[
+        tuple[str, int, int], tuple[dict[str, Any], dict[str, Any]]
+    ] = {}
     pending: list[dict[str, Any]] = list(extracted["entries"])
-    expanded: dict[str, list[dict[str, Any]]] = {"rejected": [], "host_statements": []}
+    expanded: dict[str, list[dict[str, Any]]] = {
+        "rejected": [],
+        "host_statements": [],
+    }
 
-    def counts(item: Mapping[str, Any], opened: Collection[tuple[str, int, int]]) -> bool:
+    def counts(
+        item: Mapping[str, Any], opened: Collection[tuple[str, int, int]]
+    ) -> bool:
         """Not an alternative, or one of spans that all turned out not to be entries."""
-        return all((item["procedure"], *span) in opened for span in item.get("alternative_of", ()))
+        return all(
+            (item["procedure"], *span) in opened
+            for span in item.get("alternative_of", ())
+        )
 
     def attempt(region: Mapping[str, Any]) -> _Job:
         """What compiling a region's entry takes: its source, entry, directory, threads and injective arrays."""
-        checked = {requirement["resource"] for requirement in region.get("injective", ())}
+        checked = {
+            requirement["resource"]
+            for requirement in region.get("injective", ())
+        }
         return (
             region["input_path"],
             region["entry"],
@@ -1899,31 +2538,52 @@ def compile_resident_entries(
                 "source": region["source"],
                 "first_line": region["first_line"],
                 "last_line": region["last_line"],
-                **{key: region[key] for key in ("alternative_of",) if key in region},
+                **{
+                    key: region[key]
+                    for key in ("alternative_of",)
+                    if key in region
+                },
             }
             report, reason = attempts.result(arguments)
             failure: dict[str, Any] | None
             if reason is not None:
                 failure = {"reason": reason}
             else:
-                unavailable = [item for item in report["scoped"]["region_execution"] if not item["gpu_available"]]
+                unavailable = [
+                    item
+                    for item in report["scoped"]["region_execution"]
+                    if not item["gpu_available"]
+                ]
                 failure = (
-                    {"reason": "Resident GPU entry contains native-only regions", "regions": unavailable}
+                    {
+                        "reason": "Resident GPU entry contains native-only regions",
+                        "regions": unavailable,
+                    }
                     if unavailable
                     else None
                 )
             if failure is None:
-                entries.append({"region": region, "directory": str(target), "entry": report["scoped"]})
+                entries.append(
+                    {
+                        "region": region,
+                        "directory": str(target),
+                        "entry": report["scoped"],
+                    }
+                )
             elif region.get("descends"):
                 # The host may run this loop; what its body holds was exported for this case.
-                tried[span["procedure"], span["first_line"], span["last_line"]] = (
+                tried[
+                    span["procedure"], span["first_line"], span["last_line"]
+                ] = (
                     {**span, **failure},
                     region.get("host_code", {}),
                 )
             elif expand is not None and len(region["source_loop_spans"]) > 1:
                 # One nest may be all that stands in the way of the others: each is exported on its own now.
                 more = expand(region)
-                tried[span["procedure"], span["first_line"], span["last_line"]] = (
+                tried[
+                    span["procedure"], span["first_line"], span["last_line"]
+                ] = (
                     {**span, **failure},
                     region.get("host_code", {}),
                 )
@@ -1933,12 +2593,16 @@ def compile_resident_entries(
                 for key in expanded:
                     expanded[key] += more[key]
             else:
-                rejected.append({**span, **failure, **region.get("host_code", {})})
+                rejected.append(
+                    {**span, **failure, **region.get("host_code", {})}
+                )
     finally:
         attempts.close()
     # A span is worth opening when an entry compiled somewhere inside it.
     fruitful = {
-        (item["region"]["procedure"], *span) for item in entries for span in item["region"].get("alternative_of", ())
+        (item["region"]["procedure"], *span)
+        for item in entries
+        for span in item["region"].get("alternative_of", ())
     }
     opened = {key for key in tried if key in fruitful}
     failed = [*extracted["rejected"], *expanded["rejected"], *rejected]
@@ -1948,10 +2612,21 @@ def compile_resident_entries(
         return sorted(
             {
                 ": ".join(
-                    [item["reason"], *(region["reason"] for region in item.get("regions", ()) if region.get("reason"))]
+                    [
+                        item["reason"],
+                        *(
+                            region["reason"]
+                            for region in item.get("regions", ())
+                            if region.get("reason")
+                        ),
+                    ]
                 )
-                for item in (*failed, *(record for record, _code in tried.values()))
-                if item["procedure"] == key[0] and list(key[1:]) in item.get("alternative_of", ())
+                for item in (
+                    *failed,
+                    *(record for record, _code in tried.values()),
+                )
+                if item["procedure"] == key[0]
+                and list(key[1:]) in item.get("alternative_of", ())
             }
         )
 
@@ -1961,9 +2636,15 @@ def compile_resident_entries(
         for key, (record, code) in tried.items()
         if key not in opened and counts(record, opened)
     ]
-    rejected.sort(key=lambda item: (item["source"], item["first_line"], item["last_line"]))
+    rejected.sort(
+        key=lambda item: (item["source"], item["first_line"], item["last_line"])
+    )
     descended = [
-        {name: value for name, value in record.items() if name != "alternative_of"}
+        {
+            name: value
+            for name, value in record.items()
+            if name != "alternative_of"
+        }
         for key, (record, _code) in tried.items()
         if key in opened
     ]
@@ -1976,9 +2657,14 @@ def compile_resident_entries(
         "descended": descended,
         "host_statements": [
             item
-            for item in (*extracted.get("host_statements", ()), *expanded["host_statements"])
+            for item in (
+                *extracted.get("host_statements", ()),
+                *expanded["host_statements"],
+            )
             if item.get("alternative_of") and counts(item, opened)
         ],
     }
-    (directory / "device-entries.json").write_text(json.dumps(record, indent=2) + "\n")
+    (directory / "device-entries.json").write_text(
+        json.dumps(record, indent=2) + "\n"
+    )
     return record

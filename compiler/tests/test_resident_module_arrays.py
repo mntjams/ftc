@@ -5,10 +5,20 @@ from pathlib import Path
 import pytest
 
 from compiler.resident.project import ResidentProject, Selection, prepare
-from compiler.scopes.resident_entries import compile_resident_entry, export_resident_entries, pass_scalars_by_value
-from compiler.tests.resident_application_support import fortran_compiler, required_fortran
+from compiler.scopes.resident_entries import (
+    compile_resident_entry,
+    export_resident_entries,
+    pass_scalars_by_value,
+)
+from compiler.tests.resident_application_support import (
+    fortran_compiler,
+    required_fortran,
+)
 
-pytestmark = pytest.mark.skipif(fortran_compiler() is None, reason="GNU Fortran is required for preprocessing")
+pytestmark = pytest.mark.skipif(
+    fortran_compiler() is None,
+    reason="GNU Fortran is required for preprocessing",
+)
 
 SOURCE = """module state
 implicit none
@@ -84,9 +94,22 @@ def prepared(tmp_path_factory):
     source.write_text(SOURCE)
     project = ResidentProject(
         (source,),
-        (Selection("all", ("work::step", "work::finish", "work::maybe", "work::unless_empty", "state::relax")),),
+        (
+            Selection(
+                "all",
+                (
+                    "work::step",
+                    "work::finish",
+                    "work::maybe",
+                    "work::unless_empty",
+                    "state::relax",
+                ),
+            ),
+        ),
     )
-    record = prepare(project, directory / "prepared", fortran=required_fortran())
+    record = prepare(
+        project, directory / "prepared", fortran=required_fortran()
+    )
     text = Path(record["sources"][0]["resident"]).read_text()
     # The procedures of the second module, where the calls are.
     return record, text[text.index("module work") :]
@@ -94,7 +117,10 @@ def prepared(tmp_path_factory):
 
 def test_a_call_gets_the_module_arrays_its_host_procedure_uses(prepared):
     record, text = prepared
-    found = {item["text"]: (item["arrays"], item["access"]) for item in record["audit"]}
+    found = {
+        item["text"]: (item["arrays"], item["access"])
+        for item in record["audit"]
+    }
     # show reads u, which the entry of step keeps on the device under the name w; deeper only calls show.
     assert found["CALL show(total)"] == (["u"], "arrays")
     assert found["CALL deeper(total)"] == (["u"], "arrays")
@@ -103,7 +129,9 @@ def test_a_call_gets_the_module_arrays_its_host_procedure_uses(prepared):
     assert (
         show.index("use state, only: fort_state_u => u")
         < show.index("fort_host1 = allocated(fort_state_u)")
-        < show.index("call resident%observe([ &\n          resident%held(fort_state_u)])")
+        < show.index(
+            "call resident%observe([ &\n          resident%held(fort_state_u)])"
+        )
     )
     assert "host_modify" not in show
     # A library procedure sees no array it is not handed, and a selected procedure sees to its own.
@@ -111,40 +139,69 @@ def test_a_call_gets_the_module_arrays_its_host_procedure_uses(prepared):
     assert "CALL relax" not in found
 
 
-def test_a_module_array_the_host_procedure_changes_belongs_to_the_host_for_the_call(prepared):
+def test_a_module_array_the_host_procedure_changes_belongs_to_the_host_for_the_call(
+    prepared,
+):
     record, text = prepared
-    found = {item["text"]: (item["arrays"], item["access"]) for item in record["audit"]}
+    found = {
+        item["text"]: (item["arrays"], item["access"])
+        for item in record["audit"]
+    }
     assert found["CALL tune"] == (["u"], "arrays")
-    tune = text[text.index("call deeper(total)") : text.index("call peek(total)")]
+    tune = text[
+        text.index("call deeper(total)") : text.index("call peek(total)")
+    ]
     assert (
-        tune.index("call resident%host_modify([ &\n          resident%held(fort_state_u)])")
+        tune.index(
+            "call resident%host_modify([ &\n          resident%held(fort_state_u)])"
+        )
         < tune.index("call tune()")
-        < tune.index("call resident%host_done([ &\n          resident%held(fort_state_u)])")
+        < tune.index(
+            "call resident%host_done([ &\n          resident%held(fort_state_u)])"
+        )
     )
 
 
-def test_an_array_that_cannot_be_named_at_the_call_brings_every_value_back(prepared):
+def test_an_array_that_cannot_be_named_at_the_call_brings_every_value_back(
+    prepared,
+):
     record, text = prepared
-    found = {item["text"]: (item["arrays"], item["access"]) for item in record["audit"]}
+    found = {
+        item["text"]: (item["arrays"], item["access"])
+        for item in record["audit"]
+    }
     # hidden is private to its module: the call cannot ask for it alone.
     assert found["CALL peek(total)"] == ([], "publish")
     peek = text[text.index("call tune()") : text.index("call peek(total)")]
     assert "if (resident%active) call resident%publish()" in peek
 
 
-def test_a_host_procedure_that_deallocates_a_module_array_ends_the_stay_on_the_device(prepared):
+def test_a_host_procedure_that_deallocates_a_module_array_ends_the_stay_on_the_device(
+    prepared,
+):
     record, text = prepared
-    found = {item["text"]: (item["arrays"], item["access"]) for item in record["audit"]}
+    found = {
+        item["text"]: (item["arrays"], item["access"])
+        for item in record["audit"]
+    }
     assert found["CALL drop"] == (["u"], "leave")
-    finish = text[text.index("subroutine finish") : text.index("subroutine maybe")]
-    assert finish.index("if (resident%active) call resident%end_epoch()") < finish.index("call drop()")
+    finish = text[
+        text.index("subroutine finish") : text.index("subroutine maybe")
+    ]
+    assert finish.index(
+        "if (resident%active) call resident%end_epoch()"
+    ) < finish.index("call drop()")
 
 
-def test_a_call_under_a_condition_ends_the_stay_only_where_the_condition_holds(prepared):
+def test_a_call_under_a_condition_ends_the_stay_only_where_the_condition_holds(
+    prepared,
+):
     record, text = prepared
     found = {item["text"]: item["access"] for item in record["audit"]}
     assert found["IF (wanted) CALL drop"] == "leave"
-    maybe = text[text.index("subroutine maybe") : text.index("subroutine unless_empty")]
+    maybe = text[
+        text.index("subroutine maybe") : text.index("subroutine unless_empty")
+    ]
     assert (
         maybe.index("if (wanted) then")
         < maybe.index("if (resident%active) call resident%end_epoch()")
@@ -154,19 +211,28 @@ def test_a_call_under_a_condition_ends_the_stay_only_where_the_condition_holds(p
     # A condition that reads the array needs its values first: they come back before it is tested.
     assert found["IF (w(1) > 0) CALL drop"] == "leave"
     unless = text[text.index("subroutine unless_empty") :]
-    assert unless.index("if (resident%active) call resident%end_epoch()") < unless.index("if (w(1) > 0) call drop()")
+    assert unless.index(
+        "if (resident%active) call resident%end_epoch()"
+    ) < unless.index("if (w(1) > 0) call drop()")
 
 
-def test_an_entry_binds_a_renamed_module_array_under_the_name_its_nest_uses(prepared):
+def test_an_entry_binds_a_renamed_module_array_under_the_name_its_nest_uses(
+    prepared,
+):
     _record, text = prepared
     step = text[text.index("subroutine step") : text.index("call relax()")]
     # In step the module's u is called w, and u is a local array that the nest does not touch.
-    assert "resident%bind_real64(w,lbound(w),.true., &\n          origin='work::step::u',tolerant=.true.)" in step
+    assert (
+        "resident%bind_real64(w,lbound(w),.true., &\n          origin='work::step::u',tolerant=.true.)"
+        in step
+    )
     assert "bind_real64(u," not in step
     assert "lbound(w,1)" in step
 
 
-def test_host_code_that_uses_a_list_whose_fields_are_kept_gets_every_value_back(tmp_path):
+def test_host_code_that_uses_a_list_whose_fields_are_kept_gets_every_value_back(
+    tmp_path,
+):
     source = tmp_path / "walls.f90"
     source.write_text("""module walls
 type point
@@ -240,11 +306,15 @@ end module
 """
 
 
-def test_a_short_module_array_that_nests_only_read_is_given_to_the_entry_as_its_values(tmp_path):
+def test_a_short_module_array_that_nests_only_read_is_given_to_the_entry_as_its_values(
+    tmp_path,
+):
     source = tmp_path / "flow.f90"
     source.write_text(KINDS)
     prepared = prepare(
-        ResidentProject((source,), (Selection("all", ("flow::step",), minimum_nests=2),)),
+        ResidentProject(
+            (source,), (Selection("all", ("flow::step",), minimum_nests=2),)
+        ),
         tmp_path / "prepared",
         fortran=required_fortran(),
     )
@@ -259,10 +329,17 @@ def test_a_short_module_array_that_nests_only_read_is_given_to_the_entry_as_its_
     assert "call resident%observe([resident%held(kinds)])" in first
     # In the entry it is an array of the entry's own that every iteration fills, also for what the nest calls.
     region = next(
-        text for text in map(Path.read_text, (tmp_path / "prepared/all-values").glob("*.f90")) if "kinds" in text
+        text
+        for text in map(
+            Path.read_text, (tmp_path / "prepared/all-values").glob("*.f90")
+        )
+        if "kinds" in text
     )
     assert "integer :: kinds(1:2)\n" in region
-    assert "kinds(1) = fort_region_value_1\nkinds(2) = fort_region_value_2\n" in region
+    assert (
+        "kinds(1) = fort_region_value_1\nkinds(2) = fort_region_value_2\n"
+        in region
+    )
 
 
 LIMITS = """module m
@@ -291,11 +368,18 @@ end module
 """
 
 
-@pytest.mark.parametrize(("bound", "loops"), [("size(a, 2)", "i,j,k"), ("lim(k)", None), ("upto(k)", "k")])
-def test_the_values_of_a_module_array_are_set_where_all_the_loops_can_still_run_at_once(tmp_path, bound, loops):
+@pytest.mark.parametrize(
+    ("bound", "loops"),
+    [("size(a, 2)", "i,j,k"), ("lim(k)", None), ("upto(k)", "k")],
+)
+def test_the_values_of_a_module_array_are_set_where_all_the_loops_can_still_run_at_once(
+    tmp_path, bound, loops
+):
     source = tmp_path / "m.f90"
     source.write_text(LIMITS.replace("BOUND", bound))
-    exported = export_resident_entries([source], ["m::s"], tmp_path / "exported")
+    exported = export_resident_entries(
+        [source], ["m::s"], tmp_path / "exported"
+    )
     assert not exported["rejected"]
     (entry,) = pass_scalars_by_value(exported, tmp_path / "values")["entries"]
     text = Path(entry["input_path"]).read_text()
@@ -306,5 +390,7 @@ def test_the_values_of_a_module_array_are_set_where_all_the_loops_can_still_run_
     assert before.startswith("DO i = 1" if loops == "i,j,k" else "DO k = 1")
     if loops is None:
         return  # A loop whose bound is an element that changes from one iteration to the next is not compiled.
-    report = compile_resident_entry(entry["input_path"], entry["entry"], tmp_path / "entry")
+    report = compile_resident_entry(
+        entry["input_path"], entry["entry"], tmp_path / "entry"
+    )
     assert f"schedule fastest-first [{loops}]" in report["execution_plan"]

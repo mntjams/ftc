@@ -11,32 +11,56 @@ from collections.abc import Callable, Iterable, Mapping, Sequence, Set
 
 from compiler.emission.common.c_family import cpp_type, indent
 from compiler.emission.common.schedules import region_schedule
-from compiler.emission.cuda.kernels import grid_blocks, group_kernel_name, kernel_arguments, kernel_name
-from compiler.ir import ArrayAccess, ParallelRegion, Symbol, referenced_symbols, walk_expr
+from compiler.emission.cuda.kernels import (
+    grid_blocks,
+    group_kernel_name,
+    kernel_arguments,
+    kernel_name,
+)
+from compiler.ir import (
+    ArrayAccess,
+    ParallelRegion,
+    Symbol,
+    referenced_symbols,
+    walk_expr,
+)
 from compiler.offload.analysis import Unit
 
 
 def graph_group_eligible(
-    regions: Iterable[ParallelRegion], units: Mapping[int, Unit], protected: Mapping[int, Set[Symbol]]
+    regions: Iterable[ParallelRegion],
+    units: Mapping[int, Unit],
+    protected: Mapping[int, Set[Symbol]],
 ) -> bool:
     """Host-dependent launch geometry stays at its original execution point."""
     for region in regions:
         if protected[region.id]:
             return False
-        expressions = [expression for loop in region.loops for expression in loop.header_expressions()]
+        expressions = [
+            expression
+            for loop in region.loops
+            for expression in loop.header_expressions()
+        ]
         expressions += [
             expression
             for footprint in units[region.id].footprints
             for box in (*footprint.reads, *footprint.writes)
             for expression in (*box.lower, *box.upper)
         ]
-        if any(isinstance(node, ArrayAccess) for expression in expressions for node in walk_expr(expression)):
+        if any(
+            isinstance(node, ArrayAccess)
+            for expression in expressions
+            for node in walk_expr(expression)
+        ):
             return False
         # Scalar values written by a mapped region must not become eager
         # arguments to a later node. Ordinary numerical proofs normally reject
         # such escaping state; keep the group boundary explicit as well.
         writes = {symbol for symbol in region.write_symbols if not symbol.rank}
-        if any(writes & referenced_symbols(expression) for expression in expressions):
+        if any(
+            writes & referenced_symbols(expression)
+            for expression in expressions
+        ):
             return False
     return True
 
@@ -74,9 +98,12 @@ def generate_graph_group(
     if merged and (
         prepared_access is not None
         or len(regions) < 2
-        or len({region_schedule(region).cuda_threads for region in regions}) != 1
+        or len({region_schedule(region).cuda_threads for region in regions})
+        != 1
     ):
-        raise ValueError("A merged launch queues several regions with one block size")
+        raise ValueError(
+            "A merged launch queues several regions with one block size"
+        )
     declarations = [*prologue] + (
         [
             f"fort_scope_graph_member_v1 fort_graph_members[{len(regions)}]{{}};",
@@ -96,13 +123,23 @@ def generate_graph_group(
         prefix = f"fort_graph_{ordinal}"
         access_name = prepared_access or prefix + "_access"
         local_declarations, local_code = list[str](), list[str]()
-        for line in descriptors(units[region.id]) if prepared_access is None else ():
+        for line in (
+            descriptors(units[region.id]) if prepared_access is None else ()
+        ):
             line = (
                 line.replace("fort_access", access_name)
                 .replace("fort_effect_", prefix + "_effect_")
                 .replace("fort_valid", prefix + "_valid")
             )
-            if line.startswith(("fort_scoped::", "fort_scope_access ", "std::size_t ", "fort_scope_section ", "bool ")):
+            if line.startswith(
+                (
+                    "fort_scoped::",
+                    "fort_scope_access ",
+                    "std::size_t ",
+                    "fort_scope_section ",
+                    "bool ",
+                )
+            ):
                 local_declarations.append(line)
             else:
                 local_code.append(line)
@@ -114,20 +151,31 @@ def generate_graph_group(
         ]
         arguments = kernel_arguments(region)
         declarations += [f"struct {prefix}_arguments {{"]
-        declarations += [f"    {dtype} value_{index}{{}};" for index, (dtype, _value, _array) in enumerate(arguments)]
+        declarations += [
+            f"    {dtype} value_{index}{{}};"
+            for index, (dtype, _value, _array) in enumerate(arguments)
+        ]
         declarations += [
             f"}} {prefix}_values;",
             f"void *{prefix}_parameters[] = {{"
-            + ", ".join(f"&{prefix}_values.value_{index}" for index in range(len(arguments)))
+            + ", ".join(
+                f"&{prefix}_values.value_{index}"
+                for index in range(len(arguments))
+            )
             + "};",
         ]
         if not merged:
             declarations += [
                 f"const std::size_t {prefix}_argument_sizes[] = {{"
-                + ", ".join(f"sizeof({prefix}_values.value_{index})" for index in range(len(arguments)))
+                + ", ".join(
+                    f"sizeof({prefix}_values.value_{index})"
+                    for index in range(len(arguments))
+                )
                 + "};",
             ]
-        all_arguments += [f"{prefix}_values.value_{index}" for index in range(len(arguments))]
+        all_arguments += [
+            f"{prefix}_values.value_{index}" for index in range(len(arguments))
+        ]
         schedule = region_schedule(region)
         blocks = f"(fort_internal_total - 1) / {schedule.cuda_threads} + 1"
         code = [
@@ -166,7 +214,9 @@ def generate_graph_group(
                 array_updates.append(f"if ({prefix}_active) {assignment}")
                 active_arrays[array].append(prefix + "_active")
         preparations += ["{", *indent(code), "    }", "}"]
-    requested = [(symbol, active) for symbol, active in active_arrays.items() if active]
+    requested = [
+        (symbol, active) for symbol, active in active_arrays.items() if active
+    ]
     reserves, pointers = list[str](), list[str]()
     if requested:
         reserves += [
@@ -186,7 +236,9 @@ def generate_graph_group(
         ]
         pointer = f"fort_graph_pointers[{slot}]"
         value = f"static_cast<{cpp_type(symbol)} *>({pointer})"
-        pointers += [f"if ({active_condition}) {symbol.cpp_name}_device = {value};"]
+        pointers += [
+            f"if ({active_condition}) {symbol.cpp_name}_device = {value};"
+        ]
     if requested:
         reserves += [
             "FORT_SHARED_CHECK(fort_scope_device_reserve_many_v1("
@@ -202,7 +254,9 @@ def generate_graph_group(
         submit = "\n".join(
             [
                 "if (!fort_graph_count) return FORT_SCOPE_OK;",
-                "void *fort_graph_parameters[] = {" + ", ".join("&" + value for value in all_arguments) + "};",
+                "void *fort_graph_parameters[] = {"
+                + ", ".join("&" + value for value in all_arguments)
+                + "};",
                 "const std::size_t fort_graph_argument_sizes[] = {"
                 + ", ".join(f"sizeof({value})" for value in all_arguments)
                 + "};",

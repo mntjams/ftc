@@ -46,9 +46,14 @@ def test_a_temporary_keeps_its_device_storage_from_call_to_call(tmp_path):
     module, source = tmp_path / "smooth.f90", tmp_path / "smoother.f90"
     module.write_text(SOURCE.format(use="", more=""))
     source.write_text(MAIN)
-    project = ResidentProject((module, source), (Selection("all", ("smooth::twice",), minimum_nests=2),))
+    project = ResidentProject(
+        (module, source),
+        (Selection("all", ("smooth::twice",), minimum_nests=2),),
+    )
     prepared = prepare(project, tmp_path / "prepared", fortran=fortran)
-    assert prepared["temporaries"] == [{"procedure": "smooth::twice", "name": "old"}]
+    assert prepared["temporaries"] == [
+        {"procedure": "smooth::twice", "name": "old"}
+    ]
     binaries = build(
         prepared,
         tmp_path / "built",
@@ -62,8 +67,14 @@ def test_a_temporary_keeps_its_device_storage_from_call_to_call(tmp_path):
     )
 
     def run(name, calls, **variables):
-        environment = {key: value for key, value in os.environ.items() if not key.startswith("FORT_")}
-        environment.update(OMP_NUM_THREADS="2", OMP_DYNAMIC="FALSE", **variables)
+        environment = {
+            key: value
+            for key, value in os.environ.items()
+            if not key.startswith("FORT_")
+        }
+        environment.update(
+            OMP_NUM_THREADS="2", OMP_DYNAMIC="FALSE", **variables
+        )
         result = subprocess.run(
             [str(binaries[name]), str(calls)],
             cwd=tmp_path,
@@ -77,7 +88,10 @@ def test_a_temporary_keeps_its_device_storage_from_call_to_call(tmp_path):
         return result.stdout, result.stderr
 
     def events(trace, name):
-        return sum(line.startswith(f"FORT_SCOPED {name} ") for line in trace.splitlines())
+        return sum(
+            line.startswith(f"FORT_SCOPED {name} ")
+            for line in trace.splitlines()
+        )
 
     few, short = run("smoother", 3, FORT_RUNTIME_TRACE="1")
     many, long = run("smoother", 12, FORT_RUNTIME_TRACE="1")

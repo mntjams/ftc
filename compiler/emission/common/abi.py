@@ -16,7 +16,11 @@ class AbiArgument:
 
     @property
     def name(self) -> str:
-        return self.symbol.cpp_name if self.dimension is None else dimension_name(self.symbol, self.dimension)
+        return (
+            self.symbol.cpp_name
+            if self.dimension is None
+            else dimension_name(self.symbol, self.dimension)
+        )
 
 
 def abi_arguments(symbols: tuple[Symbol, ...]) -> tuple[AbiArgument, ...]:
@@ -25,7 +29,10 @@ def abi_arguments(symbols: tuple[Symbol, ...]) -> tuple[AbiArgument, ...]:
         for symbol in symbols
         for argument in (
             AbiArgument(symbol),
-            *(AbiArgument(symbol, dimension) for dimension in range(1, symbol.rank + 1)),
+            *(
+                AbiArgument(symbol, dimension)
+                for dimension in range(1, symbol.rank + 1)
+            ),
         )
     )
 

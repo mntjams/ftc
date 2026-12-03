@@ -23,8 +23,13 @@ class CompilerOptions:
             raise CompilationError("schedule must be source or auto")
         if self.indexing not in (None, "source", "auto"):
             raise CompilationError("indexing must be source or auto")
-        if any(not isinstance(name, str) or not name for name in self.injective_arrays):
-            raise CompilationError("injective arrays are named by their entry arguments")
+        if any(
+            not isinstance(name, str) or not name
+            for name in self.injective_arrays
+        ):
+            raise CompilationError(
+                "injective arrays are named by their entry arguments"
+            )
 
     @property
     def resolved_schedule(self) -> str:

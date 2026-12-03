@@ -22,12 +22,24 @@ from compiler.emission.common.loops import _loop_snapshot
 from compiler.emission.common.resources import RuntimeManifest
 from compiler.emission.common.schedules import checked_product, region_schedule
 from compiler.emission.common.symbols import host_symbols, region_symbols
-from compiler.emission.cuda.graphs import generate_graph_group, graph_group_eligible
-from compiler.emission.cuda.kernels import generate_group_kernel, generate_kernel, generate_launch, kernel_arguments
+from compiler.emission.cuda.graphs import (
+    generate_graph_group,
+    graph_group_eligible,
+)
+from compiler.emission.cuda.kernels import (
+    generate_group_kernel,
+    generate_kernel,
+    generate_launch,
+    kernel_arguments,
+)
 from compiler.emission.cuda.offload import _cpu_worker
 from compiler.emission.cuda.structured import _query_expression
 from compiler.emission.fortran.formatting import _fortran_list
-from compiler.emission.numerical_contract import NumericalContract, numerical_build_contract, numerical_source_prologue
+from compiler.emission.numerical_contract import (
+    NumericalContract,
+    numerical_build_contract,
+    numerical_source_prologue,
+)
 from compiler.ir import (
     ArrayAccess,
     CompilationError,
@@ -148,12 +160,17 @@ _MERGED_ARGUMENTS = 384
 
 
 def generate_scoped(
-    function: FunctionIR, plan: ExecutionPlan, config: OffloadConfig, common_header: str
+    function: FunctionIR,
+    plan: ExecutionPlan,
+    config: OffloadConfig,
+    common_header: str,
 ) -> ScopedEmission:
     arrays = tuple(s for s in function.parameters if s.rank)
     scalars = tuple(s for s in function.parameters if not s.rank)
     if any(s.intent != "in" for s in scalars):
-        raise CompilationError("shared numerical entries require read-only scalar parameters")
+        raise CompilationError(
+            "shared numerical entries require read-only scalar parameters"
+        )
     identity = f"entry-abi:{ENTRY_ABI_VERSION}:{function.module.lower()}::{function.name.lower()}:{plan!r}"
     identity += ":dependency-task-graph-v1"
     if function.requires_numerical_environment:
@@ -229,7 +246,9 @@ def generate_scoped(
     lines.insert(0, "#include <type_traits>")
     region_invariants: dict[int, frozenset[Symbol]] = {}
 
-    def collect(current: ExecutionPlan, available: Iterable[Symbol]) -> set[Symbol]:
+    def collect(
+        current: ExecutionPlan, available: Iterable[Symbol]
+    ) -> set[Symbol]:
         scoped = set(available)
         for step in current.steps:
             if isinstance(step, HostBlock):
@@ -245,7 +264,9 @@ def generate_scoped(
                 written = {
                     symbol
                     for symbol in (
-                        set(step.private_symbols) | block_writes(step.body) | {loop.iterator for loop in step.loops}
+                        set(step.private_symbols)
+                        | block_writes(step.body)
+                        | {loop.iterator for loop in step.loops}
                     )
                     if not symbol.rank
                 }
@@ -258,8 +279,14 @@ def generate_scoped(
         return scoped
 
     collect(plan, function.parameters)
-    units = {r.id: _unit_footprints(Unit(i, r, ()), region_invariants[r.id]) for i, r in enumerate(plan.regions)}
-    protected = {r.id: _protected_scalar_inputs(r, frozenset(function.parameters))[0] for r in plan.regions}
+    units = {
+        r.id: _unit_footprints(Unit(i, r, ()), region_invariants[r.id])
+        for i, r in enumerate(plan.regions)
+    }
+    protected = {
+        r.id: _protected_scalar_inputs(r, frozenset(function.parameters))[0]
+        for r in plan.regions
+    }
     protected_footprints = {
         r.id: any(
             referenced_symbols(e) & protected[r.id]
@@ -277,7 +304,9 @@ def generate_scoped(
             for expression in loop.header_expressions():
                 used.update(referenced_symbols(expression))
         captures[region.id] = tuple(s for s in locals_ if s in used)
-        extra_signature = "".join(f", const {cpp_type(s)} &{s.cpp_name}" for s in captures[region.id])
+        extra_signature = "".join(
+            f", const {cpp_type(s)} &{s.cpp_name}" for s in captures[region.id]
+        )
         # An ordinary nonvolatile reference allows the host optimizer to hoist
         # a guarded invariant load. Protected inputs need observable reads at
         # their original use sites, including in outlined OpenMP workers.
@@ -288,9 +317,17 @@ def generate_scoped(
             for a in abi
         )
         lines.extend(generate_kernel(region))
-        lines.extend(_cpu_worker(units[region.id], worker_signature + extra_signature, f"cpu_{region.id}"))
+        lines.extend(
+            _cpu_worker(
+                units[region.id],
+                worker_signature + extra_signature,
+                f"cpu_{region.id}",
+            )
+        )
 
-    def launch_groups(current: ExecutionPlan) -> list[tuple[ParallelRegion, ...]]:
+    def launch_groups(
+        current: ExecutionPlan,
+    ) -> list[tuple[ParallelRegion, ...]]:
         """Runs of adjacent regions that one launch can execute concurrently.
 
         Members write no shared scalar, and where one writes an array that
@@ -302,7 +339,9 @@ def generate_scoped(
         """
         groups, run = list[tuple[ParallelRegion, ...]](), list[ParallelRegion]()
 
-        def arrays_of(region: ParallelRegion) -> tuple[set[Symbol], set[Symbol]]:
+        def arrays_of(
+            region: ParallelRegion,
+        ) -> tuple[set[Symbol], set[Symbol]]:
             footprints = units[region.id].footprints
             return (
                 {fp.symbol for fp in footprints if fp.reads or fp.full_read},
@@ -310,33 +349,63 @@ def generate_scoped(
             )
 
         def groupable(region: ParallelRegion) -> bool:
-            return graph_group_eligible((region,), units, protected) and not any(
-                not symbol.rank and symbol not in region.private_symbols for symbol in region.write_symbols
+            return graph_group_eligible(
+                (region,), units, protected
+            ) and not any(
+                not symbol.rank and symbol not in region.private_symbols
+                for symbol in region.write_symbols
             )
 
         def independent(first: ParallelRegion, second: ParallelRegion) -> bool:
-            if region_schedule(first).cuda_threads != region_schedule(second).cuda_threads:
+            if (
+                region_schedule(first).cuda_threads
+                != region_schedule(second).cuda_threads
+            ):
                 return False
             first_reads, first_writes = arrays_of(first)
             second_reads, second_writes = arrays_of(second)
-            shared = (first_writes & (second_reads | second_writes)) | (second_writes & first_reads)
+            shared = (first_writes & (second_reads | second_writes)) | (
+                second_writes & first_reads
+            )
             if not shared:
                 return True
             # Both members run, so each of their loops has an iteration.
             running = [
-                (loop.lower, loop.upper) for region in (first, second) for loop in region.loops if loop.step == 1
+                (loop.lower, loop.upper)
+                for region in (first, second)
+                for loop in region.loops
+                if loop.step == 1
             ]
             for mine in units[first.id].footprints:
                 for theirs in units[second.id].footprints:
-                    if mine.symbol is not theirs.symbol or mine.symbol not in shared:
+                    if (
+                        mine.symbol is not theirs.symbol
+                        or mine.symbol not in shared
+                    ):
                         continue
                     # An access under a condition has its section as an upper bound, which serves here:
                     # sections that do not meet as bounds do not meet as accessed either.
-                    if mine.full_read or mine.full_write or theirs.full_read or theirs.full_write:
+                    if (
+                        mine.full_read
+                        or mine.full_write
+                        or theirs.full_read
+                        or theirs.full_write
+                    ):
                         return False
-                    pairs = [(written, other) for written in mine.writes for other in (*theirs.reads, *theirs.writes)]
-                    pairs += [(read, written) for read in mine.reads for written in theirs.writes]
-                    if any(must_overlap(one, other, running) for one, other in pairs):
+                    pairs = [
+                        (written, other)
+                        for written in mine.writes
+                        for other in (*theirs.reads, *theirs.writes)
+                    ]
+                    pairs += [
+                        (read, written)
+                        for read in mine.reads
+                        for written in theirs.writes
+                    ]
+                    if any(
+                        must_overlap(one, other, running)
+                        for one, other in pairs
+                    ):
                         return False
             return True
 
@@ -358,7 +427,10 @@ def generate_scoped(
             if (
                 member
                 and all(independent(earlier, step) for earlier in run)
-                and sum(len(kernel_arguments(region)) for region in (*run, step)) <= _MERGED_ARGUMENTS
+                and sum(
+                    len(kernel_arguments(region)) for region in (*run, step)
+                )
+                <= _MERGED_ARGUMENTS
             ):
                 run.append(step)
                 continue
@@ -374,7 +446,12 @@ def generate_scoped(
     lines += [
         f'extern "C" int {c_name}({", ".join(signature)}) {{',
         f'    fort_scoped::TracePosition fort_entry_trace(fort_context, "{procedure_id}", "");',
-        *(["    bool fort_entry_work_started=false;", "    const int fort_entry_result=[&]() -> int {"]),
+        *(
+            [
+                "    bool fort_entry_work_started=false;",
+                "    const int fort_entry_result=[&]() -> int {",
+            ]
+        ),
         "    if (fort_scope_abi_version() != FORT_SCOPE_ABI_VERSION)",
         '        return fort_scope_report_error(FORT_SCOPE_ARGUMENT, "incompatible shared runtime ABI");',
         "    if (fort_mode < 0 || fort_mode > 1)",
@@ -388,7 +465,9 @@ def generate_scoped(
     setup: list[str] = []
     for s in scalars:
         if s.by_value:
-            setup += [f"    const {cpp_type(s)} &{s.cpp_name} = fort_value_{s.cpp_name};"]
+            setup += [
+                f"    const {cpp_type(s)} &{s.cpp_name} = fort_value_{s.cpp_name};"
+            ]
             continue
         setup += [
             f"    if (!fort_scalar_{s.cpp_name})",
@@ -424,20 +503,30 @@ def generate_scoped(
             f"    {cpp_type(a)} *{a.cpp_name}_device = nullptr;",
         ]
         layout_setup += [
-            f"    const std::size_t {dimension_name(a, k + 1)} = {field}.extents[{k}];" for k in range(a.rank)
+            f"    const std::size_t {dimension_name(a, k + 1)} = {field}.extents[{k}];"
+            for k in range(a.rank)
         ]
     setup += layout_setup
     lines += setup
     # A region may be independent only for some values of the entry's scalars. For others the entry does
     # nothing and says so; its caller still has the original statements.
-    assumptions = [expression for region in plan.regions for expression in region.assumptions]
-    lines += [
-        f"    if (!{render_wide_condition(expression)}) return FORT_SCOPE_DECLINED;" for expression in assumptions
+    assumptions = [
+        expression
+        for region in plan.regions
+        for expression in region.assumptions
     ]
-    lines += [f"    {cpp_type(s)} {s.cpp_name};" for s in host_symbols(function, plan)]
+    lines += [
+        f"    if (!{render_wide_condition(expression)}) return FORT_SCOPE_DECLINED;"
+        for expression in assumptions
+    ]
+    lines += [
+        f"    {cpp_type(s)} {s.cpp_name};" for s in host_symbols(function, plan)
+    ]
     for s in arrays:
         if s.intent == "out":
-            lines += [f"    FORT_SHARED_CHECK(fort_scope_forget_definition(fort_context, {s.cpp_name}_handle));"]
+            lines += [
+                f"    FORT_SHARED_CHECK(fort_scope_forget_definition(fort_context, {s.cpp_name}_handle));"
+            ]
     lines += ["    const bool fort_gpu_requested = fort_mode == 1;"]
 
     def prefetch(symbols: Set[Symbol]) -> list[str]:
@@ -450,7 +539,9 @@ def generate_scoped(
             "    fort_scope_access fort_read{}; fort_read.flags = FORT_SCOPE_READ_ALL;",
         ]
         for s in ordered:
-            result += [f"    FORT_SHARED_CHECK(fort_metadata.add({array_argument(s)}, fort_read));"]
+            result += [
+                f"    FORT_SHARED_CHECK(fort_metadata.add({array_argument(s)}, fort_read));"
+            ]
         return [
             *result,
             "    FORT_SHARED_CHECK(fort_metadata.begin(false));",
@@ -459,22 +550,35 @@ def generate_scoped(
         ]
 
     def expression_reads(expressions: Iterable[Expr]) -> set[Symbol]:
-        return {n.symbol for e in expressions for n in walk_expr(e) if isinstance(n, ArrayAccess)}
+        return {
+            n.symbol
+            for e in expressions
+            for n in walk_expr(e)
+            if isinstance(n, ArrayAccess)
+        }
 
     def bounds(region: ParallelRegion) -> list[str]:
         result: list[str] = []
         for axis, loop in enumerate(region.loops):
-            active = " && ".join(f"fort_internal_extent{k} > 0" for k in range(axis))
+            active = " && ".join(
+                f"fort_internal_extent{k} > 0" for k in range(axis)
+            )
             expressions = loop.header_expressions()
             reads = prefetch(expression_reads(expressions))
             if reads:
                 result += [f"if ({active or 'true'}) {{", *indent(reads), "}"]
             result += _loop_snapshot(loop, str(axis), active or None)
-        factors = tuple(f"fort_internal_extent{a}" for a in region_schedule(region).axis_order)
+        factors = tuple(
+            f"fort_internal_extent{a}"
+            for a in region_schedule(region).axis_order
+        )
         return [*result, *checked_product("fort_internal_total", factors)]
 
     def descriptors(unit: Unit) -> list[str]:
-        result = [f"fort_scoped::AccessBatch<{capacity}> fort_access(fort_context);", "bool fort_valid = true;"]
+        result = [
+            f"fort_scoped::AccessBatch<{capacity}> fort_access(fort_context);",
+            "bool fort_valid = true;",
+        ]
         checked = any(
             isinstance(node, ArrayAccess)
             for fp in unit.footprints
@@ -485,7 +589,9 @@ def generate_scoped(
         if checked:
             result += ["offload::Data d;"]
         value: Callable[[Expr], str] = (
-            (lambda expression: _query_expression(expression, {})) if checked else query_expression
+            (lambda expression: _query_expression(expression, {}))
+            if checked
+            else query_expression
         )
         invalid = 'return fort_scope_report_error(FORT_SCOPE_ARGUMENT, "invalid physical entry footprint");'
 
@@ -497,7 +603,9 @@ def generate_scoped(
                 # Evaluating a section's affine offset can itself read the
                 # protected scalar. Conservative native effects need no such
                 # evaluation; preserve the payload and its original IF guard.
-                flags = (1 if fp.reads or fp.full_read else 0) | (2 if fp.writes or fp.full_write else 0)
+                flags = (1 if fp.reads or fp.full_read else 0) | (
+                    2 if fp.writes or fp.full_write else 0
+                )
                 result += [
                     f"{prefix}.flags = {flags};",
                     f"FORT_SHARED_CHECK(fort_access.add({array_argument(s)}, {prefix}));",
@@ -517,8 +625,12 @@ def generate_scoped(
                     result += [f"bool {fallback_var} = false;"]
                 for i, box in enumerate(boxes):
                     base = f"{prefix}_{label}_{i}"
-                    result += [f"std::size_t {base}_lower[{s.rank}]{{}}, {base}_upper[{s.rank}]{{}};"]
-                    for axis, (lo, hi) in enumerate(zip(box.lower, box.upper, strict=True)):
+                    result += [
+                        f"std::size_t {base}_lower[{s.rank}]{{}}, {base}_upper[{s.rank}]{{}};"
+                    ]
+                    for axis, (lo, hi) in enumerate(
+                        zip(box.lower, box.upper, strict=True)
+                    ):
                         if fp.exact:
                             result += [
                                 "{",
@@ -547,19 +659,28 @@ def generate_scoped(
                                 "}",
                             ]
                 items = ", ".join(
-                    f"{{{prefix}_{label}_{i}_lower, {prefix}_{label}_{i}_upper}}" for i in range(len(boxes))
+                    f"{{{prefix}_{label}_{i}_lower, {prefix}_{label}_{i}_upper}}"
+                    for i in range(len(boxes))
                 )
-                result += [f"fort_scope_section {prefix}_{label}s[] = {{{items}}};"]
+                result += [
+                    f"fort_scope_section {prefix}_{label}s[] = {{{items}}};"
+                ]
                 if fp.exact:
-                    result += [f"{prefix}.{label}_count = {len(boxes)}; {prefix}.{label}s = {prefix}_{label}s;"]
+                    result += [
+                        f"{prefix}.{label}_count = {len(boxes)}; {prefix}.{label}s = {prefix}_{label}s;"
+                    ]
                     if label == "write":
-                        result += [f"{prefix}.overwrite_count = {len(boxes)}; {prefix}.overwrites = {prefix}_writes;"]
+                        result += [
+                            f"{prefix}.overwrite_count = {len(boxes)}; {prefix}.overwrites = {prefix}_writes;"
+                        ]
                 else:
                     result += [
                         f"if ({fallback_var}) {{ {prefix}.flags |= {flag}; }} else {{ "
                         f"{prefix}.{label}_count = {len(boxes)}; {prefix}.{label}s = {prefix}_{label}s; }}"
                     ]
-            result += [f"FORT_SHARED_CHECK(fort_access.add({array_argument(s)}, {prefix}));"]
+            result += [
+                f"FORT_SHARED_CHECK(fort_access.add({array_argument(s)}, {prefix}));"
+            ]
         return result
 
     def host(step: HostBlock, executable: Sequence[str]) -> list[str]:
@@ -574,15 +695,21 @@ def generate_scoped(
                 if (
                     not isinstance(assignment.target, Reference)
                     or assignment.target.symbol.parameter
-                    or assignment.target.symbol.dtype not in {ScalarType.INTEGER, ScalarType.LOGICAL}
+                    or assignment.target.symbol.dtype
+                    not in {ScalarType.INTEGER, ScalarType.LOGICAL}
                 ):
                     local_setup = False
                     break
                 if any(
-                    (isinstance(node, Reference) and node.symbol.dtype not in {ScalarType.INTEGER, ScalarType.LOGICAL})
+                    (
+                        isinstance(node, Reference)
+                        and node.symbol.dtype
+                        not in {ScalarType.INTEGER, ScalarType.LOGICAL}
+                    )
                     or (
                         isinstance(node, (Literal, IntrinsicCall))
-                        and node.dtype not in {ScalarType.INTEGER, ScalarType.LOGICAL}
+                        and node.dtype
+                        not in {ScalarType.INTEGER, ScalarType.LOGICAL}
                     )
                     for node in walk_expr(assignment.value)
                 ):
@@ -590,10 +717,15 @@ def generate_scoped(
                     break
         if local_setup:
             return ["fort_entry_work_started=true;", *executable]
-        result = ["{", f"    fort_scoped::AccessBatch<{capacity}> fort_host(fort_context);"]
+        result = [
+            "{",
+            f"    fort_scoped::AccessBatch<{capacity}> fort_host(fort_context);",
+        ]
         for s in arrays:
             if s in touched:
-                flags = (1 if s in step.read_symbols else 0) | (2 if s in step.write_symbols else 0)
+                flags = (1 if s in step.read_symbols else 0) | (
+                    2 if s in step.write_symbols else 0
+                )
                 result += [
                     f"    fort_scope_access fort_effect_{s.id}{{}}; fort_effect_{s.id}.flags = {flags};",
                     f"    FORT_SHARED_CHECK(fort_host.add({array_argument(s)}, fort_effect_{s.id}));",
@@ -610,10 +742,14 @@ def generate_scoped(
 
     graph_launch_groups: dict[int, GraphLaunchGroup] = {}
 
-    def queued_task(step: ParallelRegion, *, accepted: Sequence[str]) -> list[str]:
+    def queued_task(
+        step: ParallelRegion, *, accepted: Sequence[str]
+    ) -> list[str]:
         if not graph_group_eligible((step,), units, protected):
             return []
-        key = int(sha256(f"{name}:graph:{step.id}".encode()).hexdigest()[:16], 16)
+        key = int(
+            sha256(f"{name}:graph:{step.id}".encode()).hexdigest()[:16], 16
+        )
         graph_launch_groups[key] = {"key": key, "regions": [step.id]}
         return generate_graph_group(
             (step,),
@@ -629,9 +765,19 @@ def generate_scoped(
             prepared_access="fort_access",
         )
 
-    def merged_launch(group: Sequence[ParallelRegion], fallback: Sequence[str]) -> list[str]:
-        key = int(sha256(f"{name}:group:{'-'.join(str(region.id) for region in group)}".encode()).hexdigest()[:16], 16)
-        graph_launch_groups[key] = {"key": key, "regions": [region.id for region in group]}
+    def merged_launch(
+        group: Sequence[ParallelRegion], fallback: Sequence[str]
+    ) -> list[str]:
+        key = int(
+            sha256(
+                f"{name}:group:{'-'.join(str(region.id) for region in group)}".encode()
+            ).hexdigest()[:16],
+            16,
+        )
+        graph_launch_groups[key] = {
+            "key": key,
+            "regions": [region.id for region in group],
+        }
         position = (
             f'fort_scoped::TracePosition fort_worker_trace(fort_context, "{procedure_id}", '
             f'"{implementation_ids[group[0].id, "cuda"]}");'
@@ -668,26 +814,44 @@ def generate_scoped(
                     "}",
                 ]
             elif isinstance(step, HostBlock):
-                result += host(step, [render_assignment(a) for a in step.assignments])
+                result += host(
+                    step, [render_assignment(a) for a in step.assignments]
+                )
             elif isinstance(step, ParallelRegion):
                 unit = units[step.id]
                 if step.id in group_first:
                     group_start = len(result)
-                result += ["{", *indent(bounds(step)), "    if (fort_internal_total) {"]
+                result += [
+                    "{",
+                    *indent(bounds(step)),
+                    "    if (fort_internal_total) {",
+                ]
                 # A CUDA launch captures scalar values before its kernel body.
                 # References preserve CPU guards, but cannot make that capture
                 # lazy. Keep only the affected worker native; subsequent safe
                 # workers can still use the same coherent device allocations.
-                gpu_choice = "false" if protected[step.id] else "fort_gpu_requested"
+                gpu_choice = (
+                    "false" if protected[step.id] else "fort_gpu_requested"
+                )
                 body = [*descriptors(unit), f"bool fort_gpu = {gpu_choice};"]
                 if protected[step.id]:
                     body += [
                         f'if (fort_gpu_requested) offload::decision_trace("{function.name}", "native-scoped-protected-scalar", 0, 1);'
                     ]
                 body += [trace_worker(step)]
-                enqueue = queued_task(step, accepted=("fort_task_queued = true;", "fort_entry_work_started = true;"))
+                enqueue = queued_task(
+                    step,
+                    accepted=(
+                        "fort_task_queued = true;",
+                        "fort_entry_work_started = true;",
+                    ),
+                )
                 if enqueue:
-                    body += ["bool fort_task_queued = false;", *enqueue, "if (!fort_task_queued) {"]
+                    body += [
+                        "bool fort_task_queued = false;",
+                        *enqueue,
+                        "if (!fort_task_queued) {",
+                    ]
                 body += [
                     "int fort_status = fort_access.begin(fort_gpu);",
                     "if (fort_gpu && (fort_status == FORT_SCOPE_RESOURCE || fort_status == FORT_SCOPE_BOUNDARY)) {",
@@ -734,7 +898,11 @@ def generate_scoped(
                     )
                     + ", fort_internal_total"
                 )
-                arguments = worker_arguments + "".join(f", {s.cpp_name}" for s in captures[step.id]) + bound_args
+                arguments = (
+                    worker_arguments
+                    + "".join(f", {s.cpp_name}" for s in captures[step.id])
+                    + bound_args
+                )
                 cpu = [
                     "#ifdef _OPENMP",
                     "if (omp_in_parallel()) {",
@@ -749,13 +917,19 @@ def generate_scoped(
                     f"cpu_{step.id}({arguments}, 0, 1);",
                     "#endif",
                 ]
-                body += [*indent(cpu), "}", "FORT_SHARED_CHECK(fort_access.finish());"]
+                body += [
+                    *indent(cpu),
+                    "}",
+                    "FORT_SHARED_CHECK(fort_access.finish());",
+                ]
                 if enqueue:
                     body += ["}"]
                 result += [*indent(body, 2), "    }", "}"]
                 if step.id in group_last:
                     # The members' own code, emitted just above, is the fallback.
-                    result[group_start:] = merged_launch(group_last[step.id], result[group_start:])
+                    result[group_start:] = merged_launch(
+                        group_last[step.id], result[group_start:]
+                    )
             else:
                 raise TypeError(step)
         return result
@@ -774,7 +948,12 @@ def generate_scoped(
         "}",
     ]
     lines += ["}", "#undef FORT_SHARED_CHECK", ""]
-    parameters = ["fort_context", "fort_mode", *[array_argument(s) for s in arrays], *[s.cpp_name for s in scalars]]
+    parameters = [
+        "fort_context",
+        "fort_mode",
+        *[array_argument(s) for s in arrays],
+        *[s.cpp_name for s in scalars],
+    ]
     fortran = [
         f"module {name}",
         "  use iso_c_binding",
@@ -783,16 +962,26 @@ def generate_scoped(
         "  public :: run",
         "  interface",
     ]
-    fortran += _fortran_list("function run(", parameters, f") bind(C, name='{c_name}') result(fort_status)", 4)
+    fortran += _fortran_list(
+        "function run(",
+        parameters,
+        f") bind(C, name='{c_name}') result(fort_status)",
+        4,
+    )
     fortran += [
         "      import :: c_int, c_int64_t, c_double, c_float, c_bool",
         "      integer(c_int) :: fort_status",
         "      integer(c_int64_t), value :: fort_context",
         "      integer(c_int), value :: fort_mode",
     ]
-    fortran += [f"      integer(c_int64_t), value :: {s.cpp_name}_handle" for s in arrays]
     fortran += [
-        f"      {TYPES[s.dtype][1]}, intent(in)" + (", value" if s.by_value else "") + f" :: {s.cpp_name}"
+        f"      integer(c_int64_t), value :: {s.cpp_name}_handle"
+        for s in arrays
+    ]
+    fortran += [
+        f"      {TYPES[s.dtype][1]}, intent(in)"
+        + (", value" if s.by_value else "")
+        + f" :: {s.cpp_name}"
         for s in scalars
     ]
     fortran += ["    end function"]
@@ -808,15 +997,33 @@ def generate_scoped(
         "cuda_source": "shared_entry.cu",
         "fortran_source": "shared_interface.f90",
         "array_parameters": [
-            {"name": s.name, "rank": s.rank, "dtype": s.dtype.value, "written": s in writes} for s in arrays
+            {
+                "name": s.name,
+                "rank": s.rank,
+                "dtype": s.dtype.value,
+                "written": s in writes,
+            }
+            for s in arrays
         ],
         "scalar_parameters": [
-            {"name": s.name, "dtype": s.dtype.value, "passing": "value" if s.by_value else "reference"} for s in scalars
+            {
+                "name": s.name,
+                "dtype": s.dtype.value,
+                "passing": "value" if s.by_value else "reference",
+            }
+            for s in scalars
         ],
-        "argument_order": ["context", "mode", *[s.name for s in arrays], *[s.name for s in scalars]],
+        "argument_order": [
+            "context",
+            "mode",
+            *[s.name for s in arrays],
+            *[s.name for s in scalars],
+        ],
         "modes": {"native": 0, "gpu": 1},
         # With conditions, the entry returns FORT_SCOPE_DECLINED where one does not hold.
-        "conditions": [render_wide_condition(expression) for expression in assumptions],
+        "conditions": [
+            render_wide_condition(expression) for expression in assumptions
+        ],
         "numerical_environment": {
             "required": function.requires_numerical_environment,
             "check": "fort_runtime::numerical_environment_supported",
@@ -830,9 +1037,15 @@ def generate_scoped(
             {
                 "region": r.id,
                 "gpu_available": not protected[r.id],
-                "protected_scalars": [s.name for s in sorted(protected[r.id], key=lambda s: s.id)],
-                "native_footprints": "whole-resource" if protected_footprints[r.id] else "physical-sections",
-                "reason": "CUDA value capture would evaluate a protected scalar" if protected[r.id] else None,
+                "protected_scalars": [
+                    s.name for s in sorted(protected[r.id], key=lambda s: s.id)
+                ],
+                "native_footprints": "whole-resource"
+                if protected_footprints[r.id]
+                else "physical-sections",
+                "reason": "CUDA value capture would evaluate a protected scalar"
+                if protected[r.id]
+                else None,
                 # The loops whose iterations run at the same time, and those inside them that run one
                 # iteration after another.
                 "parallel_loops": len(r.loops),
@@ -846,4 +1059,8 @@ def generate_scoped(
             "groups": list(graph_launch_groups.values()),
         },
     }
-    return ScopedEmission(numerical_source_prologue() + "\n".join(lines), "\n".join(fortran), report)
+    return ScopedEmission(
+        numerical_source_prologue() + "\n".join(lines),
+        "\n".join(fortran),
+        report,
+    )

@@ -66,13 +66,24 @@ class Affine:
         terms = dict(self.terms)
         for name, coefficient in other.terms:
             terms[name] = terms.get(name, 0) + coefficient
-        return Affine(self.constant + other.constant, tuple(sorted((k, v) for k, v in terms.items() if v)))
+        return Affine(
+            self.constant + other.constant,
+            tuple(sorted((k, v) for k, v in terms.items() if v)),
+        )
 
     def scale(self, factor: int) -> Affine:
-        return Affine(self.constant * factor, tuple((k, v * factor) for k, v in self.terms if v * factor))
+        return Affine(
+            self.constant * factor,
+            tuple((k, v * factor) for k, v in self.terms if v * factor),
+        )
 
     def __str__(self) -> str:
-        return " + ".join([str(self.constant), *(f"{value}*{name}" for name, value in self.terms)])
+        return " + ".join(
+            [
+                str(self.constant),
+                *(f"{value}*{name}" for name, value in self.terms),
+            ]
+        )
 
 
 def affine_expression(
@@ -81,23 +92,50 @@ def affine_expression(
     iterators: Mapping[Symbol, Affine],
     location: SourceLocation,
 ) -> Affine:
-    if isinstance(expression, Literal) and expression.dtype is ScalarType.INTEGER:
+    if (
+        isinstance(expression, Literal)
+        and expression.dtype is ScalarType.INTEGER
+    ):
         return Affine(int(expression.value))
     if isinstance(expression, Reference):
-        if expression.symbol.dtype is not ScalarType.INTEGER or expression.symbol.rank:
-            raise CompilationError("Affine indices and bounds require integer scalar values", location)
-        value = iterators.get(expression.symbol, environment.get(expression.symbol))
+        if (
+            expression.symbol.dtype is not ScalarType.INTEGER
+            or expression.symbol.rank
+        ):
+            raise CompilationError(
+                "Affine indices and bounds require integer scalar values",
+                location,
+            )
+        value = iterators.get(
+            expression.symbol, environment.get(expression.symbol)
+        )
         if value is None:
-            raise CompilationError(f"'{expression.symbol.name}' is not a defined invariant affine integer", location)
+            raise CompilationError(
+                f"'{expression.symbol.name}' is not a defined invariant affine integer",
+                location,
+            )
         return value
     if isinstance(expression, Size):
-        return Affine(terms=((f"d{expression.symbol.id}_{expression.dimension}", 1),))
+        return Affine(
+            terms=((f"d{expression.symbol.id}_{expression.dimension}", 1),)
+        )
     if isinstance(expression, Unary) and expression.operator in {"+", "-"}:
-        value = affine_expression(expression.operand, environment, iterators, location)
+        value = affine_expression(
+            expression.operand, environment, iterators, location
+        )
         return value.scale(-1 if expression.operator == "-" else 1)
-    if isinstance(expression, Binary) and expression.operator in {"+", "-", "*", "/"}:
-        left = affine_expression(expression.left, environment, iterators, location)
-        right = affine_expression(expression.right, environment, iterators, location)
+    if isinstance(expression, Binary) and expression.operator in {
+        "+",
+        "-",
+        "*",
+        "/",
+    }:
+        left = affine_expression(
+            expression.left, environment, iterators, location
+        )
+        right = affine_expression(
+            expression.right, environment, iterators, location
+        )
         if expression.operator == "+":
             return left.add(right)
         if expression.operator == "-":
@@ -105,15 +143,23 @@ def affine_expression(
         if expression.operator == "/":
             if not left.terms and not right.terms and right.constant:
                 quotient = abs(left.constant) // abs(right.constant)
-                return Affine(-quotient if (left.constant < 0) != (right.constant < 0) else quotient)
+                return Affine(
+                    -quotient
+                    if (left.constant < 0) != (right.constant < 0)
+                    else quotient
+                )
         elif not left.terms:
             return right.scale(left.constant)
         elif not right.terms:
             return left.scale(right.constant)
-    raise CompilationError("Unsupported non-affine array index or loop bound", location)
+    raise CompilationError(
+        "Unsupported non-affine array index or loop bound", location
+    )
 
 
-def ordered_conflicts(reads: isl.UnionMap, writes: isl.UnionMap, schedule: isl.UnionMap) -> dict[str, isl.UnionMap]:
+def ordered_conflicts(
+    reads: isl.UnionMap, writes: isl.UnionMap, schedule: isl.UnionMap
+) -> dict[str, isl.UnionMap]:
     """Relations map earlier statement instances to later conflicting instances.
 
     Only statements that access arrays can conflict, so only their order is
@@ -147,7 +193,14 @@ class _Event:
 
 # An access of an event: the event's index, "read" or "write", the array, its subscripts with the scalar
 # definitions before the event substituted, their affine values (None where there is none), and its iterators.
-_Specification = tuple[int, str, Symbol, tuple[Expr, ...], tuple[Affine | None, ...], Mapping[Symbol, Affine]]
+_Specification = tuple[
+    int,
+    str,
+    Symbol,
+    tuple[Expr, ...],
+    tuple[Affine | None, ...],
+    Mapping[Symbol, Affine],
+]
 
 
 @dataclass(frozen=True)
@@ -183,7 +236,11 @@ class _AffineRegionModel:
         for _kind, relation in self.conflicts:
             bad = relation.subtract(same_iteration)
             if not bad.is_empty():
-                conflicting = bad.params() if conflicting is None else conflicting.union(bad.params())
+                conflicting = (
+                    bad.params()
+                    if conflicting is None
+                    else conflicting.union(bad.params())
+                )
                 maps = bad.get_map_list()
                 parties.update(
                     int(maps.get_at(index).get_tuple_name(side)[1:])
@@ -192,7 +249,11 @@ class _AffineRegionModel:
                 )
         if conflicting is None:
             return None
-        free = isl.Set.universe(conflicting.get_space()).subtract(conflicting).coalesce()
+        free = (
+            isl.Set.universe(conflicting.get_space())
+            .subtract(conflicting)
+            .coalesce()
+        )
         if free.is_empty():
             return None
         known = dict(self.known)
@@ -200,7 +261,9 @@ class _AffineRegionModel:
         pairs = isl.Map.from_domain_and_range(iterations, iterations)
         # Per loop of the region: the pairs of iterations that differ along it.
         apart = [
-            pairs.order_lt(isl.dim_type.in_, axis, isl.dim_type.out, axis).union(
+            pairs.order_lt(
+                isl.dim_type.in_, axis, isl.dim_type.out, axis
+            ).union(
                 pairs.order_gt(isl.dim_type.in_, axis, isl.dim_type.out, axis)
             )
             for axis in range(iterations.dim(isl.dim_type.set))
@@ -211,9 +274,15 @@ class _AffineRegionModel:
             case = isl.Set.from_basic_set(basic)
             if any(item.intersect_params(case).is_empty() for item in apart):
                 continue
-            if any(self.runs[index].intersect_params(case).is_empty() for index in parties):
+            if any(
+                self.runs[index].intersect_params(case).is_empty()
+                for index in parties
+            ):
                 continue
-            names = [basic.get_dim_name(isl.dim_type.param, index) for index in range(basic.dim(isl.dim_type.param))]
+            names = [
+                basic.get_dim_name(isl.dim_type.param, index)
+                for index in range(basic.dim(isl.dim_type.param))
+            ]
             parts, terms = list[str](), list[Expr]()
             for constraint in basic.get_constraints():
                 if basic.dim(isl.dim_type.div) and constraint.involves_dims(
@@ -221,26 +290,55 @@ class _AffineRegionModel:
                 ):
                     return None
                 coefficients = [
-                    (name, constraint.get_coefficient_val(isl.dim_type.param, index).to_python())
+                    (
+                        name,
+                        constraint.get_coefficient_val(
+                            isl.dim_type.param, index
+                        ).to_python(),
+                    )
                     for index, name in enumerate(names)
                 ]
-                coefficients = [(name, value) for name, value in coefficients if value]
+                coefficients = [
+                    (name, value) for name, value in coefficients if value
+                ]
                 if any(name not in known for name, _value in coefficients):
                     return None
                 constant = constraint.get_constant_val().to_python()
-                if not fits_integer(constant) or any(not fits_integer(value) for _name, value in coefficients):
+                if not fits_integer(constant) or any(
+                    not fits_integer(value) for _name, value in coefficients
+                ):
                     return None
                 relation = "=" if constraint.is_equality() else ">="
                 parts.append(
                     "("
-                    + " + ".join([str(constant), *(f"{value}*{name}" for name, value in coefficients)])
+                    + " + ".join(
+                        [
+                            str(constant),
+                            *(
+                                f"{value}*{name}"
+                                for name, value in coefficients
+                            ),
+                        ]
+                    )
                     + f" {relation} 0)"
                 )
                 total: Expr = Literal(str(constant), ScalarType.INTEGER)
                 for name, value in coefficients:
-                    total = Binary("+", total, Binary("*", Literal(str(value), ScalarType.INTEGER), known[name]))
+                    total = Binary(
+                        "+",
+                        total,
+                        Binary(
+                            "*",
+                            Literal(str(value), ScalarType.INTEGER),
+                            known[name],
+                        ),
+                    )
                 terms.append(
-                    Binary("==" if constraint.is_equality() else ">=", total, Literal("0", ScalarType.INTEGER))
+                    Binary(
+                        "==" if constraint.is_equality() else ">=",
+                        total,
+                        Literal("0", ScalarType.INTEGER),
+                    )
                 )
             if not terms:
                 return None
@@ -262,17 +360,33 @@ class _AffineRegionModel:
             bad = relation.subtract(same_iteration)
             if not bad.is_empty():
                 mapping = bad.get_map_list().get_at(0)
-                source = self.events[int(mapping.get_tuple_name(isl.dim_type.in_)[1:])]
-                sink = self.events[int(mapping.get_tuple_name(isl.dim_type.out)[1:])]
+                source = self.events[
+                    int(mapping.get_tuple_name(isl.dim_type.in_)[1:])
+                ]
+                sink = self.events[
+                    int(mapping.get_tuple_name(isl.dim_type.out)[1:])
+                ]
                 names = ", ".join(
                     sorted(
-                        {access.symbol.name for access in (*source.reads, *source.writes, *sink.reads, *sink.writes)}
+                        {
+                            access.symbol.name
+                            for access in (
+                                *source.reads,
+                                *source.writes,
+                                *sink.reads,
+                                *sink.writes,
+                            )
+                        }
                     )
                 )
                 conservative = self.region.report.conservative
                 raise ParallelizationError(
                     f"Cannot parallelize: {kind} {'possible ' if conservative else ''}loop-carried conflict involving {names}; "
-                    + ("conservative dependence model; " if conservative else "")
+                    + (
+                        "conservative dependence model; "
+                        if conservative
+                        else ""
+                    )
                     + f"accesses at {source.origin.location} and {sink.origin.location}; "
                     f"relation {mapping}; witness {mapping.wrap().sample_point()}",
                     self.region.loops[0].location,
@@ -287,16 +401,25 @@ def _resolve(expression: Expr, definitions: dict[Symbol, Expr]) -> Expr:
         return definitions.get(expression.symbol, expression)
     if isinstance(expression, Binary):
         return Binary(
-            expression.operator, _resolve(expression.left, definitions), _resolve(expression.right, definitions)
+            expression.operator,
+            _resolve(expression.left, definitions),
+            _resolve(expression.right, definitions),
         )
     if isinstance(expression, Unary):
-        return Unary(expression.operator, _resolve(expression.operand, definitions))
+        return Unary(
+            expression.operator, _resolve(expression.operand, definitions)
+        )
     if isinstance(expression, IntrinsicCall):
         return IntrinsicCall(
-            expression.name, tuple(_resolve(arg, definitions) for arg in expression.arguments), expression.dtype
+            expression.name,
+            tuple(_resolve(arg, definitions) for arg in expression.arguments),
+            expression.dtype,
         )
     if isinstance(expression, ArrayAccess):
-        return ArrayAccess(expression.symbol, tuple(_resolve(index, definitions) for index in expression.indices))
+        return ArrayAccess(
+            expression.symbol,
+            tuple(_resolve(index, definitions) for index in expression.indices),
+        )
     return expression
 
 
@@ -319,17 +442,29 @@ def _region_model(
     assignments = tuple(_assignments(body))
     sequential = tuple(_all_loops(body))
     mapped = {item.iterator for item in loops}
-    scalar_writes = {stmt.target.symbol for stmt in assignments if isinstance(stmt.target, Reference)}
+    scalar_writes = {
+        stmt.target.symbol
+        for stmt in assignments
+        if isinstance(stmt.target, Reference)
+    }
     private = scalar_writes | {item.iterator for item in sequential}
     if scalar_writes & mapped:
-        raise CompilationError("Assignments to induction variables are unsupported", loop.location)
+        raise CompilationError(
+            "Assignments to induction variables are unsupported", loop.location
+        )
     for symbol in private:
         if symbol.parameter:
-            raise CompilationError(f"Cannot privatize dummy argument '{symbol.name}'", loop.location)
+            raise CompilationError(
+                f"Cannot privatize dummy argument '{symbol.name}'",
+                loop.location,
+            )
     live_out = (private | mapped) & _upward_reads(later)
     if live_out:
         symbol = min(live_out, key=lambda s: s.id)
-        raise ParallelizationError(f"Loop-written scalar '{symbol.name}' is live after the region", loop.location)
+        raise ParallelizationError(
+            f"Loop-written scalar '{symbol.name}' is live after the region",
+            loop.location,
+        )
 
     captured: set[Symbol] = set()
     events: list[_Event] = []
@@ -338,7 +473,11 @@ def _region_model(
     parameters: set[str] = set()
     iterators: dict[Symbol, Affine] = {}
 
-    def check_reads(symbols: AbstractSet[Symbol], available: AbstractSet[Symbol], location: SourceLocation) -> None:
+    def check_reads(
+        symbols: AbstractSet[Symbol],
+        available: AbstractSet[Symbol],
+        location: SourceLocation,
+    ) -> None:
         for symbol in sorted(symbols, key=lambda s: s.id):
             if symbol.rank:
                 captured.add(symbol)
@@ -350,36 +489,62 @@ def _region_model(
                     )
             elif symbol not in available:
                 if symbol not in defined:
-                    raise CompilationError(f"Scalar '{symbol.name}' is read before definition", location)
+                    raise CompilationError(
+                        f"Scalar '{symbol.name}' is read before definition",
+                        location,
+                    )
                 captured.add(symbol)
 
     def affine_or_unknown(
-        expression: Expr, values: Mapping[Symbol, Affine], active: Mapping[Symbol, Affine], location: SourceLocation
+        expression: Expr,
+        values: Mapping[Symbol, Affine],
+        active: Mapping[Symbol, Affine],
+        location: SourceLocation,
     ) -> Affine | None:
         try:
             value = affine_expression(expression, values, active, location)
         except CompilationError:
             return None
-        parameters.update(name for name, _ in value.terms if not name.startswith("q"))
+        parameters.update(
+            name for name, _ in value.terms if not name.startswith("q")
+        )
         return value
 
     def affine_predicate(
-        expression: Expr, values: Mapping[Symbol, Affine], active: Mapping[Symbol, Affine], location: SourceLocation
+        expression: Expr,
+        values: Mapping[Symbol, Affine],
+        active: Mapping[Symbol, Affine],
+        location: SourceLocation,
     ) -> str:
         """Exact integer predicates constrain the events in each branch.
 
         Array/real/unknown predicates retain the enclosing domain. Predicate
         reads themselves are always evaluated in that enclosing domain.
         """
-        if isinstance(expression, Unary) and expression.operator.lower() in {".not.", "not"}:
-            return "not (" + affine_predicate(expression.operand, values, active, location) + ")"
+        if isinstance(expression, Unary) and expression.operator.lower() in {
+            ".not.",
+            "not",
+        }:
+            return (
+                "not ("
+                + affine_predicate(expression.operand, values, active, location)
+                + ")"
+            )
         if not isinstance(expression, Binary):
             raise CompilationError("Non-affine predicate", location)
         operator = expression.operator.lower()
         if operator in {".and.", "and", ".or.", "or"}:
             left = affine_predicate(expression.left, values, active, location)
             right = affine_predicate(expression.right, values, active, location)
-            return "(" + left + ") " + ("and" if operator in {".and.", "and"} else "or") + " (" + right + ")"
+            return (
+                "("
+                + left
+                + ") "
+                + ("and" if operator in {".and.", "and"} else "or")
+                + " ("
+                + right
+                + ")"
+            )
         relation = {
             "==": "=",
             ".eq.": "=",
@@ -399,20 +564,37 @@ def _region_model(
             raise CompilationError("Non-affine predicate", location)
         left = affine_expression(expression.left, values, active, location)
         right = affine_expression(expression.right, values, active, location)
-        parameters.update(name for value in (left, right) for name, _ in value.terms if not name.startswith("q"))
+        parameters.update(
+            name
+            for value in (left, right)
+            for name, _ in value.terms
+            if not name.startswith("q")
+        )
         return "(" + str(left) + ") " + relation + " (" + str(right) + ")"
 
     def constraints(
-        item: Loop, values: Mapping[Symbol, Affine], active: Mapping[Symbol, Affine], is_mapped: bool
+        item: Loop,
+        values: Mapping[Symbol, Affine],
+        active: Mapping[Symbol, Affine],
+        is_mapped: bool,
     ) -> tuple[str, tuple[str, ...], str, tuple[str, ...]]:
         nonlocal axis_number, conservative
         axis = f"q{axis_number}"
         axis_number += 1
         axes: list[str] = []
         bounds: list[Affine | None] = []
-        for suffix, expression in (("lower", item.lower), ("upper", item.upper), ("step", item.step_expression())):
+        for suffix, expression in (
+            ("lower", item.lower),
+            ("upper", item.upper),
+            ("step", item.step_expression()),
+        ):
             value = affine_or_unknown(expression, values, active, item.location)
-            if value is None and (is_mapped or not (referenced_symbols(expression) & (set(active) | private))):
+            if value is None and (
+                is_mapped
+                or not (
+                    referenced_symbols(expression) & (set(active) | private)
+                )
+            ):
                 name = f"b{region_id}_{axis}_{suffix}"
                 parameters.add(name)
                 value = Affine(terms=((name, 1),))
@@ -422,12 +604,16 @@ def _region_model(
         order_axis = f"r{axis_number - 1}"
         if step is not None and not step.terms:
             if step.constant == 0:
-                raise CompilationError("DO stride cannot be zero", item.location)
+                raise CompilationError(
+                    "DO stride cannot be zero", item.location
+                )
             sign = 1 if step.constant > 0 else -1
             if lower is not None:
                 axes.append(f"{axis} {'>=' if sign > 0 else '<='} ({lower})")
                 if abs(step.constant) > 1:
-                    axes.append(f"({axis} - ({lower})) mod {abs(step.constant)} = 0")
+                    axes.append(
+                        f"({axis} - ({lower})) mod {abs(step.constant)} = 0"
+                    )
             if upper is not None:
                 axes.append(f"{axis} {'<=' if sign > 0 else '>='} ({upper})")
             order = axis if sign > 0 else f"-{axis}"
@@ -442,7 +628,9 @@ def _region_model(
             if upper is not None:
                 positive.append(f"{axis} <= ({upper})")
                 negative.append(f"{axis} >= ({upper})")
-            axes.append(f"(({' and '.join(positive)}) or ({' and '.join(negative)}))")
+            axes.append(
+                f"(({' and '.join(positive)}) or ({' and '.join(negative)}))"
+            )
             order = order_axis
             order_conditions = [
                 f"((({step}) > 0 and {order_axis} = {axis}) or (({step}) < 0 and {order_axis} = -{axis}))"
@@ -461,12 +649,23 @@ def _region_model(
     available: set[Symbol] = set()
     for item in loops:
         if item is not loops[0] and _header_reads(item) & (mapped - available):
-            raise ParallelizationError("Nonrectangular mapped loop prefix", item.location)
+            raise ParallelizationError(
+                "Nonrectangular mapped loop prefix", item.location
+            )
         for symbol in _header_reads(item):
-            if not symbol.rank and symbol not in defined and symbol not in available:
-                raise CompilationError(f"Scalar '{symbol.name}' is read before definition", item.location)
+            if (
+                not symbol.rank
+                and symbol not in defined
+                and symbol not in available
+            ):
+                raise CompilationError(
+                    f"Scalar '{symbol.name}' is read before definition",
+                    item.location,
+                )
         captured.update(_header_reads(item))
-        axis, extra, time, time_constraints = constraints(item, environment, iterators, True)
+        axis, extra, time, time_constraints = constraints(
+            item, environment, iterators, True
+        )
         coordinates += (axis,)
         conditions += extra
         order += (time,)
@@ -493,15 +692,24 @@ def _region_model(
         for index, statement in enumerate(block.statements):
             path = (*position, str(index))
             if isinstance(statement, Assignment):
-                check_reads(statement_reads(statement), available, statement.location)
+                check_reads(
+                    statement_reads(statement), available, statement.location
+                )
                 read_expressions = [statement.value]
                 if isinstance(statement.target, ArrayAccess):
                     read_expressions.extend(statement.target.indices)
                     captured.add(statement.target.symbol)
                 reads = tuple(
-                    node for expr in read_expressions for node in walk_expr(expr) if isinstance(node, ArrayAccess)
+                    node
+                    for expr in read_expressions
+                    for node in walk_expr(expr)
+                    if isinstance(node, ArrayAccess)
                 )
-                writes = (statement.target,) if isinstance(statement.target, ArrayAccess) else ()
+                writes = (
+                    (statement.target,)
+                    if isinstance(statement.target, ArrayAccess)
+                    else ()
+                )
                 events.append(
                     _Event(
                         statement,
@@ -521,28 +729,46 @@ def _region_model(
                     symbol = statement.target.symbol
                     available.add(symbol)
                     resolved = _resolve(statement.value, definitions)
-                    for key in [k for k, expr in definitions.items() if symbol in referenced_symbols(expr)]:
+                    for key in [
+                        k
+                        for k, expr in definitions.items()
+                        if symbol in referenced_symbols(expr)
+                    ]:
                         definitions.pop(key, None)
                     definitions[symbol] = resolved
                     if symbol.dtype is ScalarType.INTEGER:
-                        value = affine_or_unknown(statement.value, values, active, statement.location)
+                        value = affine_or_unknown(
+                            statement.value, values, active, statement.location
+                        )
                         if value is None:
                             values.pop(symbol, None)
                         else:
                             values[symbol] = value
                 else:
                     written = statement.target.symbol
-                    for key in [k for k, expr in definitions.items() if written in referenced_symbols(expr)]:
+                    for key in [
+                        k
+                        for k, expr in definitions.items()
+                        if written in referenced_symbols(expr)
+                    ]:
                         definitions.pop(key, None)
             elif isinstance(statement, If):
                 try:
-                    predicate = affine_predicate(statement.condition, values, active, statement.location)
+                    predicate = affine_predicate(
+                        statement.condition, values, active, statement.location
+                    )
                 except CompilationError:
                     predicate = None
                     conservative = True
-                check_reads(referenced_symbols(statement.condition), available, statement.location)
+                check_reads(
+                    referenced_symbols(statement.condition),
+                    available,
+                    statement.location,
+                )
                 predicate_reads = tuple(
-                    node for node in walk_expr(statement.condition) if isinstance(node, ArrayAccess)
+                    node
+                    for node in walk_expr(statement.condition)
+                    if isinstance(node, ArrayAccess)
                 )
                 if predicate_reads:
                     events.append(
@@ -567,7 +793,9 @@ def _region_model(
                     available,
                     active,
                     coords,
-                    domain if predicate is None else (*domain, "(" + predicate + ")"),
+                    domain
+                    if predicate is None
+                    else (*domain, "(" + predicate + ")"),
                     extent,
                     (*path, "1"),
                     timing,
@@ -579,23 +807,42 @@ def _region_model(
                     available,
                     active,
                     coords,
-                    domain if predicate is None else (*domain, "not (" + predicate + ")"),
+                    domain
+                    if predicate is None
+                    else (*domain, "not (" + predicate + ")"),
                     extent,
                     (*path, "2"),
                     timing,
                 )
                 available.update(then_available & else_available)
                 # Branch-local values cannot be substituted after the join.
-                mutated = block_writes(statement.then_body) | block_writes(statement.else_body)
+                mutated = block_writes(statement.then_body) | block_writes(
+                    statement.else_body
+                )
                 for symbol in mutated:
                     values.pop(symbol, None)
                     definitions.pop(symbol, None)
-                for key in [k for k, expr in definitions.items() if referenced_symbols(expr) & mutated]:
+                for key in [
+                    k
+                    for k, expr in definitions.items()
+                    if referenced_symbols(expr) & mutated
+                ]:
                     definitions.pop(key, None)
             else:
-                check_reads(_header_reads(statement), available, statement.location)
-                expressions = (statement.lower, statement.upper, statement.step_expression())
-                reads = tuple(node for expr in expressions for node in walk_expr(expr) if isinstance(node, ArrayAccess))
+                check_reads(
+                    _header_reads(statement), available, statement.location
+                )
+                expressions = (
+                    statement.lower,
+                    statement.upper,
+                    statement.step_expression(),
+                )
+                reads = tuple(
+                    node
+                    for expr in expressions
+                    for node in walk_expr(expr)
+                    if isinstance(node, ArrayAccess)
+                )
                 if reads:
                     events.append(
                         _Event(
@@ -612,20 +859,31 @@ def _region_model(
                             dict(active),
                         )
                     )
-                axis, extra, time, time_constraints = constraints(statement, values, active, False)
+                axis, extra, time, time_constraints = constraints(
+                    statement, values, active, False
+                )
                 nested = dict(active)
                 nested[statement.iterator] = Affine(terms=((axis, 1),))
                 # Scalar recurrences are serial within this mapped iteration,
                 # but their values cannot be modeled as one affine substitution
                 # reused for every sequential iteration.
-                carried = block_writes(statement.body) & _upward_reads(statement.body)
-                body_values = {symbol: value for symbol, value in values.items() if symbol not in carried}
+                carried = block_writes(statement.body) & _upward_reads(
+                    statement.body
+                )
+                body_values = {
+                    symbol: value
+                    for symbol, value in values.items()
+                    if symbol not in carried
+                }
                 body_definitions = {
                     symbol: value
                     for symbol, value in definitions.items()
                     if symbol not in carried
                     and symbol != statement.iterator
-                    and not (referenced_symbols(value) & (carried | {statement.iterator}))
+                    and not (
+                        referenced_symbols(value)
+                        & (carried | {statement.iterator})
+                    )
                 }
                 visit(
                     statement.body,
@@ -646,11 +904,26 @@ def _region_model(
                 for symbol in mutated:
                     values.pop(symbol, None)
                     definitions.pop(symbol, None)
-                for key in [k for k, expr in definitions.items() if referenced_symbols(expr) & mutated]:
+                for key in [
+                    k
+                    for k, expr in definitions.items()
+                    if referenced_symbols(expr) & mutated
+                ]:
                     definitions.pop(key, None)
         return available
 
-    visit(body, environment, {}, available, iterators, coordinates, conditions, conditions, order, order_conditions)
+    visit(
+        body,
+        environment,
+        {},
+        available,
+        iterators,
+        coordinates,
+        conditions,
+        conditions,
+        order,
+        order_conditions,
+    )
     start_values = {
         symbol
         for symbol in environment
@@ -664,7 +937,10 @@ def _region_model(
         """A division or remainder whose divisor may be 0, or -1 under the most negative dividend."""
         if isinstance(node, Binary) and node.operator == "/":
             divisor = node.right
-        elif isinstance(node, IntrinsicCall) and node.name.lower() in {"mod", "modulo"}:
+        elif isinstance(node, IntrinsicCall) and node.name.lower() in {
+            "mod",
+            "modulo",
+        }:
             divisor = node.arguments[-1]
         else:
             return False
@@ -682,7 +958,10 @@ def _region_model(
             return False
         if any(may_trap(node) for node in nodes):
             return False
-        return bool(referenced_symbols(expression)) and referenced_symbols(expression) <= start_values
+        return (
+            bool(referenced_symbols(expression))
+            and referenced_symbols(expression) <= start_values
+        )
 
     def unknown_value(expression: Expr) -> Affine:
         name = unknown.setdefault(expression, f"v{region_id}_{len(unknown)}")
@@ -692,16 +971,26 @@ def _region_model(
     specifications: list[_Specification] = []
     for index, event in enumerate(events):
         active = event.active
-        for access_kind, accesses in (("read", event.reads), ("write", event.writes)):
+        for access_kind, accesses in (
+            ("read", event.reads),
+            ("write", event.writes),
+        ):
             for access in accesses:
-                resolved = tuple(_resolve(expr, event.expressions) for expr in access.indices)
+                resolved = tuple(
+                    _resolve(expr, event.expressions) for expr in access.indices
+                )
                 indices = tuple(
-                    affine_or_unknown(expr, event.environment, active, event.origin.location) for expr in access.indices
+                    affine_or_unknown(
+                        expr, event.environment, active, event.origin.location
+                    )
+                    for expr in access.indices
                 )
                 # A subscript that is not affine but does not change while the region runs is one
                 # unknown value: accesses through the same expression meet, through another they may.
                 indices = tuple(
-                    value if value is not None or not fixed(expression) else unknown_value(expression)
+                    value
+                    if value is not None or not fixed(expression)
+                    else unknown_value(expression)
                     for value, expression in zip(indices, resolved, strict=True)
                 )
                 # A later injectivity certificate may use affine operands of
@@ -709,20 +998,43 @@ def _region_model(
                 # before constructing any ISL spaces.
                 for expression in resolved:
                     for node in walk_expr(expression):
-                        affine_or_unknown(node, event.environment, active, event.origin.location)
-                specifications.append((index, access_kind, access.symbol, resolved, indices, active))
+                        affine_or_unknown(
+                            node,
+                            event.environment,
+                            active,
+                            event.origin.location,
+                        )
+                specifications.append(
+                    (
+                        index,
+                        access_kind,
+                        access.symbol,
+                        resolved,
+                        indices,
+                        active,
+                    )
+                )
 
-    parameter_text = f"[{','.join(sorted(parameters))}] -> " if parameters else ""
-    extent_constraints = tuple(f"{name} >= 0" for name in sorted(parameters) if name.startswith("d"))
+    parameter_text = (
+        f"[{','.join(sorted(parameters))}] -> " if parameters else ""
+    )
+    extent_constraints = tuple(
+        f"{name} >= 0" for name in sorted(parameters) if name.startswith("d")
+    )
 
     def event_domain(event: _Event) -> str:
-        return " and ".join((*event.conditions, *extent_constraints, *assume)) or "true"
+        return (
+            " and ".join((*event.conditions, *extent_constraints, *assume))
+            or "true"
+        )
 
     def instance(index: int) -> str:
         return f"S{index}[{','.join(events[index].coordinates)}]"
 
     def union_map(parts: Iterable[str]) -> isl.UnionMap:
-        return isl.UnionMap.read_from_str(context, parameter_text + "{ " + "; ".join(parts) + " }")
+        return isl.UnionMap.read_from_str(
+            context, parameter_text + "{ " + "; ".join(parts) + " }"
+        )
 
     # Non-affine coordinates are conservatively unconstrained. An identical
     # square of an affine expression is injective on a proven single-sign domain;
@@ -731,20 +1043,35 @@ def _region_model(
     groups: dict[tuple[Symbol, int], list[tuple[_Specification, Expr]]] = {}
     for spec in specifications:
         for dimension, expression in enumerate(spec[3]):
-            groups.setdefault((spec[2], dimension), []).append((spec, expression))
+            groups.setdefault((spec[2], dimension), []).append(
+                (spec, expression)
+            )
     for key, entries in groups.items():
         if not all(entry[1] == entries[0][1] for entry in entries):
             continue
         expression = entries[0][1]
-        if not isinstance(expression, Binary) or expression.operator != "*" or expression.left != expression.right:
+        if (
+            not isinstance(expression, Binary)
+            or expression.operator != "*"
+            or expression.left != expression.right
+        ):
             continue
         candidates: list[tuple[str, bool, bool]] = []
         for spec, _ in entries:
             index, _, _, _, _, active = spec
-            value = affine_or_unknown(expression.left, events[index].environment, active, events[index].origin.location)
+            value = affine_or_unknown(
+                expression.left,
+                events[index].environment,
+                active,
+                events[index].origin.location,
+            )
             if value is None:
                 break
-            axes = [(name, coefficient) for name, coefficient in value.terms if name.startswith("q")]
+            axes = [
+                (name, coefficient)
+                for name, coefficient in value.terms
+                if name.startswith("q")
+            ]
             if len(axes) != 1:
                 break
             domain = isl.Set.read_from_str(
@@ -758,16 +1085,31 @@ def _region_model(
             )
             nonnegative = isl.Set.read_from_str(
                 context,
-                parameter_text + "{ [" + ",".join(events[index].coordinates) + f"] : ({value}) >= 0 }}",
+                parameter_text
+                + "{ ["
+                + ",".join(events[index].coordinates)
+                + f"] : ({value}) >= 0 }}",
             )
             nonpositive = isl.Set.read_from_str(
                 context,
-                parameter_text + "{ [" + ",".join(events[index].coordinates) + f"] : ({value}) <= 0 }}",
+                parameter_text
+                + "{ ["
+                + ",".join(events[index].coordinates)
+                + f"] : ({value}) <= 0 }}",
             )
-            candidates.append((axes[0][0], domain.is_subset(nonnegative), domain.is_subset(nonpositive)))
-        if len(candidates) == len(entries) and (all(c[1] for c in candidates) or all(c[2] for c in candidates)):
+            candidates.append(
+                (
+                    axes[0][0],
+                    domain.is_subset(nonnegative),
+                    domain.is_subset(nonpositive),
+                )
+            )
+        if len(candidates) == len(entries) and (
+            all(c[1] for c in candidates) or all(c[2] for c in candidates)
+        ):
             replacements[key] = {
-                entry[0][0]: candidate[0] for entry, candidate in zip(entries, candidates, strict=True)
+                entry[0][0]: candidate[0]
+                for entry, candidate in zip(entries, candidates, strict=True)
             }
 
     # A caller may check, before the region runs, that the subscript tuples an
@@ -788,7 +1130,11 @@ def _region_model(
             and events[first[0]].coordinates
             and all(
                 any(value is None for value in entry[4])
-                and any(isinstance(node, ArrayAccess) for expression in entry[3] for node in walk_expr(expression))
+                and any(
+                    isinstance(node, ArrayAccess)
+                    for expression in entry[3]
+                    for node in walk_expr(expression)
+                )
                 and events[entry[0]].coordinates == events[first[0]].coordinates
                 for entry in entries
             )
@@ -797,13 +1143,21 @@ def _region_model(
             for entry in entries:
                 if entry[3] not in tuples:
                     tuples.append(entry[3])
-            if all(any(entry[1] == "write" and entry[3] == item for entry in entries) for item in tuples):
+            if all(
+                any(
+                    entry[1] == "write" and entry[3] == item
+                    for entry in entries
+                )
+                for item in tuples
+            ):
                 certified[symbol] = tuples
 
     def access_maps(kind: str) -> isl.UnionMap:
         nonlocal conservative
         parts: list[str] = []
-        for position, (index, access_kind, symbol, _, indices, _) in enumerate(specifications):
+        for position, (index, access_kind, symbol, _, indices, _) in enumerate(
+            specifications
+        ):
             if kind != access_kind:
                 continue
             if symbol in certified:
@@ -817,12 +1171,20 @@ def _region_model(
                 continue
             outputs: list[str] = []
             for dimension, value in enumerate(indices):
-                replacement = replacements.get((symbol, dimension), {}).get(index)
+                replacement = replacements.get((symbol, dimension), {}).get(
+                    index
+                )
                 conservative |= replacement is None and value is None
                 outputs.append(
-                    replacement if replacement is not None else str(value) if value is not None else f"u{dimension}"
+                    replacement
+                    if replacement is not None
+                    else str(value)
+                    if value is not None
+                    else f"u{dimension}"
                 )
-            parts.append(f"{instance(index)} -> A{symbol.id}[{','.join(outputs)}] : {event_domain(events[index])}")
+            parts.append(
+                f"{instance(index)} -> A{symbol.id}[{','.join(outputs)}] : {event_domain(events[index])}"
+            )
         return union_map(parts)
 
     reads = access_maps("read")
@@ -832,12 +1194,19 @@ def _region_model(
         [
             f"{instance(i)} -> T[{','.join((*event.order, *('0' for _ in range(width - len(event.order)))))}]"
             f" : {event_domain(event)}"
-            + (" and " + " and ".join(event.order_conditions) if event.order_conditions else "")
+            + (
+                " and " + " and ".join(event.order_conditions)
+                if event.order_conditions
+                else ""
+            )
             for i, event in enumerate(events)
         ]
     )
     parallel = union_map(
-        [f"{instance(i)} -> P[{','.join(coordinates)}] : {event_domain(event)}" for i, event in enumerate(events)]
+        [
+            f"{instance(i)} -> P[{','.join(coordinates)}] : {event_domain(event)}"
+            for i, event in enumerate(events)
+        ]
     )
     conflicts = ordered_conflicts(reads, writes, schedule)
     domains = parallel.domain()
@@ -857,7 +1226,9 @@ def _region_model(
         for node in walk_expr(expr)
         if isinstance(node, ArrayAccess)
     )
-    write_arrays = {access.symbol for event in events for access in event.writes}
+    write_arrays = {
+        access.symbol for event in events for access in event.writes
+    }
     region = ParallelRegion(
         region_id,
         loops,
@@ -870,7 +1241,10 @@ def _region_model(
         tuple(sorted(write_arrays, key=lambda s: s.id)),
     )
     known = (
-        *((f"p{symbol.id}", Reference(symbol)) for symbol in sorted(start_values, key=lambda s: s.id)),
+        *(
+            (f"p{symbol.id}", Reference(symbol))
+            for symbol in sorted(start_values, key=lambda s: s.id)
+        ),
         *((name, expression) for expression, name in unknown.items()),
     )
     # The instances of each event that the loops around it run, whatever the branches it is in decide.
@@ -886,7 +1260,9 @@ def _region_model(
         )
         for index, event in enumerate(events)
     )
-    return _AffineRegionModel(region, tuple(events), parallel, tuple(conflicts.items()), known, runs)
+    return _AffineRegionModel(
+        region, tuple(events), parallel, tuple(conflicts.items()), known, runs
+    )
 
 
 def _mapping(
@@ -901,7 +1277,15 @@ def _mapping(
 ) -> ParallelRegion:
     """The region whose parallel iterations are those of ``depth`` loops of the prefix, if ``conditional`` also
     under a condition on its starting values."""
-    model = _region_model(region_id, loop, environment, defined, later, injective=injective, depth=depth)
+    model = _region_model(
+        region_id,
+        loop,
+        environment,
+        defined,
+        later,
+        injective=injective,
+        depth=depth,
+    )
     try:
         return model.require_unconditional()
     except ParallelizationError as error:
@@ -911,7 +1295,14 @@ def _mapping(
         text, expression = condition
         try:
             region = _region_model(
-                region_id, loop, environment, defined, later, injective=injective, assume=(text,), depth=depth
+                region_id,
+                loop,
+                environment,
+                defined,
+                later,
+                injective=injective,
+                assume=(text,),
+                depth=depth,
             ).require_unconditional()
         except ParallelizationError:
             raise error from None
@@ -940,7 +1331,16 @@ def _region(
     failure, full = None, len(_mapped_prefix(loop)[0])
     for depth in range(full, 0, -1):
         try:
-            return _mapping(region_id, loop, environment, defined, later, injective, depth, depth == full)
+            return _mapping(
+                region_id,
+                loop,
+                environment,
+                defined,
+                later,
+                injective,
+                depth,
+                depth == full,
+            )
         except ParallelizationError as error:
             failure = failure or error
     raise failure
@@ -961,6 +1361,10 @@ def prove_region(
     address a different element in every iteration of a nest that uses it.
     """
     try:
-        return ParallelProof(region=_region(region_id, loop, environment, defined, later, injective))
+        return ParallelProof(
+            region=_region(
+                region_id, loop, environment, defined, later, injective
+            )
+        )
     except ParallelizationError as error:
         return ParallelProof(failure=error.failure)

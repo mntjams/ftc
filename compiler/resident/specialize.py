@@ -25,10 +25,19 @@ from fparser.two import Fortran2003
 from fparser.two.utils import Base, walk
 
 from compiler.frontend.syntax import item_span, parse_fortran, parser
-from compiler.resident.procedures import _CHARACTER_LITERAL, Declaration, normalized, procedures_of
+from compiler.resident.procedures import (
+    _CHARACTER_LITERAL,
+    Declaration,
+    normalized,
+    procedures_of,
+)
 from compiler.scopes.segments import statement_span
 
-from .anchors import _logical_lines, _split_top_level_args, _strip_inline_comment
+from .anchors import (
+    _logical_lines,
+    _split_top_level_args,
+    _strip_inline_comment,
+)
 
 _PARAMETERS = re.compile(r"(?i)^\s*integer\b[^!:]*\bparameter\b[^!:]*::(.*)$")
 _LITERAL = re.compile(r"[+-]?\d+\Z")
@@ -63,17 +72,32 @@ def integer_parameters(texts: Iterable[str]) -> dict[str, int]:
             if match is None:
                 continue
             for entity in _split_top_level_args(match.group(1)):
-                name, equals, value = (part.strip() for part in entity.partition("="))
+                name, equals, value = (
+                    part.strip() for part in entity.partition("=")
+                )
                 value = value.replace(" ", "")
-                if not equals or not re.fullmatch(r"[A-Za-z]\w*", name) or not _LITERAL.match(value):
+                if (
+                    not equals
+                    or not re.fullmatch(r"[A-Za-z]\w*", name)
+                    or not _LITERAL.match(value)
+                ):
                     continue
                 name = name.lower()
                 if values.setdefault(name, int(value)) != int(value):
                     conflicting.add(name)
-    return {name: value for name, value in values.items() if name not in conflicting}
+    return {
+        name: value for name, value in values.items() if name not in conflicting
+    }
 
 
-_SYMBOLS = {".EQ.": "==", ".NE.": "/=", ".LT.": "<", ".LE.": "<=", ".GT.": ">", ".GE.": ">="}
+_SYMBOLS = {
+    ".EQ.": "==",
+    ".NE.": "/=",
+    ".LT.": "<",
+    ".LE.": "<=",
+    ".GT.": ">",
+    ".GE.": ">=",
+}
 _MIRRORED = {"==": "==", "/=": "/=", "<": ">", "<=": ">=", ">": "<", ">=": "<="}
 
 
@@ -103,11 +127,17 @@ class _Conditions(_Decider):
         for text in conditions:
             node = Fortran2003.Expr(text)
             # A LOGICAL variable, or its negation, is a value of its own.
-            negated = type(node).__name__ == "And_Operand" and str(node.items[0]).upper() == ".NOT."
+            negated = (
+                type(node).__name__ == "And_Operand"
+                and str(node.items[0]).upper() == ".NOT."
+            )
             variable = node.items[1] if negated else node
             if type(variable).__name__ in {"Name", "Data_Ref"}:
                 self.truths[normalized(variable)] = not negated
-                self.names |= {str(name).lower() for name in walk(variable, Fortran2003.Name)}
+                self.names |= {
+                    str(name).lower()
+                    for name in walk(variable, Fortran2003.Name)
+                }
                 continue
             relation = (
                 _SYMBOLS.get(str(node.items[1]).upper(), str(node.items[1]))
@@ -116,34 +146,53 @@ class _Conditions(_Decider):
             )
             if relation not in _MIRRORED or relation == "/=":
                 raise ValueError(
-                    "An assumed condition has the form <expression> <relation> <integer constant>: " + text
+                    "An assumed condition has the form <expression> <relation> <integer constant>: "
+                    + text
                 )
             value = self._value(node.items[2])
             if value is None:
-                raise ValueError("The constant of an assumed condition has no known integer value: " + text)
+                raise ValueError(
+                    "The constant of an assumed condition has no known integer value: "
+                    + text
+                )
             key = normalized(node.items[0])
             if relation == "==":
                 if self.known.setdefault(key, value) != value:
-                    raise ValueError("Assumed conditions contradict each other: " + text)
+                    raise ValueError(
+                        "Assumed conditions contradict each other: " + text
+                    )
             else:
                 self.bounds.setdefault(key, []).append((relation, value))
-            self.names |= {str(name).lower() for name in walk(node.items[0], Fortran2003.Name)}
+            self.names |= {
+                str(name).lower()
+                for name in walk(node.items[0], Fortran2003.Name)
+            }
 
     def _implied(self, key: str, relation: str, value: int) -> bool | None:
         """Whether the bounds known for ``key`` make ``key <relation> value`` true or false; None if neither."""
         lower, upper = (None, False), (None, False)
         for bound, constant in self.bounds.get(key, ()):
             if bound in {">", ">="} and (
-                lower[0] is None or constant > lower[0] or (constant == lower[0] and bound == ">")
+                lower[0] is None
+                or constant > lower[0]
+                or (constant == lower[0] and bound == ">")
             ):
                 lower = (constant, bound == ">")
             if bound in {"<", "<="} and (
-                upper[0] is None or constant < upper[0] or (constant == upper[0] and bound == "<")
+                upper[0] is None
+                or constant < upper[0]
+                or (constant == upper[0] and bound == "<")
             ):
                 upper = (constant, bound == "<")
-        above = lower[0] is not None and (lower[0] > value or (lower[0] == value and lower[1]))  # every x > value
-        at_least = lower[0] is not None and lower[0] >= value  # every x >= value
-        below = upper[0] is not None and (upper[0] < value or (upper[0] == value and upper[1]))  # every x < value
+        above = lower[0] is not None and (
+            lower[0] > value or (lower[0] == value and lower[1])
+        )  # every x > value
+        at_least = (
+            lower[0] is not None and lower[0] >= value
+        )  # every x >= value
+        below = upper[0] is not None and (
+            upper[0] < value or (upper[0] == value and upper[1])
+        )  # every x < value
         at_most = upper[0] is not None and upper[0] <= value  # every x <= value
         truth = {
             ">": (above, at_most),
@@ -163,7 +212,9 @@ class _Conditions(_Decider):
             return self.known[key]
         if _LITERAL.match(key):
             return int(key)
-        return self.constants.get(key) if type(node).__name__ == "Name" else None
+        return (
+            self.constants.get(key) if type(node).__name__ == "Name" else None
+        )
 
     def decide(self, node: Base) -> bool | None:
         """True, False, or None when the conditions do not decide ``node``."""
@@ -175,7 +226,9 @@ class _Conditions(_Decider):
         if kind == "And_Operand" and str(node.items[0]).upper() == ".NOT.":
             value = self.decide(node.items[1])
             return None if value is None else not value
-        if kind in {"Or_Operand", "Equiv_Operand"} and str(node.items[1]).upper() in {".AND.", ".OR."}:
+        if kind in {"Or_Operand", "Equiv_Operand"} and str(
+            node.items[1]
+        ).upper() in {".AND.", ".OR."}:
             both = str(node.items[1]).upper() == ".AND."
             sides = [self.decide(node.items[0]), self.decide(node.items[2])]
             if (not both) in sides:
@@ -185,18 +238,30 @@ class _Conditions(_Decider):
             left, right = self._value(node.items[0]), self._value(node.items[2])
             if left is not None and right is not None:
                 return _RELATIONS[str(node.items[1]).upper()](left, right)
-            relation = _SYMBOLS.get(str(node.items[1]).upper(), str(node.items[1]))
+            relation = _SYMBOLS.get(
+                str(node.items[1]).upper(), str(node.items[1])
+            )
             if right is not None and normalized(node.items[0]) in self.bounds:
                 return self._implied(normalized(node.items[0]), relation, right)
             if left is not None and normalized(node.items[2]) in self.bounds:
-                return self._implied(normalized(node.items[2]), _MIRRORED[relation], left)
+                return self._implied(
+                    normalized(node.items[2]), _MIRRORED[relation], left
+                )
         return None
 
 
 def _decides(node: Base, conditions: _Decider, one_line: bool) -> bool:
     """Whether the conditions decide an IF somewhere in ``node``."""
-    kinds = {"If_Then_Stmt", "Else_If_Stmt", *(("If_Stmt",) if one_line else ())}
-    return any(type(item).__name__ in kinds and conditions.decide(item.items[0]) is not None for item in walk(node))
+    kinds = {
+        "If_Then_Stmt",
+        "Else_If_Stmt",
+        *(("If_Stmt",) if one_line else ()),
+    }
+    return any(
+        type(item).__name__ in kinds
+        and conditions.decide(item.items[0]) is not None
+        for item in walk(node)
+    )
 
 
 def _leading(comments: Iterable[Base], lines: Sequence[str]) -> list[str]:
@@ -210,7 +275,9 @@ def _leading(comments: Iterable[Base], lines: Sequence[str]) -> list[str]:
         if getattr(item, "item", None) is None:
             continue
         text = lines[item_span(item)[0] - 1 : item_span(item)[1]]
-        if all(not line.strip() or line.lstrip().startswith("!") for line in text):
+        if all(
+            not line.strip() or line.lstrip().startswith("!") for line in text
+        ):
             found += text
     return found
 
@@ -248,8 +315,13 @@ def _fold(
             covered[0] = last
 
     def alone(first: int, last: int) -> None:
-        if _shares_a_line(first, first, lines) or _shares_a_line(last, last, lines):
-            raise ValueError("A decided IF shares a line with another statement: " + lines[first - 1].strip())
+        if _shares_a_line(first, first, lines) or _shares_a_line(
+            last, last, lines
+        ):
+            raise ValueError(
+                "A decided IF shares a line with another statement: "
+                + lines[first - 1].strip()
+            )
 
     for node in nodes:
         first, last = statement_span(node)
@@ -259,15 +331,21 @@ def _fold(
                 alone(first, last)
                 counter[0] += 1
                 if value:
-                    indent = lines[first - 1][: len(lines[first - 1]) - len(lines[first - 1].lstrip())]
+                    indent = lines[first - 1][
+                        : len(lines[first - 1]) - len(lines[first - 1].lstrip())
+                    ]
                     output.append(indent + str(node.items[1]) + "\n")
                 covered[0] = max(covered[0], last)
                 continue
-        if type(node).__name__ == "Block_Nonlabel_Do_Construct" and _decides(node, conditions, one_line):
+        if type(node).__name__ == "Block_Nonlabel_Do_Construct" and _decides(
+            node, conditions, one_line
+        ):
             # The branches in a loop's body are decided like any others; what lies between its
             # statements stays as it is.
             position = next(
-                index for index, item in enumerate(node.content) if type(item).__name__ == "Nonlabel_Do_Stmt"
+                index
+                for index, item in enumerate(node.content)
+                if type(item).__name__ == "Nonlabel_Do_Stmt"
             )
             opening, ending = node.content[position], node.content[-1]
             output += _leading(node.content[:position], lines)
@@ -276,7 +354,9 @@ def _fold(
                 if type(item).__name__ == "Comment":
                     continue
                 emit(covered[0] + 1, statement_span(item)[0] - 1)
-                output += _fold([item], lines, conditions, counter, one_line, covered)
+                output += _fold(
+                    [item], lines, conditions, counter, one_line, covered
+                )
             emit(covered[0] + 1, item_span(ending)[1])
             continue
         if type(node).__name__ != "If_Construct":
@@ -285,7 +365,11 @@ def _fold(
         alone(first, last)
         branches: list[tuple[Base, list[Base]]] = []
         for item in node.content:
-            if type(item).__name__ in {"If_Then_Stmt", "Else_If_Stmt", "Else_Stmt"}:
+            if type(item).__name__ in {
+                "If_Then_Stmt",
+                "Else_If_Stmt",
+                "Else_Stmt",
+            }:
                 branches.append((item, []))
             elif type(item).__name__ == "End_If_Stmt":
                 break
@@ -296,7 +380,11 @@ def _fold(
                 output += _leading([item], lines)
         kept: list[tuple[Base, list[Base], bool | None]] = []
         for header, body in branches:
-            value = True if type(header).__name__ == "Else_Stmt" else conditions.decide(header.items[0])
+            value = (
+                True
+                if type(header).__name__ == "Else_Stmt"
+                else conditions.decide(header.items[0])
+            )
             if value is False:
                 counter[0] += 1
                 continue
@@ -306,7 +394,9 @@ def _fold(
                 break
         if kept and kept[0][2]:
             covered[0] = max(covered[0], item_span(kept[0][0])[1])
-            output += _fold(kept[0][1], lines, conditions, counter, one_line, covered)
+            output += _fold(
+                kept[0][1], lines, conditions, counter, one_line, covered
+            )
         elif kept:
             for position, (header, body, value) in enumerate(kept):
                 start, stop = item_span(header)
@@ -315,10 +405,17 @@ def _fold(
                 if value:
                     text = [indent + "else\n"]
                 elif position == 0 and type(header).__name__ == "Else_If_Stmt":
-                    text = [re.sub(r"(?i)^(\s*)else\s*if\b", r"\1if", text[0], count=1), *text[1:]]
+                    text = [
+                        re.sub(
+                            r"(?i)^(\s*)else\s*if\b", r"\1if", text[0], count=1
+                        ),
+                        *text[1:],
+                    ]
                 output += text
                 covered[0] = max(covered[0], stop)
-                output += _fold(body, lines, conditions, counter, one_line, covered)
+                output += _fold(
+                    body, lines, conditions, counter, one_line, covered
+                )
             end = item_span(node.content[-1])
             output += lines[end[0] - 1 : end[1]]
         # The construct's lines are written or folded away, the comment after its END IF with them.
@@ -326,7 +423,12 @@ def _fold(
     return output
 
 
-def specialize(text: str, procedures: Iterable[str], conditions: Sequence[str], constants: Mapping[str, int]) -> str:
+def specialize(
+    text: str,
+    procedures: Iterable[str],
+    conditions: Sequence[str],
+    constants: Mapping[str, int],
+) -> str:
     """Give each of ``procedures`` a version of its body for the case that ``conditions`` hold.
 
     ``procedures`` are ``module::name`` names of procedures of ``text`` (see
@@ -343,7 +445,9 @@ def specialize(text: str, procedures: Iterable[str], conditions: Sequence[str], 
     """
     from .procedures import declarations_of
 
-    scopes = {scope.qualified: scope for scope in procedures_of(parse_fortran(text))}
+    scopes = {
+        scope.qualified: scope for scope in procedures_of(parse_fortran(text))
+    }
     lines = text.splitlines(keepends=True)
     edits: list[tuple[int, int, list[str]]] = []
     for name in procedures:
@@ -354,8 +458,14 @@ def specialize(text: str, procedures: Iterable[str], conditions: Sequence[str], 
         declared: dict[str, Declaration] = {}
         for host in (*reversed(scope.hosts), scope.node):
             declared.update(declarations_of(host))
-        shadowed = {var for var, (_dtype, attrs, _bounds, _init) in declared.items() if "parameter" not in attrs}
-        scoped_constants = {k: v for k, v in constants.items() if k not in shadowed}
+        shadowed = {
+            var
+            for var, (_dtype, attrs, _bounds, _init) in declared.items()
+            if "parameter" not in attrs
+        }
+        scoped_constants = {
+            k: v for k, v in constants.items() if k not in shadowed
+        }
         known = _Conditions(conditions, scoped_constants)
         edits.append(_specialized(scope.node, name, lines, conditions, known))
     for first, last, replacement in sorted(edits, reverse=True):
@@ -364,25 +474,44 @@ def specialize(text: str, procedures: Iterable[str], conditions: Sequence[str], 
 
 
 def _specialized(
-    procedure: Base, name: str, lines: Sequence[str], conditions: Iterable[str], known: _Conditions
+    procedure: Base,
+    name: str,
+    lines: Sequence[str],
+    conditions: Iterable[str],
+    known: _Conditions,
 ) -> tuple[int, int, list[str]]:
     """The edit ``(first, last, lines)`` that gives one procedure its version for the case that ``known`` holds."""
-    execution = next((part for part in procedure.content if type(part).__name__ == "Execution_Part"), None)
+    execution = next(
+        (
+            part
+            for part in procedure.content
+            if type(part).__name__ == "Execution_Part"
+        ),
+        None,
+    )
     if execution is None:
         raise ValueError(f"Procedure {name} has no executable statements")
     for node in walk(execution):
         item = getattr(node, "item", None)
-        if item is not None and (getattr(item, "label", None) is not None or getattr(item, "name", None)):
-            raise ValueError(f"Procedure {name} has a labelled or named statement; its body cannot be written twice")
+        if item is not None and (
+            getattr(item, "label", None) is not None
+            or getattr(item, "name", None)
+        ):
+            raise ValueError(
+                f"Procedure {name} has a labelled or named statement; its body cannot be written twice"
+            )
         # The conditions are tested once, at entry: the body must not be able to change them.
         changed: Sequence[Fortran2003.Name] = ()
         if type(node).__name__ == "Assignment_Stmt":
-            changed = [name for name in walk(node.items[0], Fortran2003.Name)][:1]
+            changed = [name for name in walk(node.items[0], Fortran2003.Name)][
+                :1
+            ]
         elif type(node).__name__ == "Call_Stmt" and node.items[1] is not None:
             changed = walk(node.items[1], Fortran2003.Name)
         if any(str(item).lower() in known.names for item in changed):
             raise ValueError(
-                f"Procedure {name} may change what an assumed condition tests: " + " ".join(str(node).split())
+                f"Procedure {name} may change what an assumed condition tests: "
+                + " ".join(str(node).split())
             )
     first, last = statement_span(execution)
     counter = [0]
@@ -391,5 +520,17 @@ def _specialized(
         raise ValueError(f"The assumed conditions decide no branch of {name}")
     original = lines[first - 1 : last]
     indent = original[0][: len(original[0]) - len(original[0].lstrip())]
-    test = (" .and. &\n" + indent + "    ").join("(" + condition.strip() + ")" for condition in conditions)
-    return first, last, [f"{indent}if ({test}) then\n", *folded, f"{indent}else\n", *original, f"{indent}end if\n"]
+    test = (" .and. &\n" + indent + "    ").join(
+        "(" + condition.strip() + ")" for condition in conditions
+    )
+    return (
+        first,
+        last,
+        [
+            f"{indent}if ({test}) then\n",
+            *folded,
+            f"{indent}else\n",
+            *original,
+            f"{indent}end if\n",
+        ],
+    )

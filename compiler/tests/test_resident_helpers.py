@@ -6,9 +6,15 @@ import pytest
 
 from compiler.resident.helpers import prepare_helpers
 from compiler.resident.project import ResidentProject, Selection, prepare
-from compiler.tests.resident_application_support import fortran_compiler, required_fortran
+from compiler.tests.resident_application_support import (
+    fortran_compiler,
+    required_fortran,
+)
 
-pytestmark = pytest.mark.skipif(fortran_compiler() is None, reason="GNU Fortran is required for preprocessing")
+pytestmark = pytest.mark.skipif(
+    fortran_compiler() is None,
+    reason="GNU Fortran is required for preprocessing",
+)
 
 # A wall law in the style of an application's: a point loop over a list, and procedures that are not declared
 # PURE, leave out optional results, return early and iterate to convergence with a cap.
@@ -112,17 +118,33 @@ def test_the_procedures_a_nest_calls_are_written_so_that_they_can_be_inlined():
     assert "distance = dist" in version
     assert "call flat_stress_fort_1(ustar, distvect, uvect, vel, dist)" in text
     # The early RETURN ends a branch; what followed it is the ELSE.
-    visc = text[text.index("subroutine flat_visc(") : text.index("end subroutine", text.index("subroutine flat_visc("))]
+    visc = text[
+        text.index("subroutine flat_visc(") : text.index(
+            "end subroutine", text.index("subroutine flat_visc(")
+        )
+    ]
     assert "return" not in visc.lower()
-    assert visc.index("wall = 0") < visc.index("else") < visc.index("call flat_stress_fort_1(")
+    assert (
+        visc.index("wall = 0")
+        < visc.index("else")
+        < visc.index("call flat_stress_fort_1(")
+    )
     # The iteration to convergence counts to its cap; each EXIT clears the flag that guards what follows.
     ustar = text[text.index("subroutine flat_ustar(") :]
     assert "do fort_trip_1 = 2, 50" in ustar
     assert "exit" not in ustar.lower().split("end subroutine")[0]
-    assert ustar.index("fort_go_1 = .false.") < ustar.index("if (fort_go_1) then", ustar.index("fort_go_1 = .false."))
-    assert next(item for item in records if "loop" in item)["procedure"] == "walls::flat_ustar"
+    assert ustar.index("fort_go_1 = .false.") < ustar.index(
+        "if (fort_go_1) then", ustar.index("fort_go_1 = .false.")
+    )
+    assert (
+        next(item for item in records if "loop" in item)["procedure"]
+        == "walls::flat_ustar"
+    )
     # The selected procedure and what it does not reach keep their statements.
-    assert text[: text.index("subroutine flat_visc(")] == WALLS[: WALLS.index("subroutine flat_visc(")]
+    assert (
+        text[: text.index("subroutine flat_visc(")]
+        == WALLS[: WALLS.index("subroutine flat_visc(")]
+    )
     assert text.endswith(WALLS[WALLS.index("subroutine counted(") :])
 
 
@@ -130,16 +152,29 @@ def test_a_point_loop_that_calls_them_is_an_entry(tmp_path):
     source = tmp_path / "walls.f90"
     source.write_text(WALLS)
     prepared = prepare(
-        ResidentProject((source,), (Selection("all", ("walls::viscs",), minimum_nests=1),)),
+        ResidentProject(
+            (source,), (Selection("all", ("walls::viscs",), minimum_nests=1),)
+        ),
         tmp_path / "prepared",
         fortran=required_fortran(),
     )
     (summary,) = prepared["selections"]
-    assert (summary["entries"], summary["nests"], summary["rejected"]) == (1, 1, [])
+    assert (summary["entries"], summary["nests"], summary["rejected"]) == (
+        1,
+        1,
+        [],
+    )
     assert sorted(
-        (item.get("procedure") or item["caller"], next(key for key in ("version", "returns", "loop") if key in item))
+        (
+            item.get("procedure") or item["caller"],
+            next(key for key in ("version", "returns", "loop") if key in item),
+        )
         for item in prepared["helpers"]
-    ) == [("walls::flat_ustar", "loop"), ("walls::flat_visc", "returns"), ("walls::flat_visc", "version")]
+    ) == [
+        ("walls::flat_ustar", "loop"),
+        ("walls::flat_visc", "returns"),
+        ("walls::flat_visc", "version"),
+    ]
     text = Path(prepared["sources"][0]["resident"]).read_text()
     assert text.count("call resident_require(fort_device_run(") == 1
 
@@ -158,7 +193,10 @@ def test_a_procedure_that_changes_a_module_variable_is_not_inlined(tmp_path):
         fortran=required_fortran(),
     )
     (rejection,) = prepared["selections"][0]["rejected"]
-    assert rejection["reason"] == "inline numerical helper changes or keeps more than its own arguments and locals"
+    assert (
+        rejection["reason"]
+        == "inline numerical helper changes or keeps more than its own arguments and locals"
+    )
 
 
 # The same wall law with a counted iteration that two EXIT statements leave, in a loop that skips points.
@@ -195,7 +233,12 @@ do i = 1, 50
   xi = points(i)%xi""",
     )
 )
-assert (COUNTED.count("exit"), COUNTED.count("cycle"), COUNTED.count("do i = 1, 50"), COUNTED.count("shift")) == (
+assert (
+    COUNTED.count("exit"),
+    COUNTED.count("cycle"),
+    COUNTED.count("do i = 1, 50"),
+    COUNTED.count("shift"),
+) == (
     2,
     1,
     1,
@@ -248,7 +291,10 @@ end module
 
 def test_a_counted_loop_that_exit_or_cycle_leave_runs_every_iteration_to_its_end():
     text, records = prepare_helpers(LEFT, ["m::top"])
-    assert records == [{"procedure": "m::newton", "left": 21}, {"procedure": "m::top", "left": 10}]
+    assert records == [
+        {"procedure": "m::newton", "left": 21},
+        {"procedure": "m::top", "left": 10},
+    ]
     # A CYCLE under a condition is the condition, negated, around what follows; the comment stays.
     skipping = text[text.index("do i = 2") : text.index("end subroutine")]
     assert skipping == (
@@ -256,7 +302,9 @@ def test_a_counted_loop_that_exit_or_cycle_leave_runs_every_iteration_to_its_end
         "  if (.not. (.NOT. act(i))) then\n  a(i) = 2 * a(i)\n  end if\nend do\n"
     )
     # An EXIT clears the flag that guards the body; one that ends a branch also skips what follows the construct.
-    newton = text[text.index("subroutine newton") : text.index("subroutine search")]
+    newton = text[
+        text.index("subroutine newton") : text.index("subroutine search")
+    ]
     assert "exit" not in newton
     assert (
         newton.index("fort_go_1 = .true.")
@@ -271,23 +319,39 @@ def test_a_counted_loop_that_exit_or_cycle_leave_runs_every_iteration_to_its_end
     )
     assert "  logical :: fort_go_1\n  logical :: fort_on_1\n" in newton
     # A loop whose variable is read after it keeps its EXIT: the rewritten loop would count on.
-    searching, records = prepare_helpers(LEFT.replace("call newton(a(i))", "call search(a, i)"), ["m::top"])
-    assert searching[searching.index("subroutine search") :] == LEFT[LEFT.index("subroutine search") :]
+    searching, records = prepare_helpers(
+        LEFT.replace("call newton(a(i))", "call search(a, i)"), ["m::top"]
+    )
+    assert (
+        searching[searching.index("subroutine search") :]
+        == LEFT[LEFT.index("subroutine search") :]
+    )
     assert [record["procedure"] for record in records] == ["m::top"]
 
 
-def test_a_point_loop_that_skips_points_and_iterates_a_counted_loop_is_an_entry(tmp_path):
+def test_a_point_loop_that_skips_points_and_iterates_a_counted_loop_is_an_entry(
+    tmp_path,
+):
     source = tmp_path / "walls.f90"
     source.write_text(COUNTED)
     prepared = prepare(
-        ResidentProject((source,), (Selection("all", ("walls::viscs",), minimum_nests=1),)),
+        ResidentProject(
+            (source,), (Selection("all", ("walls::viscs",), minimum_nests=1),)
+        ),
         tmp_path / "prepared",
         fortran=required_fortran(),
     )
     (summary,) = prepared["selections"]
-    assert (summary["entries"], summary["nests"], summary["rejected"]) == (1, 1, [])
+    assert (summary["entries"], summary["nests"], summary["rejected"]) == (
+        1,
+        1,
+        [],
+    )
     assert sorted(
-        (item.get("procedure") or item["caller"], next(key for key in ("version", "returns", "left") if key in item))
+        (
+            item.get("procedure") or item["caller"],
+            next(key for key in ("version", "returns", "left") if key in item),
+        )
         for item in prepared["helpers"]
     ) == [
         ("walls::flat_ustar", "left"),
@@ -297,7 +361,10 @@ def test_a_point_loop_that_skips_points_and_iterates_a_counted_loop_is_an_entry(
     ]
     # The wall law's own constant is evaluated where the entry is called, by Fortran, and passed by value.
     text = Path(prepared["sources"][0]["resident"]).read_text()
-    assert "real(5 + EXP(- 0.6931471805599453_8), 8)" in text[text.index("fort_device_run(") :]
+    assert (
+        "real(5 + EXP(- 0.6931471805599453_8), 8)"
+        in text[text.index("fort_device_run(") :]
+    )
 
 
 # The same wall law over points that keep a mean velocity: a vector field that a called procedure relaxes, and a
@@ -331,19 +398,31 @@ subroutine counted(wall)
 """,
     )
 )
-assert (VECTORS.count("mean(3)"), VECTORS.count("points(i)%mean"), VECTORS.count("points(i)%seen")) == (2, 3, 3)
+assert (
+    VECTORS.count("mean(3)"),
+    VECTORS.count("points(i)%mean"),
+    VECTORS.count("points(i)%seen"),
+) == (2, 3, 3)
 
 
-def test_a_vector_field_of_the_points_is_an_array_of_two_axes_that_a_called_procedure_may_change(tmp_path):
+def test_a_vector_field_of_the_points_is_an_array_of_two_axes_that_a_called_procedure_may_change(
+    tmp_path,
+):
     source = tmp_path / "walls.f90"
     source.write_text(VECTORS)
     prepared = prepare(
-        ResidentProject((source,), (Selection("all", ("walls::viscs",), minimum_nests=1),)),
+        ResidentProject(
+            (source,), (Selection("all", ("walls::viscs",), minimum_nests=1),)
+        ),
         tmp_path / "prepared",
         fortran=required_fortran(),
     )
     (summary,) = prepared["selections"]
-    assert (summary["entries"], summary["nests"], summary["rejected"]) == (1, 1, [])
+    assert (summary["entries"], summary["nests"], summary["rejected"]) == (
+        1,
+        1,
+        [],
+    )
     text = Path(prepared["sources"][0]["resident"]).read_text()
     # The field is bound with the number of values each point holds, and its own lower bound comes first.
     assert (
@@ -363,7 +442,9 @@ def test_a_vector_field_of_the_points_is_an_array_of_two_axes_that_a_called_proc
     assert "logical :: fort_region_flag_0\n" in region
     assert compact.count("ELSEfort_region_field_") == 2
     # The line may be continued anywhere: compare without its layout.
-    assert "(3)-fort_region_lb_fort_region_field_" in region.replace("&", "").replace(" ", "").replace("\n", "")
+    assert "(3)-fort_region_lb_fort_region_field_" in region.replace(
+        "&", ""
+    ).replace(" ", "").replace("\n", "")
 
 
 MATRICES = """module sgs
@@ -398,14 +479,20 @@ end module
 """
 
 
-def test_an_assignment_of_a_small_matrix_becomes_the_assignments_of_its_elements(tmp_path):
+def test_an_assignment_of_a_small_matrix_becomes_the_assignments_of_its_elements(
+    tmp_path,
+):
     text, records = prepare_helpers(MATRICES, ["sgs::model"])
-    assert [(record["procedure"], record["elements"]) for record in records] == [
+    assert [
+        (record["procedure"], record["elements"]) for record in records
+    ] == [
         ("sgs::model", 11),
         ("sgs::model", 15),
         ("sgs::sigmas", 29),
     ]
-    model = text[text.index("subroutine model") : text.index("pure subroutine sigmas")]
+    model = text[
+        text.index("subroutine model") : text.index("pure subroutine sigmas")
+    ]
     # In the order of the array's elements; a scalar on the right side is the same for each.
     assert (
         "  g(1, 1) = a(i)\n  g(2, 1) = a(i)\n  g(1, 2) = a(i)\n  g(2, 2) = a(i)\n"
@@ -419,14 +506,22 @@ def test_an_assignment_of_a_small_matrix_becomes_the_assignments_of_its_elements
     assert "v = gr(:,1)\ngr = gr * gr(1,1)\ngr = matmul(gr, gr)\n" in sigmas
     # The nest that calls the procedure is an entry with the matrices as scalars.
     source = tmp_path / "sgs.f90"
-    source.write_text(MATRICES.replace("gr = gr * gr(1,1)\ngr = matmul(gr, gr)\n", ""))
+    source.write_text(
+        MATRICES.replace("gr = gr * gr(1,1)\ngr = matmul(gr, gr)\n", "")
+    )
     prepared = prepare(
-        ResidentProject((source,), (Selection("all", ("sgs::model",), minimum_nests=1),)),
+        ResidentProject(
+            (source,), (Selection("all", ("sgs::model",), minimum_nests=1),)
+        ),
         tmp_path / "prepared",
         fortran=required_fortran(),
     )
     (summary,) = prepared["selections"]
-    assert (summary["entries"], summary["nests"], summary["rejected"]) == (1, 1, [])
+    assert (summary["entries"], summary["nests"], summary["rejected"]) == (
+        1,
+        1,
+        [],
+    )
 
 
 def test_what_follows_an_early_return_keeps_the_directive_that_closes_it():
@@ -493,7 +588,10 @@ end module
     rewritten, records = prepare_helpers(text, ["m::top"])
     assert rewritten == text
     assert records == [
-        {"procedure": "m::inner", "reason": "a RETURN inside a loop or another construct cannot be taken out"}
+        {
+            "procedure": "m::inner",
+            "reason": "a RETURN inside a loop or another construct cannot be taken out",
+        }
     ]
 
 
@@ -546,9 +644,14 @@ end module
 """
 
 
-def test_a_return_inside_a_branch_sets_a_flag_and_a_cap_may_be_one_side_of_an_or(tmp_path):
+def test_a_return_inside_a_branch_sets_a_flag_and_a_cap_may_be_one_side_of_an_or(
+    tmp_path,
+):
     text, records = prepare_helpers(ROUGH, ["rough::step"])
-    assert [(item.get("procedure"), "returns" in item, "loop" in item) for item in records] == [
+    assert [
+        (item.get("procedure"), "returns" in item, "loop" in item)
+        for item in records
+    ] == [
         ("rough::rough_ustar", True, False),
         ("rough::rough_ustar", False, True),
     ]
@@ -562,13 +665,19 @@ def test_a_return_inside_a_branch_sets_a_flag_and_a_cap_may_be_one_side_of_an_or
     source = tmp_path / "rough.f90"
     source.write_text(ROUGH)
     prepared = prepare(
-        ResidentProject((source,), (Selection("all", ("rough::step",), minimum_nests=1),)),
+        ResidentProject(
+            (source,), (Selection("all", ("rough::step",), minimum_nests=1),)
+        ),
         tmp_path / "prepared",
         fortran=required_fortran(),
     )
     (summary,) = prepared["selections"]
     # The visc write goes through xi, which the iteration sets from the list: it is checked like a write
     # through points(i)%xi. The CONTINUE does nothing.
-    assert (summary["entries"], summary["nests"], summary["rejected"]) == (1, 1, [])
+    assert (summary["entries"], summary["nests"], summary["rejected"]) == (
+        1,
+        1,
+        [],
+    )
     entry = Path(prepared["sources"][0]["resident"]).read_text()
     assert "fort_seen_1((points(i)%xi))" in entry.replace(" ", "")

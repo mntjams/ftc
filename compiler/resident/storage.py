@@ -12,12 +12,19 @@ from hashlib import sha256
 
 from fparser.two.utils import Base, walk
 
-from compiler.frontend.syntax import children_of, item_span, kind_of, parse_fortran
+from compiler.frontend.syntax import (
+    children_of,
+    item_span,
+    kind_of,
+    parse_fortran,
+)
 from compiler.resident.procedures import procedures_of
 from compiler.scopes.resident_splice import ResidentDomain
 
 
-def lend_storage(text: str, domain: ResidentDomain, temporaries: Mapping[str, Iterable[str]]) -> str:
+def lend_storage(
+    text: str, domain: ResidentDomain, temporaries: Mapping[str, Iterable[str]]
+) -> str:
     """Let the domain lend the storage of a procedure's temporary arrays.
 
     ``temporaries`` maps a procedure (``module::name``, as the export names
@@ -30,7 +37,10 @@ def lend_storage(text: str, domain: ResidentDomain, temporaries: Mapping[str, It
     contiguous pointer, its ALLOCATE and DEALLOCATE become calls to the domain.
     Returns the new text.
     """
-    wanted = {procedure.lower(): {name.lower() for name in names} for procedure, names in temporaries.items()}
+    wanted = {
+        procedure.lower(): {name.lower() for name in names}
+        for procedure, names in temporaries.items()
+    }
     lines = text.splitlines(keepends=True)
     changes: list[tuple[int, int, str]] = []
     done: dict[str, list[str]] = {}
@@ -57,48 +67,97 @@ def lend_storage(text: str, domain: ResidentDomain, temporaries: Mapping[str, It
         names = wanted.get(scope.qualified)
         if not names:
             continue
-        found: dict[str, set[str]] = {"declared": set(), "allocated": set(), "deallocated": set()}
+        found: dict[str, set[str]] = {
+            "declared": set(),
+            "allocated": set(),
+            "deallocated": set(),
+        }
         local: list[tuple[int, int, str]] = []
         # The procedure's own declarations and statements: an internal procedure's names are its own.
-        own = [part for part in scope.node.content if kind_of(part) in {"Specification_Part", "Execution_Part"}]
+        own = [
+            part
+            for part in scope.node.content
+            if kind_of(part) in {"Specification_Part", "Execution_Part"}
+        ]
         for node in walk(own):
             kind = type(node).__name__
             if kind == "Type_Declaration_Stmt":
                 dtype, attributes, entities = node.items
-                mine = [entity for entity in entities.items if str(entity.items[0]).lower() in names]
+                mine = [
+                    entity
+                    for entity in entities.items
+                    if str(entity.items[0]).lower() in names
+                ]
                 if not mine:
                     continue
-                attrs = [item.strip() for item in re.split(r",(?![^()]*\))", str(attributes))] if attributes else []
+                attrs = (
+                    [
+                        item.strip()
+                        for item in re.split(r",(?![^()]*\))", str(attributes))
+                    ]
+                    if attributes
+                    else []
+                )
                 kept = ", ".join([str(dtype), *attrs])
                 lent = ", ".join(
                     [
                         str(dtype),
-                        *(item for item in attrs if item.lower() not in {"allocatable", "target"}),
+                        *(
+                            item
+                            for item in attrs
+                            if item.lower() not in {"allocatable", "target"}
+                        ),
                         "POINTER",
                         "CONTIGUOUS",
                     ]
                 )
-                others = [str(entity) for entity in entities.items if entity not in mine]
+                others = [
+                    str(entity)
+                    for entity in entities.items
+                    if entity not in mine
+                ]
                 indent = margin(node)
-                replacement = [f"{indent}{kept} :: {', '.join(others)}\n"] if others else []
-                replacement.append(f"{indent}{lent} :: {', '.join(str(entity) for entity in mine)}\n")
+                replacement = (
+                    [f"{indent}{kept} :: {', '.join(others)}\n"]
+                    if others
+                    else []
+                )
+                replacement.append(
+                    f"{indent}{lent} :: {', '.join(str(entity) for entity in mine)}\n"
+                )
                 local.append((*span(node), "".join(replacement)))
-                found["declared"].update(str(entity.items[0]).lower() for entity in mine)
+                found["declared"].update(
+                    str(entity.items[0]).lower() for entity in mine
+                )
             elif kind == "Allocate_Stmt":
-                objects = [item for item in walk(node) if type(item).__name__ == "Allocation"]
-                if not any(str(item.items[0]).lower() in names for item in objects):
+                objects = [
+                    item
+                    for item in walk(node)
+                    if type(item).__name__ == "Allocation"
+                ]
+                if not any(
+                    str(item.items[0]).lower() in names for item in objects
+                ):
                     continue
                 calls: list[str] = []
                 for item in objects:
                     name = str(item.items[0])
                     bounds = [
-                        (str(axis.items[0]) if axis.items[0] is not None else "1", str(axis.items[1]))
+                        (
+                            str(axis.items[0])
+                            if axis.items[0] is not None
+                            else "1",
+                            str(axis.items[1]),
+                        )
                         for axis in item.items[1].items
                     ]
                     # One place in the source, one piece of storage per shape it is asked for.
-                    site = int.from_bytes(sha256(f"{scope.qualified}::{name.lower()}".encode()).digest()[:8], "big") & (
-                        (1 << 63) - 1
-                    )
+                    site = int.from_bytes(
+                        sha256(
+                            f"{scope.qualified}::{name.lower()}".encode()
+                        ).digest()[:8],
+                        "big",
+                    ) & ((1 << 63) - 1)
                     calls.append(
                         f"call {domain.object}%work({site}_c_int64_t, &\n"
                         f"{margin(node)}    [integer :: {', '.join(lower for lower, _upper in bounds)}], &\n"
@@ -108,17 +167,43 @@ def lend_storage(text: str, domain: ResidentDomain, temporaries: Mapping[str, It
                 local.append((*span(node), block(node, calls)))
             elif kind == "Deallocate_Stmt":
                 listed = node.items[0]
-                parts = [listed] if type(listed).__name__ == "Name" else list(listed.items)
+                parts = (
+                    [listed]
+                    if type(listed).__name__ == "Name"
+                    else list(listed.items)
+                )
                 if not any(str(item).lower() in names for item in parts):
                     continue
-                local.append((*span(node), block(node, [f"call {domain.object}%work_done({item})" for item in parts])))
+                local.append(
+                    (
+                        *span(node),
+                        block(
+                            node,
+                            [
+                                f"call {domain.object}%work_done({item})"
+                                for item in parts
+                            ],
+                        ),
+                    )
+                )
                 found["deallocated"].update(str(item).lower() for item in parts)
-        if not (found["declared"] == found["allocated"] == found["deallocated"] == names):
-            raise ValueError("The temporary arrays of " + scope.qualified + " are not where the export found them")
+        if not (
+            found["declared"]
+            == found["allocated"]
+            == found["deallocated"]
+            == names
+        ):
+            raise ValueError(
+                "The temporary arrays of "
+                + scope.qualified
+                + " are not where the export found them"
+            )
         changes += local
         done[scope.qualified] = sorted(names)
     if set(done) != {procedure for procedure, names in wanted.items() if names}:
-        raise ValueError("A procedure with temporary arrays is not in its source")
+        raise ValueError(
+            "A procedure with temporary arrays is not in its source"
+        )
     for first, last, replacement in sorted(changes, reverse=True):
         lines[first - 1 : last] = [replacement]
     return "".join(lines)
@@ -131,7 +216,11 @@ _BODIES = {"Subroutine_Body", "Function_Body"}
 
 def _dummies(procedure: Base) -> set[str]:
     """The names of the dummy arguments of a procedure, or of the body that describes one."""
-    heading = next(item for item in procedure.content if kind_of(item) in {"Subroutine_Stmt", "Function_Stmt"})
+    heading = next(
+        item
+        for item in procedure.content
+        if kind_of(item) in {"Subroutine_Stmt", "Function_Stmt"}
+    )
     return {str(name).lower() for name in children_of(heading.items[2])}
 
 
@@ -145,7 +234,11 @@ def _describes_external(body: Base) -> bool:
     block = body.parent
     if str(block.content[0]).lower().startswith("abstract"):
         return False
-    heading = next(item for item in body.content if kind_of(item) in {"Subroutine_Stmt", "Function_Stmt"})
+    heading = next(
+        item
+        for item in body.content
+        if kind_of(item) in {"Subroutine_Stmt", "Function_Stmt"}
+    )
     host = block.parent
     while host is not None and kind_of(host) not in _PROCEDURES | _BODIES:
         host = getattr(host, "parent", None)
@@ -173,11 +266,13 @@ def addressable_arrays(text: str, *, own: bool = True) -> str:
             continue
         dtype, attributes, entities = node.items
         attrs = str(attributes).lower()
-        if not re.match(r"(?i)^(real|integer|logical|type\s*\()", str(dtype)) or re.search(
-            r"\b(target|parameter|pointer)\b", attrs
-        ):
+        if not re.match(
+            r"(?i)^(real|integer|logical|type\s*\()", str(dtype)
+        ) or re.search(r"\b(target|parameter|pointer)\b", attrs):
             continue
-        is_array = "dimension" in attrs or any(entity.items[1] is not None for entity in entities.items)
+        is_array = "dimension" in attrs or any(
+            entity.items[1] is not None for entity in entities.items
+        )
         parent = node.parent
         while parent is not None and type(parent).__name__ not in {
             "Module",
@@ -187,24 +282,35 @@ def addressable_arrays(text: str, *, own: bool = True) -> str:
             *_BODIES,
         }:
             parent = getattr(parent, "parent", None)
-        if not is_array or parent is None or type(parent).__name__ == "Derived_Type_Def":
+        if (
+            not is_array
+            or parent is None
+            or type(parent).__name__ == "Derived_Type_Def"
+        ):
             continue
         if type(parent).__name__ in {"Module", "Main_Program"}:
             if not own:
                 continue
-        elif _dummies(parent) & {str(entity.items[0]).lower() for entity in entities.items}:
+        elif _dummies(parent) & {
+            str(entity.items[0]).lower() for entity in entities.items
+        }:
             if "intent" not in attrs and "allocatable" not in attrs:
                 continue
             if type(parent).__name__ in _BODIES and _describes_external(parent):
                 continue
-            if "allocatable" not in attrs and type(getattr(parent, "parent", None)).__name__ == "Program":
+            if (
+                "allocatable" not in attrs
+                and type(getattr(parent, "parent", None)).__name__ == "Program"
+            ):
                 # A dummy of an external procedure: with TARGET, every call would need an explicit interface.
                 continue
         elif "allocatable" not in attrs or not own:
             continue
         first, last = item_span(node)
         before, after = str(node).split("::", 1)
-        changes.append((first, last, before.rstrip() + ", TARGET ::" + after + "\n"))
+        changes.append(
+            (first, last, before.rstrip() + ", TARGET ::" + after + "\n")
+        )
     for first, last, replacement in sorted(changes, reverse=True):
         lines[first - 1 : last] = [replacement]
     return "".join(lines)

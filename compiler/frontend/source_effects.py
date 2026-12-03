@@ -16,9 +16,19 @@ from typing import TYPE_CHECKING, Any, Literal, TypedDict, overload
 
 from fparser.two.utils import Base, walk
 
-from compiler.frontend.lowering import _intrinsic_kind_imports, _KindScope, _KindValue
+from compiler.frontend.lowering import (
+    _intrinsic_kind_imports,
+    _KindScope,
+    _KindValue,
+)
 from compiler.frontend.source_inputs import SourceInputs
-from compiler.frontend.syntax import children_of, declared_type, kind_of, part_of, required_part
+from compiler.frontend.syntax import (
+    children_of,
+    declared_type,
+    kind_of,
+    part_of,
+    required_part,
+)
 from compiler.ir import CompilationError, SourceLocation
 
 if TYPE_CHECKING:
@@ -34,7 +44,10 @@ def _attach_execution_directives(node: Base) -> None:
     declaration directives and comments separated by declarations stay put.
     All source identities are captured after this parser normalization.
     """
-    specification, execution = part_of(node, "Specification_Part"), part_of(node, "Execution_Part")
+    specification, execution = (
+        part_of(node, "Specification_Part"),
+        part_of(node, "Execution_Part"),
+    )
 
     def detach_prefixes(parent: Base) -> None:
         if not hasattr(parent, "content"):
@@ -77,13 +90,28 @@ def _attach_execution_directives(node: Base) -> None:
                 break
         else:
             break
-    directives = [str(item).strip().lower() for item in trailing if str(item).lstrip().lower().startswith("!$omp")]
-    if not directives or re.match(r"!\$omp\s+parallel(?:\s|$)", directives[0]) is None:
+    directives = [
+        str(item).strip().lower()
+        for item in trailing
+        if str(item).lstrip().lower().startswith("!$omp")
+    ]
+    if (
+        not directives
+        or re.match(r"!\$omp\s+parallel(?:\s|$)", directives[0]) is None
+    ):
         return
     for parent, comment in containers:
-        del parent.content[next(index for index, item in enumerate(parent.content) if item is comment)]
+        del parent.content[
+            next(
+                index
+                for index, item in enumerate(parent.content)
+                if item is comment
+            )
+        ]
     specification.content[:] = [
-        child for child in specification.content if kind_of(child) != "Implicit_Part" or child.content
+        child
+        for child in specification.content
+        if kind_of(child) != "Implicit_Part" or child.content
     ]
     execution.content[:0] = trailing
 
@@ -120,7 +148,9 @@ class Binding:
     lower_bounds: tuple[str, ...] = ()
     lower_bound_nodes: tuple[Base | None, ...] = field(default=(), repr=False)
     shape_nodes: tuple[Base, ...] = field(default=(), repr=False)
-    declaring_scope: Scope | None = field(default=None, repr=False, compare=False)
+    declaring_scope: Scope | None = field(
+        default=None, repr=False, compare=False
+    )
     # The object whose field a component binding is; a binding of no component has none (``hasattr`` tells).
     component_object: Binding = field(init=False, repr=False, compare=False)
 
@@ -142,9 +172,17 @@ class Binding:
                     "kind": kind_of(axis),
                     "source": str(axis),
                     "bounds": (
-                        [str(axis.items[1]) if axis.items[1] is not None else None, "*"]
+                        [
+                            str(axis.items[1])
+                            if axis.items[1] is not None
+                            else None,
+                            "*",
+                        ]
                         if kind_of(axis) == "Assumed_Size_Spec"
-                        else [str(item) if item is not None else None for item in axis.items]
+                        else [
+                            str(item) if item is not None else None
+                            for item in axis.items
+                        ]
                     ),
                 }
                 for axis in self.shape_nodes
@@ -167,7 +205,9 @@ class Scope:
     wildcards: list[str] = field(default_factory=lambda: [])
     wildcard_exclusions: dict[str, set[str]] = field(default_factory=lambda: {})
     ambiguous_imports: set[str] = field(default_factory=lambda: set())
-    generics: dict[str, list[tuple[str, str]]] = field(default_factory=lambda: {})
+    generics: dict[str, list[tuple[str, str]]] = field(
+        default_factory=lambda: {}
+    )
     issues: list[str] = field(default_factory=lambda: [])
     default_public: bool = True
     access: dict[str, bool] = field(default_factory=lambda: {})
@@ -181,7 +221,9 @@ class Scope:
     # The procedure, BLOCK or ASSOCIATE a scope is, as ``module::procedure...``; a module's scope has none.
     qualified: str = field(init=False, repr=False, compare=False)
     # The derived types a scope defines, by name; set by ``component_bindings.register_types``.
-    component_types: dict[str, ComponentSchema] = field(init=False, repr=False, compare=False)
+    component_types: dict[str, ComponentSchema] = field(
+        init=False, repr=False, compare=False
+    )
 
     def constant(self, node: _KindValue) -> int:
         """The value of an INTEGER constant expression of this scope; raises ``CompilationError`` if it has none."""
@@ -230,7 +272,9 @@ _DEPTH = 8
 
 # What a name of a scope stands for, as the lookup of an intrinsic kind finds it: a binding (by identity), or an
 # intrinsic module's kind (the module, the name it exports and the kind).
-_Identity = tuple[Literal["binding"], int] | tuple[Literal["intrinsic"], str, str, int]
+_Identity = (
+    tuple[Literal["binding"], int] | tuple[Literal["intrinsic"], str, str, int]
+)
 # What a lookup of an intrinsic kind finds: the identities, and whether something blocks the name.
 _Lookup = tuple[set[_Identity], bool]
 # The lookups of one transaction of ``_import_kinds``, which only immutable declarations decide: the direct
@@ -255,7 +299,13 @@ class SourceEffects:
     procedure_names: set[str]
     bound_procedures: _BoundProcedures
 
-    def __init__(self, paths: Iterable[Path], *, operations: int = 4096, program_roots: tuple[str, ...] = ()):
+    def __init__(
+        self,
+        paths: Iterable[Path],
+        *,
+        operations: int = 4096,
+        program_roots: tuple[str, ...] = (),
+    ):
         """Analyse the sources at ``paths``.
 
         ``operations`` bounds the type inspection of one call's actual
@@ -264,7 +314,11 @@ class SourceEffects:
         """
         if operations < 1:
             raise CompilationError("source effect budgets must be positive")
-        self.depth_limit, self.procedure_limit, self.operation_limit = _DEPTH, 1, operations
+        self.depth_limit, self.procedure_limit, self.operation_limit = (
+            _DEPTH,
+            1,
+            operations,
+        )
         self.modules: dict[str, Scope]
         self.routines: dict[str, Routine]
         self.modules, self.routines = {}, {}
@@ -279,10 +333,15 @@ class SourceEffects:
         # The binding, its scope and its kind selector of each declaration whose kind is evaluated later.
         self.kind_expressions: list[tuple[Binding, Scope, Base]] = []
         if any(
-            not name.startswith("$program::") or not re.fullmatch(r"[a-z][a-z0-9_]*", name.removeprefix("$program::"))
+            not name.startswith("$program::")
+            or not re.fullmatch(
+                r"[a-z][a-z0-9_]*", name.removeprefix("$program::")
+            )
             for name in program_roots
         ):
-            raise CompilationError("program metadata requires exact named original program roots")
+            raise CompilationError(
+                "program metadata requires exact named original program roots"
+            )
         external_nodes: list[tuple[Path, Base]]
         program_nodes: list[tuple[Path, Base]]
         external_nodes, program_nodes = [], []
@@ -293,21 +352,31 @@ class SourceEffects:
                 if (
                     kind_of(node) == "Main_Program"
                     and (statement := part_of(node, "Program_Stmt")) is not None
-                    and "$program::" + str(statement.items[1]).lower() in program_roots
+                    and "$program::" + str(statement.items[1]).lower()
+                    in program_roots
                 ):
                     program_nodes.append((filename, node))
                 elif kind_of(node) == "Subroutine_Subprogram":
                     external_nodes.append((filename, node))
                 elif kind_of(node) == "Function_Subprogram":
-                    name = "$external::" + str(required_part(node, "Function_Stmt").items[1]).lower()
+                    name = (
+                        "$external::"
+                        + str(
+                            required_part(node, "Function_Stmt").items[1]
+                        ).lower()
+                    )
                     if name in self.functions:
-                        raise CompilationError("duplicate external source procedure " + name)
+                        raise CompilationError(
+                            "duplicate external source procedure " + name
+                        )
                     self.functions.add(name)
             for node in walk(tree):
                 source_nodes += isinstance(node, Base)
                 if kind_of(node) != "Module":
                     continue
-                module = str(required_part(node, "Module_Stmt").items[1]).lower()
+                module = str(
+                    required_part(node, "Module_Stmt").items[1]
+                ).lower()
                 if module in self.modules:
                     raise CompilationError(f"duplicate source module {module}")
                 self.modules[module] = Scope(module, filename, node)
@@ -316,9 +385,13 @@ class SourceEffects:
         for scope in self.modules.values():
             scope.issues = self._specification(scope)
             if scope.module == "argument":
-                scope.issues.append("source module name argument collides with canonical dummy resources")
+                scope.issues.append(
+                    "source module name argument collides with canonical dummy resources"
+                )
         for scope in self.modules.values():
-            for node in children_of(part_of(scope.node, "Module_Subprogram_Part")):
+            for node in children_of(
+                part_of(scope.node, "Module_Subprogram_Part")
+            ):
                 if kind_of(node) == "Function_Subprogram":
                     self._register_function(scope, node)
                     continue
@@ -326,7 +399,9 @@ class SourceEffects:
                     continue
                 self._register_routine(scope, node)
         for filename, node in external_nodes:
-            self._register_routine(Scope("$external", filename, node), node, source_kind="external")
+            self._register_routine(
+                Scope("$external", filename, node), node, source_kind="external"
+            )
         for filename, node in program_nodes:
             self._register_program(filename, node)
         # Declarations/imports are now complete. These lookup results depend
@@ -357,21 +432,39 @@ class SourceEffects:
         for routine in self.numerical_helpers.values():
             register_associates(self, routine)
 
-    def _register_routine(self, parent: Scope, node: Base, *, source_kind: str = "module") -> None:
+    def _register_routine(
+        self, parent: Scope, node: Base, *, source_kind: str = "module"
+    ) -> None:
         _attach_execution_directives(node)
         stmt = required_part(node, "Subroutine_Stmt")
         owner = getattr(parent, "qualified", parent.module)
         qualified = owner + "::" + str(stmt.items[1]).lower()
         if qualified in self.routines or qualified in self.functions:
             raise CompilationError("duplicate source procedure " + qualified)
-        child = Scope(parent.module, parent.path, node, parent if source_kind != "external" else None)
+        child = Scope(
+            parent.module,
+            parent.path,
+            node,
+            parent if source_kind != "external" else None,
+        )
         child.qualified = qualified
         parent.procedures[str(stmt.items[1]).lower()] = qualified
-        arguments = tuple(str(argument).lower() for argument in children_of(stmt.items[2]))
-        issues = parent.issues + self._specification(child, arguments, qualified)
+        arguments = tuple(
+            str(argument).lower() for argument in children_of(stmt.items[2])
+        )
+        issues = parent.issues + self._specification(
+            child, arguments, qualified
+        )
         # Its internal procedures see what it declares: what is wrong with that is wrong for them.
         child.issues = list(issues)
-        routine = Routine(child, arguments, part_of(node, "Execution_Part"), qualified, issues, source_kind)
+        routine = Routine(
+            child,
+            arguments,
+            part_of(node, "Execution_Part"),
+            qualified,
+            issues,
+            source_kind,
+        )
         self.routines[qualified] = routine
         self.numerical_helpers[qualified] = routine
         self._register_internal(child, node)
@@ -390,7 +483,9 @@ class SourceEffects:
         _attach_execution_directives(node)
         qualified = "$program::" + name
         if qualified in self.routines or qualified in self.functions:
-            raise CompilationError("duplicate original program source " + qualified)
+            raise CompilationError(
+                "duplicate original program source " + qualified
+            )
         scope = Scope("$program", filename, node)
         scope.qualified = qualified
         issues = self._specification(scope, (), qualified)
@@ -400,8 +495,17 @@ class SourceEffects:
         for binding in scope.bindings.values():
             if "parameter" not in binding.attributes:
                 binding.attributes |= {"save"}
-        issues.append("original program frame supplies metadata/ownership only; no numerical or execution authority")
-        routine = Routine(scope, (), part_of(node, "Execution_Part"), qualified, issues, "program")
+        issues.append(
+            "original program frame supplies metadata/ownership only; no numerical or execution authority"
+        )
+        routine = Routine(
+            scope,
+            (),
+            part_of(node, "Execution_Part"),
+            qualified,
+            issues,
+            "program",
+        )
         self.routines[qualified] = routine
         self.numerical_helpers[qualified] = routine
         self._register_internal(scope, node)
@@ -409,30 +513,58 @@ class SourceEffects:
     def _register_function(self, parent: Scope, node: Base) -> None:
         _attach_execution_directives(node)
         stmt = required_part(node, "Function_Stmt")
-        qualified = getattr(parent, "qualified", parent.module) + "::" + str(stmt.items[1]).lower()
+        qualified = (
+            getattr(parent, "qualified", parent.module)
+            + "::"
+            + str(stmt.items[1]).lower()
+        )
         if qualified in self.routines or qualified in self.functions:
             raise CompilationError("duplicate source procedure " + qualified)
         self.functions.add(qualified)
         parent.procedures[str(stmt.items[1]).lower()] = qualified
         child = Scope(parent.module, parent.path, node, parent)
         child.qualified = qualified
-        arguments = tuple(str(argument).lower() for argument in children_of(stmt.items[2]))
-        issues = parent.issues + self._specification(child, arguments, qualified)
+        arguments = tuple(
+            str(argument).lower() for argument in children_of(stmt.items[2])
+        )
+        issues = parent.issues + self._specification(
+            child, arguments, qualified
+        )
         child.issues = list(issues)
         prefix_type = next(
-            (item for item in children_of(stmt.items[0]) if kind_of(item) == "Intrinsic_Type_Spec"), None
+            (
+                item
+                for item in children_of(stmt.items[0])
+                if kind_of(item) == "Intrinsic_Type_Spec"
+            ),
+            None,
         )
-        result = str(stmt.items[3].items[0] if stmt.items[3] is not None else stmt.items[1]).lower()
+        result = str(
+            stmt.items[3].items[0]
+            if stmt.items[3] is not None
+            else stmt.items[1]
+        ).lower()
         if prefix_type is not None and result not in child.bindings:
             selector = prefix_type.items[1]
             try:
-                base, width = declared_type(prefix_type, child.kinds, SourceLocation(str(child.path)))
+                base, width = declared_type(
+                    prefix_type, child.kinds, SourceLocation(str(child.path))
+                )
             except CompilationError:
                 base, width = str(prefix_type.items[0]).lower(), None
-            binding = Binding(result, qualified + "::" + result, base, width, 0, declaring_scope=child)
+            binding = Binding(
+                result,
+                qualified + "::" + result,
+                base,
+                width,
+                0,
+                declaring_scope=child,
+            )
             child.bindings[result] = binding
             if selector is not None:
-                self.kind_expressions.append((binding, child, selector.items[1]))
+                self.kind_expressions.append(
+                    (binding, child, selector.items[1])
+                )
         self.numerical_helpers[qualified] = Routine(
             child,
             arguments,
@@ -460,9 +592,15 @@ class SourceEffects:
         procedure with the same spelling is not an intrinsic observer.
         """
         observers: list[str] = []
-        for qualified, routine in {**self.routines, **self.numerical_helpers}.items():
+        for qualified, routine in {
+            **self.routines,
+            **self.numerical_helpers,
+        }.items():
             for node in walk(routine.execution):
-                if kind_of(node) != "Call_Stmt" or kind_of(node.items[0]) != "Name":
+                if (
+                    kind_of(node) != "Call_Stmt"
+                    or kind_of(node.items[0]) != "Name"
+                ):
                     continue
                 for target in self._candidates(routine.scope, node.items[0]):
                     parts = target.split("::")
@@ -486,23 +624,50 @@ class SourceEffects:
         statement = required_part(routine.scope.node, "Subroutine_Stmt")
         prefix, _name, _arguments, suffix = statement.items
         reason: str | None = None
-        if suffix is not None or any(str(item).lower() == "elemental" for item in children_of(prefix)):
+        if suffix is not None or any(
+            str(item).lower() == "elemental" for item in children_of(prefix)
+        ):
             reason = "external calling convention requires a proven explicit interface"
-        forbidden = {"optional", "allocatable", "pointer", "value", "contiguous", "asynchronous", "volatile"}
+        forbidden = {
+            "optional",
+            "allocatable",
+            "pointer",
+            "value",
+            "contiguous",
+            "asynchronous",
+            "volatile",
+        }
         for name in routine.arguments:
             binding = routine.scope.bindings.get(name)
-            if binding is None or binding.dtype not in {"real", "integer", "logical"} or binding.kind is None:
-                reason = reason or "external formal type requires a proven explicit interface"
+            if (
+                binding is None
+                or binding.dtype not in {"real", "integer", "logical"}
+                or binding.kind is None
+            ):
+                reason = (
+                    reason
+                    or "external formal type requires a proven explicit interface"
+                )
             elif binding.attributes & forbidden or any(
                 kind_of(axis) != "Explicit_Shape_Spec"
-                and not (kind_of(axis) == "Assumed_Size_Spec" and index == binding.rank - 1)
+                and not (
+                    kind_of(axis) == "Assumed_Size_Spec"
+                    and index == binding.rank - 1
+                )
                 for index, axis in enumerate(binding.shape_nodes)
             ):
-                reason = reason or "external descriptor or shape requires a proven explicit interface"
+                reason = (
+                    reason
+                    or "external descriptor or shape requires a proven explicit interface"
+                )
         return reason
 
     def _import_kinds(
-        self, scope: Scope, active: frozenset[int] = frozenset(), *, _lookups: _KindLookups | None = None
+        self,
+        scope: Scope,
+        active: frozenset[int] = frozenset(),
+        *,
+        _lookups: _KindLookups | None = None,
     ) -> None:
         if _lookups is None:
             lookups: _KindLookups = ({}, {}, {}, {}, {})
@@ -518,8 +683,20 @@ class SourceEffects:
         # No completed-scope/kind-value memo: recursive imports retain their
         # original order and active-cycle behavior. Only immutable declaration
         # lookups are shared within this synchronous import transaction.
-        direct_cache, export_cache, intrinsic_cache, binding_cache, selector_cache = _lookups
-        lookups = direct_cache, export_cache, intrinsic_cache, binding_cache, selector_cache
+        (
+            direct_cache,
+            export_cache,
+            intrinsic_cache,
+            binding_cache,
+            selector_cache,
+        ) = _lookups
+        lookups = (
+            direct_cache,
+            export_cache,
+            intrinsic_cache,
+            binding_cache,
+            selector_cache,
+        )
 
         def selectors(target: Scope) -> frozenset[str]:
             # Index declaration ownership once, without evaluating or walking
@@ -528,7 +705,9 @@ class SourceEffects:
             if None not in selector_cache:
                 owners: dict[int, tuple[Scope, list[Base]]] = {}
                 for _binding, owner, expression in self.kind_expressions:
-                    owners.setdefault(id(owner), (owner, []))[1].append(expression)
+                    owners.setdefault(id(owner), (owner, []))[1].append(
+                        expression
+                    )
                 selector_cache[None] = owners
             key = id(target)
             if key not in selector_cache:
@@ -562,7 +741,9 @@ class SourceEffects:
             direct_cache[key] = target, result
             return result
 
-        def intrinsic_export(start: Scope, name: str) -> tuple[int | None, bool]:
+        def intrinsic_export(
+            start: Scope, name: str
+        ) -> tuple[int | None, bool]:
             lookup_key = id(start), name
             if lookup_key in intrinsic_cache:
                 return intrinsic_cache[lookup_key][1]
@@ -570,7 +751,9 @@ class SourceEffects:
             # Intrinsic kinds have no ordinary storage Binding. Follow their
             # exact original module exports without inventing a PARAMETER or
             # selecting one of several distinct/unknown declarations.
-            def resolve(owner: Scope, spelling: str) -> Generator[tuple[Scope, str], _Lookup, _Lookup]:
+            def resolve(
+                owner: Scope, spelling: str
+            ) -> Generator[tuple[Scope, str], _Lookup, _Lookup]:
                 binding = owner.bindings.get(spelling)
                 if binding is not None:
                     return {("binding", id(binding))}, False
@@ -582,7 +765,10 @@ class SourceEffects:
                     or spelling in owner.procedure_arguments
                 ):
                     return set(), True
-                identities: set[_Identity] = {("intrinsic", *item) for item in direct_kinds(owner).get(spelling, ())}
+                identities: set[_Identity] = {
+                    ("intrinsic", *item)
+                    for item in direct_kinds(owner).get(spelling, ())
+                }
                 blocked = False
                 explicit = owner.imports.get(spelling)
                 sources = ([explicit] if explicit is not None else []) + [
@@ -607,11 +793,21 @@ class SourceEffects:
                 return identities, blocked
 
             key = (id(start), name)
-            frames: list[tuple[tuple[int, str], Generator[tuple[Scope, str], _Lookup, _Lookup]]]
+            frames: list[
+                tuple[
+                    tuple[int, str],
+                    Generator[tuple[Scope, str], _Lookup, _Lookup],
+                ]
+            ]
             active: set[tuple[int, str]]
             completed: dict[tuple[int, str], _Lookup]
             returned: _Lookup | None
-            frames, active, completed, returned = [(key, resolve(start, name))], {key}, {}, None
+            frames, active, completed, returned = (
+                [(key, resolve(start, name))],
+                {key},
+                {},
+                None,
+            )
             while frames:
                 current, frame = frames[-1]
                 try:
@@ -635,20 +831,33 @@ class SourceEffects:
                 result = None, True
             else:
                 identity = next(iter(identities), ())
-                result = (identity[3] if identity and identity[0] == "intrinsic" else None), False
+                result = (
+                    (
+                        identity[3]
+                        if identity and identity[0] == "intrinsic"
+                        else None
+                    ),
+                    False,
+                )
             # Save only the final root result. DFS subframes can depend on
             # active ancestors; sharing them would change cycle rejection.
             intrinsic_cache[lookup_key] = start, result
             return result
 
-        def exports(module: str, visited: frozenset[str] = frozenset()) -> set[str]:
+        def exports(
+            module: str, visited: frozenset[str] = frozenset()
+        ) -> set[str]:
             lookup_key = module, visited
             if lookup_key in export_cache:
                 return export_cache[lookup_key]
             target = self.modules.get(module)
             if target is None or module in visited:
                 return set()
-            names = set(target.bindings) | set(target.imports) | set(direct_kinds(target))
+            names = (
+                set(target.bindings)
+                | set(target.imports)
+                | set(direct_kinds(target))
+            )
             for parent in target.wildcards:
                 names.update(exports(parent, visited | {module}))
             result = {name for name in names if self._exported(target, name)}
@@ -663,9 +872,14 @@ class SourceEffects:
         for module in scope.wildcards:
             target = self.modules.get(module)
             if target:
-                imported += [(name, module, name) for name in sorted(exports(module))]
+                imported += [
+                    (name, module, name) for name in sorted(exports(module))
+                ]
         candidates = set(direct_kinds(scope)) | selectors(scope)
-        for local, module, remote in [*((name, None, None) for name in sorted(candidates)), *imported]:
+        for local, module, remote in [
+            *((name, None, None) for name in sorted(candidates)),
+            *imported,
+        ]:
             if module is not None:
                 target = self.modules.get(module)
                 if target is None or not self._exported(target, remote):
@@ -682,7 +896,11 @@ class SourceEffects:
                 if intrinsic is not None:
                     scope.kinds.values[local] = intrinsic
                 continue
-            if binding.dtype != "integer" or binding.rank or "parameter" not in binding.attributes:
+            if (
+                binding.dtype != "integer"
+                or binding.rank
+                or "parameter" not in binding.attributes
+            ):
                 continue
             owner = self.modules.get(binding.root.split("::", 1)[0])
             if owner is None:
@@ -695,9 +913,16 @@ class SourceEffects:
             if local not in scope.bindings:
                 scope.kinds.values[local] = value
 
-    def _specification(self, scope: Scope, arguments: Sequence[str] = (), qualified: str | None = None) -> list[str]:
+    def _specification(
+        self,
+        scope: Scope,
+        arguments: Sequence[str] = (),
+        qualified: str | None = None,
+    ) -> list[str]:
         spec = part_of(scope.node, "Specification_Part")
-        scope.kinds = _KindScope(spec, scope.parent.kinds if scope.parent else None)
+        scope.kinds = _KindScope(
+            spec, scope.parent.kinds if scope.parent else None
+        )
         issues: list[str] = []
         for node in children_of(spec):
             name = kind_of(node)
@@ -705,18 +930,27 @@ class SourceEffects:
                 nature, _, module, only, symbols = node.items
                 module = str(module).lower()
                 if (
-                    module in {"ieee_arithmetic", "ieee_exceptions", "ieee_features"}
+                    module
+                    in {"ieee_arithmetic", "ieee_exceptions", "ieee_features"}
                     and str(nature).lower() != "non_intrinsic"
-                    and (str(nature).lower() == "intrinsic" or module not in self.modules)
+                    and (
+                        str(nature).lower() == "intrinsic"
+                        or module not in self.modules
+                    )
                 ):
                     # Standard intrinsic modules do not export mutable user
                     # storage which could shadow a host capture. Their calls
                     # still require explicit numerical/effect support below.
-                    unrestricted = str(only).upper().replace(" ", "") != ",ONLY:"
+                    unrestricted = (
+                        str(only).upper().replace(" ", "") != ",ONLY:"
+                    )
                     if symbols is not None:
                         for item in symbols.items:
                             local, remote = (
-                                (str(item.items[1]).lower(), str(item.items[2]).lower())
+                                (
+                                    str(item.items[1]).lower(),
+                                    str(item.items[2]).lower(),
+                                )
                                 if kind_of(item) == "Rename"
                                 else (str(item).lower(), str(item).lower())
                             )
@@ -725,14 +959,21 @@ class SourceEffects:
                             if (
                                 previous is not None
                                 and previous != identity
-                                and (_ieee_export(previous) is None or _ieee_export(previous) != _ieee_export(identity))
+                                and (
+                                    _ieee_export(previous) is None
+                                    or _ieee_export(previous)
+                                    != _ieee_export(identity)
+                                )
                             ):
                                 scope.ambiguous_imports.add(local)
                             scope.intrinsic_procedures[local] = identity
                     if unrestricted:
                         scope.intrinsic_wildcards.add(module)
                     continue
-                if module in _KindScope.intrinsic_kinds and str(nature).lower() != "non_intrinsic":
+                if (
+                    module in _KindScope.intrinsic_kinds
+                    and str(nature).lower() != "non_intrinsic"
+                ):
                     continue
                 unrestricted = str(only).upper().replace(" ", "") != ",ONLY:"
                 renamed: set[str] = set()
@@ -747,7 +988,10 @@ class SourceEffects:
                         if kind_of(item) == "Rename":
                             renamed.add(remote)
                         previous = scope.imports.get(local)
-                        if previous is not None and previous != (module, remote):
+                        if previous is not None and previous != (
+                            module,
+                            remote,
+                        ):
                             # Do not arbitrarily choose between explicit local
                             # names. A later canonical-export merge can admit
                             # aliases that are proven to name the same entity.
@@ -755,21 +999,36 @@ class SourceEffects:
                         scope.imports[local] = module, remote
                 if unrestricted:
                     if module in scope.wildcard_exclusions:
-                        scope.wildcard_exclusions[module].intersection_update(renamed)
+                        scope.wildcard_exclusions[module].intersection_update(
+                            renamed
+                        )
                     else:
                         scope.wildcards.append(module)
                         scope.wildcard_exclusions[module] = renamed
             elif name == "Interface_Block":
                 start = required_part(node, "Interface_Stmt")
                 abstract = start.items[0] == "ABSTRACT"
-                generic = str(start.items[0]).lower() if start.items[0] is not None and not abstract else None
+                generic = (
+                    str(start.items[0]).lower()
+                    if start.items[0] is not None and not abstract
+                    else None
+                )
                 members: list[tuple[str, str]] = []
                 for item in children_of(node):
                     if kind_of(item) == "Procedure_Stmt":
-                        members += [(scope.module, str(p).lower()) for p in item.items[0].items]
+                        members += [
+                            (scope.module, str(p).lower())
+                            for p in item.items[0].items
+                        ]
                 if abstract and all(
                     kind_of(item)
-                    in {"Interface_Stmt", "End_Interface_Stmt", "Subroutine_Body", "Function_Body", "Comment"}
+                    in {
+                        "Interface_Stmt",
+                        "End_Interface_Stmt",
+                        "Subroutine_Body",
+                        "Function_Body",
+                        "Comment",
+                    }
                     for item in children_of(node)
                 ):
                     # An abstract interface executes nothing and supplies no
@@ -786,14 +1045,22 @@ class SourceEffects:
                             else None
                         )
                         if header is not None:
-                            scope.procedure_arguments.add(str(header.items[1]).lower())
+                            scope.procedure_arguments.add(
+                                str(header.items[1]).lower()
+                            )
                 elif generic and members:
                     # Separate original interface blocks contribute to one
                     # generic; later blocks must not hide earlier specifics.
                     scope.generics.setdefault(generic, []).extend(members)
                 elif generic is None and all(
                     kind_of(item)
-                    in {"Interface_Stmt", "End_Interface_Stmt", "Subroutine_Body", "Function_Body", "Comment"}
+                    in {
+                        "Interface_Stmt",
+                        "End_Interface_Stmt",
+                        "Subroutine_Body",
+                        "Function_Body",
+                        "Comment",
+                    }
                     for item in children_of(node)
                 ):
                     # An explicit external declaration executes nothing. Keep
@@ -818,18 +1085,29 @@ class SourceEffects:
                 if (
                     kind_of(interface) == "Name"
                     and attributes is None
-                    and all(kind_of(item) == "Name" for item in children_of(entities))
+                    and all(
+                        kind_of(item) == "Name"
+                        for item in children_of(entities)
+                    )
                 ):
                     # Merely declaring an ordinary dummy procedure executes
                     # nothing. An invocation still needs its own resolved
                     # source target; never infer its effects from this type.
-                    names = {str(item).lower() for item in children_of(entities)}
-                    scope.procedure_arguments.update(names.intersection(arguments))
+                    names = {
+                        str(item).lower() for item in children_of(entities)
+                    }
+                    scope.procedure_arguments.update(
+                        names.intersection(arguments)
+                    )
                     scope.externals.update(names)
                 else:
-                    issues.append("procedure association or initialization requires source proof")
+                    issues.append(
+                        "procedure association or initialization requires source proof"
+                    )
             elif name == "External_Stmt":
-                names = {str(item).lower() for item in children_of(node.items[-1])}
+                names = {
+                    str(item).lower() for item in children_of(node.items[-1])
+                }
                 scope.externals.update(names)
                 scope.procedure_arguments.update(names.intersection(arguments))
             elif name == "Access_Stmt":
@@ -838,35 +1116,64 @@ class SourceEffects:
                 if names is None:
                     scope.default_public = public
                 else:
-                    scope.access.update((str(item).lower(), public) for item in names.items)
+                    scope.access.update(
+                        (str(item).lower(), public) for item in names.items
+                    )
             elif name == "Type_Declaration_Stmt":
                 dtype, attrs, entities = node.items
                 if kind_of(dtype) == "Intrinsic_Type_Spec":
                     try:
-                        base, width = declared_type(dtype, scope.kinds, SourceLocation(str(scope.path)))
+                        base, width = declared_type(
+                            dtype, scope.kinds, SourceLocation(str(scope.path))
+                        )
                     except CompilationError:
                         base, width = str(dtype.items[0]).lower(), None
                 else:
                     base, width = str(dtype).lower(), None
                 attrs = tuple(children_of(attrs))
                 flags = frozenset(str(a).split("(")[0].lower() for a in attrs)
-                dimension = next((a.items[1] for a in attrs if kind_of(a) == "Dimension_Attr_Spec"), None)
-                intent = next((str(a.items[1]).lower() for a in attrs if kind_of(a) == "Intent_Attr_Spec"), None)
+                dimension = next(
+                    (
+                        a.items[1]
+                        for a in attrs
+                        if kind_of(a) == "Dimension_Attr_Spec"
+                    ),
+                    None,
+                )
+                intent = next(
+                    (
+                        str(a.items[1]).lower()
+                        for a in attrs
+                        if kind_of(a) == "Intent_Attr_Spec"
+                    ),
+                    None,
+                )
                 for entity in entities.items:
                     variable, shape, _, initializer = entity.items
                     variable = str(variable).lower()
                     shape = shape if shape is not None else dimension
                     dimensions = (
                         tuple(children_of(shape.items[0])) + (shape,)
-                        if shape is not None and kind_of(shape) == "Assumed_Size_Spec"
+                        if shape is not None
+                        and kind_of(shape) == "Assumed_Size_Spec"
                         else tuple(children_of(shape))
                     )
                     lower_nodes = tuple(
-                        d.items[1] if kind_of(d) == "Assumed_Size_Spec" else d.items[0] for d in dimensions
+                        d.items[1]
+                        if kind_of(d) == "Assumed_Size_Spec"
+                        else d.items[0]
+                        for d in dimensions
                     )
-                    lowers = tuple(str(lower) if lower is not None else "1" for lower in lower_nodes)
-                    persistent = "save" in flags or (initializer is not None and "parameter" not in flags)
-                    attributes = flags | ({"save"} if persistent else set[str]())
+                    lowers = tuple(
+                        str(lower) if lower is not None else "1"
+                        for lower in lower_nodes
+                    )
+                    persistent = "save" in flags or (
+                        initializer is not None and "parameter" not in flags
+                    )
+                    attributes = flags | (
+                        {"save"} if persistent else set[str]()
+                    )
                     root = (
                         f"argument::{variable}"
                         if variable in arguments
@@ -888,8 +1195,13 @@ class SourceEffects:
                         declaring_scope=scope,
                     )
                     scope.bindings[variable] = binding
-                    if kind_of(dtype) == "Intrinsic_Type_Spec" and dtype.items[1] is not None:
-                        self.kind_expressions.append((binding, scope, dtype.items[1].items[1]))
+                    if (
+                        kind_of(dtype) == "Intrinsic_Type_Spec"
+                        and dtype.items[1] is not None
+                    ):
+                        self.kind_expressions.append(
+                            (binding, scope, dtype.items[1].items[1])
+                        )
             elif name not in {
                 "Implicit_Part",
                 "Comment",
@@ -915,7 +1227,9 @@ class SourceEffects:
             return True
         return scope.default_public
 
-    def use_sources(self, scope: Scope, name: str) -> tuple[tuple[str, str], ...] | None:
+    def use_sources(
+        self, scope: Scope, name: str
+    ) -> tuple[tuple[str, str], ...] | None:
         """Visible USE candidates, including exclusions on unrestricted renames.
 
         Repeated unrestricted imports intersect exclusions: another USE can
@@ -926,12 +1240,17 @@ class SourceEffects:
             return None
         choices = [scope.imports[name]] if name in scope.imports else []
         choices += [
-            (module, name) for module in scope.wildcards if name not in scope.wildcard_exclusions.get(module, ())
+            (module, name)
+            for module in scope.wildcards
+            if name not in scope.wildcard_exclusions.get(module, ())
         ]
         return tuple(dict.fromkeys(choices))
 
     def _binding(
-        self, scope: Scope, name: Base | str, visited: frozenset[tuple[str, int, str]] = frozenset()
+        self,
+        scope: Scope,
+        name: Base | str,
+        visited: frozenset[tuple[str, int, str]] = frozenset(),
     ) -> Binding | None:
         if kind_of(name) == "Data_Ref":
             from compiler.frontend.component_bindings import resolve_binding
@@ -943,7 +1262,9 @@ class SourceEffects:
             return None
         if name in scope.bindings:
             return scope.bindings[name]
-        if name in scope.intrinsic_procedures or (name.startswith("ieee_") and scope.intrinsic_wildcards):
+        if name in scope.intrinsic_procedures or (
+            name.startswith("ieee_") and scope.intrinsic_wildcards
+        ):
             return None
         found: list[Binding] = []
         sources = self.use_sources(scope, name)
@@ -952,10 +1273,15 @@ class SourceEffects:
         for module, remote in sources:
             if module in self.modules:
                 if not self._exported(self.modules[module], remote):
-                    if name in scope.imports and scope.imports[name] == (module, remote):
+                    if name in scope.imports and scope.imports[name] == (
+                        module,
+                        remote,
+                    ):
                         return None
                     continue
-                binding = self._binding(self.modules[module], remote, visited | {key})
+                binding = self._binding(
+                    self.modules[module], remote, visited | {key}
+                )
                 if binding:
                     found.append(binding)
             else:
@@ -963,10 +1289,17 @@ class SourceEffects:
         roots = {b.root: b for b in found}
         if roots:
             return next(iter(roots.values())) if len(roots) == 1 else None
-        return self._binding(scope.parent, name, visited | {key}) if scope.parent else None
+        return (
+            self._binding(scope.parent, name, visited | {key})
+            if scope.parent
+            else None
+        )
 
     def _candidates(
-        self, scope: Scope, name: Base | str, visited: frozenset[tuple[str, int, str]] = frozenset()
+        self,
+        scope: Scope,
+        name: Base | str,
+        visited: frozenset[tuple[str, int, str]] = frozenset(),
     ) -> list[str]:
         name = str(name).lower()
         key = (scope.module, id(scope), name)
@@ -978,23 +1311,41 @@ class SourceEffects:
             # Propagate a noncallable/unresolved declaration through USE and
             # reexports. An empty result would permit a caller to fall back to
             # a same-spelling host or external implementation accidentally.
-            return ["$unresolved_procedure::" + getattr(scope, "qualified", scope.module) + "::" + name]
+            return [
+                "$unresolved_procedure::"
+                + getattr(scope, "qualified", scope.module)
+                + "::"
+                + name
+            ]
         if name in scope.intrinsic_procedures:
             return [scope.intrinsic_procedures[name]]
         if name.startswith("ieee_") and scope.intrinsic_wildcards:
-            return ["$intrinsic::" + sorted(scope.intrinsic_wildcards)[0] + "::" + name]
+            return [
+                "$intrinsic::"
+                + sorted(scope.intrinsic_wildcards)[0]
+                + "::"
+                + name
+            ]
         if name in scope.procedures:
             return [scope.procedures[name]]
         external = "$external::" + name
         if name in scope.externals:
-            return [external] if external in self.routines or external in self.functions else []
+            return (
+                [external]
+                if external in self.routines or external in self.functions
+                else []
+            )
         if name in scope.generics:
             return [m + "::" + p for m, p in scope.generics[name]]
         sources = self.use_sources(scope, name)
         if sources is None:
             return []
         own = scope.module + "::" + name
-        if scope.parent is None and scope.module in self.modules and (own in self.routines or own in self.functions):
+        if (
+            scope.parent is None
+            and scope.module in self.modules
+            and (own in self.routines or own in self.functions)
+        ):
             return [own]
         found: list[str] = []
         for module, remote in sources:
@@ -1004,21 +1355,35 @@ class SourceEffects:
                 found.append(module + "::" + remote)
                 continue
             if not self._exported(self.modules[module], remote):
-                if name in scope.imports and scope.imports[name] == (module, remote):
+                if name in scope.imports and scope.imports[name] == (
+                    module,
+                    remote,
+                ):
                     return []
                 continue
-            found += self._candidates(self.modules[module], remote, visited | {key})
+            found += self._candidates(
+                self.modules[module], remote, visited | {key}
+            )
         if found:
             return sorted(set(found))
         if scope.parent is not None:
             return self._candidates(scope.parent, name, visited | {key})
-        return [external] if external in self.routines or external in self.functions else []
+        return (
+            [external]
+            if external in self.routines or external in self.functions
+            else []
+        )
 
     def resource_identity_boundary(self, binding: Binding) -> str | None:
         """Reserved formal roots cannot also identify defining module storage."""
         module = self.modules.get("argument")
-        if module is not None and any(binding is value for value in module.bindings.values()):
-            return "source module name argument collides with canonical dummy resources: " + binding.root
+        if module is not None and any(
+            binding is value for value in module.bindings.values()
+        ):
+            return (
+                "source module name argument collides with canonical dummy resources: "
+                + binding.root
+            )
         return None
 
     def _unknown_exports(self, scope: Scope | None) -> bool:
@@ -1032,7 +1397,9 @@ class SourceEffects:
         return False
 
     @staticmethod
-    def _literal_signature(scope: Scope, node: Base) -> tuple[str, int | None, int]:
+    def _literal_signature(
+        scope: Scope, node: Base
+    ) -> tuple[str, int | None, int]:
         """The type, kind and rank of a literal constant; the kind is None where it cannot be evaluated."""
         dtype = {
             "Int_Literal_Constant": "integer",
@@ -1050,8 +1417,12 @@ class SourceEffects:
     @overload
     def source_scope_for(self, node: Base, default: Scope) -> Scope: ...
     @overload
-    def source_scope_for(self, node: Base, default: None = None) -> Scope | None: ...
-    def source_scope_for(self, node: Base, default: Scope | None = None) -> Scope | None:
+    def source_scope_for(
+        self, node: Base, default: None = None
+    ) -> Scope | None: ...
+    def source_scope_for(
+        self, node: Base, default: Scope | None = None
+    ) -> Scope | None:
         from compiler.frontend.component_bindings import source_scope_for
 
         return source_scope_for(self, node, default)

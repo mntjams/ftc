@@ -45,7 +45,9 @@ def original_region_context(
         nonlocal visits
         visits += 1
         if visits > _VISITS:
-            raise CompilationError("original numerical context source-scan budget exhausted")
+            raise CompilationError(
+                "original numerical context source-scan budget exhausted"
+            )
 
     # Only this ordering query owns the memo. Retain each object as well as
     # its aggregate, so recycled IDs cannot identify a different parser node.
@@ -56,14 +58,22 @@ def original_region_context(
     def children(node: object) -> tuple[object, ...]:
         if isinstance(node, Base):
             values = node.children
-            return tuple(values) if isinstance(values, (list, tuple)) else (values,)
+            return (
+                tuple(values)
+                if isinstance(values, (list, tuple))
+                else (values,)
+            )
         if isinstance(node, tuple):
             # fparser.walk calls walk(component) for each tuple component;
             # list/tuple arguments are normalized at that call's entry.
             return tuple(
                 child
                 for component in node
-                for child in (component if isinstance(component, (list, tuple)) else (component,))
+                for child in (
+                    component
+                    if isinstance(component, (list, tuple))
+                    else (component,)
+                )
             )
         return ()
 
@@ -78,7 +88,9 @@ def original_region_context(
                 if key in spans_by_node:
                     continue
                 if key in active:
-                    raise CompilationError("original numerical context source is cyclic")
+                    raise CompilationError(
+                        "original numerical context source is cyclic"
+                    )
                 active.add(key)
                 descendants = children(current)
                 pending.append((current, descendants))
@@ -86,23 +98,40 @@ def original_region_context(
                 continue
             item = getattr(current, "item", None)
             span: tuple[int, int] | None
-            span, poisoned = (item.span, item.span is None) if item is not None else (None, False)
+            span, poisoned = (
+                (item.span, item.span is None)
+                if item is not None
+                else (None, False)
+            )
             for child in descendants:
                 _original, own_span, own_poisoned = spans_by_node[id(child)]
                 poisoned |= own_poisoned
                 if own_span is not None:
-                    span = own_span if span is None else (min(span[0], own_span[0]), max(span[1], own_span[1]))
+                    span = (
+                        own_span
+                        if span is None
+                        else (
+                            min(span[0], own_span[0]),
+                            max(span[1], own_span[1]),
+                        )
+                    )
             spans_by_node[key] = current, span, poisoned
             active.remove(key)
         return spans_by_node[id(node)][1:]
 
     @overload
-    def prepared_span(node: Base | Sequence[Base], *, optional: Literal[False] = False) -> tuple[int, int]: ...
+    def prepared_span(
+        node: Base | Sequence[Base], *, optional: Literal[False] = False
+    ) -> tuple[int, int]: ...
 
     @overload
-    def prepared_span(node: Base | Sequence[Base], *, optional: bool) -> tuple[int, int] | None: ...
+    def prepared_span(
+        node: Base | Sequence[Base], *, optional: bool
+    ) -> tuple[int, int] | None: ...
 
-    def prepared_span(node: Base | Sequence[Base], *, optional: bool = False) -> tuple[int, int] | None:
+    def prepared_span(
+        node: Base | Sequence[Base], *, optional: bool = False
+    ) -> tuple[int, int] | None:
         span: tuple[int, int] | None = None
         poisoned = False
         # Match walk's normalization of its root argument, including unknown
@@ -111,16 +140,24 @@ def original_region_context(
             own_span, own_poisoned = summary(root)
             poisoned |= own_poisoned
             if own_span is not None:
-                span = own_span if span is None else (min(span[0], own_span[0]), max(span[1], own_span[1]))
+                span = (
+                    own_span
+                    if span is None
+                    else (min(span[0], own_span[0]), max(span[1], own_span[1]))
+                )
         if span is None or poisoned:
             if optional:
                 return None
-            raise CompilationError("source context has no prepared ordering span")
+            raise CompilationError(
+                "source context has no prepared ordering span"
+            )
         return span
 
     spans = [prepared_span(node) for node in sources]
     if not spans:
-        raise CompilationError("original numerical context requires a nonempty selection")
+        raise CompilationError(
+            "original numerical context requires a nonempty selection"
+        )
     first, last = min(span[0] for span in spans), max(span[1] for span in spans)
     before: list[Base] = []
     after: list[Base] = []
@@ -135,7 +172,12 @@ def original_region_context(
             before.append(node)
         elif low > last:
             after.append(node)
-        elif kind_of(node) in {"If_Construct", "Block_Nonlabel_Do_Construct", "Block_Construct", "Associate_Construct"}:
+        elif kind_of(node) in {
+            "If_Construct",
+            "Block_Nonlabel_Do_Construct",
+            "Block_Construct",
+            "Associate_Construct",
+        }:
             for child in node.content:
                 visit(child)
             if kind_of(node) == "Block_Nonlabel_Do_Construct":

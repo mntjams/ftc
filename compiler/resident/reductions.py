@@ -54,7 +54,12 @@ from typing import TypedDict
 
 from fparser.two.utils import Base, walk
 
-from compiler.frontend.syntax import kind_of, parse_fortran, part_of, required_part
+from compiler.frontend.syntax import (
+    kind_of,
+    parse_fortran,
+    part_of,
+    required_part,
+)
 from compiler.resident.procedures import (
     Procedure,
     declarations_end,
@@ -113,9 +118,20 @@ def _declaration(name: str, scope: Base) -> tuple[str, str, bool] | None:
     """``(type text, attribute text, is an array)`` of a variable one scope declares itself, or None."""
     statement = part_of(scope, "Function_Stmt")
     if statement is not None:
-        result = str(statement.items[3].items[0] if statement.items[3] is not None else statement.items[1]).lower()
+        result = str(
+            statement.items[3].items[0]
+            if statement.items[3] is not None
+            else statement.items[1]
+        ).lower()
         prefix = statement.items[0]
-        typed = next((item for item in getattr(prefix, "items", ()) if kind_of(item) == "Intrinsic_Type_Spec"), None)
+        typed = next(
+            (
+                item
+                for item in getattr(prefix, "items", ())
+                if kind_of(item) == "Intrinsic_Type_Spec"
+            ),
+            None,
+        )
         if typed is None and kind_of(prefix) == "Intrinsic_Type_Spec":
             typed = prefix
         if result == name and typed is not None:
@@ -127,8 +143,14 @@ def _declaration(name: str, scope: Base) -> tuple[str, str, bool] | None:
         dtype, attributes, entities = node.items
         for entity in entities.items:
             if str(entity.items[0]).lower() == name:
-                attrs = str(attributes).lower() if attributes is not None else ""
-                return str(dtype), attrs, entity.items[1] is not None or "dimension" in attrs
+                attrs = (
+                    str(attributes).lower() if attributes is not None else ""
+                )
+                return (
+                    str(dtype),
+                    attrs,
+                    entity.items[1] is not None or "dimension" in attrs,
+                )
     return None
 
 
@@ -150,19 +172,32 @@ def _operator(statement: Base, name: str) -> str | None:
         return None
     if kind == "Level_2_Expr":
         # name + a - b ...: the variable leads a chain of additions, or closes one addition.
-        if kind_of(value.items[2]) == "Name" and str(value.items[2]).lower() == name:
+        if (
+            kind_of(value.items[2]) == "Name"
+            and str(value.items[2]).lower() == name
+        ):
             return "+" if value.items[1] == "+" else None
         node = value
         while kind_of(node) == "Level_2_Expr" and len(node.items) == 3:
             node = node.items[0]
-        return "+" if kind_of(node) == "Name" and str(node).lower() == name else None
-    if kind == "Intrinsic_Function_Reference" and str(value.items[0]).lower() in {"max", "min"}:
+        return (
+            "+"
+            if kind_of(node) == "Name" and str(node).lower() == name
+            else None
+        )
+    if kind == "Intrinsic_Function_Reference" and str(
+        value.items[0]
+    ).lower() in {"max", "min"}:
         arguments = getattr(value.items[1], "items", ())
-        if any(kind_of(item) == "Name" and str(item).lower() == name for item in arguments):
+        if any(
+            kind_of(item) == "Name" and str(item).lower() == name
+            for item in arguments
+        ):
             return str(value.items[0]).lower()
         return None
     if kind in {"Equiv_Operand", "Or_Operand"} and any(
-        kind_of(item) == "Name" and str(item).lower() == name for item in (value.items[0], value.items[2])
+        kind_of(item) == "Name" and str(item).lower() == name
+        for item in (value.items[0], value.items[2])
     ):
         return str(value.items[1]).lower()
     return None
@@ -170,9 +205,15 @@ def _operator(statement: Base, name: str) -> str | None:
 
 @dataclass
 class _Nest:
-    loops: list[tuple[str, ...]]  # (variable, lower, upper, step) texts of the rectangular prefix, outermost first
-    body: tuple[int, int]  # first and last line of the innermost prefix loop's body
-    reductions: dict[str, tuple[str, str, str]]  # variable -> (operator, category, type text)
+    loops: list[
+        tuple[str, ...]
+    ]  # (variable, lower, upper, step) texts of the rectangular prefix, outermost first
+    body: tuple[
+        int, int
+    ]  # first and last line of the innermost prefix loop's body
+    reductions: dict[
+        str, tuple[str, str, str]
+    ]  # variable -> (operator, category, type text)
     temporaries: dict[str, str]  # scalar the nest assigns -> type text
 
 
@@ -229,15 +270,26 @@ def _analyse(
         kind = kind_of(node)
         if kind == "Comment":
             # A comment before the DO statement belongs to the construct, but not to the loop.
-            if re.match(r"\s*!\$", str(node)) and node.item is not None and node.item.span[0] > opening:
+            if (
+                re.match(r"\s*!\$", str(node))
+                and node.item is not None
+                and node.item.span[0] > opening
+            ):
                 obstacle = obstacle or "a directive inside the nest"
         elif kind.endswith("_Stmt") and kind not in _STATEMENTS:
-            obstacle = obstacle or "a statement other than assignments, IF and DO: " + kind
-        elif kind == "Nonlabel_Do_Stmt" and (node.items[1] is None or node.items[1].items[1] is None):
+            obstacle = (
+                obstacle
+                or "a statement other than assignments, IF and DO: " + kind
+            )
+        elif kind == "Nonlabel_Do_Stmt" and (
+            node.items[1] is None or node.items[1].items[1] is None
+        ):
             obstacle = obstacle or "a loop that is not counted"
         elif kind == "Assignment_Stmt":
             if kind_of(node.items[0]) != "Name":
-                obstacle = obstacle or "an assignment to an array element or a field"
+                obstacle = (
+                    obstacle or "an assignment to an array element or a field"
+                )
             else:
                 assigned.setdefault(str(node.items[0]).lower(), []).append(node)
     for name in names_in(nest):
@@ -249,7 +301,9 @@ def _analyse(
         return next(
             (
                 (found, index)
-                for index, found in enumerate(_declaration(name, item) for item in scopes)
+                for index, found in enumerate(
+                    _declaration(name, item) for item in scopes
+                )
                 if found is not None
             ),
             (None, None),
@@ -258,9 +312,16 @@ def _analyse(
     reductions: dict[str, str] = {}
     for name, statements in assigned.items():
         found = {_operator(statement, name) for statement in statements}
-        operator = _OPERATORS.get(next(iter(found))) if len(found) == 1 and None not in found else None
+        operator = (
+            _OPERATORS.get(next(iter(found)))
+            if len(found) == 1 and None not in found
+            else None
+        )
         # Every mention of the variable is its own accumulation: the target, and itself once on the right.
-        mentions = sum(1 + names_in(statement.items[2]).count(name) for statement in statements)
+        mentions = sum(
+            1 + names_in(statement.items[2]).count(name)
+            for statement in statements
+        )
         if operator is not None and counts[name] == mentions:
             reductions[name] = operator
     if not reductions:
@@ -270,10 +331,16 @@ def _analyse(
     described: dict[str, tuple[str, str, str]] = {}
     for name, operator in reductions.items():
         (declaration, _), stated = declared(name), operators.get(name)
-        if declaration is None or declaration[2] or re.search(r"\b(parameter|pointer|allocatable)\b", declaration[1]):
+        if (
+            declaration is None
+            or declaration[2]
+            or re.search(r"\b(parameter|pointer|allocatable)\b", declaration[1])
+        ):
             return f"no scalar declaration of {name} in the procedure, its host or its module"
         category = _category(declaration[0])
-        if category is None or (category == "logical") != (operator in {".or.", ".and."}):
+        if category is None or (category == "logical") != (
+            operator in {".or.", ".and."}
+        ):
             return f"{name} has a type its accumulation is not rewritten for: {declaration[0]}"
         if stated is not None and _OPERATORS.get(stated) != operator:
             return f"{name} accumulates with {operator}, not with the stated {stated}"
@@ -292,10 +359,24 @@ def _analyse(
         variable = str(variable).lower()
         if any(name in bound for limit in limits for name in names_in(limit)):
             break  # A bound that the nest computes: this loop runs inside each iteration.
-        loops.append((variable, *(str(limit) for limit in limits), *(["1"] if len(limits) == 2 else [])))
+        loops.append(
+            (
+                variable,
+                *(str(limit) for limit in limits),
+                *(["1"] if len(limits) == 2 else []),
+            )
+        )
         bound.add(variable)
-        inner = [item for item in node.content if kind_of(item) not in {"Comment", "Nonlabel_Do_Stmt", "End_Do_Stmt"}]
-        if len(inner) != 1 or kind_of(inner[0]) != "Block_Nonlabel_Do_Construct":
+        inner = [
+            item
+            for item in node.content
+            if kind_of(item)
+            not in {"Comment", "Nonlabel_Do_Stmt", "End_Do_Stmt"}
+        ]
+        if (
+            len(inner) != 1
+            or kind_of(inner[0]) != "Block_Nonlabel_Do_Construct"
+        ):
             break
         node = inner[0]
     if not loops:
@@ -304,7 +385,11 @@ def _analyse(
         return "an assignment to a loop variable"
     innermost = nest
     for _ in loops[1:]:
-        innermost = next(item for item in innermost.content if kind_of(item) == "Block_Nonlabel_Do_Construct")
+        innermost = next(
+            item
+            for item in innermost.content
+            if kind_of(item) == "Block_Nonlabel_Do_Construct"
+        )
     body = (
         line_span(required_part(innermost, "Nonlabel_Do_Stmt"))[1] + 1,
         line_span(required_part(innermost, "End_Do_Stmt"))[0] - 1,
@@ -320,11 +405,16 @@ def _analyse(
     escaping = escaping_names(scope.node)
     temporaries: dict[str, str] = {}
     after = "".join(
-        _strip_inline_comment(line.rstrip("\n"))[0] + "\n" for line in lines[line_span(nest)[1] : last_line]
+        _strip_inline_comment(line.rstrip("\n"))[0] + "\n"
+        for line in lines[line_span(nest)[1] : last_line]
     )
     for name in sorted((set(assigned) | inner_variables) - set(described)):
         declaration, depth = declared(name)
-        if declaration is None or declaration[2] or _category(declaration[0]) is None:
+        if (
+            declaration is None
+            or declaration[2]
+            or _category(declaration[0]) is None
+        ):
             return f"no scalar declaration of {name} in the procedure, its host or its module"
         if name not in private:
             # The rewritten nest computes it in a copy, so the variable itself must not be needed afterwards.
@@ -337,7 +427,9 @@ def _analyse(
     return _Nest(loops, body, described, temporaries)
 
 
-def _lowered(nest: Base, info: _Nest, number: int, lines: Sequence[str]) -> _Lowered:
+def _lowered(
+    nest: Base, info: _Nest, number: int, lines: Sequence[str]
+) -> _Lowered:
     """Text that replaces the nest, and the declarations it needs."""
     first, last = line_span(nest)
     original = lines[first - 1 : last]
@@ -345,8 +437,13 @@ def _lowered(nest: Base, info: _Nest, number: int, lines: Sequence[str]) -> _Low
     tag = f"fort_red{number}_"
     count = len(info.loops)
     reductions = list(info.reductions.items())
-    copies = {name: f"{tag}v_{name}" for name in (*info.temporaries, *(loop[0] for loop in info.loops))}
-    accumulators = {name: f"{tag}a{index}" for index, (name, _) in enumerate(reductions, 1)}
+    copies = {
+        name: f"{tag}v_{name}"
+        for name in (*info.temporaries, *(loop[0] for loop in info.loops))
+    }
+    accumulators = {
+        name: f"{tag}a{index}" for index, (name, _) in enumerate(reductions, 1)
+    }
 
     declarations = [
         switch(tag),
@@ -357,7 +454,10 @@ def _lowered(nest: Base, info: _Nest, number: int, lines: Sequence[str]) -> _Low
             f"integer :: {tag}l{axis}, {tag}s{axis}, {tag}n{axis}, {copies[loop[0]]}"
             for axis, loop in enumerate(info.loops, 1)
         ),
-        *(f"{dtype} :: {copies[name]}" for name, dtype in info.temporaries.items()),
+        *(
+            f"{dtype} :: {copies[name]}"
+            for name, dtype in info.temporaries.items()
+        ),
     ]
     start: list[str] = []
     fold: list[str] = []
@@ -366,7 +466,12 @@ def _lowered(nest: Base, info: _Nest, number: int, lines: Sequence[str]) -> _Low
     initial: list[str] = []
     needs_infinity = False
     for index, (name, (operator, category, dtype)) in enumerate(reductions, 1):
-        accumulator, partial, final, identity = accumulators[name], f"{tag}p{index}", f"{tag}q{index}", f"{tag}i{index}"
+        accumulator, partial, final, identity = (
+            accumulators[name],
+            f"{tag}p{index}",
+            f"{tag}q{index}",
+            f"{tag}i{index}",
+        )
         stored = "integer" if category == "logical" else dtype
         # A scalar that lives only inside a compiled nest is a one-byte logical there.
         declarations += [
@@ -377,12 +482,27 @@ def _lowered(nest: Base, info: _Nest, number: int, lines: Sequence[str]) -> _Low
             declarations.append(f"{dtype} :: {identity}")
             if category == "real":
                 needs_infinity = True
-                sign = "fort_red_negative_inf" if operator == "max" else "fort_red_positive_inf"
-                initial.append(f"{identity} = fort_red_ieee_value({name}, {sign})")
+                sign = (
+                    "fort_red_negative_inf"
+                    if operator == "max"
+                    else "fort_red_positive_inf"
+                )
+                initial.append(
+                    f"{identity} = fort_red_ieee_value({name}, {sign})"
+                )
             else:
-                initial.append(f"{identity} = " + (f"-huge({name}) - 1" if operator == "max" else f"huge({name})"))
+                initial.append(
+                    f"{identity} = "
+                    + (
+                        f"-huge({name}) - 1"
+                        if operator == "max"
+                        else f"huge({name})"
+                    )
+                )
             start.append(f"{accumulator} = {identity}")
-            fold.append(f"{accumulator} = {operator}({accumulator}, {partial}({tag}t))")
+            fold.append(
+                f"{accumulator} = {operator}({accumulator}, {partial}({tag}t))"
+            )
             merge.append(f"{name} = {operator}({name}, {final}({tag}slot))")
         elif operator == "+":
             start.append(f"{accumulator} = 0")
@@ -390,10 +510,16 @@ def _lowered(nest: Base, info: _Nest, number: int, lines: Sequence[str]) -> _Low
             merge.append(f"{name} = {name} + {final}({tag}slot)")
         else:
             # A logical accumulates one way only: .or. can turn true, .and. can turn false.
-            turned, rest = (".true.", ".false.") if operator == ".or." else (".false.", ".true.")
+            turned, rest = (
+                (".true.", ".false.")
+                if operator == ".or."
+                else (".false.", ".true.")
+            )
             test = "/= 0" if operator == ".or." else "== 0"
             start.append(f"{accumulator} = {rest}")
-            fold.append(f"if ({partial}({tag}t) {test}) {accumulator} = {turned}")
+            fold.append(
+                f"if ({partial}({tag}t) {test}) {accumulator} = {turned}"
+            )
             merge.append(f"if ({final}({tag}slot) {test}) {name} = {turned}")
         for target in (partial, final):
             if category == "logical":
@@ -415,7 +541,9 @@ def _lowered(nest: Base, info: _Nest, number: int, lines: Sequence[str]) -> _Low
     def put(depth: int, items: Iterable[str]) -> list[str]:
         return [indent + "  " * depth + item + "\n" for item in items]
 
-    def partial_results(depth: int, limit: str, stride: int, target: str) -> list[str]:
+    def partial_results(
+        depth: int, limit: str, stride: int, target: str
+    ) -> list[str]:
         """The nest that gives each of ``limit`` slots every ``stride``-th iteration and stores what it accumulates."""
         nest_text = put(
             depth,
@@ -426,7 +554,12 @@ def _lowered(nest: Base, info: _Nest, number: int, lines: Sequence[str]) -> _Low
             ],
         )
         if count == 1:
-            nest_text += put(depth + 2, [f"{copies[info.loops[0][0]]} = {tag}l1 + ({tag}t - 1) * {tag}s1"])
+            nest_text += put(
+                depth + 2,
+                [
+                    f"{copies[info.loops[0][0]]} = {tag}l1 + ({tag}t - 1) * {tag}s1"
+                ],
+            )
         else:
             nest_text += put(depth + 2, [f"{tag}o = {tag}t - 1"])
             for axis in range(count, 1, -1):
@@ -437,8 +570,13 @@ def _lowered(nest: Base, info: _Nest, number: int, lines: Sequence[str]) -> _Low
                         f"{tag}o = {tag}o / {tag}n{axis}",
                     ],
                 )
-            nest_text += put(depth + 2, [f"{copies[info.loops[0][0]]} = {tag}l1 + {tag}o * {tag}s1"])
-        nest_text += renamed_lines(lines[info.body[0] - 1 : info.body[1]], {**copies, **accumulators})
+            nest_text += put(
+                depth + 2,
+                [f"{copies[info.loops[0][0]]} = {tag}l1 + {tag}o * {tag}s1"],
+            )
+        nest_text += renamed_lines(
+            lines[info.body[0] - 1 : info.body[1]], {**copies, **accumulators}
+        )
         nest_text += put(depth + 1, ["end do"])
         for stored, items in store:
             if stored.startswith(f"{tag}{target}"):
@@ -469,7 +607,12 @@ def _lowered(nest: Base, info: _Nest, number: int, lines: Sequence[str]) -> _Low
         2,
         [
             f"{tag}wide = "
-            + " * ".join([f"int({tag}n1, kind({tag}wide))", *(f"{tag}n{axis}" for axis in range(2, count + 1))])
+            + " * ".join(
+                [
+                    f"int({tag}n1, kind({tag}wide))",
+                    *(f"{tag}n{axis}" for axis in range(2, count + 1)),
+                ]
+            )
         ],
     )
     setup += put(
@@ -543,7 +686,9 @@ def _lowered(nest: Base, info: _Nest, number: int, lines: Sequence[str]) -> _Low
     }
 
 
-def lower_reductions(text: str, procedures: Iterable[str]) -> tuple[str, list[ReductionRecord]]:
+def lower_reductions(
+    text: str, procedures: Iterable[str]
+) -> tuple[str, list[ReductionRecord]]:
     """Rewrite the accumulating loop nests of the selected procedures in one source.
 
     ``procedures`` are ``module::name`` values or globs, as in a selection.
@@ -562,7 +707,9 @@ def lower_reductions(text: str, procedures: Iterable[str]) -> tuple[str, list[Re
     records: list[ReductionRecord] = []
     number = 0
     for scope in procedures_of(tree):
-        if not any(fnmatchcase(scope.qualified, pattern) for pattern in patterns):
+        if not any(
+            fnmatchcase(scope.qualified, pattern) for pattern in patterns
+        ):
             continue
         execution = part_of(scope.node, "Execution_Part")
         if execution is None:
@@ -572,7 +719,9 @@ def lower_reductions(text: str, procedures: Iterable[str]) -> tuple[str, list[Re
         declarations: list[str] = []
         uses_infinity, lowered = False, False
 
-        def runs(node: Base, inside: bool = False) -> Iterator[tuple[list[Base], bool]]:
+        def runs(
+            node: Base, inside: bool = False
+        ) -> Iterator[tuple[list[Base], bool]]:
             """Loop nests that directly follow each other, in every statement sequence of the procedure.
 
             Each run comes with whether it stands in the body of a loop. A loop
@@ -592,7 +741,11 @@ def lower_reductions(text: str, procedures: Iterable[str]) -> tuple[str, list[Re
                 if run:
                     yield run, inside
                     run = []
-                if kind in {"If_Construct", "Block_Construct", "Associate_Construct"}:
+                if kind in {
+                    "If_Construct",
+                    "Block_Construct",
+                    "Associate_Construct",
+                }:
                     yield from runs(item, inside)
             if run:
                 yield run, inside
@@ -601,9 +754,13 @@ def lower_reductions(text: str, procedures: Iterable[str]) -> tuple[str, list[Re
                     body = [
                         part
                         for part in item.content
-                        if kind_of(part) not in {"Nonlabel_Do_Stmt", "End_Do_Stmt", "Comment"}
+                        if kind_of(part)
+                        not in {"Nonlabel_Do_Stmt", "End_Do_Stmt", "Comment"}
                     ]
-                    if len(body) > 1 and any(kind_of(part) == "Block_Nonlabel_Do_Construct" for part in body):
+                    if len(body) > 1 and any(
+                        kind_of(part) == "Block_Nonlabel_Do_Construct"
+                        for part in body
+                    ):
                         yield from runs(item, True)
 
         def emit(group: Sequence[tuple[Base, _Nest, _Lowered]]) -> None:
@@ -622,7 +779,11 @@ def lower_reductions(text: str, procedures: Iterable[str]) -> tuple[str, list[Re
             for nest, _, part in group:
                 # Comments between the nests stay with the nest they precede.
                 between = lines[previous - 1 : line_span(nest)[0] - 1]
-                replacement += [line for line in between if line.strip() and not REDUCTION_LINE.match(line)]
+                replacement += [
+                    line
+                    for line in between
+                    if line.strip() and not REDUCTION_LINE.match(line)
+                ]
                 replacement += part["host"]
                 previous = line_span(nest)[1] + 1
             edits.append((first, last, replacement))
@@ -635,18 +796,27 @@ def lower_reductions(text: str, procedures: Iterable[str]) -> tuple[str, list[Re
                 stated = first - 2
                 while stated >= 0 and not lines[stated].strip():
                     stated -= 1
-                marker = REDUCTION_LINE.match(lines[stated]) if stated >= 0 else None
+                marker = (
+                    REDUCTION_LINE.match(lines[stated]) if stated >= 0 else None
+                )
                 operators: Mapping[str, str]
                 private: Collection[str]
-                operators, private = parse_license(marker.group(0)) if marker else ({}, set())
+                operators, private = (
+                    parse_license(marker.group(0)) if marker else ({}, set())
+                )
                 info = None
                 if (
                     re.match(r"(?i)\s*do\b", lines[first - 1])
                     and re.match(r"(?i)\s*end\s*do\b", lines[last - 1])
                     and (marker is not None or not inside)
                 ):
-                    info = _analyse(nest, scope, operators, private, lines, last_line)
-                record: _ReductionPlace = {"procedure": scope.qualified, "line": first}
+                    info = _analyse(
+                        nest, scope, operators, private, lines, last_line
+                    )
+                record: _ReductionPlace = {
+                    "procedure": scope.qualified,
+                    "line": first,
+                }
                 if isinstance(info, str):
                     records.append({**record, "reason": info})
                 if info is None or isinstance(info, str):
@@ -655,7 +825,9 @@ def lower_reductions(text: str, procedures: Iterable[str]) -> tuple[str, list[Re
                     group, accumulated = [], set()
                     continue
                 # Nests share one trip to the host unless a later one reads what an earlier one accumulates.
-                if group and set(names_in(nest)) & accumulated - set(info.reductions):
+                if group and set(names_in(nest)) & accumulated - set(
+                    info.reductions
+                ):
                     emit(group)
                     group, accumulated = [], set()
                 number += 1
@@ -665,12 +837,20 @@ def lower_reductions(text: str, procedures: Iterable[str]) -> tuple[str, list[Re
                 declarations += part["declarations"]
                 uses_infinity |= part["infinity"]
                 lowered = True
-                records.append({**record, "tag": f"fort_red{number}_", "variables": sorted(info.reductions)})
+                records.append(
+                    {
+                        **record,
+                        "tag": f"fort_red{number}_",
+                        "variables": sorted(info.reductions),
+                    }
+                )
             if group:
                 emit(group)
         if lowered:
             indent = " " * (
-                len(lines[line_span(statement)[0] - 1]) - len(lines[line_span(statement)[0] - 1].lstrip()) + 2
+                len(lines[line_span(statement)[0] - 1])
+                - len(lines[line_span(statement)[0] - 1].lstrip())
+                + 2
             )
             uses: list[str] = []
             if uses_infinity:
@@ -683,17 +863,34 @@ def lower_reductions(text: str, procedures: Iterable[str]) -> tuple[str, list[Re
             if declared_after == heading:
                 uses, declarations = uses + declarations, []
             if uses:
-                edits.append((heading + 1, heading, [indent + item + "\n" for item in uses]))
+                edits.append(
+                    (
+                        heading + 1,
+                        heading,
+                        [indent + item + "\n" for item in uses],
+                    )
+                )
             if declarations:
-                edits.append((declared_after + 1, declared_after, [indent + item + "\n" for item in declarations]))
+                edits.append(
+                    (
+                        declared_after + 1,
+                        declared_after,
+                        [indent + item + "\n" for item in declarations],
+                    )
+                )
     # A stated order is used or not; either way the line has done its work.
     replaced = [(first, last) for first, last, _ in edits if last >= first]
     for index, line in enumerate(lines):
-        if REDUCTION_LINE.match(line) and not any(first <= index + 1 <= last for first, last in replaced):
+        if REDUCTION_LINE.match(line) and not any(
+            first <= index + 1 <= last for first, last in replaced
+        ):
             edits.append((index + 1, index + 1, ["\n"]))
-    for first, last, replacement in sorted(edits, key=lambda edit: (edit[0], edit[1]), reverse=True):
+    for first, last, replacement in sorted(
+        edits, key=lambda edit: (edit[0], edit[1]), reverse=True
+    ):
         if any(
-            first <= other_first <= last and (other_first, other_last) != (first, last)
+            first <= other_first <= last
+            and (other_first, other_last) != (first, last)
             for other_first, other_last, _ in edits
             if other_last >= other_first
         ):

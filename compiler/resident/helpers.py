@@ -70,7 +70,13 @@ from typing import NotRequired, TypedDict
 from fparser.two import Fortran2003
 from fparser.two.utils import Base, walk
 
-from compiler.frontend.syntax import children_of, item_span, kind_of, parse_fortran, part_of
+from compiler.frontend.syntax import (
+    children_of,
+    item_span,
+    kind_of,
+    parse_fortran,
+    part_of,
+)
 from compiler.resident.procedures import (
     Procedure,
     declarations_end,
@@ -131,7 +137,9 @@ class _Literals(_Decider):
         if kind == "And_Operand" and str(node.items[0]).upper() == ".NOT.":
             value = self.decide(node.items[1])
             return None if value is None else not value
-        if kind in {"Or_Operand", "Equiv_Operand"} and str(node.items[1]).upper() in {".AND.", ".OR."}:
+        if kind in {"Or_Operand", "Equiv_Operand"} and str(
+            node.items[1]
+        ).upper() in {".AND.", ".OR."}:
             both = str(node.items[1]).upper() == ".AND."
             sides = [self.decide(node.items[0]), self.decide(node.items[2])]
             if (not both) in sides:
@@ -156,15 +164,25 @@ def _optional_dummies(scope: Procedure) -> tuple[list[str], set[str]]:
         if (
             kind_of(statement) == "Type_Declaration_Stmt"
             and statement.items[1] is not None
-            and any(str(item).upper() == "OPTIONAL" for item in statement.items[1].items)
+            and any(
+                str(item).upper() == "OPTIONAL"
+                for item in statement.items[1].items
+            )
         ):
-            optional |= {str(entity.items[0]).lower() for entity in statement.items[2].items}
+            optional |= {
+                str(entity.items[0]).lower()
+                for entity in statement.items[2].items
+            }
         elif kind_of(statement) == "Optional_Stmt":
-            optional |= {str(name).lower() for name in walk(statement, type(own_name))}
+            optional |= {
+                str(name).lower() for name in walk(statement, type(own_name))
+            }
     return dummies, optional & set(dummies)
 
 
-def _resolve(scope: Procedure, name: str, procedures: Mapping[str, Procedure]) -> Procedure | None:
+def _resolve(
+    scope: Procedure, name: str, procedures: Mapping[str, Procedure]
+) -> Procedure | None:
     """The procedure of this source a call in ``scope`` names, innermost scope first."""
     qualified = scope.qualified
     while qualified:
@@ -177,7 +195,11 @@ def _resolve(scope: Procedure, name: str, procedures: Mapping[str, Procedure]) -
 
 def _given(call: Base, dummies: Sequence[str]) -> set[str] | None:
     """The dummies a call gives an actual argument to, or None for an association that is not plain."""
-    arguments = list(getattr(call.items[1], "items", ())) if call.items[1] is not None else []
+    arguments = (
+        list(getattr(call.items[1], "items", ()))
+        if call.items[1] is not None
+        else []
+    )
     given: set[str] = set()
     keywords = False
     for position, argument in enumerate(arguments):
@@ -192,7 +214,11 @@ def _given(call: Base, dummies: Sequence[str]) -> set[str] | None:
 
 
 def _copy(
-    scope: Procedure, lines: list[str], name: str, absent: frozenset[str], optional: set[str]
+    scope: Procedure,
+    lines: list[str],
+    name: str,
+    absent: frozenset[str],
+    optional: set[str],
 ) -> list[str] | None:
     """The text of the procedure as a version without ``absent``, called ``name``; None where that is not exact."""
     _first, last = line_span(scope.node)
@@ -200,7 +226,11 @@ def _copy(
     head_first, head_last = line_span(heading)
     original = str(heading.items[1])
     text = "".join(lines[head_first - 1 : head_last])
-    pattern = re.compile(r"(?is)(\b(?:subroutine|function)\s+)" + re.escape(original) + r"(\s*\()([^)]*)(\))")
+    pattern = re.compile(
+        r"(?is)(\b(?:subroutine|function)\s+)"
+        + re.escape(original)
+        + r"(\s*\()([^)]*)(\))"
+    )
     match = pattern.search(text)
     if match is None:
         return None
@@ -220,10 +250,16 @@ def _copy(
     )
     output = [header if header.endswith("\n") else header + "\n"]
     specification = part_of(scope.node, "Specification_Part")
-    statements = list(specification.content) if specification is not None else []
+    statements = (
+        list(specification.content) if specification is not None else []
+    )
     covered = head_last
     for statement in statements:
-        span = optional_line_span(statement) if kind_of(statement) != "Comment" else None
+        span = (
+            optional_line_span(statement)
+            if kind_of(statement) != "Comment"
+            else None
+        )
         if span is None:
             continue
         output += lines[covered : span[0] - 1]
@@ -231,19 +267,33 @@ def _copy(
         if kind_of(statement) == "Optional_Stmt":
             continue
         if kind_of(statement) != "Type_Declaration_Stmt" or not (
-            {str(entity.items[0]).lower() for entity in statement.items[2].items} & (absent | optional)
+            {
+                str(entity.items[0]).lower()
+                for entity in statement.items[2].items
+            }
+            & (absent | optional)
         ):
             output += lines[span[0] - 1 : span[1]]
             continue
-        entities = [entity for entity in statement.items[2].items if str(entity.items[0]).lower() not in absent]
+        entities = [
+            entity
+            for entity in statement.items[2].items
+            if str(entity.items[0]).lower() not in absent
+        ]
         if not entities:
             continue
         attributes = [
             str(item)
-            for item in (statement.items[1].items if statement.items[1] is not None else ())
+            for item in (
+                statement.items[1].items
+                if statement.items[1] is not None
+                else ()
+            )
             if str(item).upper() != "OPTIONAL"
         ]
-        indent = lines[span[0] - 1][: len(lines[span[0] - 1]) - len(lines[span[0] - 1].lstrip())]
+        indent = lines[span[0] - 1][
+            : len(lines[span[0] - 1]) - len(lines[span[0] - 1].lstrip())
+        ]
         output.append(
             indent
             + str(statement.items[0])
@@ -260,7 +310,11 @@ def _copy(
         body = [
             _PRESENT.sub(
                 lambda found: (
-                    (".false." if found.group(1).lower() in absent else ".true.")
+                    (
+                        ".false."
+                        if found.group(1).lower() in absent
+                        else ".true."
+                    )
                     if found.group(1).lower() in optional
                     else found.group(0)
                 ),
@@ -268,25 +322,47 @@ def _copy(
             )
             for line in lines[start - 1 : stop]
         ]
-        wrapped = parse_fortran("subroutine fort_fold\n" + "".join(body) + "end subroutine\n")
+        wrapped = parse_fortran(
+            "subroutine fort_fold\n" + "".join(body) + "end subroutine\n"
+        )
         folded_execution = part_of(
-            next(node for node in walk(wrapped) if kind_of(node) == "Subroutine_Subprogram"), "Execution_Part"
+            next(
+                node
+                for node in walk(wrapped)
+                if kind_of(node) == "Subroutine_Subprogram"
+            ),
+            "Execution_Part",
         )
         folded = (
-            _fold(list(folded_execution.content), ["\n", *body], _Literals(), [0], one_line=True)
+            _fold(
+                list(folded_execution.content),
+                ["\n", *body],
+                _Literals(),
+                [0],
+                one_line=True,
+            )
             if folded_execution is not None
             else []
         )
         rest = [*lines[covered : start - 1], *folded, *lines[stop:last]]
     ending = rest[-1]
     rest[-1] = re.sub(
-        r"(?i)(\bend\s*(?:subroutine|function)\s+)" + re.escape(original) + r"\b",
+        r"(?i)(\bend\s*(?:subroutine|function)\s+)"
+        + re.escape(original)
+        + r"\b",
         lambda found: found.group(1) + name,
         ending,
     )
     output += rest
-    used = re.compile(r"(?i)(?<![\w%])(" + "|".join(map(re.escape, sorted(absent))) + r")(?!\w)")
-    if any(used.search(_strip_inline_comment(line.rstrip("\n"))[0]) for line in output[1:]):
+    used = re.compile(
+        r"(?i)(?<![\w%])("
+        + "|".join(map(re.escape, sorted(absent)))
+        + r")(?!\w)"
+    )
+    if any(
+        used.search(_strip_inline_comment(line.rstrip("\n"))[0])
+        for line in output[1:]
+    ):
         return None
     return output
 
@@ -311,7 +387,9 @@ def _branches(construct: Base) -> tuple[list[tuple[Base, list[Base]]], Base]:
     return branches, end
 
 
-def _return_edit(statements: Sequence[Base], lines: list[str]) -> _Edit | str | None:
+def _return_edit(
+    statements: Sequence[Base], lines: list[str]
+) -> _Edit | str | None:
     """One edit that takes a RETURN out of a statement list that ends where the procedure does, or None.
 
     Returns (first, last, replacement lines), or a string with the reason when a
@@ -322,7 +400,15 @@ def _return_edit(statements: Sequence[Base], lines: list[str]) -> _Edit | str | 
     closing = [
         item
         for item in statements[
-            max((position for position, item in enumerate(statements) if kind_of(item) != "Comment"), default=-1) + 1 :
+            max(
+                (
+                    position
+                    for position, item in enumerate(statements)
+                    if kind_of(item) != "Comment"
+                ),
+                default=-1,
+            )
+            + 1 :
         ]
         if str(item).lstrip().startswith("!$")
     ]
@@ -332,7 +418,12 @@ def _return_edit(statements: Sequence[Base], lines: list[str]) -> _Edit | str | 
             continue
         last = position == len(statements) - 1
         first_line, last_line = line_span(statement)
-        final = max([line_span(statements[-1])[1], *(item_span(item)[1] for item in closing)])
+        final = max(
+            [
+                line_span(statements[-1])[1],
+                *(item_span(item)[1] for item in closing),
+            ]
+        )
         if kind_of(statement) == "Return_Stmt":
             # Nothing after it runs: it and what follows go.
             return first_line, line_span(statements[-1])[1], []
@@ -348,13 +439,20 @@ def _return_edit(statements: Sequence[Base], lines: list[str]) -> _Edit | str | 
             returning: list[tuple[Base, list[Base]]] = []
             staying: list[tuple[Base, list[Base]]] = []
             for header, body in branches:
-                if not _returns(header) and body and kind_of(body[-1]) == "Return_Stmt" and _returns_list(body) == 1:
+                if (
+                    not _returns(header)
+                    and body
+                    and kind_of(body[-1]) == "Return_Stmt"
+                    and _returns_list(body) == 1
+                ):
                     returning.append((header, body))
                 elif _returns_list(body):
                     return "a RETURN inside a branch is not its last statement"
                 else:
                     staying.append((header, body))
-            explicit_else = any(kind_of(header) == "Else_Stmt" for header, _ in branches)
+            explicit_else = any(
+                kind_of(header) == "Else_Stmt" for header, _ in branches
+            )
             if len(staying) + (not explicit_else) != 1:
                 return "the statements after an early RETURN would be needed in two branches"
             rest = lines[last_line:final]
@@ -368,26 +466,50 @@ def _return_edit(statements: Sequence[Base], lines: list[str]) -> _Edit | str | 
                     cursor = stop[1] + 1
                 elif (header, body) in staying:
                     following = next(
-                        (line_span(other)[0] for other, _ in branches if line_span(other)[0] > line_span(header)[0]),
+                        (
+                            line_span(other)[0]
+                            for other, _ in branches
+                            if line_span(other)[0] > line_span(header)[0]
+                        ),
                         ending,
                     )
                     replacement += lines[cursor - 1 : following - 1] + rest
                     cursor = following
             if not explicit_else:
-                indent = lines[ending - 1][: len(lines[ending - 1]) - len(lines[ending - 1].lstrip())]
-                replacement += lines[cursor - 1 : ending - 1] + [indent + "else\n"] + rest
+                indent = lines[ending - 1][
+                    : len(lines[ending - 1]) - len(lines[ending - 1].lstrip())
+                ]
+                replacement += (
+                    lines[cursor - 1 : ending - 1] + [indent + "else\n"] + rest
+                )
                 cursor = ending
             replacement += lines[cursor - 1 : last_line]
             return first_line, final, replacement
-        if kind_of(statement) == "If_Stmt" and kind_of(statement.items[1]) == "Return_Stmt":
-            indent = lines[first_line - 1][: len(lines[first_line - 1]) - len(lines[first_line - 1].lstrip())]
+        if (
+            kind_of(statement) == "If_Stmt"
+            and kind_of(statement.items[1]) == "Return_Stmt"
+        ):
+            indent = lines[first_line - 1][
+                : len(lines[first_line - 1])
+                - len(lines[first_line - 1].lstrip())
+            ]
             rest = lines[last_line:final]
-            return first_line, final, [f"{indent}if (.not. ({statement.items[0]})) then\n", *rest, f"{indent}end if\n"]
+            return (
+                first_line,
+                final,
+                [
+                    f"{indent}if (.not. ({statement.items[0]})) then\n",
+                    *rest,
+                    f"{indent}end if\n",
+                ],
+            )
         return "a RETURN inside a loop or another construct cannot be taken out"
     return None
 
 
-def _flagged(statements: Sequence[Base], lines: list[str], flag: str) -> list[str] | None:
+def _flagged(
+    statements: Sequence[Base], lines: list[str], flag: str
+) -> list[str] | None:
     """The lines of ``statements`` with each RETURN setting ``flag``, and what may follow one guarded by it.
 
     None where a RETURN stands in a loop or in another construct than IF.
@@ -396,22 +518,32 @@ def _flagged(statements: Sequence[Base], lines: list[str], flag: str) -> list[st
     statements = [item for item in statements if kind_of(item) != "Comment"]
     for position, statement in enumerate(statements):
         first, last = line_span(statement)
-        indent = lines[first - 1][: len(lines[first - 1]) - len(lines[first - 1].lstrip())]
+        indent = lines[first - 1][
+            : len(lines[first - 1]) - len(lines[first - 1].lstrip())
+        ]
         if not _returns(statement):
             output += lines[first - 1 : last]
             continue
         if kind_of(statement) == "Return_Stmt":
             # Nothing after it in this list runs.
             return output + [f"{indent}{flag} = .true.\n"]
-        if kind_of(statement) == "If_Stmt" and kind_of(statement.items[1]) == "Return_Stmt":
-            output.append(f"{indent}if ({statement.items[0]}) {flag} = .true.\n")
+        if (
+            kind_of(statement) == "If_Stmt"
+            and kind_of(statement.items[1]) == "Return_Stmt"
+        ):
+            output.append(
+                f"{indent}if ({statement.items[0]}) {flag} = .true.\n"
+            )
         elif kind_of(statement) == "If_Construct":
             branches, end = _branches(statement)
             for header, body in branches:
                 inner = _flagged(body, lines, flag)
                 if inner is None:
                     return None
-                output += lines[line_span(header)[0] - 1 : line_span(header)[1]] + inner
+                output += (
+                    lines[line_span(header)[0] - 1 : line_span(header)[1]]
+                    + inner
+                )
             output += lines[line_span(end)[0] - 1 : line_span(end)[1]]
         else:
             return None
@@ -419,7 +551,11 @@ def _flagged(statements: Sequence[Base], lines: list[str], flag: str) -> list[st
             rest = _flagged(statements[position + 1 :], lines, flag)
             if rest is None:
                 return None
-            return output + [f"{indent}if (.not. {flag}) then\n", *rest, f"{indent}end if\n"]
+            return output + [
+                f"{indent}if (.not. {flag}) then\n",
+                *rest,
+                f"{indent}end if\n",
+            ]
     return output
 
 
@@ -433,17 +569,22 @@ _RELATION = {">=": 0, ".GE.": 0, ">": 1, ".GT.": 1, "==": 0, ".EQ.": 0}
 def _exits(node: Base) -> list[Base]:
     """EXIT statements that leave the loop ``node`` belongs to: those outside loops nested in it."""
     found: list[Base] = []
-    for item in getattr(node, "content", None) or getattr(node, "items", None) or ():
+    for item in (
+        getattr(node, "content", None) or getattr(node, "items", None) or ()
+    ):
         if kind_of(item) == "Exit_Stmt":
             found.append(item)
-        elif kind_of(item) not in {"Block_Nonlabel_Do_Construct", "Block_Label_Do_Construct"} and not isinstance(
-            item, str
-        ):
+        elif kind_of(item) not in {
+            "Block_Nonlabel_Do_Construct",
+            "Block_Label_Do_Construct",
+        } and not isinstance(item, str):
             found += _exits(item)
     return found
 
 
-def _trip_bound(statements: Sequence[Base], loop: Base, body: Sequence[Base]) -> int | None:
+def _trip_bound(
+    statements: Sequence[Base], loop: Base, body: Sequence[Base]
+) -> int | None:
     """How many iterations a loop without control can make at most; None if that is not known.
 
     The loop counts: its body adds one to an INTEGER variable at the top
@@ -451,16 +592,29 @@ def _trip_bound(statements: Sequence[Base], loop: Base, body: Sequence[Base]) ->
     to a constant, and a statement at the top level of the body, after the
     addition, leaves the loop once the variable reaches a constant.
     """
-    before = [item for item in statements[: statements.index(loop)] if kind_of(item) != "Comment"]
+    before = [
+        item
+        for item in statements[: statements.index(loop)]
+        if kind_of(item) != "Comment"
+    ]
     for increment in body:
-        if kind_of(increment) != "Assignment_Stmt" or kind_of(increment.items[0]) != "Name":
+        if (
+            kind_of(increment) != "Assignment_Stmt"
+            or kind_of(increment.items[0]) != "Name"
+        ):
             continue
         counter = str(increment.items[0]).lower()
-        if str(increment.items[2]).replace(" ", "").lower() not in {f"{counter}+1", f"1+{counter}"}:
+        if str(increment.items[2]).replace(" ", "").lower() not in {
+            f"{counter}+1",
+            f"1+{counter}",
+        }:
             continue
         if (
             sum(
-                1 for item in walk(body) if kind_of(item) == "Assignment_Stmt" and str(item.items[0]).lower() == counter
+                1
+                for item in walk(body)
+                if kind_of(item) == "Assignment_Stmt"
+                and str(item.items[0]).lower() == counter
             )
             != 1
         ):
@@ -468,12 +622,20 @@ def _trip_bound(statements: Sequence[Base], loop: Base, body: Sequence[Base]) ->
         setting = [
             item
             for item in before
-            if any(kind_of(node) == "Assignment_Stmt" and str(node.items[0]).lower() == counter for node in walk(item))
+            if any(
+                kind_of(node) == "Assignment_Stmt"
+                and str(node.items[0]).lower() == counter
+                for node in walk(item)
+            )
         ]
         if (
             not setting
             or kind_of(setting[-1]) != "Assignment_Stmt"
-            or any(kind_of(node) == "Call_Stmt" for item in before[before.index(setting[-1]) :] for node in walk(item))
+            or any(
+                kind_of(node) == "Call_Stmt"
+                for item in before[before.index(setting[-1]) :]
+                for node in walk(item)
+            )
         ):
             continue
         start = str(setting[-1].items[2]).replace(" ", "")
@@ -481,11 +643,18 @@ def _trip_bound(statements: Sequence[Base], loop: Base, body: Sequence[Base]) ->
             continue
         for item in body[body.index(increment) + 1 :]:
             condition = None
-            if kind_of(item) == "If_Stmt" and kind_of(item.items[1]) == "Exit_Stmt":
+            if (
+                kind_of(item) == "If_Stmt"
+                and kind_of(item.items[1]) == "Exit_Stmt"
+            ):
                 condition = item.items[0]
             elif kind_of(item) == "If_Construct":
                 branches, _end = _branches(item)
-                if len(branches) == 1 and branches[0][1] and kind_of(branches[0][1][-1]) == "Exit_Stmt":
+                if (
+                    len(branches) == 1
+                    and branches[0][1]
+                    and kind_of(branches[0][1][-1]) == "Exit_Stmt"
+                ):
                     condition = branches[0][0].items[0]
             cap = _cap(condition, counter) if condition is not None else None
             if cap is not None:
@@ -498,8 +667,14 @@ def _cap(condition: Base, counter: str) -> int | None:
     """The value of ``counter`` at which ``condition`` is surely true, or None: ``i >= 50``, ``i >= 50 .or. x > 1``."""
     while kind_of(condition) == "Parenthesis":
         condition = condition.items[1]
-    if kind_of(condition) in {"Or_Operand", "Equiv_Operand"} and str(condition.items[1]).upper() == ".OR.":
-        found = [_cap(side, counter) for side in (condition.items[0], condition.items[2])]
+    if (
+        kind_of(condition) in {"Or_Operand", "Equiv_Operand"}
+        and str(condition.items[1]).upper() == ".OR."
+    ):
+        found = [
+            _cap(side, counter)
+            for side in (condition.items[0], condition.items[2])
+        ]
         found = [value for value in found if value is not None]
         return min(found) if found else None
     if (
@@ -508,7 +683,10 @@ def _cap(condition: Base, counter: str) -> int | None:
         and str(condition.items[1]).upper() in _RELATION
         and re.fullmatch(r"-?\d+", str(condition.items[2]).replace(" ", ""))
     ):
-        return int(str(condition.items[2])) + _RELATION[str(condition.items[1]).upper()]
+        return (
+            int(str(condition.items[2]))
+            + _RELATION[str(condition.items[1]).upper()]
+        )
     return None
 
 
@@ -517,7 +695,10 @@ def _counted_loop(
 ) -> tuple[int, int, list[str], tuple[str, str]] | str | None:
     """One edit that writes a loop without control, that counts its iterations up to a cap, as a counted loop."""
     for statement in statements:
-        if kind_of(statement) not in {"If_Construct", "Block_Nonlabel_Do_Construct"}:
+        if kind_of(statement) not in {
+            "If_Construct",
+            "Block_Nonlabel_Do_Construct",
+        }:
             continue
         if kind_of(statement) == "If_Construct":
             for _header, body in _branches(statement)[0]:
@@ -525,9 +706,16 @@ def _counted_loop(
                 if edit is not None:
                     return edit
             continue
-        opening = next(item for item in statement.content if kind_of(item) == "Nonlabel_Do_Stmt")
+        opening = next(
+            item
+            for item in statement.content
+            if kind_of(item) == "Nonlabel_Do_Stmt"
+        )
         inside = [
-            item for item in statement.content if kind_of(item) not in {"Nonlabel_Do_Stmt", "End_Do_Stmt", "Comment"}
+            item
+            for item in statement.content
+            if kind_of(item)
+            not in {"Nonlabel_Do_Stmt", "End_Do_Stmt", "Comment"}
         ]
         if opening.items[1] is not None:
             edit = _counted_loop(inside, lines, number)
@@ -537,12 +725,14 @@ def _counted_loop(
         body = inside
         trips = _trip_bound(statements, statement, body)
         if trips is None or any(
-            kind_of(item) in {"Cycle_Stmt", "Goto_Stmt", "Return_Stmt"} for item in walk(statement)
+            kind_of(item) in {"Cycle_Stmt", "Goto_Stmt", "Return_Stmt"}
+            for item in walk(statement)
         ):
             return "a loop without control whose iterations are not counted"
         flag, trip = f"fort_go_{number}", f"fort_trip_{number}"
         indent = lines[line_span(opening)[0] - 1][
-            : len(lines[line_span(opening)[0] - 1]) - len(lines[line_span(opening)[0] - 1].lstrip())
+            : len(lines[line_span(opening)[0] - 1])
+            - len(lines[line_span(opening)[0] - 1].lstrip())
         ]
         inner: list[str] = []
         open_guards = 0
@@ -553,17 +743,30 @@ def _counted_loop(
             if leaves:
                 if kind_of(item) == "Exit_Stmt":
                     text = [f"{indent}    {flag} = .false.\n"]
-                elif kind_of(item) == "If_Stmt" and kind_of(item.items[1]) == "Exit_Stmt":
-                    text = [f"{indent}    if ({item.items[0]}) {flag} = .false.\n"]
+                elif (
+                    kind_of(item) == "If_Stmt"
+                    and kind_of(item.items[1]) == "Exit_Stmt"
+                ):
+                    text = [
+                        f"{indent}    if ({item.items[0]}) {flag} = .false.\n"
+                    ]
                 elif kind_of(item) == "If_Construct" and all(
                     not _exits_list(body_part)
-                    or (kind_of(body_part[-1]) == "Exit_Stmt" and len(_exits_list(body_part)) == 1)
+                    or (
+                        kind_of(body_part[-1]) == "Exit_Stmt"
+                        and len(_exits_list(body_part)) == 1
+                    )
                     for _header, body_part in _branches(item)[0]
                 ):
                     text = list(text)
                     for leave in leaves:
                         line = line_span(leave)[0] - first
-                        text[line] = re.sub(r"(?i)\bexit\b", f"{flag} = .false.", text[line], count=1)
+                        text[line] = re.sub(
+                            r"(?i)\bexit\b",
+                            f"{flag} = .false.",
+                            text[line],
+                            count=1,
+                        )
                 else:
                     return "an EXIT that is not the last statement of a branch"
             inner += text
@@ -581,7 +784,12 @@ def _counted_loop(
                 f"{indent}  end if\n",
                 f"{indent}end do\n",
             ]
-        return line_span(statement)[0], line_span(statement)[1], replacement, (flag, trip)
+        return (
+            line_span(statement)[0],
+            line_span(statement)[1],
+            replacement,
+            (flag, trip),
+        )
     return None
 
 
@@ -642,20 +850,30 @@ def _constant_bounds(text: str | None) -> tuple[tuple[int, int], ...] | None:
     for axis in (text or ":").split(","):
         lower, colon, upper = axis.partition(":")
         lower, upper = (lower, upper) if colon else ("1", lower)
-        if not re.fullmatch(r"-?\d+", lower.strip()) or not re.fullmatch(r"-?\d+", upper.strip()):
+        if not re.fullmatch(r"-?\d+", lower.strip()) or not re.fullmatch(
+            r"-?\d+", upper.strip()
+        ):
             return None
         bounds.append((int(lower), int(upper)))
     return tuple(bounds)
 
 
-def _at_element(value: object, arrays: Collection[str], subscripts: str) -> object:
+def _at_element(
+    value: object, arrays: Collection[str], subscripts: str
+) -> object:
     """An expression of whole arrays as the expression of their elements at ``subscripts``."""
     if isinstance(value, (tuple, list)):
-        return type(value)(_at_element(part, arrays, subscripts) for part in value)
+        return type(value)(
+            _at_element(part, arrays, subscripts) for part in value
+        )
     if not isinstance(value, Base):
         return value
     if kind_of(value) == "Name":
-        return Fortran2003.Part_Ref(f"{value}({subscripts})") if str(value).lower() in arrays else value
+        return (
+            Fortran2003.Part_Ref(f"{value}({subscripts})")
+            if str(value).lower() in arrays
+            else value
+        )
     if kind_of(value) == "Part_Ref":
         return value
     result = copy.copy(value)
@@ -664,7 +882,9 @@ def _at_element(value: object, arrays: Collection[str], subscripts: str) -> obje
     return result
 
 
-def _element_assignments(scope: _Node, lines: Sequence[str], inside_loops: bool) -> _Edit | None:
+def _element_assignments(
+    scope: _Node, lines: Sequence[str], inside_loops: bool
+) -> _Edit | None:
     """One edit that writes the assignment of a small array of rank two or more as those of its elements."""
     execution = part_of(scope.node, "Execution_Part")
     if execution is None:
@@ -673,7 +893,8 @@ def _element_assignments(scope: _Node, lines: Sequence[str], inside_loops: bool)
     shapes = {
         name: bounds
         for name, item in declared.items()
-        if item[2] is not None and (bounds := _constant_bounds(item[2])) is not None
+        if item[2] is not None
+        and (bounds := _constant_bounds(item[2])) is not None
     }
     scalars = {name for name, item in declared.items() if item[2] is None}
 
@@ -685,33 +906,54 @@ def _element_assignments(scope: _Node, lines: Sequence[str], inside_loops: bool)
             return True
         kind = kind_of(value)
         if kind == "Name":
-            return str(value).lower() in scalars or shapes.get(str(value).lower()) == bounds
+            return (
+                str(value).lower() in scalars
+                or shapes.get(str(value).lower()) == bounds
+            )
         if kind == "Intrinsic_Function_Reference":
-            return str(value.items[0]).lower() in _ELEMENTAL and elemental(value.items[1], bounds)
+            return str(value.items[0]).lower() in _ELEMENTAL and elemental(
+                value.items[1], bounds
+            )
         if kind == "Part_Ref":
             # One element of an array the procedure declares, at scalar subscripts: a scalar.
-            return declared.get(str(value.items[0]).lower(), (None, None, None))[2] is not None and all(
-                kind_of(subscript) != "Subscript_Triplet" and elemental(subscript, ())
+            return declared.get(
+                str(value.items[0]).lower(), (None, None, None)
+            )[2] is not None and all(
+                kind_of(subscript) != "Subscript_Triplet"
+                and elemental(subscript, ())
                 for subscript in (
                     children_of(value.items[1])
                     if kind_of(value.items[1]) == "Section_Subscript_List"
                     else (value.items[1],)
                 )
             )
-        return kind in _OPERATIONS and elemental(getattr(value, "items", ()), bounds)
+        return kind in _OPERATIONS and elemental(
+            getattr(value, "items", ()), bounds
+        )
 
     for statement in walk(execution, Fortran2003.Assignment_Stmt):
         target, _operator, value = statement.items
-        bounds = shapes.get(str(target).lower()) if kind_of(target) == "Name" else None
+        bounds = (
+            shapes.get(str(target).lower())
+            if kind_of(target) == "Name"
+            else None
+        )
         # A statement of its own, on lines of its own.
-        if bounds is None or len(bounds) < 2 or getattr(statement, "item", None) is None:
+        if (
+            bounds is None
+            or len(bounds) < 2
+            or getattr(statement, "item", None) is None
+        ):
             continue
         extents = [upper - lower + 1 for lower, upper in bounds]
-        if not 1 <= math.prod(extents) <= _ELEMENTS or not elemental(value, bounds):
+        if not 1 <= math.prod(extents) <= _ELEMENTS or not elemental(
+            value, bounds
+        ):
             continue
         # One element of the array itself would be read after it was assigned.
         if any(
-            str(reference.items[0]).lower() == str(target).lower() for reference in walk(value, Fortran2003.Part_Ref)
+            str(reference.items[0]).lower() == str(target).lower()
+            for reference in walk(value, Fortran2003.Part_Ref)
         ):
             continue
         if inside_loops:
@@ -721,18 +963,29 @@ def _element_assignments(scope: _Node, lines: Sequence[str], inside_loops: bool)
             if above is None:
                 continue
         first, last = item_span(statement)
-        code = [_strip_inline_comment(line.rstrip("\n"))[0] for line in lines[first - 1 : last]]
-        if any(";" in line for line in code) or not code[0].lstrip().lower().startswith(str(target).lower()):
+        code = [
+            _strip_inline_comment(line.rstrip("\n"))[0]
+            for line in lines[first - 1 : last]
+        ]
+        if any(";" in line for line in code) or not code[
+            0
+        ].lstrip().lower().startswith(str(target).lower()):
             continue
-        margin = lines[first - 1][: len(lines[first - 1]) - len(lines[first - 1].lstrip())]
+        margin = lines[first - 1][
+            : len(lines[first - 1]) - len(lines[first - 1].lstrip())
+        ]
         arrays = set(shapes)
-        places = product(*(range(lower, upper + 1) for lower, upper in reversed(bounds)))
+        places = product(
+            *(range(lower, upper + 1) for lower, upper in reversed(bounds))
+        )
         return (
             first,
             last,
             [
                 f"{margin}{_at_element(target, arrays, place)} = {_at_element(value, arrays, place)}\n"
-                for place in (",".join(map(str, reversed(item))) for item in places)
+                for place in (
+                    ",".join(map(str, reversed(item))) for item in places
+                )
             ],
         )
     return None
@@ -751,13 +1004,19 @@ def _leaving(nodes: Iterable[object]) -> list[Base]:
         if kind_of(node) in _LEAVES:
             found.append(node)
         else:
-            found += _leaving(getattr(node, "content", None) or getattr(node, "items", None) or ())
+            found += _leaving(
+                getattr(node, "content", None)
+                or getattr(node, "items", None)
+                or ()
+            )
     return found
 
 
 def _counter(loop: Base) -> str | None:
     """The variable a DO construct counts with; None for a loop without control or a DO WHILE."""
-    control = next(item for item in loop.content if kind_of(item) == "Nonlabel_Do_Stmt").items[1]
+    control = next(
+        item for item in loop.content if kind_of(item) == "Nonlabel_Do_Stmt"
+    ).items[1]
     counted = control.items[1] if control is not None else None
     return str(counted[0]).lower() if counted is not None else None
 
@@ -775,16 +1034,25 @@ def _read_outside(procedure: Base, loop: Base, variable: str) -> bool:
         while (
             node is not None
             and node is not loop
-            and not (kind_of(node) == "Block_Nonlabel_Do_Construct" and _counter(node) == variable)
+            and not (
+                kind_of(node) == "Block_Nonlabel_Do_Construct"
+                and _counter(node) == variable
+            )
         ):
             node = node.parent
-        if node is None and kind_of(name.parent) not in {"Entity_Decl", "Entity_Decl_List"}:
+        if node is None and kind_of(name.parent) not in {
+            "Entity_Decl",
+            "Entity_Decl_List",
+        }:
             return True
     return False
 
 
 def _left_loop(
-    procedure: Base, statements: Sequence[Base], lines: Sequence[str], number: int
+    procedure: Base,
+    statements: Sequence[Base],
+    lines: Sequence[str],
+    number: int,
 ) -> tuple[_Edit, list[str]] | None:
     """One edit that writes a counted loop which EXIT or CYCLE leave as one that runs to its end, or None.
 
@@ -799,10 +1067,23 @@ def _left_loop(
                     return edit
         if kind_of(statement) != "Block_Nonlabel_Do_Construct":
             continue
-        opening = next(item for item in statement.content if kind_of(item) == "Nonlabel_Do_Stmt")
+        opening = next(
+            item
+            for item in statement.content
+            if kind_of(item) == "Nonlabel_Do_Stmt"
+        )
         closing = statement.content[-1]
-        inside = [item for item in statement.content if kind_of(item) not in {"Nonlabel_Do_Stmt", "End_Do_Stmt"}]
-        edit = _left_loop(procedure, [item for item in inside if kind_of(item) != "Comment"], lines, number)
+        inside = [
+            item
+            for item in statement.content
+            if kind_of(item) not in {"Nonlabel_Do_Stmt", "End_Do_Stmt"}
+        ]
+        edit = _left_loop(
+            procedure,
+            [item for item in inside if kind_of(item) != "Comment"],
+            lines,
+            number,
+        )
         if edit is not None:
             return edit
         leaves = _leaving(inside)
@@ -820,17 +1101,28 @@ def _left_loop(
             continue
         go, on = f"fort_go_{number}", f"fort_on_{number}"
         first = line_span(opening)[0]
-        margin = lines[first - 1][: len(lines[first - 1]) - len(lines[first - 1].lstrip())] + "  "
+        margin = (
+            lines[first - 1][
+                : len(lines[first - 1]) - len(lines[first - 1].lstrip())
+            ]
+            + "  "
+        )
         used: list[str] = [go] if exits else []
 
         def written(
-            items: Sequence[Base], margin: str = margin, go: str = go, on: str = on, used: list[str] = used
+            items: Sequence[Base],
+            margin: str = margin,
+            go: str = go,
+            on: str = on,
+            used: list[str] = used,
         ) -> list[str] | None:
             """The statements of the body from here on, with what follows a leave under its condition."""
             output: list[str] = []
             for position, item in enumerate(items):
                 kind = kind_of(item)
-                start, stop = item_span(item) if kind == "Comment" else line_span(item)
+                start, stop = (
+                    item_span(item) if kind == "Comment" else line_span(item)
+                )
                 text = list(lines[start - 1 : stop])
                 own = _leaving([item])
                 if not own:
@@ -838,11 +1130,18 @@ def _left_loop(
                     continue
                 if kind in _LEAVES:
                     # Nothing after it runs in this iteration.
-                    return output + ([f"{margin}{go} = .false.\n"] if kind == "Exit_Stmt" else [])
+                    return output + (
+                        [f"{margin}{go} = .false.\n"]
+                        if kind == "Exit_Stmt"
+                        else []
+                    )
                 rest = written(items[position + 1 :])
                 if rest is None:
                     return None
-                follows = any(kind_of(other) != "Comment" for other in items[position + 1 :])
+                follows = any(
+                    kind_of(other) != "Comment"
+                    for other in items[position + 1 :]
+                )
                 if kind == "If_Stmt" and kind_of(item.items[1]) in _LEAVES:
                     if kind_of(item.items[1]) == "Exit_Stmt":
                         return output + [
@@ -852,12 +1151,20 @@ def _left_loop(
                             f"{margin}end if\n",
                         ]
                     return output + (
-                        [f"{margin}if (.not. ({item.items[0]})) then\n", *rest, f"{margin}end if\n"]
+                        [
+                            f"{margin}if (.not. ({item.items[0]})) then\n",
+                            *rest,
+                            f"{margin}end if\n",
+                        ]
                         if follows
                         else rest
                     )
                 if kind != "If_Construct" or any(
-                    _leaving(part) and (kind_of(part[-1]) not in _LEAVES or len(_leaving(part)) != 1)
+                    _leaving(part)
+                    and (
+                        kind_of(part[-1]) not in _LEAVES
+                        or len(_leaving(part)) != 1
+                    )
                     for _header, part in _branches(item)[0]
                 ):
                     return None
@@ -868,13 +1175,23 @@ def _left_loop(
                         if kind_of(leave) == "Exit_Stmt"
                         else ("cycle", f"{on} = .false.")
                     )
-                    text[line] = re.sub(rf"(?i)\b{word}\b", cleared, text[line], count=1)
+                    text[line] = re.sub(
+                        rf"(?i)\b{word}\b", cleared, text[line], count=1
+                    )
                 if on not in used:
                     used.append(on)
                 return output + [
                     f"{margin}{on} = .true.\n",
                     *text,
-                    *([f"{margin}if ({on}) then\n", *rest, f"{margin}end if\n"] if follows else rest),
+                    *(
+                        [
+                            f"{margin}if ({on}) then\n",
+                            *rest,
+                            f"{margin}end if\n",
+                        ]
+                        if follows
+                        else rest
+                    ),
                 ]
             return output
 
@@ -885,7 +1202,11 @@ def _left_loop(
         replacement = [
             *([f"{margin[:-2]}{go} = .true.\n"] if exits else []),
             *lines[head[0] - 1 : head[1]],
-            *([f"{margin}if ({go}) then\n", *body, f"{margin}end if\n"] if exits else body),
+            *(
+                [f"{margin}if ({go}) then\n", *body, f"{margin}end if\n"]
+                if exits
+                else body
+            ),
             *lines[tail[0] - 1 : tail[1]],
         ]
         return (head[0], tail[1], replacement), used
@@ -893,15 +1214,25 @@ def _left_loop(
 
 
 def _exits_list(statements: Iterable[Base]) -> list[Base]:
-    return [leave for item in statements for leave in ([item] if kind_of(item) == "Exit_Stmt" else _exits(item))]
+    return [
+        leave
+        for item in statements
+        for leave in ([item] if kind_of(item) == "Exit_Stmt" else _exits(item))
+    ]
 
 
-def _reached(text: str, patterns: Collection[str]) -> tuple[dict[str, Procedure], set[str]]:
+def _reached(
+    text: str, patterns: Collection[str]
+) -> tuple[dict[str, Procedure], set[str]]:
     """The parsed text, its procedures by qualified name, and those the selected procedures reach by calls."""
     tree = parse_fortran(text)
     scopes = {scope.qualified: scope for scope in procedures_of(tree)}
     reached: set[str] = set()
-    pending = [scope for name, scope in scopes.items() if any(fnmatchcase(name, p) for p in patterns)]
+    pending = [
+        scope
+        for name, scope in scopes.items()
+        if any(fnmatchcase(name, p) for p in patterns)
+    ]
     while pending:
         scope = pending.pop()
         if scope.qualified in reached:
@@ -910,7 +1241,10 @@ def _reached(text: str, patterns: Collection[str]) -> tuple[dict[str, Procedure]
         execution = part_of(scope.node, "Execution_Part")
         for call in walk(execution) if execution is not None else ():
             # Calls, and references to functions of the source.
-            if kind_of(call) in {"Call_Stmt", "Part_Ref", "Function_Reference"} and kind_of(call.items[0]) == "Name":
+            if (
+                kind_of(call) in {"Call_Stmt", "Part_Ref", "Function_Reference"}
+                and kind_of(call.items[0]) == "Name"
+            ):
                 callee = _resolve(scope, str(call.items[0]).lower(), scopes)
                 if callee is not None:
                     pending.append(callee)
@@ -918,7 +1252,9 @@ def _reached(text: str, patterns: Collection[str]) -> tuple[dict[str, Procedure]
 
 
 def _optional_versions(
-    text: str, patterns: Collection[str], versions: dict[tuple[str, frozenset[str]], str]
+    text: str,
+    patterns: Collection[str],
+    versions: dict[tuple[str, frozenset[str]], str],
 ) -> tuple[str, list[VersionRecord]]:
     """One round of copies for calls that leave out optional arguments: the new text and the records."""
     lines = text.splitlines(keepends=True)
@@ -947,22 +1283,44 @@ def _optional_versions(
                 "absent": sorted(absent),
             }
             name = str(call.items[0])
-            if not re.match(r"(?i)\s*call\s+" + re.escape(name) + r"\b", lines[first - 1]):
-                records.append({**record, "reason": "the call is not a statement of its own"})
+            if not re.match(
+                r"(?i)\s*call\s+" + re.escape(name) + r"\b", lines[first - 1]
+            ):
+                records.append(
+                    {
+                        **record,
+                        "reason": "the call is not a statement of its own",
+                    }
+                )
                 continue
             key = (callee.qualified, absent)
             if key not in versions:
                 base = callee.qualified.rsplit("::", 1)[-1][:50]
-                taken = {item.rsplit("::", 1)[-1] for item in scopes} | {value for value in versions.values()}
+                taken = {item.rsplit("::", 1)[-1] for item in scopes} | {
+                    value for value in versions.values()
+                }
                 number = 1
                 while f"{base}_fort_{number}" in taken:
                     number += 1
-                copy = _copy(callee, lines, f"{base}_fort_{number}", absent, optional)
+                copy = _copy(
+                    callee, lines, f"{base}_fort_{number}", absent, optional
+                )
                 if copy is None:
-                    records.append({**record, "reason": "the statements name an absent dummy"})
+                    records.append(
+                        {
+                            **record,
+                            "reason": "the statements name an absent dummy",
+                        }
+                    )
                     continue
                 versions[key] = f"{base}_fort_{number}"
-                edits.append((line_span(callee.node)[1] + 1, line_span(callee.node)[1], ["\n", *copy]))
+                edits.append(
+                    (
+                        line_span(callee.node)[1] + 1,
+                        line_span(callee.node)[1],
+                        ["\n", *copy],
+                    )
+                )
             changed = re.sub(
                 r"(?i)(\s*call\s+)" + re.escape(name) + r"\b",
                 lambda found, version=versions[key]: found.group(1) + version,
@@ -971,12 +1329,16 @@ def _optional_versions(
             )
             edits.append((first, first, [changed]))
             records.append({**record, "version": versions[key]})
-    for first, last, replacement in sorted(edits, key=lambda edit: (edit[0], edit[1]), reverse=True):
+    for first, last, replacement in sorted(
+        edits, key=lambda edit: (edit[0], edit[1]), reverse=True
+    ):
         lines[first - 1 : last] = replacement
     return "".join(lines), records
 
 
-def _element_pointer(scope: _Node | Procedure, lines: Sequence[str]) -> _Edit | None:
+def _element_pointer(
+    scope: _Node | Procedure, lines: Sequence[str]
+) -> _Edit | None:
     """An edit that writes ``p%field`` as ``points(i)%field`` where ``p => points(i)`` opens the body of i's loop.
 
     The pointer is a local scalar pointer that is used for nothing but its
@@ -984,23 +1346,37 @@ def _element_pointer(scope: _Node | Procedure, lines: Sequence[str]) -> _Edit | 
     top level, pointing at the element the loop variable selects. One loop is
     rewritten per call. Returns (first, last, lines) or None.
     """
-    from .procedures import _CHARACTER_LITERAL, _strip_inline_comment, escaping_names
+    from .procedures import (
+        _CHARACTER_LITERAL,
+        _strip_inline_comment,
+        escaping_names,
+    )
 
     execution = part_of(scope.node, "Execution_Part")
     specification = part_of(scope.node, "Specification_Part")
     # A pointer that leaves the procedure, or that a procedure inside it names, points at what it is set to.
     dummies = escaping_names(scope.node) | {
-        str(name).lower() for name in walk(part_of(scope.node, "Internal_Subprogram_Part") or (), Fortran2003.Name)
+        str(name).lower()
+        for name in walk(
+            part_of(scope.node, "Internal_Subprogram_Part") or (),
+            Fortran2003.Name,
+        )
     }
     pointers: set[str] = set()
     for statement in specification.content if specification is not None else ():
-        if kind_of(statement) == "Type_Declaration_Stmt" and statement.items[1] is not None:
-            attr_names = {str(item).upper() for item in statement.items[1].items}
+        if (
+            kind_of(statement) == "Type_Declaration_Stmt"
+            and statement.items[1] is not None
+        ):
+            attr_names = {
+                str(item).upper() for item in statement.items[1].items
+            }
             if "POINTER" in attr_names and "SAVE" not in attr_names:
                 pointers |= {
                     str(entity.items[0]).lower()
                     for entity in statement.items[2].items
-                    if entity.items[1] is None and str(entity.items[0]).lower() not in dummies
+                    if entity.items[1] is None
+                    and str(entity.items[0]).lower() not in dummies
                 }
     if execution is None or not pointers:
         return None
@@ -1008,70 +1384,113 @@ def _element_pointer(scope: _Node | Procedure, lines: Sequence[str]) -> _Edit | 
     for loop in walk(execution):
         if kind_of(loop) != "Block_Nonlabel_Do_Construct":
             continue
-        opening = next(item for item in loop.content if kind_of(item) == "Nonlabel_Do_Stmt")
+        opening = next(
+            item for item in loop.content if kind_of(item) == "Nonlabel_Do_Stmt"
+        )
         if opening.items[1] is None:
             continue
         variable = str(opening.items[1].items[1][0]).lower()
         for statement in loop.content:
-            if kind_of(statement) == "Pointer_Assignment_Stmt" and str(statement.items[0]).lower() in pointers:
+            if (
+                kind_of(statement) == "Pointer_Assignment_Stmt"
+                and str(statement.items[0]).lower() in pointers
+            ):
                 target = statement.items[2]
                 if (
                     kind_of(target) == "Part_Ref"
                     and kind_of(target.items[0]) == "Name"
-                    and [str(item).lower() for item in getattr(target.items[1], "items", ())] == [variable]
+                    and [
+                        str(item).lower()
+                        for item in getattr(target.items[1], "items", ())
+                    ]
+                    == [variable]
                 ):
-                    opened.setdefault(str(statement.items[0]).lower(), []).append((loop, statement, variable))
+                    opened.setdefault(
+                        str(statement.items[0]).lower(), []
+                    ).append((loop, statement, variable))
     for name, places in sorted(opened.items()):
         assignments = [
             item
             for item in walk(execution)
-            if kind_of(item) == "Pointer_Assignment_Stmt" and str(item.items[0]).lower() == name
+            if kind_of(item) == "Pointer_Assignment_Stmt"
+            and str(item.items[0]).lower() == name
         ]
         uses = [
             item
             for item in walk(execution)
             if kind_of(item) == "Name"
             and str(item).lower() == name
-            and not any(item is assignment.items[0] for assignment in assignments)
+            and not any(
+                item is assignment.items[0] for assignment in assignments
+            )
         ]
         fields = [
             item
             for item in walk(execution)
-            if kind_of(item) == "Data_Ref" and kind_of(item.items[0]) == "Name" and str(item.items[0]).lower() == name
+            if kind_of(item) == "Data_Ref"
+            and kind_of(item.items[0]) == "Name"
+            and str(item.items[0]).lower() == name
         ]
-        spans = [(line_span(statement)[1], line_span(loop)[1]) for loop, statement, _variable in places]
+        spans = [
+            (line_span(statement)[1], line_span(loop)[1])
+            for loop, statement, _variable in places
+        ]
         if (
             len(assignments) != len(places)
             or len(uses) != len(fields)
-            or not all(any(after < _line(item) <= stop for after, stop in spans) for item in fields)
+            or not all(
+                any(after < _line(item) <= stop for after, stop in spans)
+                for item in fields
+            )
         ):
             continue
         loop, statement, variable = places[0]
         first, last = line_span(statement)
         stop = line_span(loop)[1]
-        if any(other is not statement and first <= line_span(other)[0] <= stop for other in assignments):
+        if any(
+            other is not statement and first <= line_span(other)[0] <= stop
+            for other in assignments
+        ):
             continue
         element = f"{statement.items[2].items[0]}({variable})"
         pattern = re.compile(r"(?i)(?<![\w%])" + re.escape(name) + r"(\s*%)")
 
-        def replace_outside_literals(line: str, pattern: re.Pattern[str] = pattern, element: str = element) -> str:
+        def replace_outside_literals(
+            line: str,
+            pattern: re.Pattern[str] = pattern,
+            element: str = element,
+        ) -> str:
             code, comment = _strip_inline_comment(line.rstrip("\n"))
             parts: list[str] = []
             cursor = 0
             for literal in _CHARACTER_LITERAL.finditer(code):
                 parts += [
-                    pattern.sub(lambda found: element + found.group(1), code[cursor : literal.start()]),
+                    pattern.sub(
+                        lambda found: element + found.group(1),
+                        code[cursor : literal.start()],
+                    ),
                     literal.group(0),
                 ]
                 cursor = literal.end()
-            return "".join(parts) + pattern.sub(lambda found: element + found.group(1), code[cursor:]) + comment + "\n"
+            return (
+                "".join(parts)
+                + pattern.sub(
+                    lambda found: element + found.group(1), code[cursor:]
+                )
+                + comment
+                + "\n"
+            )
 
-        rewritten = [replace_outside_literals(line) for line in lines[last:stop]]
+        rewritten = [
+            replace_outside_literals(line) for line in lines[last:stop]
+        ]
         return first, stop, rewritten
     return None
 
 
-def _select_case(scope: _Node | Procedure, lines: Sequence[str]) -> _Edit | None:
+def _select_case(
+    scope: _Node | Procedure, lines: Sequence[str]
+) -> _Edit | None:
     """An edit that writes one SELECT CASE construct of the procedure as an IF construct, or None.
 
     Each CASE becomes a condition on the selector, which is evaluated once
@@ -1102,15 +1521,24 @@ def _select_case(scope: _Node | Procedure, lines: Sequence[str]) -> _Edit | None
                 else:
                     cases.append(current)
             elif current is not None and not (
-                kind_of(item) == "Comment" and item_span(item)[0] == line_span(current[0])[0]
+                kind_of(item) == "Comment"
+                and item_span(item)[0] == line_span(current[0])[0]
             ):
                 current[1].append(item)
-        if any("logical" in kind_of(value).lower() for case, _body in cases for value in walk(case)):
+        if any(
+            "logical" in kind_of(value).lower()
+            for case, _body in cases
+            for value in walk(case)
+        ):
             continue
         # A statement on its CASE's line, after a semicolon, cannot be written without the CASE.
         if any(
-            kind_of(item) != "Comment" and line_span(item)[0] == line_span(case)[0]
-            for case, body in (*cases, *((default,) if default is not None else ()))
+            kind_of(item) != "Comment"
+            and line_span(item)[0] == line_span(case)[0]
+            for case, body in (
+                *cases,
+                *((default,) if default is not None else ()),
+            )
             for item in body
         ):
             continue
@@ -1120,7 +1548,9 @@ def _select_case(scope: _Node | Procedure, lines: Sequence[str]) -> _Edit | None
             for value in case.items[0].items[0].items:
                 if kind_of(value) == "Case_Value_Range":
                     low, high = value.items
-                    parts = ([f"{selector} >= ({low})"] if low is not None else []) + (
+                    parts = (
+                        [f"{selector} >= ({low})"] if low is not None else []
+                    ) + (
                         [f"{selector} <= ({high})"] if high is not None else []
                     )
                     terms.append("(" + " .and. ".join(parts) + ")")
@@ -1141,10 +1571,14 @@ def _select_case(scope: _Node | Procedure, lines: Sequence[str]) -> _Edit | None
             return emitted
 
         first, last = line_span(construct)
-        indent = lines[first - 1][: len(lines[first - 1]) - len(lines[first - 1].lstrip())]
+        indent = lines[first - 1][
+            : len(lines[first - 1]) - len(lines[first - 1].lstrip())
+        ]
         output: list[str] = []
         for position, (case, body) in enumerate(cases):
-            output.append(f"{indent}{'if' if position == 0 else 'else if'} ({condition(case)}) then\n")
+            output.append(
+                f"{indent}{'if' if position == 0 else 'else if'} ({condition(case)}) then\n"
+            )
             output += emit_body(body) if body else []
         if default is not None:
             body = emit_body(default[1])
@@ -1166,7 +1600,9 @@ def _declare(scope: _Node, lines: Sequence[str], names: Iterable[str]) -> _Edit:
     """An edit that declares ``names`` (Fortran declaration texts) after the procedure's specifications."""
     heading = line_span(heading_of(scope.node))[1]
     after = declarations_end(scope.node)
-    margin = " " * (len(lines[heading - 1]) - len(lines[heading - 1].lstrip()) + 2)
+    margin = " " * (
+        len(lines[heading - 1]) - len(lines[heading - 1].lstrip()) + 2
+    )
     return after + 1, after, [margin + item + "\n" for item in names]
 
 
@@ -1183,7 +1619,11 @@ def _moved(line: int, moves: Iterable[tuple[int, int, int]]) -> int:
 def _alone(lines: Sequence[str], first: int, last: int) -> Base:
     """The node of the procedure on lines ``first`` to ``last``, parsed on its own at the same line numbers."""
     tree = parse_fortran("\n" * (first - 1) + "".join(lines[first - 1 : last]))
-    (node,) = (item for item in children_of(tree) if kind_of(item) in {"Subroutine_Subprogram", "Function_Subprogram"})
+    (node,) = (
+        item
+        for item in children_of(tree)
+        if kind_of(item) in {"Subroutine_Subprogram", "Function_Subprogram"}
+    )
     return node
 
 
@@ -1207,12 +1647,25 @@ def _rewrite(
     execution = part_of(node, "Execution_Part")
     if execution is None:
         return [], None
-    number = 1 + max((int(found) for found in re.findall(r"(?i)\bfort_(?:go|on|trip)_(\d+)\b", text)), default=0)
+    number = 1 + max(
+        (
+            int(found)
+            for found in re.findall(r"(?i)\bfort_(?:go|on|trip)_(\d+)\b", text)
+        ),
+        default=0,
+    )
     left = _left_loop(node, list(execution.content), lines, number)
     if left is not None:
         edit, flags = left
         return (
-            [edit, _declare(scope, lines, [f"logical :: {flag}" for flag in flags])] if flags else [edit],
+            [
+                edit,
+                _declare(
+                    scope, lines, [f"logical :: {flag}" for flag in flags]
+                ),
+            ]
+            if flags
+            else [edit],
             {"procedure": qualified, "left": edit[0]},
         )
     found = _element_assignments(scope, lines, inside_loops=selected)
@@ -1229,11 +1682,19 @@ def _rewrite(
         flag = f"fort_left_{1 + max((int(item) for item in taken), default=0)}"
         flagged = _flagged(list(execution.content), lines, flag)
         if flagged is None:
-            return [], {"procedure": qualified, "reason": found or "a RETURN stays"}
+            return [], {
+                "procedure": qualified,
+                "reason": found or "a RETURN stays",
+            }
         start, stop = line_span(execution)
-        indent = lines[start - 1][: len(lines[start - 1]) - len(lines[start - 1].lstrip())]
+        indent = lines[start - 1][
+            : len(lines[start - 1]) - len(lines[start - 1].lstrip())
+        ]
         return (
-            [(start, stop, [f"{indent}{flag} = .false.\n", *flagged]), _declare(scope, lines, [f"logical :: {flag}"])],
+            [
+                (start, stop, [f"{indent}{flag} = .false.\n", *flagged]),
+                _declare(scope, lines, [f"logical :: {flag}"]),
+            ],
             {"procedure": qualified, "returns": True},
         )
     found = _counted_loop(list(execution.content), lines, number)
@@ -1243,7 +1704,12 @@ def _rewrite(
         return [], None
     first, last, replacement, (flag, trip) = found
     return (
-        [(first, last, replacement), _declare(scope, lines, [f"logical :: {flag}", f"integer :: {trip}"])],
+        [
+            (first, last, replacement),
+            _declare(
+                scope, lines, [f"logical :: {flag}", f"integer :: {trip}"]
+            ),
+        ],
         {"procedure": qualified, "loop": first},
     )
 
@@ -1255,7 +1721,9 @@ class _Node:
         self.node = node
 
 
-def prepare_helpers(text: str, procedures: Iterable[str]) -> tuple[str, list[HelperRecord]]:
+def prepare_helpers(
+    text: str, procedures: Iterable[str]
+) -> tuple[str, list[HelperRecord]]:
     """Rewrite what the selected procedures call so that their nests can take it in.
 
     ``procedures`` are the selected ``module::name`` patterns. Returns the new
@@ -1268,7 +1736,9 @@ def prepare_helpers(text: str, procedures: Iterable[str]) -> tuple[str, list[Hel
     patterns = [pattern.lower() for pattern in procedures]
     if not holds_selected(text, patterns):
         return text, []
-    by_call: dict[tuple[str, str, tuple[str, ...], bool, str | int], VersionRecord] = {}
+    by_call: dict[
+        tuple[str, str, tuple[str, ...], bool, str | int], VersionRecord
+    ] = {}
     versions: dict[tuple[str, frozenset[str]], str] = {}
     for _round in range(_ROUNDS):
         text, found = _optional_versions(text, patterns, versions)
@@ -1295,7 +1765,9 @@ def prepare_helpers(text: str, procedures: Iterable[str]) -> tuple[str, list[Hel
     moves: list[tuple[int, int, int]] = []
     for qualified in sorted(reached):
         selected = any(fnmatchcase(qualified, pattern) for pattern in patterns)
-        first, last = (_moved(line, moves) for line in line_span(scopes[qualified].node))
+        first, last = (
+            _moved(line, moves) for line in line_span(scopes[qualified].node)
+        )
         node = scopes[qualified].node if not moves else None
         for _round in range(_ROUNDS):
             lines = text.splitlines(keepends=True)
@@ -1306,11 +1778,21 @@ def prepare_helpers(text: str, procedures: Iterable[str]) -> tuple[str, list[Hel
                 records.append(record)
             if not edits:
                 break
-            for edit_first, edit_last, replacement in sorted(edits, reverse=True):
+            for edit_first, edit_last, replacement in sorted(
+                edits, reverse=True
+            ):
                 lines[edit_first - 1 : edit_last] = replacement
-                moves.append((edit_first, edit_last, len(replacement) - (edit_last - edit_first + 1)))
+                moves.append(
+                    (
+                        edit_first,
+                        edit_last,
+                        len(replacement) - (edit_last - edit_first + 1),
+                    )
+                )
                 last += len(replacement) - (edit_last - edit_first + 1)
             text, node = "".join(lines), None
         else:
-            raise ValueError(f"The procedures that {qualified} calls take more than {_ROUNDS} rewrites")
+            raise ValueError(
+                f"The procedures that {qualified} calls take more than {_ROUNDS} rewrites"
+            )
     return text, records

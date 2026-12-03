@@ -22,7 +22,11 @@ class SourceLocation:
 
     def __str__(self) -> str:
         origin = f"{self.path}:{self.line}"
-        return origin + (f" (inlined through {' -> '.join(self.call_stack)})" if self.call_stack else "")
+        return origin + (
+            f" (inlined through {' -> '.join(self.call_stack)})"
+            if self.call_stack
+            else ""
+        )
 
 
 class CompilationError(Exception):
@@ -57,7 +61,9 @@ class Symbol:
     intent: str | None = None
     parameter: bool = False
     # Provenance must not change numerical symbol identity or legality.
-    private_array_origin: PrivateArrayOrigin | None = field(default=None, compare=False)
+    private_array_origin: PrivateArrayOrigin | None = field(
+        default=None, compare=False
+    )
     # VALUE scalar dummies are defined on entry, including on untaken paths.
     by_value: bool = False
 
@@ -139,11 +145,17 @@ class Loop:
 
     def header_expressions(self) -> tuple[Expr, ...]:
         """The expressions of the DO statement: its bounds, and its step where one is written."""
-        return (self.lower, self.upper) + (() if isinstance(self.step, int) else (self.step,))
+        return (self.lower, self.upper) + (
+            () if isinstance(self.step, int) else (self.step,)
+        )
 
     def step_expression(self) -> Expr:
         """The step as an expression, the default 1 included."""
-        return Literal(str(self.step), ScalarType.INTEGER) if isinstance(self.step, int) else self.step
+        return (
+            Literal(str(self.step), ScalarType.INTEGER)
+            if isinstance(self.step, int)
+            else self.step
+        )
 
 
 @dataclass(frozen=True)
@@ -187,7 +199,11 @@ def walk_expr(expression: Expr) -> Iterator[Expr]:
 
 
 def referenced_symbols(expression: Expr) -> frozenset[Symbol]:
-    return frozenset(node.symbol for node in walk_expr(expression) if isinstance(node, (Reference, ArrayAccess, Size)))
+    return frozenset(
+        node.symbol
+        for node in walk_expr(expression)
+        if isinstance(node, (Reference, ArrayAccess, Size))
+    )
 
 
 def statement_reads(statement: Statement) -> frozenset[Symbol]:
@@ -203,7 +219,11 @@ def statement_reads(statement: Statement) -> frozenset[Symbol]:
             | block_reads(statement.then_body)
             | block_reads(statement.else_body)
         )
-    step_reads = referenced_symbols(statement.step) if not isinstance(statement.step, int) else frozenset[Symbol]()
+    step_reads = (
+        referenced_symbols(statement.step)
+        if not isinstance(statement.step, int)
+        else frozenset[Symbol]()
+    )
     return (
         referenced_symbols(statement.lower)
         | referenced_symbols(statement.upper)
@@ -225,7 +245,9 @@ def block_writes(block: Block) -> frozenset[Symbol]:
         if isinstance(statement, Assignment):
             result |= {statement.target.symbol}
         elif isinstance(statement, If):
-            result |= block_writes(statement.then_body) | block_writes(statement.else_body)
+            result |= block_writes(statement.then_body) | block_writes(
+                statement.else_body
+            )
         else:
             result |= {statement.iterator} | block_writes(statement.body)
     return result
@@ -260,9 +282,18 @@ def format_ir(function: FunctionIR) -> str:
                     yield from block(statement.else_body, depth + 1)
                 yield prefix + "end if"
             else:
-                step = str(statement.step) if isinstance(statement.step, int) else expression(statement.step)
+                step = (
+                    str(statement.step)
+                    if isinstance(statement.step, int)
+                    else expression(statement.step)
+                )
                 yield f"{prefix}do {statement.iterator.cpp_name} = {expression(statement.lower)}, {expression(statement.upper)}, {step}"
                 yield from block(statement.body, depth + 1)
                 yield prefix + "end do"
 
-    return "\n".join([f"function {function.module}::{function.name}", *block(function.body, 1)])
+    return "\n".join(
+        [
+            f"function {function.module}::{function.name}",
+            *block(function.body, 1),
+        ]
+    )

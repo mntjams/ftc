@@ -9,5 +9,7 @@ def cpp_declaration(argument: AbiArgument) -> str:
         return f"std::size_t {argument.name}"
     if argument.symbol.rank:
         const = "const " if argument.symbol.intent == "in" else ""
-        return f"{const}{cpp_type(argument.symbol)}* __restrict__ {argument.name}"
+        return (
+            f"{const}{cpp_type(argument.symbol)}* __restrict__ {argument.name}"
+        )
     return f"{cpp_type(argument.symbol)} {argument.name}"

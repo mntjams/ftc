@@ -7,7 +7,11 @@ import pytest
 
 from compiler.resident.build import build
 from compiler.resident.project import prepare
-from compiler.tests.resident_application_support import RELAX, cuda_toolchain, relax_project
+from compiler.tests.resident_application_support import (
+    RELAX,
+    cuda_toolchain,
+    relax_project,
+)
 
 pytestmark = pytest.mark.cuda
 
@@ -30,8 +34,14 @@ def test_the_time_loop_of_a_main_program_runs_its_nests_on_the_device(tmp_path):
     def run(name, **variables):
         directory = tmp_path / name
         directory.mkdir()
-        environment = {key: value for key, value in os.environ.items() if not key.startswith("FORT_")}
-        environment.update(OMP_NUM_THREADS="4", OMP_DYNAMIC="FALSE", **variables)
+        environment = {
+            key: value
+            for key, value in os.environ.items()
+            if not key.startswith("FORT_")
+        }
+        environment.update(
+            OMP_NUM_THREADS="4", OMP_DYNAMIC="FALSE", **variables
+        )
         result = subprocess.run(
             [str(binaries[name]), "96", "40"],
             cwd=directory,
@@ -42,7 +52,11 @@ def test_the_time_loop_of_a_main_program_runs_its_nests_on_the_device(tmp_path):
             check=False,
         )
         assert result.returncode == 0, result.stderr[-4000:]
-        return result.stdout, result.stderr, (directory / "field.bin").read_bytes()
+        return (
+            result.stdout,
+            result.stderr,
+            (directory / "field.bin").read_bytes(),
+        )
 
     native_output, _, native_field = run("relax-native")
     output, trace, field = run("relax", FORT_RUNTIME_TRACE="1")
@@ -51,7 +65,10 @@ def test_the_time_loop_of_a_main_program_runs_its_nests_on_the_device(tmp_path):
     # The largest change of a sweep and the largest value come back from the device digit for digit.
     assert output == native_output
     assert output.count("change") == 4
-    launches = sum(line.startswith(("FORT_SCOPED launch ", "FORT_SCOPED graph_kernel ")) for line in trace.splitlines())
+    launches = sum(
+        line.startswith(("FORT_SCOPED launch ", "FORT_SCOPED graph_kernel "))
+        for line in trace.splitlines()
+    )
     # Per sweep: the stencil, the partial maxima and the copy; four times the scaling and its maximum.
     assert launches == 3 * 40 + 2 * 4
     # Inside the loop only partial results come back, except at every tenth sweep, where a host statement
@@ -60,12 +77,19 @@ def test_the_time_loop_of_a_main_program_runs_its_nests_on_the_device(tmp_path):
     events = [
         line
         for line in trace.splitlines()
-        if line.startswith(("FORT_SCOPED launch ", "FORT_SCOPED graph_kernel ", "FORT_SCOPED download "))
+        if line.startswith(
+            (
+                "FORT_SCOPED launch ",
+                "FORT_SCOPED graph_kernel ",
+                "FORT_SCOPED download ",
+            )
+        )
     ]
     large = [
         index
         for index, line in enumerate(events)
-        if line.startswith("FORT_SCOPED download ") and int(line.split("bytes=")[1].split()[0]) > 256 * 8
+        if line.startswith("FORT_SCOPED download ")
+        and int(line.split("bytes=")[1].split()[0]) > 256 * 8
     ]
     assert len(large) == 4 * 2 + 1
     assert large[-1] == len(events) - 1

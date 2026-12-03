@@ -7,7 +7,10 @@ from hashlib import sha256
 import pytest
 
 from compiler.resident.storage import addressable_arrays
-from compiler.scopes.resident_splice import ResidentDomain, splice_resident_entries
+from compiler.scopes.resident_splice import (
+    ResidentDomain,
+    splice_resident_entries,
+)
 from compiler.tests.resident_application_support import required_fortran
 
 DOMAIN = ResidentDomain("flow_state", "flow", "require")
@@ -30,18 +33,51 @@ def package(tmp_path, *, rejected=()):
         "procedure": "example::update",
         "resources": [
             {"resource": "argument::u", "name": "u", "type": "real", "kind": 8},
-            {"resource": "argument::mask", "name": "mask", "type": "integer", "kind": 4},
-            {"resource": "argument::n", "name": "n", "type": "integer", "kind": 4},
+            {
+                "resource": "argument::mask",
+                "name": "mask",
+                "type": "integer",
+                "kind": 4,
+            },
+            {
+                "resource": "argument::n",
+                "name": "n",
+                "type": "integer",
+                "kind": 4,
+            },
         ],
         "parameters": [
-            {"resource": "argument::u", "name": "u", "rank": 3, "lower_bound_dimension": None},
-            {"resource": "argument::u", "name": "u_lb_2", "rank": 0, "lower_bound_dimension": 2},
-            {"resource": "argument::mask", "name": "mask", "rank": 3, "lower_bound_dimension": None},
-            {"resource": "argument::n", "name": "n", "rank": 0, "lower_bound_dimension": None},
+            {
+                "resource": "argument::u",
+                "name": "u",
+                "rank": 3,
+                "lower_bound_dimension": None,
+            },
+            {
+                "resource": "argument::u",
+                "name": "u_lb_2",
+                "rank": 0,
+                "lower_bound_dimension": 2,
+            },
+            {
+                "resource": "argument::mask",
+                "name": "mask",
+                "rank": 3,
+                "lower_bound_dimension": None,
+            },
+            {
+                "resource": "argument::n",
+                "name": "n",
+                "rank": 0,
+                "lower_bound_dimension": None,
+            },
         ],
         "runtime_guards": ["n > 2"],
     }
-    entry = {"fortran_module": "fort_example", "argument_order": ["context", "mode", "u", "u_lb_2", "mask", "n"]}
+    entry = {
+        "fortran_module": "fort_example",
+        "argument_order": ["context", "mode", "u", "u_lb_2", "mask", "n"],
+    }
     return source, {
         "source_inputs": {str(source): sha256(source.read_bytes()).hexdigest()},
         "entries": [{"region": region, "entry": entry}],
@@ -49,10 +85,17 @@ def package(tmp_path, *, rejected=()):
     }
 
 
-def test_a_compiled_span_becomes_a_guarded_entry_call_with_the_original_as_fallback(tmp_path):
+def test_a_compiled_span_becomes_a_guarded_entry_call_with_the_original_as_fallback(
+    tmp_path,
+):
     source, compiled = package(tmp_path)
-    result = splice_resident_entries([compiled], tmp_path / "generated", domain=DOMAIN)
-    assert json.loads((tmp_path / "generated/source-edits.json").read_text()) == result
+    result = splice_resident_entries(
+        [compiled], tmp_path / "generated", domain=DOMAIN
+    )
+    assert (
+        json.loads((tmp_path / "generated/source-edits.json").read_text())
+        == result
+    )
     (record,) = result["sources"]
     assert record["original"]["path"] == str(source)
     assert record["region_count"] == 1
@@ -64,7 +107,10 @@ def test_a_compiled_span_becomes_a_guarded_entry_call_with_the_original_as_fallb
     assert "      use flow_state, only: flow, require" in lines
     assert "      use fort_example, only: fort_device_run => run" in lines
     assert "      integer(c_int64_t) :: fort_handle_u,fort_handle_mask" in lines
-    assert "        if (.not. (n > 2)) error stop 'resident numerical geometry changed'" in lines
+    assert (
+        "        if (.not. (n > 2)) error stop 'resident numerical geometry changed'"
+        in lines
+    )
     assert (
         "fort_handle_u=flow%bind_real64(u,lbound(u),.true., &\n          origin='example::update::u',tolerant=.true.)"
         in generated
@@ -74,7 +120,9 @@ def test_a_compiled_span_becomes_a_guarded_entry_call_with_the_original_as_fallb
         in generated
     )
     # Arrays pass as handles, lower bounds as inquiries and scalars by name, in the entry's order.
-    call = generated.split("call require(fort_device_run( &\n", 1)[1].split("))", 1)[0]
+    call = generated.split("call require(fort_device_run( &\n", 1)[1].split(
+        "))", 1
+    )[0]
     assert [argument.strip() for argument in call.split(", &\n")] == [
         "flow%context",
         "FORT_SCOPE_GPU",
@@ -92,7 +140,9 @@ def test_a_compiled_span_becomes_a_guarded_entry_call_with_the_original_as_fallb
     ]
 
 
-def test_a_rejected_span_publishes_first_unless_the_caller_supplies_its_text(tmp_path):
+def test_a_rejected_span_publishes_first_unless_the_caller_supplies_its_text(
+    tmp_path,
+):
     source = str(tmp_path / "example.f90")
     rejected = [
         {
@@ -109,9 +159,15 @@ def test_a_rejected_span_publishes_first_unless_the_caller_supplies_its_text(tmp
 
     def native(region, original):
         seen.append((region["first_line"], original))
-        return "  ! kept by the caller\n" + original if region["first_line"] == 4 else None
+        return (
+            "  ! kept by the caller\n" + original
+            if region["first_line"] == 4
+            else None
+        )
 
-    result = splice_resident_entries([compiled], tmp_path / "generated", domain=DOMAIN, native=native)
+    result = splice_resident_entries(
+        [compiled], tmp_path / "generated", domain=DOMAIN, native=native
+    )
     assert result["sources"][0]["region_count"] == 3
     assert sorted(seen) == [(3, "  mask=0\n"), (4, "  n=n+1\n")]
     generated = (tmp_path / "generated/example.f90").read_text()
@@ -138,7 +194,9 @@ def test_changed_sources_overlaps_and_unknown_array_types_are_refused(tmp_path):
         ],
     }
     with pytest.raises(ValueError, match="Overlapping"):
-        splice_resident_entries([overlapping], tmp_path / "overlap", domain=DOMAIN)
+        splice_resident_entries(
+            [overlapping], tmp_path / "overlap", domain=DOMAIN
+        )
     compiled["entries"][0]["region"]["resources"][0]["kind"] = 16
     with pytest.raises(ValueError, match="Unsupported resident array ABI"):
         splice_resident_entries([compiled], tmp_path / "abi", domain=DOMAIN)
@@ -198,23 +256,50 @@ def test_an_array_the_domain_already_holds_is_passed_by_its_handle(tmp_path):
             {"resource": "r_w", "name": "Work", "type": "real", "kind": 8},
         ],
         "parameters": [
-            {"name": "u", "resource": "r_u", "rank": 1, "lower_bound_dimension": None},
-            {"name": "work", "resource": "r_w", "rank": 1, "lower_bound_dimension": None},
+            {
+                "name": "u",
+                "resource": "r_u",
+                "rank": 1,
+                "lower_bound_dimension": None,
+            },
+            {
+                "name": "work",
+                "resource": "r_w",
+                "rank": 1,
+                "lower_bound_dimension": None,
+            },
         ],
     }
-    entry = {"fortran_module": "fort_shared_x", "argument_order": ["context", "mode", "u", "work"]}
+    entry = {
+        "fortran_module": "fort_shared_x",
+        "argument_order": ["context", "mode", "u", "work"],
+    }
     domain = ResidentDomain("state", "flow", "require")
-    block = entry_call_block(region, entry, domain, {("example::update", "work"): "flow%scratch"})
+    block = entry_call_block(
+        region, entry, domain, {("example::update", "work"): "flow%scratch"}
+    )
     assert "bind_real64(u,lbound(u)" in block
     assert "bind_real64(Work" not in block
     assert "      integer(c_int64_t) :: fort_handle_u\n" in block
     assert "          fort_handle_u, &\n          flow%scratch))" in block
     # With every array held, nothing is bound and no handle variable is declared.
-    held = {("example::update", "work"): "flow%scratch", ("example::update", "u"): "flow%field"}
-    assert "integer(c_int64_t)" not in entry_call_block(region, entry, domain, held)
+    held = {
+        ("example::update", "work"): "flow%scratch",
+        ("example::update", "u"): "flow%field",
+    }
+    assert "integer(c_int64_t)" not in entry_call_block(
+        region, entry, domain, held
+    )
     # The procedure may be named by a pattern, such as one that holds whichever module it stands in.
-    assert entry_call_block(region, entry, domain, {("*::update", "work"): "flow%scratch"}) == block
-    assert "flow%scratch" not in entry_call_block(region, entry, domain, {("*::other", "work"): "flow%scratch"})
+    assert (
+        entry_call_block(
+            region, entry, domain, {("*::update", "work"): "flow%scratch"}
+        )
+        == block
+    )
+    assert "flow%scratch" not in entry_call_block(
+        region, entry, domain, {("*::other", "work"): "flow%scratch"}
+    )
 
 
 INTERFACES = """module solver
@@ -267,9 +352,14 @@ end module
 """
 
 
-def test_a_dummy_array_gets_target_from_its_declaration_in_whichever_source(tmp_path):
+def test_a_dummy_array_gets_target_from_its_declaration_in_whichever_source(
+    tmp_path,
+):
     # The source whose arrays are bound declares the interfaces; another holds the procedures that conform.
-    solver, walls = addressable_arrays(INTERFACES), addressable_arrays(CONFORMING, own=False)
+    solver, walls = (
+        addressable_arrays(INTERFACES),
+        addressable_arrays(CONFORMING, own=False),
+    )
     assert solver.count("REAL(KIND = 8), INTENT(INOUT), TARGET :: a(:)") == 3
     assert "REAL(KIND = 8), ALLOCATABLE, TARGET :: residual(:)" in solver
     # A body that describes an external procedure is that procedure's, which is defined without the attribute.
@@ -280,6 +370,10 @@ def test_a_dummy_array_gets_target_from_its_declaration_in_whichever_source(tmp_
     for name, text in (("solver.f90", solver), ("walls.f90", walls)):
         (tmp_path / name).write_text(text)
         result = subprocess.run(
-            [fortran, "-fsyntax-only", name], cwd=tmp_path, capture_output=True, text=True, check=False
+            [fortran, "-fsyntax-only", name],
+            cwd=tmp_path,
+            capture_output=True,
+            text=True,
+            check=False,
         )
         assert result.returncode == 0, result.stderr

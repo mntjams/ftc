@@ -4,12 +4,21 @@ import pytest
 
 from compiler.analysis import build_execution_plan
 from compiler.frontend import discover_file, lower_file
-from compiler.ir import CompilationError, If, Literal, Loop, Reference, walk_expr
+from compiler.ir import (
+    CompilationError,
+    If,
+    Literal,
+    Loop,
+    Reference,
+    walk_expr,
+)
 
 
 def source(tmp_path, routines, module="renamed_math"):
     path = tmp_path / "closures.f90"
-    path.write_text(f"module {module}\nimplicit none\ncontains\n{routines}\nend module\n")
+    path.write_text(
+        f"module {module}\nimplicit none\ncontains\n{routines}\nend module\n"
+    )
     return path
 
 
@@ -53,19 +62,28 @@ end subroutine
 
 def test_internal_closure_private_arrays_and_formal_rebasing(tmp_path):
     function = lower_file(source(tmp_path, CLOSURE), "advance")
-    assert all(symbol.rank == 0 for symbol in function.symbols if not symbol.parameter)
+    assert all(
+        symbol.rank == 0 for symbol in function.symbols if not symbol.parameter
+    )
     (loop,) = function.body.statements
     assert isinstance(loop, Loop)
     plan = build_execution_plan(function)
     assert len(plan.regions) == 1
     assert {symbol.name for symbol in plan.regions[0].write_symbols} == {"b"}
     assert {symbol.name for symbol in plan.regions[0].read_symbols} == {"a"}
-    assert any("determinant" in " ".join(statement.location.call_stack) for statement in loop.body.statements)
+    assert any(
+        "determinant" in " ".join(statement.location.call_stack)
+        for statement in loop.body.statements
+    )
     records = discover_file(source(tmp_path, CLOSURE))
-    assert [(item.name, item.lowerable) for item in records] == [("advance", True)]
+    assert [(item.name, item.lowerable) for item in records] == [
+        ("advance", True)
+    ]
 
 
-def test_pure_module_functions_return_values_and_scalar_expression_actuals(tmp_path):
+def test_pure_module_functions_return_values_and_scalar_expression_actuals(
+    tmp_path,
+):
     path = source(
         tmp_path,
         """
@@ -85,7 +103,11 @@ end subroutine
     )
     function = lower_file(path, "advance")
     assert len(build_execution_plan(function).regions) == 1
-    calls = [statement for statement in function.body.statements[0].body.statements if statement.location.call_stack]
+    calls = [
+        statement
+        for statement in function.body.statements[0].body.statements
+        if statement.location.call_stack
+    ]
     assert len(calls) == 2
     assert calls[0].target.symbol != calls[1].target.symbol
 
@@ -118,7 +140,9 @@ end subroutine
     build_execution_plan(function)
 
 
-def test_negative_private_bounds_inquiries_and_strided_vector_sections(tmp_path):
+def test_negative_private_bounds_inquiries_and_strided_vector_sections(
+    tmp_path,
+):
     path = source(
         tmp_path,
         """
@@ -139,25 +163,54 @@ end subroutine
     )
     function = lower_file(path, "advance")
     value = function.body.statements[0].body.statements[-1].value
-    assert all(not getattr(getattr(node, "symbol", None), "rank", 0) for node in walk_expr(value))
-    assert Literal("-2", function.parameters[-1].dtype) in tuple(walk_expr(value))
+    assert all(
+        not getattr(getattr(node, "symbol", None), "rank", 0)
+        for node in walk_expr(value)
+    )
+    assert Literal("-2", function.parameters[-1].dtype) in tuple(
+        walk_expr(value)
+    )
     assert len(build_execution_plan(function).regions) == 1
 
 
 @pytest.mark.parametrize(
     ("change", "message"),
     [
-        (lambda text: text.replace("g(2,2)=4.0_8", ""), "complete ordered definitions"),
-        (lambda text: text.replace("g(2,2)=4.0_8", "g(2,2)=g(2,2)+1.0_8"), "read before"),
-        (lambda text: text.replace("g(0,1)=a(k)+shift", "a(k)=1.0_8"), "cannot write INTENT"),
-        (lambda text: text.replace("value=g(1,1)**2-g(2,1)*g(3,1)", "value=determinant(g)"), "recursive"),
-        (lambda text: text.replace("g(0,1)=a(k)+shift", "print *, k"), "Print_Stmt"),
-        (lambda text: text.replace("g(0,1)=a(k)+shift", "g(k,1)=a(k)+shift"), "constant subscripts"),
+        (
+            lambda text: text.replace("g(2,2)=4.0_8", ""),
+            "complete ordered definitions",
+        ),
+        (
+            lambda text: text.replace("g(2,2)=4.0_8", "g(2,2)=g(2,2)+1.0_8"),
+            "read before",
+        ),
+        (
+            lambda text: text.replace("g(0,1)=a(k)+shift", "a(k)=1.0_8"),
+            "cannot write INTENT",
+        ),
+        (
+            lambda text: text.replace(
+                "value=g(1,1)**2-g(2,1)*g(3,1)", "value=determinant(g)"
+            ),
+            "recursive",
+        ),
+        (
+            lambda text: text.replace("g(0,1)=a(k)+shift", "print *, k"),
+            "Print_Stmt",
+        ),
+        (
+            lambda text: text.replace("g(0,1)=a(k)+shift", "g(k,1)=a(k)+shift"),
+            "constant subscripts",
+        ),
     ],
 )
-def test_unsafe_or_unproved_helper_closures_are_rejected(tmp_path, change, message):
+def test_unsafe_or_unproved_helper_closures_are_rejected(
+    tmp_path, change, message
+):
     with pytest.raises(CompilationError, match=message):
-        build_execution_plan(lower_file(source(tmp_path, change(CLOSURE)), "advance"))
+        build_execution_plan(
+            lower_file(source(tmp_path, change(CLOSURE)), "advance")
+        )
 
 
 def test_pure_writable_arguments_cannot_alias(tmp_path):
@@ -224,7 +277,9 @@ end subroutine
     )
     function = lower_file(path, "advance")
     (loop,) = function.body.statements
-    assert not any(isinstance(statement, Loop) for statement in loop.body.statements)
+    assert not any(
+        isinstance(statement, Loop) for statement in loop.body.statements
+    )
     assert len(build_execution_plan(function).regions) == 1
 
 

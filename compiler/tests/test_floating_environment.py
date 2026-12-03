@@ -54,6 +54,20 @@ int main() {
 }
 """)
     binary = tmp_path / "floating"
-    for command in ([compiler, "-std=c++17", "-O2", "-I", str(runtime), str(source), "-o", str(binary)], [str(binary)]):
-        result = subprocess.run(command, capture_output=True, text=True, timeout=30)
+    for command in (
+        [
+            compiler,
+            "-std=c++17",
+            "-O2",
+            "-I",
+            str(runtime),
+            str(source),
+            "-o",
+            str(binary),
+        ],
+        [str(binary)],
+    ):
+        result = subprocess.run(
+            command, capture_output=True, text=True, timeout=30
+        )
         assert result.returncode == 0, result.stdout + result.stderr

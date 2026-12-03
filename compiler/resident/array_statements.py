@@ -46,7 +46,12 @@ from typing import TypedDict
 from fparser.two import Fortran2003
 from fparser.two.utils import Base, walk
 
-from compiler.frontend.syntax import kind_of, parse_fortran, part_of, required_part
+from compiler.frontend.syntax import (
+    kind_of,
+    parse_fortran,
+    part_of,
+    required_part,
+)
 from compiler.resident.procedures import (
     Declaration,
     Procedure,
@@ -123,7 +128,14 @@ _OPERATIONS = frozenset(
 )
 # Statements that give a name a shape or storage outside its type declaration.
 _ELSEWHERE = frozenset(
-    {"Dimension_Stmt", "Allocatable_Stmt", "Pointer_Stmt", "Target_Stmt", "Common_Stmt", "Equivalence_Stmt"}
+    {
+        "Dimension_Stmt",
+        "Allocatable_Stmt",
+        "Pointer_Stmt",
+        "Target_Stmt",
+        "Common_Stmt",
+        "Equivalence_Stmt",
+    }
 )
 _WIDTH = 110
 # A USE statement: the module, whether it has ONLY, and {local name: name there}.
@@ -165,7 +177,11 @@ class _Unchanged(Exception):
 
 def _subscripts(reference: Base) -> list[Base]:
     listed = reference.items[1]
-    return list(listed.items) if kind_of(listed) == "Section_Subscript_List" else [listed]
+    return (
+        list(listed.items)
+        if kind_of(listed) == "Section_Subscript_List"
+        else [listed]
+    )
 
 
 def _imports(node: Base) -> list[_Import]:
@@ -180,11 +196,15 @@ def _imports(node: Base) -> list[_Import]:
         for item in listed.items if listed is not None else ():
             # Operators and assignments are no names of variables.
             local, there = (
-                (str(item.items[1]), str(item.items[2])) if kind_of(item) == "Rename" else (str(item), str(item))
+                (str(item.items[1]), str(item.items[2]))
+                if kind_of(item) == "Rename"
+                else (str(item), str(item))
             )
             if re.fullmatch(r"\w+", local) and re.fullmatch(r"\w+", there):
                 names[local.lower()] = there.lower()
-        found.append((str(module).lower(), "ONLY" in str(only or "").upper(), names))
+        found.append(
+            (str(module).lower(), "ONLY" in str(only or "").upper(), names)
+        )
     return found
 
 
@@ -200,8 +220,13 @@ class _Modules:
     def _module(self, module: str) -> _Module | None:
         if module not in self.read:
             self.read[module] = None
-            pattern = re.compile(rf"(?im)^[ \t]*module[ \t]+{re.escape(module)}[ \t]*(?:!.*)?$")
-            for text in (self.own, *(() if pattern.search(self.own) else self.others)):
+            pattern = re.compile(
+                rf"(?im)^[ \t]*module[ \t]+{re.escape(module)}[ \t]*(?:!.*)?$"
+            )
+            for text in (
+                self.own,
+                *(() if pattern.search(self.own) else self.others),
+            ):
                 if pattern.search(text) is None:
                     continue
                 # The whole source: the tree of a text that the passes read is parsed once.
@@ -210,7 +235,10 @@ class _Modules:
                         item
                         for item in walk(parse_fortran(text))
                         if kind_of(item) == "Module"
-                        and str(required_part(item, "Module_Stmt").items[1]).lower() == module
+                        and str(
+                            required_part(item, "Module_Stmt").items[1]
+                        ).lower()
+                        == module
                     ),
                     None,
                 )
@@ -219,16 +247,24 @@ class _Modules:
                 specification = part_of(node, "Specification_Part")
                 elsewhere = {
                     str(name).lower()
-                    for statement in (specification.content if specification else ())
+                    for statement in (
+                        specification.content if specification else ()
+                    )
                     if kind_of(statement) in _ELSEWHERE
                     for name in walk(statement)
                     if kind_of(name) == "Name"
                 }
-                self.read[module] = (declarations_of(node), _imports(node), elsewhere)
+                self.read[module] = (
+                    declarations_of(node),
+                    _imports(node),
+                    elsewhere,
+                )
                 break
         return self.read[module]
 
-    def find(self, module: str, name: str, seen: tuple[str, ...] = ()) -> Declaration | None:
+    def find(
+        self, module: str, name: str, seen: tuple[str, ...] = ()
+    ) -> Declaration | None:
         """The declaration of ``name`` as ``module`` offers it, its own or one it passes on; None if unknown."""
         entry = self._module(module)
         if entry is None or module in seen:
@@ -240,7 +276,9 @@ class _Modules:
             return declarations[name]
         return self.through(imports, name, (*seen, module))
 
-    def through(self, imports: Iterable[_Import], name: str, seen: tuple[str, ...] = ()) -> Declaration | None:
+    def through(
+        self, imports: Iterable[_Import], name: str, seen: tuple[str, ...] = ()
+    ) -> Declaration | None:
         for module, only, names in imports:
             if name in names:
                 found = self.find(module, names[name], seen)
@@ -264,23 +302,36 @@ class _Names:
         self.declared, self.elsewhere = {}, set()
         self.modules = modules
         # Innermost first: the procedure's own USE statements, then its hosts'.
-        self.imports = [item for node in (scope.node, *scope.hosts) for item in _imports(node)]
+        self.imports = [
+            item
+            for node in (scope.node, *scope.hosts)
+            for item in _imports(node)
+        ]
         self.own = declarations_of(scope.node)
         heading = heading_of(scope.node)
         # The arrays of a main program live as long as the run, like a module's.
         self.program = kind_of(heading) == "Program_Stmt"
         # A main program has no arguments.
         self.dummies = (
-            {str(item).lower() for item in getattr(heading.items[2], "items", ())}
+            {
+                str(item).lower()
+                for item in getattr(heading.items[2], "items", ())
+            }
             if kind_of(heading) != "Program_Stmt"
             else set()
         )
         for node in (*reversed(scope.hosts), scope.node):
             self.declared.update(declarations_of(node))
             specification = part_of(node, "Specification_Part")
-            for statement in specification.content if specification is not None else ():
+            for statement in (
+                specification.content if specification is not None else ()
+            ):
                 if kind_of(statement) in _ELSEWHERE:
-                    self.elsewhere |= {str(name).lower() for name in walk(statement) if kind_of(name) == "Name"}
+                    self.elsewhere |= {
+                        str(name).lower()
+                        for name in walk(statement)
+                        if kind_of(name) == "Name"
+                    }
 
     def find(self, name: str) -> Declaration | None:
         """``(type, attributes, bounds, initialized)`` of ``name``, or None when the sources do not say."""
@@ -300,12 +351,16 @@ class _Names:
         name = name.lower()
         found = self.find(name)
         if found is None:
-            raise _Unchanged(f"{name} is not declared in the project's sources with all its attributes")
+            raise _Unchanged(
+                f"{name} is not declared in the project's sources with all its attributes"
+            )
         _dtype, attributes, bounds, _initialized = found
         if bounds is None:
             return 0
         if "pointer" in attributes:
-            raise _Unchanged(f"{name} is a pointer and may share storage with another array")
+            raise _Unchanged(
+                f"{name} is a pointer and may share storage with another array"
+            )
         if "*" in bounds:
             raise _Unchanged(f"{name} has no declared extent")
         depth, rank = 0, 1
@@ -328,15 +383,26 @@ class _Names:
             found is not None
             and name.lower() not in self.dummies
             and not self.program
-            and not re.search(r"\b(allocatable|pointer|target|save)\b", found[1])
+            and not re.search(
+                r"\b(allocatable|pointer|target|save)\b", found[1]
+            )
             and not found[3]
         )
 
 
-def _operands(node: Base | str, names: _Names, found: list[Base], scalar_arrays: set[str] | None = None) -> None:
+def _operands(
+    node: Base | str,
+    names: _Names,
+    found: list[Base],
+    scalar_arrays: set[str] | None = None,
+) -> None:
     """Collect the array-valued references of an expression into ``found``; raise when it has other parts."""
     kind = kind_of(node)
-    if isinstance(node, str) or kind.endswith("_Literal_Constant") or kind.startswith("Signed_"):
+    if (
+        isinstance(node, str)
+        or kind.endswith("_Literal_Constant")
+        or kind.startswith("Signed_")
+    ):
         return
     if kind == "Name":
         if names.rank(str(node)):
@@ -344,8 +410,12 @@ def _operands(node: Base | str, names: _Names, found: list[Base], scalar_arrays:
     elif kind == "Part_Ref":
         base = str(node.items[0])
         if not names.rank(base):
-            raise _Unchanged(f"{base} is not an array; a function result has no known shape")
-        if any(kind_of(item) == "Subscript_Triplet" for item in _subscripts(node)):
+            raise _Unchanged(
+                f"{base} is not an array; a function result has no known shape"
+            )
+        if any(
+            kind_of(item) == "Subscript_Triplet" for item in _subscripts(node)
+        ):
             found.append(node)
         elif scalar_arrays is not None:
             scalar_arrays.add(base.lower())
@@ -355,10 +425,18 @@ def _operands(node: Base | str, names: _Names, found: list[Base], scalar_arrays:
     elif kind == "Intrinsic_Function_Reference":
         function = str(node.items[0]).lower()
         if function not in _ELEMENTAL:
-            raise _Unchanged(f"the intrinsic {function} is not applied element by element")
-        for item in getattr(node.items[1], "items", ()) if node.items[1] is not None else ():
+            raise _Unchanged(
+                f"the intrinsic {function} is not applied element by element"
+            )
+        for item in (
+            getattr(node.items[1], "items", ())
+            if node.items[1] is not None
+            else ()
+        ):
             if kind_of(item) == "Actual_Arg_Spec":
-                raise _Unchanged(f"the intrinsic {function} is called with a keyword")
+                raise _Unchanged(
+                    f"the intrinsic {function} is called with a keyword"
+                )
             _operands(item, names, found, scalar_arrays)
     elif kind in _OPERATIONS:
         for item in node.items:
@@ -366,7 +444,8 @@ def _operands(node: Base | str, names: _Names, found: list[Base], scalar_arrays:
                 _operands(item, names, found, scalar_arrays)
     else:
         raise _Unchanged(
-            "a part of the statement is neither a scalar nor an array of this file: " + " ".join(str(node).split())
+            "a part of the statement is neither a scalar nor an array of this file: "
+            + " ".join(str(node).split())
         )
 
 
@@ -374,14 +453,19 @@ def _scalar(node: Base, names: _Names) -> None:
     found: list[Base] = []
     _operands(node, names, found)
     if found:
-        raise _Unchanged("an array is used as a subscript: " + " ".join(str(node).split()))
+        raise _Unchanged(
+            "an array is used as a subscript: " + " ".join(str(node).split())
+        )
 
 
 def _sections(reference: Base, names: _Names) -> list[_Section]:
     """``(first, last, step)`` texts of each dimension an array-valued reference runs over."""
     if kind_of(reference) == "Name":
         name = str(reference)
-        return [(f"lbound({name},{axis})", f"ubound({name},{axis})", None) for axis in range(1, names.rank(name) + 1)]
+        return [
+            (f"lbound({name},{axis})", f"ubound({name},{axis})", None)
+            for axis in range(1, names.rank(name) + 1)
+        ]
     name = str(reference.items[0])
     result: list[_Section] = []
     subscripts = _subscripts(reference)
@@ -408,7 +492,10 @@ def _element(reference: Base, positions: Iterable[str], names: _Names) -> str:
     return (
         f"{reference.items[0]}("
         + ", ".join(
-            next(positions) if kind_of(item) == "Subscript_Triplet" else str(item) for item in _subscripts(reference)
+            next(positions)
+            if kind_of(item) == "Subscript_Triplet"
+            else str(item)
+            for item in _subscripts(reference)
         )
         + ")"
     )
@@ -416,7 +503,10 @@ def _element(reference: Base, positions: Iterable[str], names: _Names) -> str:
 
 def _position(variable: str, target: _Section, source: _Section) -> str:
     """Where a section stands when the assigned section stands at ``variable``."""
-    (first, _last, step), (other_first, _other_last, other_step) = target, source
+    (first, _last, step), (other_first, _other_last, other_step) = (
+        target,
+        source,
+    )
     if normalized(step or "1") == normalized(other_step or "1"):
         if normalized(first) == normalized(other_first):
             return variable
@@ -427,7 +517,9 @@ def _position(variable: str, target: _Section, source: _Section) -> str:
 def _wrapped(text: str, indent: str) -> list[str]:
     """One statement as lines no longer than the free-form limit allows."""
     if "'" in text or '"' in text:
-        return [indent + text + "\n"]  # A blank inside a character constant is no place to continue.
+        return [
+            indent + text + "\n"
+        ]  # A blank inside a character constant is no place to continue.
     lines: list[str] = []
     current = indent
     for word in text.split(" "):
@@ -439,7 +531,11 @@ def _wrapped(text: str, indent: str) -> list[str]:
 
 
 def _nest(
-    statement: Base, names: _Names, number: int, indent: str, prefix: str = "fort_arr"
+    statement: Base,
+    names: _Names,
+    number: int,
+    indent: str,
+    prefix: str = "fort_arr",
 ) -> tuple[list[str], list[str], list[str]] | None:
     """The loop nest for one array assignment, or None when the statement assigns no array of this file.
 
@@ -469,28 +565,52 @@ def _nest(
     # has changed it.
     if name in scalar_arrays or any(
         str(reference.items[0]).lower() == name
-        and not any(kind_of(item) == "Subscript_Triplet" for item in _subscripts(reference))
+        and not any(
+            kind_of(item) == "Subscript_Triplet"
+            for item in _subscripts(reference)
+        )
         for reference in walk(value, Fortran2003.Part_Ref)
     ):
-        raise _Unchanged(f"it reads scalar elements of {name} while assigning to it")
+        raise _Unchanged(
+            f"it reads scalar elements of {name} while assigning to it"
+        )
     for operand in operands:
-        own = str(operand if kind_of(operand) == "Name" else operand.items[0]).lower()
+        own = str(
+            operand if kind_of(operand) == "Name" else operand.items[0]
+        ).lower()
         if own == name and normalized(operand) != normalized(target):
-            raise _Unchanged(f"it reads other elements of {name} than it assigns")
-    if whole and names.allocatable(name) and operands and not any(normalized(item) == name for item in operands):
+            raise _Unchanged(
+                f"it reads other elements of {name} than it assigns"
+            )
+    if (
+        whole
+        and names.allocatable(name)
+        and operands
+        and not any(normalized(item) == name for item in operands)
+    ):
         raise _Unchanged(f"it may give {name} a new shape")
     ranges = _sections(target, names)
-    variables = [f"{prefix}{number}_{axis}" for axis in range(1, len(ranges) + 1)]
+    variables = [
+        f"{prefix}{number}_{axis}" for axis in range(1, len(ranges) + 1)
+    ]
     text = " ".join(str(value).split())
     replaced: dict[str, str] = {}
     for operand in operands:
         own = _sections(operand, names)
         if len(own) != len(ranges):
-            raise _Unchanged("its arrays do not have the same number of dimensions: " + " ".join(str(operand).split()))
+            raise _Unchanged(
+                "its arrays do not have the same number of dimensions: "
+                + " ".join(str(operand).split())
+            )
         key = " ".join(str(operand).split())
         replaced[key] = _element(
             operand,
-            [_position(variable, mine, other) for variable, mine, other in zip(variables, ranges, own, strict=True)],
+            [
+                _position(variable, mine, other)
+                for variable, mine, other in zip(
+                    variables, ranges, own, strict=True
+                )
+            ],
             names,
         )
         if key not in text:
@@ -498,20 +618,43 @@ def _nest(
     if replaced:
         # Longer references first: a section holds its array's name.
         pattern = "|".join(
-            r"(?<![\w%])" + re.escape(key) + (r"(?!\w)(?!\s*\()" if re.fullmatch(r"\w+", key) else "")
+            r"(?<![\w%])"
+            + re.escape(key)
+            + (r"(?!\w)(?!\s*\()" if re.fullmatch(r"\w+", key) else "")
             for key in sorted(replaced, key=len, reverse=True)
         )
         text = re.sub(pattern, lambda match: replaced[match.group(0)], text)
     lines: list[str] = []
-    for depth, (variable, (first, last, step)) in enumerate(reversed(list(zip(variables, ranges, strict=True)))):
-        lines += _wrapped(f"do {variable} = {first}, {last}" + (f", {step}" if step else ""), indent + "  " * depth)
-    lines += _wrapped(f"{_element(target, variables, names)} = {text}", indent + "  " * len(ranges))
-    lines += [indent + "  " * depth + "end do\n" for depth in reversed(range(len(ranges)))]
-    arrays = sorted({name, *(str(item if kind_of(item) == "Name" else item.items[0]).lower() for item in operands)})
+    for depth, (variable, (first, last, step)) in enumerate(
+        reversed(list(zip(variables, ranges, strict=True)))
+    ):
+        lines += _wrapped(
+            f"do {variable} = {first}, {last}" + (f", {step}" if step else ""),
+            indent + "  " * depth,
+        )
+    lines += _wrapped(
+        f"{_element(target, variables, names)} = {text}",
+        indent + "  " * len(ranges),
+    )
+    lines += [
+        indent + "  " * depth + "end do\n"
+        for depth in reversed(range(len(ranges)))
+    ]
+    arrays = sorted(
+        {
+            name,
+            *(
+                str(item if kind_of(item) == "Name" else item.items[0]).lower()
+                for item in operands
+            ),
+        }
+    )
     return lines, variables, arrays
 
 
-def _assignments(nodes: Iterable[Base]) -> Iterator[tuple[Base, Base | None, Base]]:
+def _assignments(
+    nodes: Iterable[Base],
+) -> Iterator[tuple[Base, Base | None, Base]]:
     """``(statement node, condition, assignment)`` for the assignments that stand in no loop nest.
 
     Those are the ones outside every loop, in IF branches too, and those in the
@@ -524,9 +667,14 @@ def _assignments(nodes: Iterable[Base]) -> Iterator[tuple[Base, Base | None, Bas
             yield from _assignments(node.content)
         elif kind == "Block_Nonlabel_Do_Construct":
             body = [
-                item for item in node.content if kind_of(item) not in {"Nonlabel_Do_Stmt", "End_Do_Stmt", "Comment"}
+                item
+                for item in node.content
+                if kind_of(item)
+                not in {"Nonlabel_Do_Stmt", "End_Do_Stmt", "Comment"}
             ]
-            if len(body) > 1 and any(kind_of(item) == "Block_Nonlabel_Do_Construct" for item in body):
+            if len(body) > 1 and any(
+                kind_of(item) == "Block_Nonlabel_Do_Construct" for item in body
+            ):
                 yield from _assignments(node.content)
         elif kind == "If_Stmt" and kind_of(node.items[1]) == "Assignment_Stmt":
             yield node, node.items[0], node.items[1]
@@ -559,7 +707,9 @@ def lower_array_statements(
     number = 0
     modules = _Modules(text, sources)
     for scope in procedures_of(parse_fortran(text)):
-        if not any(fnmatchcase(scope.qualified, pattern) for pattern in patterns):
+        if not any(
+            fnmatchcase(scope.qualified, pattern) for pattern in patterns
+        ):
             continue
         execution = part_of(scope.node, "Execution_Part")
         if execution is None:
@@ -568,16 +718,29 @@ def lower_array_statements(
         added: list[str] = []
         for node, condition, statement in _assignments(execution.content):
             first, last = line_span(node)
-            record: _ArrayStatementPlace = {"procedure": scope.qualified, "line": first}
-            indent = lines[first - 1][: len(lines[first - 1]) - len(lines[first - 1].lstrip())]
+            record: _ArrayStatementPlace = {
+                "procedure": scope.qualified,
+                "line": first,
+            }
+            indent = lines[first - 1][
+                : len(lines[first - 1]) - len(lines[first - 1].lstrip())
+            ]
             try:
                 if getattr(node.item, "label", None) is not None or any(
-                    ";" in _strip_inline_comment(line.rstrip("\n"))[0] for line in lines[first - 1 : last]
+                    ";" in _strip_inline_comment(line.rstrip("\n"))[0]
+                    for line in lines[first - 1 : last]
                 ):
                     if _nest(statement, names, 0, indent) is None:
                         continue
-                    raise _Unchanged("it is labelled or shares its line with another statement")
-                made = _nest(statement, names, number + 1, indent + ("  " if condition is not None else ""))
+                    raise _Unchanged(
+                        "it is labelled or shares its line with another statement"
+                    )
+                made = _nest(
+                    statement,
+                    names,
+                    number + 1,
+                    indent + ("  " if condition is not None else ""),
+                )
             except _Unchanged as reason:
                 records.append({**record, "reason": str(reason)})
                 continue
@@ -586,7 +749,11 @@ def lower_array_statements(
             number += 1
             nest, variables, arrays = made
             if condition is not None:
-                nest = [*_wrapped(f"if ({condition}) then", indent), *nest, indent + "end if\n"]
+                nest = [
+                    *_wrapped(f"if ({condition}) then", indent),
+                    *nest,
+                    indent + "end if\n",
+                ]
             edits.append((first, last, nest))
             added.extend(variables)
             records.append(
@@ -601,8 +768,18 @@ def lower_array_statements(
         if added:
             heading = line_span(heading_of(scope.node))[1]
             after = declarations_end(scope.node)
-            margin = " " * (len(lines[heading - 1]) - len(lines[heading - 1].lstrip()) + 2)
-            edits.append((after + 1, after, _wrapped("integer :: " + ", ".join(added), margin)))
-    for first, last, replacement in sorted(edits, key=lambda edit: (edit[0], edit[1]), reverse=True):
+            margin = " " * (
+                len(lines[heading - 1]) - len(lines[heading - 1].lstrip()) + 2
+            )
+            edits.append(
+                (
+                    after + 1,
+                    after,
+                    _wrapped("integer :: " + ", ".join(added), margin),
+                )
+            )
+    for first, last, replacement in sorted(
+        edits, key=lambda edit: (edit[0], edit[1]), reverse=True
+    ):
         lines[first - 1 : last] = replacement
     return "".join(lines), records

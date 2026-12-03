@@ -8,7 +8,11 @@ from typing import TYPE_CHECKING
 from compiler.emission.c.declarations import cpp_declaration
 from compiler.emission.common.abi import abi_arguments
 from compiler.emission.common.c_family import cpp_type, indent
-from compiler.emission.common.loops import mapped_coordinates, mapped_snapshots, sequential_block
+from compiler.emission.common.loops import (
+    mapped_coordinates,
+    mapped_snapshots,
+    sequential_block,
+)
 from compiler.emission.common.schedules import checked_product, region_schedule
 from compiler.emission.common.symbols import region_body, region_symbols
 
@@ -25,13 +29,33 @@ def points_name(region: ParallelRegion) -> str:
 
 
 def group_kernel_name(regions: Sequence[ParallelRegion]) -> str:
-    return "kernel_group_" + "_".join(str(region.id) for region in regions) + "_device"
+    return (
+        "kernel_group_"
+        + "_".join(str(region.id) for region in regions)
+        + "_device"
+    )
 
 
 def _point_body(region: ParallelRegion, depth: int) -> list[str]:
     lines = indent(mapped_coordinates(region), depth)
-    lines.extend(indent([f"{cpp_type(symbol)} {symbol.cpp_name};" for symbol in region.private_symbols], depth))
-    lines.extend(sequential_block(region_body(region), depth, [0], device=True, addressing=region.addressing))
+    lines.extend(
+        indent(
+            [
+                f"{cpp_type(symbol)} {symbol.cpp_name};"
+                for symbol in region.private_symbols
+            ],
+            depth,
+        )
+    )
+    lines.extend(
+        sequential_block(
+            region_body(region),
+            depth,
+            [0],
+            device=True,
+            addressing=region.addressing,
+        )
+    )
     return lines
 
 
@@ -48,7 +72,14 @@ def _kernel_body(region: ParallelRegion) -> list[str]:
             # The checked product and point < total prove that the remaining
             # quotient is already below this final extent. Its modulo is the
             # identity, and the subsequent division would be unused.
-            lines.extend(indent([f"const std::size_t fort_internal_ordinal{axis} = fort_internal_index;"], 2))
+            lines.extend(
+                indent(
+                    [
+                        f"const std::size_t fort_internal_ordinal{axis} = fort_internal_index;"
+                    ],
+                    2,
+                )
+            )
             continue
         lines.extend(
             indent(
@@ -89,7 +120,9 @@ def _work_parameters(region: ParallelRegion) -> Iterator[tuple[str, str]]:
     yield "std::size_t", "fort_internal_total"
 
 
-def kernel_arguments(region: ParallelRegion) -> list[tuple[str, str, Symbol | None]]:
+def kernel_arguments(
+    region: ParallelRegion,
+) -> list[tuple[str, str, Symbol | None]]:
     """``(C++ type, value, array)`` of each value a launch of the region's kernel passes, in order.
 
     ``array`` is the symbol whose device pointer the value is, or None.
@@ -98,13 +131,25 @@ def kernel_arguments(region: ParallelRegion) -> list[tuple[str, str, Symbol | No
     for argument in abi_arguments(region_symbols(region)):
         pointer = argument.dimension is None and argument.symbol.rank
         value = argument.name + "_device" if pointer else argument.name
-        arguments.append((f"std::decay_t<decltype({value})>", value, argument.symbol if pointer else None))
-    return [*arguments, *((ctype, name, None) for ctype, name in _work_parameters(region))]
+        arguments.append(
+            (
+                f"std::decay_t<decltype({value})>",
+                value,
+                argument.symbol if pointer else None,
+            )
+        )
+    return [
+        *arguments,
+        *((ctype, name, None) for ctype, name in _work_parameters(region)),
+    ]
 
 
 def _kernel_parameters(region: ParallelRegion) -> list[str]:
     return [
-        *(cpp_declaration(argument) for argument in abi_arguments(region_symbols(region))),
+        *(
+            cpp_declaration(argument)
+            for argument in abi_arguments(region_symbols(region))
+        ),
         *(f"{ctype} {name}" for ctype, name in _work_parameters(region)),
     ]
 
@@ -112,14 +157,22 @@ def _kernel_parameters(region: ParallelRegion) -> list[str]:
 def _signature(prefix: str, parameters: Sequence[str]) -> list[str]:
     lines = [prefix + "("]
     lines.extend(
-        indent([parameter + ("," if index < len(parameters) - 1 else "") for index, parameter in enumerate(parameters)])
+        indent(
+            [
+                parameter + ("," if index < len(parameters) - 1 else "")
+                for index, parameter in enumerate(parameters)
+            ]
+        )
     )
     lines.append(") {")
     return lines
 
 
 def generate_kernel(region: ParallelRegion) -> list[str]:
-    lines = _signature(f"static __global__ void {kernel_name(region)}", _kernel_parameters(region))
+    lines = _signature(
+        f"static __global__ void {kernel_name(region)}",
+        _kernel_parameters(region),
+    )
     lines.extend(_kernel_body(region))
     lines.extend(["}", ""])
     return lines
@@ -140,7 +193,11 @@ def generate_group_kernel(regions: Sequence[ParallelRegion]) -> list[str]:
         lines.extend(
             _signature(
                 f"static __device__ __forceinline__ void {points_name(region)}",
-                [*own, "const std::size_t fort_internal_grid_stride", "std::size_t fort_internal_point"],
+                [
+                    *own,
+                    "const std::size_t fort_internal_grid_stride",
+                    "std::size_t fort_internal_point",
+                ],
             )
         )
         # The region's point loop, without the two declarations these parameters replace.
@@ -151,8 +208,14 @@ def generate_group_kernel(regions: Sequence[ParallelRegion]) -> list[str]:
             declared_type, _, _name = parameter.rpartition(" ")
             names.append(f"fort_member{position}_{index}")
             parameters.append(f"{declared_type} {names[-1]}")
-        calls.append(f"    {points_name(region)}({', '.join(names)}, fort_internal_grid_stride, fort_internal_point);")
-    lines.extend(_signature(f"static __global__ void {group_kernel_name(regions)}", parameters))
+        calls.append(
+            f"    {points_name(region)}({', '.join(names)}, fort_internal_grid_stride, fort_internal_point);"
+        )
+    lines.extend(
+        _signature(
+            f"static __global__ void {group_kernel_name(regions)}", parameters
+        )
+    )
     lines.extend(
         [
             "    const std::size_t fort_internal_grid_stride = static_cast<std::size_t>(gridDim.x) * blockDim.x;",
@@ -169,7 +232,9 @@ def launch_bounds(region: ParallelRegion) -> list[str]:
     """Capture protected bounds and checked work dimensions in source order."""
     schedule = region_schedule(region)
     lines = mapped_snapshots(region)
-    total_factors = tuple(f"fort_internal_extent{axis}" for axis in schedule.axis_order)
+    total_factors = tuple(
+        f"fort_internal_extent{axis}" for axis in schedule.axis_order
+    )
     lines.extend(checked_product("fort_internal_total", total_factors))
     return lines
 
@@ -197,10 +262,18 @@ def generate_launch(
         ]
     )
     arguments = [value for _ctype, value, _array in kernel_arguments(region)]
-    configuration = "fort_internal_blocks, fort_internal_threads" + (f", 0, {stream}" if stream else "")
+    configuration = "fort_internal_blocks, fort_internal_threads" + (
+        f", 0, {stream}" if stream else ""
+    )
     lines.append(f"            {kernel_name(region)}<<<{configuration}>>>(")
     lines.extend(
-        indent([argument + ("," if index < len(arguments) - 1 else "") for index, argument in enumerate(arguments)], 4)
+        indent(
+            [
+                argument + ("," if index < len(arguments) - 1 else "")
+                for index, argument in enumerate(arguments)
+            ],
+            4,
+        )
     )
     lines.append("            );")
     lines.append("        " + (error_check or "CUCH(cudaGetLastError());"))

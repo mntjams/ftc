@@ -9,7 +9,9 @@ DOMAIN = ResidentDomain("my_state", "flow", "require", prefix="app")
 
 
 def expand(line):
-    text, records = expand_directives("  x = 1\n" + line + "\n  y = 2\n", DOMAIN, origin="unit")
+    text, records = expand_directives(
+        "  x = 1\n" + line + "\n  y = 2\n", DOMAIN, origin="unit"
+    )
     assert text.startswith("  x = 1\n")
     assert text.endswith("  y = 2\n")
     return text[len("  x = 1\n") : -len("  y = 2\n")], records
@@ -21,7 +23,9 @@ def test_text_without_directives_is_unchanged():
 
 
 def test_enter_starts_an_epoch_once_under_its_condition():
-    block, records = expand("    !$FORT enter budget(2*1024**3) if(supported() .and. (n > 1)) device(gpu)")
+    block, records = expand(
+        "    !$FORT enter budget(2*1024**3) if(supported() .and. (n > 1)) device(gpu)"
+    )
     assert block == (
         "    block\n"
         "      use, intrinsic :: iso_c_binding\n"
@@ -37,7 +41,11 @@ def test_enter_starts_an_epoch_once_under_its_condition():
             "line": 2,
             "directive": "enter",
             "arrays": [],
-            "clauses": {"budget": "2*1024**3", "if": "supported() .and. (n > 1)", "device": "gpu"},
+            "clauses": {
+                "budget": "2*1024**3",
+                "if": "supported() .and. (n > 1)",
+                "device": "gpu",
+            },
         }
     ]
     unconditional, _ = expand("!$fort enter budget(1024)")
@@ -46,7 +54,10 @@ def test_enter_starts_an_epoch_once_under_its_condition():
         in unconditional
     )
     # Without a budget the domain takes what the device has free.
-    assert "    call flow%begin_epoch(int(0, c_int))\n" in expand("!$fort enter")[0]
+    assert (
+        "    call flow%begin_epoch(int(0, c_int))\n"
+        in expand("!$fort enter")[0]
+    )
 
 
 def test_active_tells_the_source_and_host_and_reduction_generate_nothing():
@@ -54,7 +65,8 @@ def test_active_tells_the_source_and_host_and_reduction_generate_nothing():
     assert "      on_device = flow%active\n" in block
     assert records[0]["directive"] == "active"
     text, records = expand_directives(
-        "  do i = 1, n\n    !$fort host\n    s = s + a(i)\n  end do\n  !$fort reduction(+: s) private(i)\n", DOMAIN
+        "  do i = 1, n\n    !$fort host\n    s = s + a(i)\n  end do\n  !$fort reduction(+: s) private(i)\n",
+        DOMAIN,
     )
     assert text == "  do i = 1, n\n    s = s + a(i)\n  end do\n"
     assert [item["directive"] for item in records] == ["host", "reduction"]
@@ -74,7 +86,10 @@ def test_leave_close_and_publish_act_on_the_whole_domain():
     # Closing is unconditional: it is also valid when the domain was never entered.
     assert "  call flow%close()\n" in expand("!$fort close")[0]
     assert "if (flow%active) call flow%publish()" in expand("!$fort publish")[0]
-    assert "if (flow%active .and. (count > 0)) call flow%publish()" in expand("!$fort publish if(count > 0)")[0]
+    assert (
+        "if (flow%active .and. (count > 0)) call flow%publish()"
+        in expand("!$fort publish if(count > 0)")[0]
+    )
 
 
 def test_observe_binds_the_named_arrays_and_keeps_their_device_copies():
@@ -118,7 +133,10 @@ def test_observe_brings_one_field_of_an_array_of_derived_type_back():
 
 def test_release_retires_temporaries_without_bringing_them_back():
     block, _ = expand("!$fort release(tmp, work)")
-    assert "if (flow%active) then\n    call flow%release_real(tmp)\n    call flow%release_real(work)\n  endif" in block
+    assert (
+        "if (flow%active) then\n    call flow%release_real(tmp)\n    call flow%release_real(work)\n  endif"
+        in block
+    )
 
 
 @pytest.mark.parametrize(
