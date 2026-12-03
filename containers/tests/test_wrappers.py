@@ -276,7 +276,7 @@ def test_node_rejects_any_other_experiment_before_submission(sandbox):
 
 def test_native_resident_bootstraps_missing_tools_in_work_directory(sandbox):
     tmp, env, capture, _, invoke = sandbox
-    fake_workspace(sandbox)
+    workspace = fake_workspace(sandbox)
     python = tmp / "python"
     python.write_text(
         f"#!{sys.executable}\n"
@@ -293,9 +293,11 @@ def test_native_resident_bootstraps_missing_tools_in_work_directory(sandbox):
     result = invoke("entrypoint.sh", "resident", "--steps", "2")
     assert result.returncode == 0, result.stderr
     calls = [json.loads(line) for line in capture.read_text().splitlines()]
-    assert calls[0][:2] == ["-m", "pip"]
-    assert "numpy==2.5.3" in calls[0] and "cmake==4.0.3" in calls[0] and "ninja==1.13.0" in calls[0]
-    assert calls[1][-3:] == [str(CONTAINERS / "resident_comparison.py"), "--steps", "2"]
+    # The first call updates pip, which must know dependency groups for the second.
+    assert calls[0][:3] == ["-m", "pip", "install"] and calls[0][-2:] == ["--upgrade", "pip>=25.1"]
+    assert calls[1][:3] == ["-m", "pip", "install"]
+    assert values(calls[1], "--group") == [f"{workspace}/pyproject.toml:experiments"]
+    assert calls[2][-3:] == [str(CONTAINERS / "resident_comparison.py"), "--steps", "2"]
     assert (tmp / "work/resident-python/bin/python").exists()
 
 
@@ -318,8 +320,8 @@ def test_native_resident_keeps_its_tools_in_the_cache(sandbox):
     )
     python.chmod(0o755)
     cache = tmp / "cache"
-    requirements = Path(env["WORKSPACE_ROOT"]) / "requirements.txt"
-    requirements.write_text("fparser==0.2.5\n")
+    project = Path(env["WORKSPACE_ROOT"]) / "pyproject.toml"
+    project.write_text('experiments = ["fparser==0.2.5"]\n')
     env.update(PYTHON=str(python), CACHE_ROOT=str(cache))
 
     def installs():
@@ -330,14 +332,15 @@ def test_native_resident_keeps_its_tools_in_the_cache(sandbox):
         return [call for call in calls if call[0][:2] == ["-m", "pip"]], result.stdout
 
     first, _ = installs()
-    assert len(first) == 1 and first[0][1] == str(cache / "pip")
+    # One call updates pip, the other installs the dependency group.
+    assert len(first) == 2 and all(call[1] == str(cache / "pip") for call in first)
     # The second run takes the environment the first left.
     again, output = installs()
     assert again == [] and "Using the cached resident Python" in output
-    # Other requirements are another environment.
-    requirements.write_text("fparser==0.2.6\n")
+    # Other dependencies are another environment.
+    project.write_text('experiments = ["fparser==0.2.6"]\n')
     updated, _ = installs()
-    assert len(updated) == 1
+    assert len(updated) == 2
     environments = [path for path in (cache / "python").iterdir() if path.is_dir()]
     assert len(environments) == 2 and all((path / ".complete").exists() for path in environments)
 

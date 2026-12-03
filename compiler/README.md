@@ -1486,14 +1486,15 @@ occurrences and explain decisions; accesses in unchanged loop headers are exclud
 python -m venv .venv
 source .venv/bin/activate
 python -m pip install --upgrade "pip>=25.1"
-python -m pip install -r requirements.txt --group ./compiler/pyproject.toml:dev
+python -m pip install --group dev
 
 python -m pytest compiler/tests -n auto
 python -m ruff check compiler
 ```
 
-`compiler/tests/conftest.py` puts the repository on the import path, so the
-suite runs from any directory without `PYTHONPATH`. It needs no submodule.
+`pythonpath` in `pyproject.toml` puts the repository on the import path, so the
+suite runs from any directory of the repository without `PYTHONPATH`. It needs
+no submodule.
 The complete suite
 builds and runs CUDA programs; with
 `-n auto` (pytest-xdist) it takes several minutes on a workstation, and the

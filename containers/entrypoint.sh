@@ -18,16 +18,17 @@ case "$1" in
         fi
         if ! "${PYTHON}" -c 'import fparser, islpy, numpy, matplotlib' >/dev/null 2>&1 || \
                 [[ "$cmake_ready" != true ]] || ! command -v ninja >/dev/null 2>&1; then
-            packages=(-r "${WORKSPACE_ROOT}/requirements.txt" numpy==2.5.3 cmake==4.0.3 ninja==1.13.0)
             prepare_python() {
                 echo "Preparing resident Python and build tools in $1"
                 "${PYTHON}" -m venv "$1"
-                "$1/bin/python" -m pip install --disable-pip-version-check --retries 10 --timeout 60 "${packages[@]}"
+                "$1/bin/python" -m pip install --disable-pip-version-check --retries 10 --timeout 60 --upgrade "pip>=25.1"
+                "$1/bin/python" -m pip install --disable-pip-version-check --retries 10 --timeout 60 \
+                    --group "${WORKSPACE_ROOT}/pyproject.toml:experiments"
             }
             if [[ -n "${CACHE_ROOT:-}" ]]; then
                 # Kept between runs, one for each interpreter and package list: workers download slowly and unreliably.
                 key="$({ "${PYTHON}" -c 'import sys; print(sys.version); print(sys.executable)'
-                         cat "${WORKSPACE_ROOT}/requirements.txt"; printf '%s\n' "${packages[@]:2}"; } | sha256sum)"
+                         cat "${WORKSPACE_ROOT}/pyproject.toml"; } | sha256sum)"
                 environment="${CACHE_ROOT}/python/${key:0:16}"
                 mkdir -p -- "${CACHE_ROOT}/python"
                 export PIP_CACHE_DIR="${CACHE_ROOT}/pip"

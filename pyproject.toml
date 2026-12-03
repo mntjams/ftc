@@ -1,36 +1,63 @@
 [project]
 name = "ftc"
 version = "0.1.0"
-requires-python = ">=3.11"
-dependencies = ["fparser>=0.2.0,<0.3", "islpy==2026.2.2"]
+requires-python = ">=3.12"
 
 [dependency-groups]
+compiler = ["fparser==0.2.5", "islpy==2026.2.2"]
+# ELMM comparison in containers/ needs these
+experiments = [
+    { include-group = "compiler" },
+    "cmake==4.0.3",
+    "matplotlib==3.11.2",
+    "ninja==1.13.0",
+    "numpy==2.5.3",
+]
+# pytest-xdist enables parallel test run (much faster)
+test = ["pytest==9.2.0", "pytest-xdist==3.8.0"]
 dev = [
-    "fparser>=0.2.0,<0.3",
-    "islpy==2026.2.2",
-    "pytest>=8.3,<10",
-    "pytest-xdist>=3.6",
+    { include-group = "experiments" },
+    { include-group = "test" },
     "ruff==0.16.10",
 ]
 
 [tool.pytest.ini_options]
 minversion = "8.3"
-testpaths = ["compiler/tests", "containers/tests"]
+testpaths = [
+    "compiler/tests",
+    "containers/tests"
+]
 # Python looks for imported modules here
 pythonpath = ["."]
-addopts = ["--import-mode=importlib", "--strict-config", "--strict-markers", "-ra"]
-markers = ["native: requires native Fortran and C++ compilers", "cuda: requires CUDA toolkit or device"]
+addopts = [
+    "--import-mode=importlib", "--strict-config",
+    "--strict-markers", "-ra"
+]
+markers = [
+    "native: requires native Fortran and C++ compilers",
+    "cuda: requires CUDA toolkit or device"
+]
 
 [tool.ruff]
-target-version = "py310"
+target-version = "py312"
 line-length = 120
 fix = false
 # TODO - When I'm the sole dev on this repo, remove them (and thus format them)
-extend-exclude = ["containers", "benchmarks"]
+extend-exclude = [
+    "containers",
+    "benchmarks"
+]
 
 [tool.ruff.lint]
-# Keep formatting in the formatter; lint for errors, imports, modern Python,
-# common bugs, unnecessary complexity, and pytest conventions.
+# E4   Import placement
+# E7   Questionable statements (e.g. `x == None`)
+# E9   Files that can't be processed (e.g. unreadable ones)
+# F    Likely real errors (e.g. undefined names, unused variables)
+# I    Unsorted or badly grouped imports
+# UP   Outdated syntax: (e.g. `Optional[X]` -> `X | None`)
+# B    Valid code that is often a bug
+# SIM  Needlessly complex code
+# PT   pytest conventions
 select = ["E4", "E7", "E9", "F", "I", "UP", "B", "SIM", "PT"]
 
 [tool.ruff.lint.isort]
