@@ -42,8 +42,8 @@ markers = [
 target-version = "py312"
 line-length = 120
 fix = false
-# Parent dirs of sources
-# (used when importing - e.g. `from compiler.ir` or `from fields`)
+# Parent dirs of sources, used when importing.
+# `from compiler.ir import ...` or `from fields import ...`
 src = [".", "containers"]
 # TODO - When I'm the sole dev on this repo, remove containers (and thus format it)
 extend-exclude = [
