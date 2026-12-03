@@ -14,11 +14,10 @@ import json
 import os
 import subprocess
 import time
+import tomllib
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
-
-import tomllib
 
 HERE = Path(__file__).resolve().parent
 # ELMM's description: the one place that says which revisions it is written for.

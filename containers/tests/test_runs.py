@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import math
-from pathlib import Path
 import struct
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from configuration import prepare_config  # noqa: E402
@@ -194,9 +194,8 @@ class ApplicationLogTests(unittest.TestCase):
             "Fortran runtime error: bounds",
             "ERROR STOP 1",
         ):
-            with self.subTest(marker=marker):
-                with self.assertRaises(ValueError):
-                    validate_log(successful_log() + marker, expected_max_steps=7)
+            with self.subTest(marker=marker), self.assertRaises(ValueError):
+                validate_log(successful_log() + marker, expected_max_steps=7)
 
     def test_early_stop_is_not_a_successful_measurement(self):
         with self.assertRaisesRegex(ValueError, "stopped"):
@@ -208,9 +207,8 @@ class ApplicationLogTests(unittest.TestCase):
             successful_log().replace("saved.", "stagframes.conf not found, no staggered frames will be saved."),
             successful_log().replace("Total wall clock time for time steps: 1.23", ""),
         ):
-            with self.subTest(text=text):
-                with self.assertRaises(ValueError):
-                    validate_log(text, expected_max_steps=7)
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                validate_log(text, expected_max_steps=7)
 
     def test_natural_end_can_precede_explicit_cap(self):
         record = validate_log(successful_log(3, "Time limit reached."), expected_max_steps=7)
@@ -324,15 +322,13 @@ class VTKTests(unittest.TestCase):
         candidate = self.read("changed.vtk", vtk_bytes(pressure=(200.0, -300.0)))
         for keyword in ("atol", "rtol"):
             for value in (math.nan, math.inf, -math.inf, -1.0):
-                with self.subTest(keyword=keyword, value=value):
-                    with self.assertRaises(ValueError):
-                        compare_vtk(reference, candidate, **{keyword: value})
+                with self.subTest(keyword=keyword, value=value), self.assertRaises(ValueError):
+                    compare_vtk(reference, candidate, **{keyword: value})
 
     def test_nonfinite_values_fail_before_comparison(self):
         for value in (math.nan, math.inf, -math.inf):
-            with self.subTest(value=value):
-                with self.assertRaisesRegex(ValueError, "[Nn]on-finite"):
-                    self.read(content=vtk_bytes(pressure=(value, -3.0)))
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "[Nn]on-finite"):
+                self.read(content=vtk_bytes(pressure=(value, -3.0)))
 
     def test_direct_comparison_rejects_nonfinite_reference_and_candidate(self):
         reference = ((1, 1, 1), {"p": [1.0], "u": [1.0, 2.0, 3.0]})
@@ -354,9 +350,8 @@ class VTKTests(unittest.TestCase):
     def test_missing_velocity_and_wrong_point_count_are_rejected(self):
         variants = [vtk_bytes().split(b"VECTORS u float\n")[0], vtk_bytes().replace(b"POINT_DATA 2", b"POINT_DATA 3")]
         for content in variants:
-            with self.subTest(content=content):
-                with self.assertRaises(ValueError):
-                    self.read(content=content)
+            with self.subTest(content=content), self.assertRaises(ValueError):
+                self.read(content=content)
 
 
 if __name__ == "__main__":

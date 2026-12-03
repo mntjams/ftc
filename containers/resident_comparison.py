@@ -4,13 +4,10 @@
 from __future__ import annotations
 
 import argparse
-from collections import Counter
-from collections.abc import Iterable, Mapping, Sequence
 import json
 import math
 import os
 import re
-from pathlib import Path
 import shutil
 import signal
 import statistics
@@ -18,22 +15,28 @@ import subprocess
 import sys
 import time
 import tomllib
+from collections import Counter
+from collections.abc import Iterable, Mapping, Sequence
+from pathlib import Path
 from typing import Any, TypeAlias, TypedDict
 
 import numpy as np
 import numpy.typing as npt
 
 from application_basis import application_paths, digest, prepare_application_basis
-from elmm_cases import compare_outputs, read_outputs, select_configuration
-from workflow import COMPILER, WORKSPACE, doctor, plot_experiment, source_identity
 from configuration import parse_domain_size_spec, parse_grid_spec, prepare_config
+from elmm_cases import compare_outputs, read_outputs, select_configuration
 from fields import Field, compare_fields, fields
 from validation import VTK, compare_vtk, read_vtk, validate_log
+from workflow import COMPILER, WORKSPACE, doctor, plot_experiment, source_identity
 
 # ELMM's resident build: its description, read by python -m compiler.resident, pins the source trees too.
 APPLICATION = COMPILER / "benchmarks/elmm"
 DESCRIPTION = APPLICATION / "elmm.toml"
-REQUIRED_FIELDS = {"fields-" + name + ".bin" for name in "U V W Pr Viscosity U2 V2 W2 Ustar Vstar Wstar".split()}
+REQUIRED_FIELDS = {
+    "fields-" + name + ".bin"
+    for name in ["U", "V", "W", "Pr", "Viscosity", "U2", "V2", "W2", "Ustar", "Vstar", "Wstar"]
+}
 
 
 class FieldPolicy(TypedDict):
@@ -53,8 +56,28 @@ FIELD_POLICY: FieldPolicy = {
 }
 NATURAL_CHANNEL_FIELDS = {
     "fields-" + name + ".bin"
-    for name in "Moisture Pr Pr_avg Scalar Scalar_avg TDiff Temperature U U2 U_avg Ustar "
-    "V V2 V_avg Viscosity Vstar W W2 W_avg Wstar".split()
+    for name in [
+        "Moisture",
+        "Pr",
+        "Pr_avg",
+        "Scalar",
+        "Scalar_avg",
+        "TDiff",
+        "Temperature",
+        "U",
+        "U2",
+        "U_avg",
+        "Ustar",
+        "V",
+        "V2",
+        "V_avg",
+        "Viscosity",
+        "Vstar",
+        "W",
+        "W2",
+        "W_avg",
+        "Wstar",
+    ]
 }
 NATURAL_CHANNEL_OUTPUTS = {
     "out.vtk",

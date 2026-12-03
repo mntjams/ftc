@@ -10,11 +10,10 @@ import argparse
 import hashlib
 import json
 import math
+import statistics
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-import statistics
 from typing import Any
-
 
 PHASE_SPECS = (
     ("initialization", "initialization_seconds", "Initialization", "#f59e0b", "#172033"),

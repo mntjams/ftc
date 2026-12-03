@@ -1,6 +1,7 @@
 """The memory a run may take: what the host has available, within the limits of the cgroups it runs in."""
 
 from __future__ import annotations
+
 import re
 from collections.abc import Callable
 from pathlib import Path
