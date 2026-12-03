@@ -9,6 +9,7 @@ copy, whatever upstream does to its history later. Fetches that fail or stall
 are retried. ``run_on_node.sh`` fills the cache on the submitting host before
 the job starts, where it can; this module's command line does that.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -39,11 +40,16 @@ PINS = "refs/pins/"
 
 
 def _git(*argv: str | Path, check: bool = True, quiet: bool = False) -> subprocess.CompletedProcess[bytes]:
-    env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_HTTP_LOW_SPEED_LIMIT=str(LOW_SPEED_BYTES),
-               GIT_HTTP_LOW_SPEED_TIME=str(LOW_SPEED_SECONDS))
+    env = dict(
+        os.environ,
+        GIT_TERMINAL_PROMPT="0",
+        GIT_HTTP_LOW_SPEED_LIMIT=str(LOW_SPEED_BYTES),
+        GIT_HTTP_LOW_SPEED_TIME=str(LOW_SPEED_SECONDS),
+    )
     output = subprocess.DEVNULL if quiet else None
-    return subprocess.run(["git", "-c", "core.hooksPath=/dev/null", *map(str, argv)], check=check, env=env,
-                          stdout=output, stderr=output)
+    return subprocess.run(
+        ["git", "-c", "core.hooksPath=/dev/null", *map(str, argv)], check=check, env=env, stdout=output, stderr=output
+    )
 
 
 def _retried(action: str, argv: Sequence[str | Path], undo: Path | None = None) -> None:
@@ -73,8 +79,12 @@ def _locked(path: Path) -> Iterator[None]:
 
 def _commit(path: Path, revision: str) -> str | None:
     """The commit ``revision`` names in the repository at ``path``, if it names one there."""
-    result = subprocess.run(["git", "-C", str(path), "rev-parse", "--verify", "--quiet", f"{revision}^{{commit}}"],
-                            capture_output=True, text=True, check=False)
+    result = subprocess.run(
+        ["git", "-C", str(path), "rev-parse", "--verify", "--quiet", f"{revision}^{{commit}}"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
     return result.stdout.strip() if result.returncode == 0 else None
 
 
@@ -98,8 +108,10 @@ def repository(cache: Path, url: str, revision: str) -> tuple[Path, str]:
                 commit = None if fixed else _commit(path, revision)
                 if commit is None:
                     raise
-                print(f"WARNING: {url} could not be reached; taking {revision} as the cache last fetched it, "
-                      f"{commit}", flush=True)
+                print(
+                    f"WARNING: {url} could not be reached; taking {revision} as the cache last fetched it, {commit}",
+                    flush=True,
+                )
             if fixed and _commit(path, revision) is None:
                 # A commit on no branch or tag: hosts such as GitHub hand it out by its id.
                 _retried(f"Fetching {revision} from {url}", ["-C", path, "fetch", "--quiet", "--", url, revision])

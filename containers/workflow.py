@@ -1,4 +1,5 @@
 """Small container front end; numerical decisions stay in the compiler."""
+
 from __future__ import annotations
 
 import argparse
@@ -17,6 +18,7 @@ from typing import Any, TypedDict
 
 class SourceIdentity(TypedDict):
     """The Git commit of a source tree, when it is a checkout, and the SHA-256 of each of its files."""
+
     commit: str | None
     files: dict[str, str]
 
@@ -35,17 +37,18 @@ def source_identity(root: Path) -> SourceIdentity:
             path = Path(directory) / name
             if path.suffix != ".pyc":
                 hashes[str(path.relative_to(root))] = hashlib.sha256(path.read_bytes()).hexdigest()
-    commit = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"],
-                            capture_output=True, text=True, check=False)
+    commit = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True, check=False)
     return {"commit": commit.stdout.strip() if commit.returncode == 0 else None, "files": hashes}
 
 
 def visible_gpu_uuids() -> list[str]:
     """Use CUDA ordinals, which may differ from NVML/SLURM physical indices."""
     cuda = ctypes.CDLL("libcuda.so.1")
+
     def check(status: int) -> None:
         if status:
             raise RuntimeError(f"CUDA driver device probe failed (status {status})")
+
     check(cuda.cuInit(0))
     count = ctypes.c_int()
     check(cuda.cuDeviceGetCount(ctypes.byref(count)))
@@ -64,16 +67,28 @@ def selected_gpu(requested: str | None = None) -> dict[str, Any]:
     smi = shutil.which("nvidia-smi")
     if not smi:
         raise RuntimeError("nvidia-smi is unavailable; run inside the allocated GPU environment")
-    result = subprocess.run([smi, "--query-gpu=index,uuid,name,compute_cap,driver_version",
-                             "--format=csv,noheader,nounits"], capture_output=True, text=True, check=True)
+    result = subprocess.run(
+        [smi, "--query-gpu=index,uuid,name,compute_cap,driver_version", "--format=csv,noheader,nounits"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
     devices: list[dict[str, Any]]
-    devices = [dict(zip(("index", "uuid", "name", "compute_capability", "driver"),
-                        (part.strip() for part in row), strict=True)) for row in csv.reader(result.stdout.splitlines())]
+    devices = [
+        dict(
+            zip(("index", "uuid", "name", "compute_capability", "driver"), (part.strip() for part in row), strict=True)
+        )
+        for row in csv.reader(result.stdout.splitlines())
+    ]
     # nvidia-smi alone ignores CUDA_VISIBLE_DEVICES and can expose other jobs'
     # GPUs. Match driver UUIDs rather than guessing scheduler ordinal mappings.
     visible = visible_gpu_uuids()
-    devices = [{**d, "cuda_ordinal": ordinal} for ordinal, identifier in enumerate(visible)
-               for d in devices if d["uuid"] == identifier]
+    devices = [
+        {**d, "cuda_ordinal": ordinal}
+        for ordinal, identifier in enumerate(visible)
+        for d in devices
+        if d["uuid"] == identifier
+    ]
     if len(devices) != len(visible):
         raise RuntimeError("CUDA devices cannot be matched to NVIDIA GPU metadata (MIG is unsupported)")
     if requested is not None:
@@ -85,14 +100,18 @@ def selected_gpu(requested: str | None = None) -> dict[str, Any]:
     return devices[0]
 
 
-def doctor(args: argparse.Namespace, *, require_gpu: bool = False,
-           fortran: str | None = None) -> dict[str, Any]:
+def doctor(args: argparse.Namespace, *, require_gpu: bool = False, fortran: str | None = None) -> dict[str, Any]:
     from memory import memory_headroom
+
     fortran = fortran or os.environ.get("FC", "gfortran")
     result: dict[str, Any]
-    result = {"python": sys.version, "cpu_affinity": sorted(os.sched_getaffinity(0)),
-              "memory_headroom_bytes": memory_headroom(), "tools": {},
-              "source_roots": {"compiler": str(COMPILER)}}
+    result = {
+        "python": sys.version,
+        "cpu_affinity": sorted(os.sched_getaffinity(0)),
+        "memory_headroom_bytes": memory_headroom(),
+        "tools": {},
+        "source_roots": {"compiler": str(COMPILER)},
+    }
     for name in (fortran, args.nvcc or "nvcc", args.cuda_host or "g++-14"):
         path = shutil.which(name)
         result["tools"][name] = {"path": path}
@@ -109,15 +128,16 @@ def doctor(args: argparse.Namespace, *, require_gpu: bool = False,
         if not shutil.which(fortran):
             raise RuntimeError("native Fortran compiler is unavailable")
         from gpu_toolchain import discover_toolchain
+
         gpu: dict[str, Any] = result["gpu"]
         architecture = gpu["compute_capability"].replace(".", "")
         explicit = args.arch.removeprefix("sm_").replace(".", "")
         if explicit not in {"auto", "native", architecture}:
             raise ValueError(f"requested architecture {args.arch} differs from selected GPU sm_{architecture}")
-        toolchain = discover_toolchain(languages=("cuda",), nvcc=args.nvcc,
-                                      cuda_host=args.cuda_host, arch=architecture)
-        supported = subprocess.run([toolchain["nvcc"], "--list-gpu-code"],
-                                   capture_output=True, text=True, check=True).stdout
+        toolchain = discover_toolchain(languages=("cuda",), nvcc=args.nvcc, cuda_host=args.cuda_host, arch=architecture)
+        supported = subprocess.run(
+            [toolchain["nvcc"], "--list-gpu-code"], capture_output=True, text=True, check=True
+        ).stdout
         if "sm_" + architecture not in supported.split():
             raise RuntimeError(f"selected nvcc cannot generate sm_{architecture}; use a compatible CUDA image/toolkit")
         result["toolchain"] = toolchain
@@ -128,15 +148,24 @@ def doctor(args: argparse.Namespace, *, require_gpu: bool = False,
 def plotting_python() -> str:
     """Choose plotting dependencies independently of the compiler interpreter."""
     explicit = os.environ.get("PLOT_PYTHON")
-    candidates = ([explicit] if explicit is not None else
-                  [sys.executable, "python3", "python3.12", "python3.11", "python3.10", "python3.9",
-                   "/usr/bin/python3", "/usr/bin/python3.9"])
+    candidates = (
+        [explicit]
+        if explicit is not None
+        else [
+            sys.executable,
+            "python3",
+            "python3.12",
+            "python3.11",
+            "python3.10",
+            "python3.9",
+            "/usr/bin/python3",
+            "/usr/bin/python3.9",
+        ]
+    )
     failures: list[str]
     seen: set[str]
     failures, seen = [], set()
-    probe = ("import sys; "
-             "assert sys.version_info >= (3, 9), 'plotting needs Python 3.9+'; "
-             "import matplotlib, numpy")
+    probe = "import sys; assert sys.version_info >= (3, 9), 'plotting needs Python 3.9+'; import matplotlib, numpy"
     for candidate in candidates:
         executable = shutil.which(candidate) if candidate else None
         if not executable:
@@ -153,17 +182,22 @@ def plotting_python() -> str:
         if result.returncode == 0:
             return executable
         failures.append(executable + ": " + (result.stderr.strip() or "Matplotlib/NumPy probe failed"))
-    prefix = "PLOT_PYTHON is unusable" if explicit is not None else "No plotting interpreter with Matplotlib/NumPy found"
-    raise RuntimeError(prefix + "; set PLOT_PYTHON to a Python 3.9+ interpreter with those packages. "
-                       + " | ".join(failures))
+    prefix = (
+        "PLOT_PYTHON is unusable" if explicit is not None else "No plotting interpreter with Matplotlib/NumPy found"
+    )
+    raise RuntimeError(
+        prefix + "; set PLOT_PYTHON to a Python 3.9+ interpreter with those packages. " + " | ".join(failures)
+    )
 
 
 def plot_experiment(report: Path, output: Path) -> None:
     """Render with an independent plotting Python; compiler Python is unchanged."""
     interpreter = plotting_python()
     print("Plotting interpreter:", interpreter, flush=True)
-    subprocess.run([interpreter, str(HERE / "plot_experiment.py"), "--report", str(report),
-                    "--output-dir", str(output)], check=True)
+    subprocess.run(
+        [interpreter, str(HERE / "plot_experiment.py"), "--report", str(report), "--output-dir", str(output)],
+        check=True,
+    )
 
 
 def reproduce(args: argparse.Namespace) -> None:
@@ -175,8 +209,13 @@ def main() -> None:
     sub = parser.add_subparsers(dest="command", required=True)
     for name, aliases in (("doctor", []), ("reproduce-plots", ["reproduce"])):
         child = sub.add_parser(name, aliases=aliases)
-        child.add_argument("--output-dir", "--output", "-o", type=Path,
-                           default=Path(os.environ.get("OUTPUT_DIR", "/output" if Path("/output").exists() else WORKSPACE / "out")))
+        child.add_argument(
+            "--output-dir",
+            "--output",
+            "-o",
+            type=Path,
+            default=Path(os.environ.get("OUTPUT_DIR", "/output" if Path("/output").exists() else WORKSPACE / "out")),
+        )
         child.add_argument("--work-dir", type=Path, default=os.environ.get("WORK_DIR"))
         if name != "reproduce-plots":
             child.add_argument("--arch", default=os.environ.get("CUDA_ARCH", "auto"))

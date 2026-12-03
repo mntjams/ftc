@@ -1,4 +1,5 @@
 """The memory a run may take: what the host has available, within the limits of the cgroups it runs in."""
+
 from __future__ import annotations
 import re
 from collections.abc import Callable
@@ -7,8 +8,16 @@ from pathlib import Path
 
 def memory_headroom(proc: Path = Path("/proc")) -> dict[str, int]:
     """Respect container/job cgroup limits as well as host available memory."""
-    host = int(next(line.split()[1] for line in (proc / "meminfo").read_text().splitlines()
-                    if line.startswith("MemAvailable:"))) * 1024
+    host = (
+        int(
+            next(
+                line.split()[1]
+                for line in (proc / "meminfo").read_text().splitlines()
+                if line.startswith("MemAvailable:")
+            )
+        )
+        * 1024
+    )
     budgets = {"host_available_bytes": host}
     memberships = [line.split(":", 2) for line in (proc / "self/cgroup").read_text().splitlines()]
     for line in (proc / "self/mountinfo").read_text().splitlines():

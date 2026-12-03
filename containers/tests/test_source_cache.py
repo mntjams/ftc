@@ -1,4 +1,5 @@
 """The source cache fetches a repository once and lets later runs check it out without upstream."""
+
 import importlib.util
 import shutil
 import subprocess
@@ -14,8 +15,9 @@ spec.loader.exec_module(source_cache)
 
 
 def git(*argv, cwd=None):
-    return subprocess.check_output(["git", "-c", "user.name=Test", "-c", "user.email=test@example.com", *map(str, argv)],
-                                   cwd=cwd, text=True).strip()
+    return subprocess.check_output(
+        ["git", "-c", "user.name=Test", "-c", "user.email=test@example.com", *map(str, argv)], cwd=cwd, text=True
+    ).strip()
 
 
 def commit(repository, text):
@@ -79,8 +81,9 @@ def test_the_command_line_fills_the_cache_from_a_description(tmp_path, upstream)
     revision = commit(upstream, "first\n")
     description = tmp_path / "application.toml"
     description.write_text(f'[inputs.app]\nurl = "{upstream}"\nrevision = "{revision}"\n')
-    subprocess.run([sys.executable, HERE / "source_cache.py", "--cache", tmp_path / "cache", description, "app"],
-                   check=True)
+    subprocess.run(
+        [sys.executable, HERE / "source_cache.py", "--cache", tmp_path / "cache", description, "app"], check=True
+    )
     shutil.move(upstream, tmp_path / "gone")
     source_cache.checkout(str(upstream), revision, tmp_path / "one", tmp_path / "cache")
     assert (tmp_path / "one/content").read_text() == "first\n"
@@ -119,7 +122,7 @@ def test_a_commit_once_taken_outlives_a_rewritten_upstream(tmp_path, upstream, m
     git("-C", upstream, "gc", "-q", "--prune=now")
     source_cache.checkout(str(upstream), commit(upstream, "third\n"), tmp_path / "two", cache)
     # Only the copy's pin keeps the commit through a collection, such as git's automatic one.
-    copy, = (path for path in (cache / "git").iterdir() if path.is_dir())
+    (copy,) = (path for path in (cache / "git").iterdir() if path.is_dir())
     git("-C", copy, "gc", "-q", "--prune=now")
     assert source_cache.checkout(str(upstream), taken, tmp_path / "three", cache) == taken
     assert (tmp_path / "three/content").read_text() == "second\n"

@@ -19,6 +19,7 @@ from typing import Any, NotRequired, TypedDict
 
 class GPUProbe(TypedDict):
     """What nvidia-smi reports of the visible devices, or why it reports none."""
+
     available: bool
     devices: list[dict[str, str]]
     error: str | None
@@ -65,8 +66,12 @@ def probe_gpu(nvidia_smi: str | Path | None = None) -> GPUProbe:
             fields = [field.strip() for field in line.split(",")]
             if len(fields) == 3:
                 devices.append(dict(zip(("name", "driver_version", "compute_capability"), fields)))
-    return {"available": bool(devices), "devices": devices, "argv": argv,
-            "error": (result.stderr or result.stdout).strip() if not devices else None}
+    return {
+        "available": bool(devices),
+        "devices": devices,
+        "argv": argv,
+        "error": (result.stderr or result.stdout).strip() if not devices else None,
+    }
 
 
 def _architecture(value: object) -> str:
@@ -76,8 +81,9 @@ def _architecture(value: object) -> str:
     return architecture
 
 
-def _cuda_runtime_directory(cuda_root: Path, compiler: str,
-                            explicit: str | Path | None) -> tuple[Path, dict[str, str | list[str]]]:
+def _cuda_runtime_directory(
+    cuda_root: Path, compiler: str, explicit: str | Path | None
+) -> tuple[Path, dict[str, str | list[str]]]:
     if explicit is not None:
         directory = Path(explicit).resolve()
         if not (directory / "libcudart.so").is_file():
@@ -89,15 +95,13 @@ def _cuda_runtime_directory(cuda_root: Path, compiler: str,
     except (OSError, subprocess.TimeoutExpired) as error:
         raise RuntimeError("Could not query CUDA host compiler target; supply cuda_runtime_dir explicitly") from error
     target = result.stdout.strip()
-    if (result.returncode or len(target) > 128
-            or not re.fullmatch(r"[A-Za-z0-9_]+(?:-[A-Za-z0-9_.]+)+", target)):
+    if result.returncode or len(target) > 128 or not re.fullmatch(r"[A-Za-z0-9_]+(?:-[A-Za-z0-9_.]+)+", target):
         raise RuntimeError("Invalid CUDA host compiler target; supply cuda_runtime_dir explicitly")
     parts = target.lower().split("-")
     # Red Hat's native GCC reports e.g. x86_64-redhat-linux, omitting the
     # GNU ABI suffix. It uses the same CUDA target as x86_64-linux-gnu.
     # Keep explicit x32/musl (and unknown ABI) targets out of this alias.
-    linux_gnu = ("linux" in parts and parts[-1] == "gnu") or (
-        len(parts) == 3 and parts[1:] == ["redhat", "linux"])
+    linux_gnu = ("linux" in parts and parts[-1] == "gnu") or (len(parts) == 3 and parts[1:] == ["redhat", "linux"])
     targets = cuda_root / "targets"
     candidates = [targets / target / "lib"]
     # Architecture-only CUDA directories do not distinguish x32/musl ABIs.
@@ -113,8 +117,10 @@ def _cuda_runtime_directory(cuda_root: Path, compiler: str,
             resolved = directory.resolve()
             if not resolved.is_relative_to(targets.resolve()) and (resolved / "libcudart.so").is_file():
                 return resolved, {"method": "native_flat_layout", "target": target, "argv": argv}
-    raise RuntimeError(f"CUDA runtime libcudart.so for host target {target!r} was not found beneath "
-                       f"{cuda_root}; supply cuda_runtime_dir explicitly")
+    raise RuntimeError(
+        f"CUDA runtime libcudart.so for host target {target!r} was not found beneath "
+        f"{cuda_root}; supply cuda_runtime_dir explicitly"
+    )
 
 
 def discover_toolchain(
@@ -142,20 +148,28 @@ def discover_toolchain(
     if architecture is None and device["devices"]:
         architecture = device["devices"][0]["compute_capability"]
     if architecture is None:
-        raise RuntimeError("Cannot determine the GPU architecture from nvidia-smi; supply an explicit architecture (for example 86). "
-                           + str(device["error"]))
+        raise RuntimeError(
+            "Cannot determine the GPU architecture from nvidia-smi; supply an explicit architecture (for example 86). "
+            + str(device["error"])
+        )
     config: dict[str, Any] = {"architecture": _architecture(architecture), "device": device, "versions": {}}
     if "cuda" in languages:
-        config["nvcc"] = _executable(nvcc or options.get("nvcc") or os.environ.get("NVCC"),
-                                      ["nvcc"], [Path("/usr/local/cuda/bin/nvcc")])
+        config["nvcc"] = _executable(
+            nvcc or options.get("nvcc") or os.environ.get("NVCC"), ["nvcc"], [Path("/usr/local/cuda/bin/nvcc")]
+        )
         config["cuda_host_cxx"] = _executable(
             cuda_host or options.get("cuda_host_cxx") or options.get("cuda_host") or os.environ.get("CUDAHOSTCXX"),
-            ["g++-14", "g++"], [])
+            ["g++-14", "g++"],
+            [],
+        )
         config["versions"]["nvcc"] = _version(config["nvcc"])
         config["versions"]["cuda_host_cxx"] = _version(config["cuda_host_cxx"])
         cuda_root = Path(config["nvcc"]).parent.parent
-        override = cuda_runtime_dir if cuda_runtime_dir is not None else options.get(
-            "cuda_runtime_dir", options.get("cuda_library_dir"))
+        override = (
+            cuda_runtime_dir
+            if cuda_runtime_dir is not None
+            else options.get("cuda_runtime_dir", options.get("cuda_library_dir"))
+        )
         runtime_dir, discovery = _cuda_runtime_directory(cuda_root, config["cuda_host_cxx"], override)
         config["cuda_library_dir"] = str(runtime_dir)
         config["cuda_runtime_discovery"] = discovery
