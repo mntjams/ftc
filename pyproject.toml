@@ -42,7 +42,10 @@ markers = [
 target-version = "py312"
 line-length = 120
 fix = false
-# TODO - When I'm the sole dev on this repo, remove them (and thus format them)
+# Parent dirs of sources
+# (used when importing - e.g. `from compiler.ir` or `from fields`)
+src = [".", "containers"]
+# TODO - When I'm the sole dev on this repo, remove containers (and thus format it)
 extend-exclude = [
     "containers",
     "benchmarks"
