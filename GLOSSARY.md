@@ -11,7 +11,7 @@ code in place of the original, from the host, and the loop nests of the entry ru
 _Avoid_: kernel (a CUDA kernel is one device function that an **Entry** launches)
 
 **Helper**:
-A procedure of the same module that an **Entry** calls, directly or through other **Helpers**. It is never called in
+A routine of the same module that an **Entry** calls, directly or through other **Helpers**. It is never called in
 the generated code: **Inlining** puts its body in the **Entry**.
 _Avoid_: callee, subprocedure
 
@@ -31,6 +31,11 @@ _Avoid_: provenance (the runtime trace records of generated code), stack trace (
 A type as the Fortran source writes it, such as `integer`, `real(kind=8)` or `double precision`. Several type specs
 can mean one type: `real(8)`, `real*8` and `double precision` all mean a REAL of kind 8.
 _Avoid_: spelling
+
+**Scalar type**:
+The type the compiler gives a variable or a value after it reads the source.
+An array has a scalar type too: the type of one element.
+_Avoid_: compiler type
 
 ## Arrays of constant size
 
