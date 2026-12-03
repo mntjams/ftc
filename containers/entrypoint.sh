@@ -24,8 +24,9 @@ case "$1" in
             mkdir -p -- "$work"
             echo "Preparing resident Python and build tools in $environment"
             "${PYTHON}" -m venv "$environment"
+            "$environment/bin/python" -m pip install --disable-pip-version-check --upgrade "pip>=25.1"
             "$environment/bin/python" -m pip install --disable-pip-version-check \
-                -r "${WORKSPACE_ROOT}/requirements.txt" numpy==2.5.3 cmake==4.0.3 ninja==1.13.0
+                --group "${WORKSPACE_ROOT}/pyproject.toml:experiments"
             export PATH="$environment/bin:$PATH"
             PYTHON="$environment/bin/python"
         fi

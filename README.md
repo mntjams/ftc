@@ -10,7 +10,7 @@ git submodule update --init -- poisson-solver
 python -m venv .venv
 source .venv/bin/activate
 python -m pip install --upgrade "pip>=25.1"
-python -m pip install -r requirements.txt --group ./pyproject.toml:dev
+python -m pip install --group dev
 ```
 `ruff` is used as a formatter and linter and is run in a pre-commit hook.
 Activate it
@@ -61,7 +61,7 @@ benchmarks/        applications described for the resident build
 containers/        the ELMM comparison (native and resident) on GPU nodes: Docker, Apptainer, Slurm
 poisson-solver/    submodule: the device Poisson solver of ELMM's resident build
 run_on_node.sh     submits an ELMM comparison to a Slurm node (see containers/README.md)
-requirements.txt   Python dependencies
+pyproject.toml     Python dependencies and their versions, pytest and ruff settings
 ```
 
 ## Setup
@@ -71,10 +71,10 @@ git submodule update --init -- poisson-solver    # only for ELMM
 python -m venv .venv
 source .venv/bin/activate
 python -m pip install --upgrade "pip>=25.1"
-python -m pip install -r requirements.txt --group ./compiler/pyproject.toml:dev
+python -m pip install --group dev
 ```
 
-The compiler needs Python 3.11 or newer. Preparing an application needs GNU
+The compiler needs Python 3.12 or newer. Preparing an application needs GNU
 Fortran, which preprocesses the sources. Building it also needs:
 
 - a C++ compiler;

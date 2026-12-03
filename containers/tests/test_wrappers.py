@@ -219,7 +219,7 @@ def test_node_rejects_any_other_experiment_before_submission(sandbox):
 
 def test_native_resident_bootstraps_missing_tools_in_work_directory(sandbox):
     tmp, env, capture, _, invoke = sandbox
-    fake_workspace(sandbox)
+    workspace = fake_workspace(sandbox)
     python = tmp / "python"
     python.write_text(
         f"#!{sys.executable}\n"
@@ -236,9 +236,11 @@ def test_native_resident_bootstraps_missing_tools_in_work_directory(sandbox):
     result = invoke("entrypoint.sh", "resident", "--steps", "2")
     assert result.returncode == 0, result.stderr
     calls = [json.loads(line) for line in capture.read_text().splitlines()]
-    assert calls[0][:2] == ["-m", "pip"]
-    assert "numpy==2.5.3" in calls[0] and "cmake==4.0.3" in calls[0] and "ninja==1.13.0" in calls[0]
-    assert calls[1][-3:] == [str(CONTAINERS / "resident_comparison.py"), "--steps", "2"]
+    # The first call updates pip, which must know dependency groups for the second.
+    assert calls[0][:3] == ["-m", "pip", "install"] and calls[0][-2:] == ["--upgrade", "pip>=25.1"]
+    assert calls[1][:3] == ["-m", "pip", "install"]
+    assert values(calls[1], "--group") == [f"{workspace}/pyproject.toml:experiments"]
+    assert calls[2][-3:] == [str(CONTAINERS / "resident_comparison.py"), "--steps", "2"]
     assert (tmp / "work/resident-python/bin/python").exists()
 
 

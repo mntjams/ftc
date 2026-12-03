@@ -13,7 +13,7 @@ def test_apptainer_build_context_excludes_large_artifacts(tmp_path):
     (workspace / 'containers').mkdir(parents=True)
     shutil.copy2(source / 'build-apptainer.sh', workspace / 'containers/build-apptainer.sh')
     (workspace / 'containers/Apptainer.def').write_text('definition')
-    (workspace / 'requirements.txt').write_text('requirements')
+    (workspace / 'pyproject.toml').write_text('dependency groups')
     for name in ('compiler', 'benchmarks/elmm'):
         (workspace / name).mkdir(parents=True)
         (workspace / name / 'source.py').write_text('source')
@@ -37,5 +37,5 @@ def test_apptainer_build_context_excludes_large_artifacts(tmp_path):
     assert result.returncode == 0, result.stderr
     observed = json.loads(capture.read_text())
     assert observed['argv'] == ['build', str(output), 'containers/Apptainer.def']
-    assert set(observed['files']) == {'requirements.txt', 'containers/Apptainer.def',
+    assert set(observed['files']) == {'pyproject.toml', 'containers/Apptainer.def',
         'containers/build-apptainer.sh', 'compiler/source.py', 'benchmarks/elmm/source.py'}
