@@ -11,7 +11,7 @@ from dataclasses import dataclass, field, replace
 from functools import partial, reduce
 from math import prod
 from pathlib import Path
-from typing import Any, ClassVar, Generic, TypeGuard, TypeVar
+from typing import Any, ClassVar, TypeGuard
 
 from fparser.common.readfortran import FortranFileReader
 from fparser.two.Fortran2003 import Program
@@ -126,9 +126,6 @@ class _Routine:
     pure: bool = False
 
 
-_Element = TypeVar("_Element")
-
-
 def _heading(node: Base) -> Base:
     """The SUBROUTINE or FUNCTION statement of a subprogram."""
     return next(child for child in node.content if kind_of(child) in {"Subroutine_Stmt", "Function_Stmt"})
@@ -182,7 +179,7 @@ def _subscripts_bounded(node: object, iterator: str, bindings: Mapping[str, obje
 
 
 @dataclass(frozen=True)
-class _BoundedArray(Generic[_Element]):
+class _BoundedArray[Element]:
     """A Fortran array of constant bounds whose elements are known one by one."""
 
     # What the array is, as diagnostics name it.
@@ -191,13 +188,13 @@ class _BoundedArray(Generic[_Element]):
     name: str
     dtype: ScalarType
     bounds: tuple[tuple[int, int], ...]
-    elements: tuple[_Element, ...]
+    elements: tuple[Element, ...]
 
     @property
     def rank(self) -> int:
         return len(self.bounds)
 
-    def element(self, indices: Sequence[int], location: SourceLocation) -> _Element:
+    def element(self, indices: Sequence[int], location: SourceLocation) -> Element:
         """The element at constant subscripts, which must be within the bounds.
 
         A PARAMETER array has its elements only once its initializer has given them.

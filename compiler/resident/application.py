@@ -210,14 +210,13 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
+import tomllib
 from bisect import bisect_right
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Any, TypedDict, TypeVar
-
-import tomllib
 
 from compiler.resident.anchors import find_all_calls, find_routine_span, find_unique_span, strip_inline_comment
 from compiler.resident.build import NATIVE
@@ -450,7 +449,7 @@ def _string(table: Mapping[str, Any], key: str, where: str) -> str:
 _KINDS = {str: "a string", bool: "true or false", int: "a whole number"}
 
 
-def _optional(
+def _optional[_Value: (str, bool, int), _Default](
     table: Mapping[str, Any], key: str, kind: type[_Value], default: _Default, where: str
 ) -> _Value | _Default:
     """The value under a key, which is of ``kind``, or ``default`` where the key is absent."""
