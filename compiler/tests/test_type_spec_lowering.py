@@ -1,7 +1,18 @@
-"""What each Fortran type becomes in the three places where lowering reads a type.
+"""
+Lowering transforms Fortran types into their compiler representations.
+This happens in several places:
+    1. Variable declaration
+    integer :: x
 
-The three places are a declaration, the result type in a function's header, and the type of an array constructor.
-Each expected value is what the compiler does today, whether or not Fortran allows more.
+    2. Function return type
+    real(8) function foo(i)
+        ...
+    end function foo
+
+    3. Array constructor type
+    a(1:2) = [real(4) :: 1, 2]
+
+We test both success and failure of these transformations.
 """
 
 from collections.abc import Callable
@@ -56,7 +67,10 @@ NOT_A_REAL_KIND = Rejected(
 
 
 class Row(NamedTuple):
-    """A Fortran type spec, and what each place gives for it: a compiler type, or a rejection."""
+    """
+    A Fortran type spec, and what each place gives for it:
+    a scalar type, or a rejection.
+    """
 
     type_spec: str
     declaration: ScalarType | Rejected
@@ -110,22 +124,24 @@ TYPES = [
 
 
 class Source(NamedTuple):
-    """Fortran routines that use a type in one place, to be put in the test module."""
+    """Tested Fortran source code."""
 
+    # There may be multiple routines in the source
     routines: str
     # The line that writes the type; an error about the type points to it.
     type_line: str
 
 
 def write_declaration_source(type_spec: str) -> Source:
-    """Write an entry that declares a local scalar `x` of type `type_spec`.
+    """
+    Write an entry routine that declares a local scalar of type `type_spec`.
 
     For `real(8)`:
 
     subroutine entry(a)
-    real(8), intent(out) :: a(:)
-    real(8) :: x
-    a(1) = 1
+        real(8), intent(out) :: a(:)
+        real(8) :: x
+        a(1) = 1
     end subroutine entry
     """
     type_line = f"{type_spec} :: x"
@@ -136,34 +152,36 @@ def write_declaration_source(type_spec: str) -> Source:
         a(1) = 1
         end subroutine entry
         """)
+
     return Source(routines, type_line)
 
 
 def write_function_result_source(type_spec: str) -> Source:
-    """Write a helper `f` with its result type in its header.
+    """
+    Write a helper function with `type_spec` return type and
+    an entry routine calling the helper.
 
-    The source also has an entry that calls `f`, because lowering reads a
-    helper only when it inlines a call to it.
+    We need an entry routine because lowering reads a helper only
+    when it inlines a call to it.
 
     For `real(8)`:
 
     pure real(8) function f(i)
-    integer, intent(in) :: i
-    f = 1
+        integer, intent(in) :: i
+        f = 1
     end function f
     subroutine entry(a)
-    real(8), intent(out) :: a(:)
-    logical :: flag
-    a(1) = f(1)
+        real(8), intent(out) :: a(:)
+        logical :: flag
+        a(1) = f(1)
     end subroutine entry
     """
-    header = " ".join(
-        word for word in ("pure", type_spec, "function f(i)") if word
-    )
+    header = f"pure {type_spec} function f(i)"
     # Lowering rejects assigning a number to a LOGICAL or a LOGICAL to a number,
     # so a LOGICAL `f` is set to `.true.` and its result goes to `flag`.
     logical = type_spec.startswith("logical")
     value, target = (".true.", "flag") if logical else ("1", "a(1)")
+
     routines = dedent(f"""\
         {header}
         integer, intent(in) :: i
@@ -175,22 +193,21 @@ def write_function_result_source(type_spec: str) -> Source:
         {target} = f(1)
         end subroutine entry
         """)
+
     return Source(routines, header)
 
 
 def write_array_constructor_source(type_spec: str) -> Source:
-    """Write an entry that assigns a two-element array constructor of the type.
+    """
+    Write an entry routine that assigns a two-element array
+    constructed with `type_spec` array constructor.
 
     For `real(4)`:
 
     subroutine entry(a)
-    real(8), intent(out) :: a(:)
-    a(1:2) = [real(4) :: 1, 2]
+        real(8), intent(out) :: a(:)
+        a(1:2) = [real(4) :: 1, 2]
     end subroutine entry
-
-    `a` is REAL(8) whatever the constructor's type; Fortran converts each
-    element again when it is assigned to `a`. An INTEGER constructor gets REAL
-    elements instead: `[integer :: 1.5, 2.5]`.
     """
     # Fortran names a derived type in a constructor as `[pair :: ...]`,
     # without TYPE( ).
@@ -199,9 +216,10 @@ def write_array_constructor_source(type_spec: str) -> Source:
         if type_spec.startswith("type(")
         else type_spec
     )
+
     # The elements must not already have the constructor's type. Otherwise the
-    # row passes even when lowering ignores the type the constructor names,
-    # because an untyped `[1, 2]` takes its type from its elements: INTEGER.
+    # row passes even when lowering ignores the type the constructor names.
+    # Therefore we assign real values if the `type_spec` is integer.
     elements = "1.5, 2.5" if type_spec.startswith("integer") else "1, 2"
     type_line = f"a(1:2) = [{constructor_type_spec} :: {elements}]"
     routines = dedent(f"""\
@@ -210,11 +228,12 @@ def write_array_constructor_source(type_spec: str) -> Source:
         {type_line}
         end subroutine entry
         """)
+
     return Source(routines, type_line)
 
 
 def find_symbol_type(function: FunctionIR, name: str) -> ScalarType:
-    """Find the compiler type of the symbol `name` in the lowered entry.
+    """Find the scalar type of the symbol `name` in the lowered entry.
 
     For example, if the entry declares `real(8) :: x`, the type of `x` is REAL.
     """
@@ -224,21 +243,11 @@ def find_symbol_type(function: FunctionIR, name: str) -> ScalarType:
 
 
 def find_first_assigned_value_type(function: FunctionIR) -> ScalarType:
-    """Find the compiler type of the value the entry's first statement assigns.
+    """
+    Find the scalar type of the value the entry's first statement assigns.
 
     For an array constructor, that is the type the constructor gives its
-    elements. Lowering does not keep the constructor. It turns it into one value
-    per element, each converted to the type the constructor names. With names
-    shortened, `a(1:2) = [real(4) :: 1, 2]` lowers to:
-
-    snapshot_1 = real(1, 4)
-    snapshot_2 = real(2, 4)
-    a(1) = snapshot_1
-    a(2) = snapshot_2
-
-    The first value, `real(1, 4)`, has the compiler type REAL32. For
-    `[integer :: 1.5, 2.5]`, the first value would be `int(1.5)`, which has the
-    compiler type INTEGER.
+    elements.
     """
     first = function.body.statements[0]
     # If lowering no longer starts with the first element's assignment,
@@ -251,14 +260,17 @@ def find_first_assigned_value_type(function: FunctionIR) -> ScalarType:
 class Place:
     """One place where lowering reads a type."""
 
-    # Names the place in the test ids, such as "declaration".
+    # E.g. "declaration".
     name: str
+
     # Reads, from a row of TYPES, the result expected in this place.
     get_expected: Callable[[Row], ScalarType | Rejected]
+
     # Writes Fortran that uses a type spec in this place.
     write_source: Callable[[str], Source]
-    # Finds, in the lowered entry, the compiler type that this place gave.
-    find_compiler_type: Callable[[FunctionIR], ScalarType]
+
+    # Finds, in the lowered entry, the scalar type that this place gave.
+    find_scalar_type: Callable[[FunctionIR], ScalarType]
 
     def __str__(self) -> str:
         return self.name
@@ -268,29 +280,31 @@ DECLARATION = Place(
     name="declaration",
     get_expected=lambda row: row.declaration,
     write_source=write_declaration_source,
-    find_compiler_type=lambda function: find_symbol_type(function, "x"),
+    find_scalar_type=lambda function: find_symbol_type(function, "x"),
 )
 # Lowering inlines `f` into the entry; its result becomes a symbol named `f`.
 FUNCTION_RESULT = Place(
     name="function_result",
     get_expected=lambda row: row.function_result,
     write_source=write_function_result_source,
-    find_compiler_type=lambda function: find_symbol_type(function, "f"),
+    find_scalar_type=lambda function: find_symbol_type(function, "f"),
 )
 ARRAY_CONSTRUCTOR = Place(
     name="array_constructor",
     get_expected=lambda row: row.array_constructor,
     write_source=write_array_constructor_source,
-    find_compiler_type=find_first_assigned_value_type,
+    find_scalar_type=find_first_assigned_value_type,
 )
 PLACES = (DECLARATION, FUNCTION_RESULT, ARRAY_CONSTRUCTOR)
 
 
 def make_cases_expecting(outcome: type) -> list:
-    """Make the test cases whose expected result is an instance of `outcome`.
+    """
+    Make the test cases whose expected result is an instance of `outcome`.
 
     For `ScalarType`, one case is `real(8)` in a declaration, which expects
-    REAL. Its id is `declaration-real(8)`.
+    REAL.
+    Its id is `declaration-real(8)`.
     """
     return [
         pytest.param(
@@ -308,12 +322,12 @@ def make_cases_expecting(outcome: type) -> list:
 @pytest.mark.parametrize(
     ("place", "type_spec", "expected"), make_cases_expecting(ScalarType)
 )
-def test_accepted_type_gives_expected_compiler_type(
+def test_accepted_type_gives_expected_scalar_type(
     tmp_path: Path, place: Place, type_spec: str, expected: ScalarType
 ) -> None:
     source = place.write_source(type_spec)
     assert (
-        place.find_compiler_type(
+        place.find_scalar_type(
             lower_file(source_file(tmp_path, source.routines), "entry")
         )
         is expected
@@ -326,7 +340,8 @@ def test_accepted_type_gives_expected_compiler_type(
         # Unpacks rejected combinations
         *make_cases_expecting(Rejected),
         # Add another param:
-        # A function header with no type, and no declaration of the result in the body
+        # A function header with no type,
+        # and no declaration of the result in the body
         pytest.param(
             FUNCTION_RESULT,
             "",
