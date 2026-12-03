@@ -20,10 +20,9 @@ import re
 import shutil
 import subprocess
 import time
+import tomllib
 from collections.abc import Iterator, Sequence
 from pathlib import Path
-
-import tomllib
 
 ATTEMPTS = 5
 # Seconds to wait before each further attempt of a fetch.

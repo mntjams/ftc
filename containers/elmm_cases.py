@@ -6,7 +6,6 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, Protocol, TypeVar
 
-
 HERE = Path(__file__).resolve().parent
 CASE_NAMES = ("channel-simple", "channel")
 

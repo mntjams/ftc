@@ -1,10 +1,10 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
-from pathlib import Path
 import re
 import shutil
+from collections.abc import Sequence
+from pathlib import Path
 from typing import Any, Protocol
 
 

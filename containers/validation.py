@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from array import array
-from collections.abc import Mapping, Sequence
 import math
-from pathlib import Path
 import re
 import sys
+from array import array
+from collections.abc import Mapping, Sequence
+from pathlib import Path
 from typing import Any, TypeAlias, TypedDict
 
 # A legacy VTK file: its dimensions, and the values of its coordinates and fields, by name.

@@ -1,10 +1,10 @@
 """Full application dumps must retain precision, shape and original bounds."""
 
-import numpy as np
-import pytest
-
 import sys
 from pathlib import Path
+
+import numpy as np
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from fields import compare_fields, fields

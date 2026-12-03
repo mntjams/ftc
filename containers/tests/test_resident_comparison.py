@@ -3,11 +3,11 @@
 import argparse
 import importlib.util
 import json
-from array import array
-from pathlib import Path
 import subprocess
 import sys
 import tomllib
+from array import array
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -489,8 +489,8 @@ def test_resident_accepts_single_precision_and_rejects_invalid_grid(tmp_path, mo
 
 
 def test_doctor_checks_explicit_fortran_not_ambient_fc(monkeypatch):
-    import workflow
     import gpu_toolchain
+    import workflow
 
     monkeypatch.setenv("FC", "missing-ambient-compiler")
     monkeypatch.setattr(workflow, "selected_gpu", lambda _requested: {"uuid": "GPU-id", "compute_capability": "8.6"})

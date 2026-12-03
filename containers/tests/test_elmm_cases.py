@@ -1,7 +1,7 @@
 """Check case selection and the outputs every run is compared on."""
 
-from pathlib import Path
 import sys
+from pathlib import Path
 
 import pytest
 
