@@ -12,15 +12,22 @@ source .venv/bin/activate
 python -m pip install --upgrade "pip>=25.1"
 python -m pip install --group dev
 ```
-`ruff` is used as a formatter and linter and is run in a pre-commit hook.
-Activate it
+Two git hooks check the code.
+The pre-commit hook runs `ruff`, the formatter and linter.
+The pre-push hook runs the tests.
+Activate both
 ```bash
 git config core.hooksPath scripts
 ```
-If you wish to skip the hook for the current commit (not recommended), use
+Tests may not run in their entirety if the current machine doesn't satisfy requirements for their execution.
+For example, CUDA tests won't run on a machine without `nvcc`.
+If you wish to skip a hook for the current commit or push (not recommended), use
 ```bash
 git commit --no-verify
+git push --no-verify
 ```
+The pre-push hook tests the files in your working folder, and warns you when they may differ from the commits you push.
+(e.g. when pushing to branch b1 while on branch b2)
 
 To invoke the linter and formatter manually use
 ```bash
@@ -28,9 +35,9 @@ python -m ruff check .
 python -m ruff format --check .
 ```
 
-Test the compiler with
+Run all tests with
 ```bash
-python -m pytest compiler/tests -n auto
+python -m pytest -n auto
 ```
 
 Below follows the old top-level README.
