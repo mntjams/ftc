@@ -25,6 +25,8 @@ markers = ["native: requires native Fortran and C++ compilers", "cuda: requires 
 target-version = "py310"
 line-length = 120
 fix = false
+# TODO - When I'm the sole dev on this repo, remove them (and thus format them)
+extend-exclude = ["containers", "benchmarks"]
 
 [tool.ruff.lint]
 # Keep formatting in the formatter; lint for errors, imports, modern Python,
