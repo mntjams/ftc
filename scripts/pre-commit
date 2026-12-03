@@ -1,7 +1,5 @@
 #!/bin/sh
 # Stops a commit when ruff finds a lint error or an unformatted file.
-# Enable it once per clone with `git config core.hooksPath scripts`;
-# `git commit --no-verify` skips it.
 
 root=$(git rev-parse --show-toplevel) || exit 1
 python="$root/.venv/bin/python"
