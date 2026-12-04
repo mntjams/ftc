@@ -11,7 +11,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from io import StringIO
 from pathlib import Path
-from typing import Any, ClassVar, TypeGuard
+from typing import Any, ClassVar, NamedTuple, TypeGuard
 
 from fparser.common.readfortran import FortranFileReader
 from fparser.two.Fortran2003 import Program
@@ -301,6 +301,16 @@ class _Call:
             f"{self.caller.name} at {self.path}:{self.line}"
             f" -> {self.helper_name}"
         )
+
+
+class _IteratorValues(NamedTuple):
+    """The values that the iterator of an unrolled loop takes."""
+
+    # One value per iteration, such as 1, 2 and 3 for `do k = 1, 3`.
+    iterations: list[int | Expr]
+
+    # The value the iterator has after the loop, such as 4 for `do k = 1, 3`.
+    after_loop: int | Expr
 
 
 @dataclass(frozen=True)
@@ -1769,16 +1779,14 @@ class _Lowerer:
         step: Expr | int,
         frame: _Frame,
         location: SourceLocation,
-    ) -> list[int | Expr]:
+    ) -> _IteratorValues:
         """
         List the values that the iterator of an unrolled loop takes.
 
-        The last value is the one the iterator has after the loop.
-
-        For `do k = 1, 3`: 1, 2, 3 and 4.
+        For `do k = 1, 3`: 1, 2 and 3, and 4 after the loop.
 
         For `do ii = i - 1, i + 1` inside a loop over `i`:
-        `i - 1`, `i - 1 + 1`, `i - 1 + 2` and `i - 1 + 3`.
+        `i - 1`, `i - 1 + 1` and `i - 1 + 2`, and `i - 1 + 3` after the loop.
 
         The iterations count towards the limit on all unrolled iterations of
         the entry. `frame` is the one outside the loop.
@@ -1827,21 +1835,25 @@ class _Lowerer:
         # For `do ii = i - 1, i + 1`, it checks only the distance from `i`.
         integer_literal(str(start + trip_count * stride), location)
 
-        distances = [ordinal * stride for ordinal in range(trip_count + 1)]
-        if not is_relative:
-            return [start + distance for distance in distances]
-        return [
-            lower,
-            *(
-                Binary("+", lower, Literal(str(distance), ScalarType.INTEGER))
-                for distance in distances[1:]
-            ),
-        ]
+        values: list[int | Expr] = []
+        for ordinal in range(trip_count + 1):
+            distance = ordinal * stride
+            if not is_relative:
+                values.append(start + distance)
+            elif ordinal == 0:
+                values.append(lower)
+            else:
+                values.append(
+                    Binary(
+                        "+", lower, Literal(str(distance), ScalarType.INTEGER)
+                    )
+                )
+        return _IteratorValues(iterations=values[:-1], after_loop=values[-1])
 
     def lower_unrolled_loop(
         self,
         iterator: Symbol,
-        values: Sequence[int | Expr],
+        values: _IteratorValues,
         body_nodes: Sequence[Base],
         body_frame: _Frame,
         location: SourceLocation,
@@ -1850,8 +1862,6 @@ class _Lowerer:
         Write out a loop that indexes a private or constant array.
 
         The body is written once per iteration.
-
-        `values` come from `list_iterator_values`.
 
         For a private array `w`, whose element `w(1)` is the scalar `w_0`:
 
@@ -1867,12 +1877,10 @@ class _Lowerer:
         w_1 = a(2)
         k = 3
         """
-        *iteration_values, value_after_loop = values
-
         statements: list[Statement] = []
         previous_values = dict(self.unrolled_values)
         try:
-            for value in iteration_values:
+            for value in values.iterations:
                 statements.append(
                     self.assign_iterator(iterator, value, location)
                 )
@@ -1885,7 +1893,7 @@ class _Lowerer:
             self.unrolled_values = previous_values
 
         statements.append(
-            self.assign_iterator(iterator, value_after_loop, location)
+            self.assign_iterator(iterator, values.after_loop, location)
         )
         return statements
 
@@ -1893,7 +1901,7 @@ class _Lowerer:
     def assign_iterator(
         iterator: Symbol, value: int | Expr, location: SourceLocation
     ) -> Assignment:
-        """Assign a value from `list_iterator_values`, such as `k = 2`."""
+        """Assign a value to the iterator of a loop, such as `k = 2`."""
         if isinstance(value, int):
             value = Literal(str(value), ScalarType.INTEGER)
         return Assignment(Reference(iterator), value, location)
