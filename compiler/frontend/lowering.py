@@ -1216,13 +1216,17 @@ class _Lowerer:
             )
 
         self.inline_calls += 1
-        bindings: dict[str, _Storage] = dict(dummy_argument_bindings)
+
         declarations = {
             declaration.name: declaration
             for declaration in routine.declarations
         }
+        outer_bindings: Mapping[str, _Storage] = {}
+
+        # A routine written inside another one also sees the names of the outer
+        # routine, except those that it declares itself.
         if routine.parent is not None:
-            host = next(
+            outer_frame = next(
                 (
                     active_frame
                     for active_frame in reversed(self.active_frames)
@@ -1230,37 +1234,30 @@ class _Lowerer:
                 ),
                 None,
             )
-            if host is None:
+            if outer_frame is None:
                 raise CompilationError(
                     "internal helper requires its lexical host activation",
                     routine.location,
                 )
-            bindings = {**host.bindings, **bindings}
+
+            outer_bindings = outer_frame.bindings
             declarations = {
                 **{
                     name: replace(value, intent="in") if routine.pure else value
-                    for name, value in host.declarations.items()
+                    for name, value in outer_frame.declarations.items()
                 },
                 **declarations,
             }
-        for declaration in routine.declarations:
-            if declaration.name not in dummy_argument_bindings:
-                if declaration.constant and declaration.rank:
-                    bindings[declaration.name] = _ConstantArray(
-                        declaration.name,
-                        declaration.dtype,
-                        declaration.bounds,
-                        (),
-                    )
-                elif declaration.bounds:
-                    bindings[declaration.name] = self.private_array(declaration)
-                else:
-                    bindings[declaration.name] = self.new_symbol(declaration)
-        previous_kinds = self.active_kinds
-        self.active_kinds = routine.kinds
-        # Constant arrays have no elements yet.
-        # They are added to `bindings` below, and the frame sees them
-        # because it holds the same dict, not a copy.
+
+        bindings = {
+            **outer_bindings,
+            **dummy_argument_bindings,
+            **self.create_local_storage(routine, dummy_argument_bindings),
+        }
+
+        # The constant arrays in `bindings` have no elements yet.
+        # `lower_initializers` adds them, and the frame sees them because it
+        # holds the same dict, not a copy.
         frame = _Frame(
             routine=routine,
             declarations=declarations,
@@ -1268,86 +1265,167 @@ class _Lowerer:
             inlined_through_chain=inlined_through_chain,
             active_iterators=active_iterators,
         )
+
+        previous_kinds = self.active_kinds
+        self.active_kinds = routine.kinds
         self.active_frames.append(frame)
         try:
-            initializers: list[Statement] = []
-            for declaration in routine.declarations:
-                if declaration.initializer is not None:
-                    previous_constant = self.constant_initialization
-                    self.constant_initialization = declaration.constant
-                    try:
-                        value, prelude = self.evaluated(
-                            declaration.initializer,
-                            bindings,
-                            declaration.location,
-                        )
-                    finally:
-                        self.constant_initialization = previous_constant
-                    if declaration.rank:
-                        constant = bindings[declaration.name]
-                        count = max(
-                            0,
-                            declaration.bounds[0][1]
-                            - declaration.bounds[0][0]
-                            + 1,
-                        )
-                        values = (
-                            value.elements
-                            if isinstance(value, _FixedVector)
-                            else (value,) * count
-                        )
-                        if len(values) != count:
-                            raise CompilationError(
-                                "PARAMETER vector initializer extent differs from its declaration",
-                                declaration.location,
-                            )
-                        constant_symbols = {
-                            bindings[name]
-                            for name, item in declarations.items()
-                            if item.constant
-                            and isinstance(bindings.get(name), Symbol)
-                        }
-                        if prelude or any(
-                            isinstance(item, (ArrayAccess, Size))
-                            or isinstance(item, Reference)
-                            and item.symbol not in constant_symbols
-                            for expression in values
-                            for item in walk_expr(expression)
-                        ):
-                            raise CompilationError(
-                                "PARAMETER vector requires immutable constant expressions",
-                                declaration.location,
-                            )
-                        bindings[declaration.name] = replace(
-                            constant,
-                            elements=tuple(
-                                self.convert(
-                                    expression,
-                                    declaration.dtype,
-                                    declaration.location,
-                                )
-                                for expression in values
-                            ),
-                        )
-                        continue
-                    if isinstance(value, _FixedVector):
-                        raise CompilationError(
-                            "scalar PARAMETER initializer requires a scalar expression",
-                            declaration.location,
-                        )
-                    initializers.extend(prelude)
-                    initializers.append(
-                        Assignment(
-                            Reference(bindings[declaration.name]),
-                            value,
-                            declaration.location,
-                        )
-                    )
+            initializers = self.lower_initializers(
+                routine, declarations, bindings
+            )
             body = self.lower_statements(routine.execution, frame)
-            return Block(tuple(initializers) + body.statements)
+            return Block((*initializers, *body.statements))
         finally:
             self.active_frames.pop()
             self.active_kinds = previous_kinds
+
+    def create_local_storage(
+        self,
+        routine: _Routine,
+        dummy_argument_bindings: Mapping[str, _Storage],
+    ) -> dict[str, _Storage]:
+        """
+        Create the storage of the variables that a routine declares itself.
+
+        These are the declared names that are not in `dummy_argument_bindings`.
+
+        A constant array has no elements yet, see `lower_initializers`.
+        """
+        storage: dict[str, _Storage] = {}
+        for declaration in routine.declarations:
+            if declaration.name in dummy_argument_bindings:
+                continue
+
+            if declaration.constant and declaration.rank:
+                storage[declaration.name] = _ConstantArray(
+                    declaration.name,
+                    declaration.dtype,
+                    declaration.bounds,
+                    elements=(),
+                )
+            elif declaration.bounds:
+                storage[declaration.name] = self.private_array(declaration)
+            else:
+                storage[declaration.name] = self.new_symbol(declaration)
+        return storage
+
+    def lower_initializers(
+        self,
+        routine: _Routine,
+        declarations: Mapping[str, _Declaration],
+        bindings: dict[str, _Storage],
+    ) -> list[Statement]:
+        """
+        Lower the initial values in a routine's declarations, top to bottom.
+
+        For a scalar, returns an assignment, which comes before the routine's
+        statements. For `real(8), parameter :: h = 0.5d0`:
+
+        h = 0.5d0
+
+        For a constant array, returns nothing. It fills the array instead: it
+        puts the array with its elements in `bindings`.
+
+        `declarations` and `bindings` hold all names that the routine sees.
+        """
+        statements: list[Statement] = []
+        for declaration in routine.declarations:
+            if declaration.initializer is None:
+                continue
+
+            storage = bindings[declaration.name]
+            if isinstance(storage, _ConstantArray):
+                elements = self.evaluate_constant_array(
+                    declaration, declarations, bindings
+                )
+                bindings[declaration.name] = replace(storage, elements=elements)
+                continue
+
+            value, prelude = self.evaluate_initializer(declaration, bindings)
+            if isinstance(value, _FixedVector):
+                raise CompilationError(
+                    "scalar PARAMETER initializer requires a scalar expression",
+                    declaration.location,
+                )
+
+            statements.extend(prelude)
+            statements.append(
+                Assignment(Reference(storage), value, declaration.location)
+            )
+        return statements
+
+    def evaluate_constant_array(
+        self,
+        declaration: _Declaration,
+        declarations: Mapping[str, _Declaration],
+        bindings: Mapping[str, _Storage],
+    ) -> tuple[Expr, ...]:
+        """
+        Compute the elements of one constant array.
+
+        For `real(8), parameter :: c(2) = (/ 0.5d0, 2.0d0 /)`, they are `0.5d0`
+        and `2.0d0`.
+        For `real(8), parameter :: c(2) = 0.5d0`, both are `0.5d0`.
+
+        The initial value can use a constant array that is declared above this
+        one, because `bindings` already holds its elements.
+        """
+        value, prelude = self.evaluate_initializer(declaration, bindings)
+
+        lower, upper = declaration.bounds[0]
+        count = max(0, upper - lower + 1)
+        values = (
+            value.elements
+            if isinstance(value, _FixedVector)
+            else (value,) * count
+        )
+        if len(values) != count:
+            raise CompilationError(
+                "PARAMETER vector initializer extent differs from its declaration",
+                declaration.location,
+            )
+
+        # The only variables that an element may use are scalar constants, such
+        # as `h` in `real(8), parameter :: c(2) = (/ h, 2 * h /)`.
+        constant_symbols = {
+            bindings[name]
+            for name, item in declarations.items()
+            if item.constant and isinstance(bindings.get(name), Symbol)
+        }
+        if prelude or any(
+            isinstance(item, (ArrayAccess, Size))
+            or isinstance(item, Reference)
+            and item.symbol not in constant_symbols
+            for expression in values
+            for item in walk_expr(expression)
+        ):
+            raise CompilationError(
+                "PARAMETER vector requires immutable constant expressions",
+                declaration.location,
+            )
+
+        return tuple(
+            self.convert(expression, declaration.dtype, declaration.location)
+            for expression in values
+        )
+
+    def evaluate_initializer(
+        self, declaration: _Declaration, bindings: Mapping[str, _Storage]
+    ) -> tuple[_Value, tuple[Statement, ...]]:
+        """
+        Evaluate the initial value in a declaration, such as `0.5d0` in
+        `real(8), parameter :: h = 0.5d0`.
+
+        Also returns the statements that compute it.
+        """
+        previous_constant = self.constant_initialization
+        self.constant_initialization = declaration.constant
+        try:
+            return self.evaluated(
+                declaration.initializer, bindings, declaration.location
+            )
+        finally:
+            self.constant_initialization = previous_constant
 
     def evaluated(
         self,
