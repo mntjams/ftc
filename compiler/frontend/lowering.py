@@ -1150,47 +1150,76 @@ class _Lowerer:
 
     def lower_entry(self, routine: _Routine) -> FunctionIR:
         """Lower an entry, with the helpers that it calls inlined."""
-        if routine.result is not None or routine.parent is not None:
-            raise CompilationError(
-                "entries must be module subroutines", routine.location
-            )
-        declarations = {
-            declaration.name: declaration
-            for declaration in routine.declarations
-        }
-        if any(declarations[name].bounds for name in routine.arguments):
-            raise CompilationError(
-                "entry arrays must have assumed shape ':' in every dimension",
-                routine.location,
-            )
-        if any(
-            not declarations[name].rank and declarations[name].intent != "in"
-            for name in routine.arguments
-        ):
-            raise CompilationError(
-                "writable scalar entry dummy arguments are unsupported",
-                routine.location,
-            )
-        bindings = {
-            name: self.new_symbol(declarations[name], parameter=True)
-            for name in routine.arguments
-        }
-        parameters = tuple(bindings[name] for name in routine.arguments)
+        self.check_entry(routine)
+
+        dummy_argument_symbols = self.create_dummy_argument_symbols(routine)
         body = self.lower_routine_body(
             routine,
-            dummy_argument_bindings=bindings,
+            dummy_argument_bindings=dummy_argument_symbols,
             inlined_through_chain=(),
             active_iterators=frozenset(),
         )
+
         return FunctionIR(
             routine.name,
             routine.module,
-            parameters,
+            tuple(dummy_argument_symbols.values()),
             tuple(self.symbols),
             body,
             self.path,
             requires_numerical_environment=self.requires_numerical_environment,
         )
+
+    @staticmethod
+    def check_entry(routine: _Routine) -> None:
+        """
+        Check that a routine can be an entry.
+
+        It must be a module subroutine. Its array dummy arguments must have
+        assumed shape, such as `a(:)`, and it must not change its scalar ones.
+        """
+        if routine.result is not None or routine.parent is not None:
+            raise CompilationError(
+                "entries must be module subroutines", routine.location
+            )
+
+        dummy_arguments = [
+            declaration
+            for declaration in routine.declarations
+            if declaration.name in routine.arguments
+        ]
+        if any(declaration.bounds for declaration in dummy_arguments):
+            raise CompilationError(
+                "entry arrays must have assumed shape ':' in every dimension",
+                routine.location,
+            )
+
+        if any(
+            not declaration.rank and declaration.intent != "in"
+            for declaration in dummy_arguments
+        ):
+            raise CompilationError(
+                "writable scalar entry dummy arguments are unsupported",
+                routine.location,
+            )
+
+    def create_dummy_argument_symbols(
+        self, routine: _Routine
+    ) -> dict[str, Symbol]:
+        """
+        Create one symbol for each dummy argument of an entry.
+
+        They are in the order of the header, such as `a`, `n` for
+        `subroutine entry(a, n)`.
+        """
+        declarations = {
+            declaration.name: declaration
+            for declaration in routine.declarations
+        }
+        return {
+            name: self.new_symbol(declarations[name], parameter=True)
+            for name in routine.arguments
+        }
 
     def lower_routine_body(
         self,
