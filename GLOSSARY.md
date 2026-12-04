@@ -15,6 +15,12 @@ A routine of the same module that an **Entry** calls, directly or through other 
 the generated code: **Inlining** puts its body in the **Entry**.
 _Avoid_: subprocedure
 
+**Routine key**:
+What identifies a routine: the name of its module and its own name, both in lower case, such as `flow` and `outer`.
+A routine written inside another one has the outer routine's name in front, such as `outer::scale`. This keeps it
+apart from a routine `scale` written directly in the module. Fortran allows only one such level.
+_Avoid_: routine name (the name alone, which two routines can share), routine ID
+
 **Inlining**:
 Replacing a call to a **Helper** with the helper's statements. Inside them, each argument name of the helper means
 the caller's own variable, not a copy of it, except where **Copy-back** applies.
