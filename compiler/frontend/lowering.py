@@ -1344,88 +1344,14 @@ class _Lowerer:
             location = self.location(node, frame.inlined_through_chain)
             if kind == "Assignment_Stmt":
                 statements.extend(self.lower_assignment(node, frame, location))
-            elif kind in {"If_Stmt", "If_Construct"}:
-
-                def lower_branch(children: Iterable[Base]) -> Block:
-                    return self.block(tuple(children), frame)
-
-                if kind == "If_Stmt":
-                    condition, prelude = self.evaluated(
-                        node.items[0], frame.bindings, location
-                    )
-                    then_body = lower_branch((node.items[1],))
-                    else_body = Block(())
-                else:
-                    branches: list[tuple[Base, Block]] = []
-                    children: list[Base] = []
-                    branch_nodes = list(node.content)
-                    # fparser can attach a preceding ordinary comment to the
-                    # construct. It is not the IF header or an executable arm.
-                    while (
-                        branch_nodes
-                        and type(branch_nodes[0]).__name__ == "Comment"
-                    ):
-                        lower_branch((branch_nodes.pop(0),))
-                    if (
-                        not branch_nodes
-                        or type(branch_nodes[0]).__name__ != "If_Then_Stmt"
-                    ):
-                        raise CompilationError(
-                            "IF construct has no original header", location
-                        )
-                    header = branch_nodes[0]
-                    for child in branch_nodes[1:]:
-                        child_kind = type(child).__name__
-                        if child_kind in {
-                            "Else_If_Stmt",
-                            "Else_Stmt",
-                            "End_If_Stmt",
-                        }:
-                            branches.append((header, lower_branch(children)))
-                            header, children = child, []
-                        else:
-                            children.append(child)
-                    else_body = Block(())
-                    for header, branch_body in reversed(branches):
-                        if type(header).__name__ == "Else_Stmt":
-                            else_body = branch_body
-                            continue
-                        branch_location = self.location(
-                            header, frame.inlined_through_chain
-                        )
-                        condition, prelude = self.evaluated(
-                            header.items[0], frame.bindings, branch_location
-                        )
-                        if (
-                            isinstance(condition, _FixedVector)
-                            or self.dtype(condition) is not ScalarType.LOGICAL
-                        ):
-                            raise CompilationError(
-                                "IF condition must be LOGICAL", branch_location
-                            )
-                        then_body = branch_body
-                        else_body = Block(
-                            prelude
-                            + (
-                                If(
-                                    condition,
-                                    then_body,
-                                    else_body,
-                                    branch_location,
-                                ),
-                            )
-                        )
-                    statements.extend(else_body.statements)
-                    continue
-                if (
-                    isinstance(condition, _FixedVector)
-                    or self.dtype(condition) is not ScalarType.LOGICAL
-                ):
-                    raise CompilationError(
-                        "IF condition must be LOGICAL", location
-                    )
-                statements.extend(prelude)
-                statements.append(If(condition, then_body, else_body, location))
+            elif kind == "If_Stmt":
+                statements.extend(
+                    self.lower_if_statement(node, frame, location)
+                )
+            elif kind == "If_Construct":
+                statements.extend(
+                    self.lower_if_construct(node, frame, location)
+                )
             elif kind == "Block_Nonlabel_Do_Construct":
                 loop_nodes = [
                     child
@@ -1794,6 +1720,117 @@ class _Lowerer:
             for target, expression in zip(targets, saved, strict=True)
         )
         return statements
+
+    def lower_if_statement(
+        self, node: Base, frame: _Frame, location: SourceLocation
+    ) -> list[Statement]:
+        """Lower a one-line IF, such as `if (x > 0) y = x`."""
+        condition, prelude = self.evaluated(
+            node.items[0], frame.bindings, location
+        )
+        then_body = self.block((node.items[1],), frame)
+        return self.build_if(condition, prelude, then_body, Block(()), location)
+
+    def lower_if_construct(
+        self, node: Base, frame: _Frame, location: SourceLocation
+    ) -> list[Statement]:
+        """
+        Lower an IF construct, which ends with `end if`.
+
+        An ELSE IF becomes an IF inside the else branch of the IF before it.
+
+        For example:
+
+        if (p) then
+            x = 1
+        else if (q) then
+            x = 2
+        else
+            x = 3
+        end if
+
+        becomes:
+
+        if (p) then
+            x = 1
+        else
+            if (q) then
+                x = 2
+            else
+                x = 3
+            end if
+        end if
+        """
+        # The first node can be a comment that stands before the construct.
+        children = [
+            child for child in node.content if type(child).__name__ != "Comment"
+        ]
+        if not children or type(children[0]).__name__ != "If_Then_Stmt":
+            raise CompilationError(
+                "IF construct has no original header", location
+            )
+
+        # Lower the statements of each branch.
+        # A header is the line that starts a branch, such as `else if (q) then`.
+        branches: list[tuple[Base, Block]] = []
+        header = children[0]
+        branch_nodes: list[Base] = []
+        for child in children[1:]:
+            if type(child).__name__ in {
+                "Else_If_Stmt",
+                "Else_Stmt",
+                "End_If_Stmt",
+            }:
+                branches.append((header, self.block(branch_nodes, frame)))
+                header, branch_nodes = child, []
+            else:
+                branch_nodes.append(child)
+
+        # Nest the branches, the last one first,
+        # because each IF holds the branches after it.
+        # The conditions are lowered only here, so the temporaries of a later
+        # condition are numbered before those of an earlier one.
+        statements: list[Statement] = []
+        for header, body in reversed(branches):
+            if type(header).__name__ == "Else_Stmt":
+                statements = list(body.statements)
+            else:
+                header_location = self.location(
+                    header, frame.inlined_through_chain
+                )
+                condition, prelude = self.evaluated(
+                    header.items[0], frame.bindings, header_location
+                )
+                statements = self.build_if(
+                    condition,
+                    prelude,
+                    body,
+                    Block(tuple(statements)),
+                    header_location,
+                )
+        return statements
+
+    def build_if(
+        self,
+        condition: _Value,
+        prelude: tuple[Statement, ...],
+        then_body: Block,
+        else_body: Block,
+        location: SourceLocation,
+    ) -> list[Statement]:
+        """
+        Build an IF from its lowered parts, after checking its condition.
+
+        `prelude` holds the statements that compute the condition, such as
+        those of the helper `f` in `if (f(x) > 0)`. They come before the IF.
+        """
+        if (
+            isinstance(condition, _FixedVector)
+            or self.dtype(condition) is not ScalarType.LOGICAL
+        ):
+            raise CompilationError("IF condition must be LOGICAL", location)
+
+        return [*prelude, If(condition, then_body, else_body, location)]
 
     def call_key(self, name: str, routine: _Routine) -> tuple[str, str] | None:
         scope: tuple[str, str] | None = routine.key
