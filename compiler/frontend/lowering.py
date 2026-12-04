@@ -1177,13 +1177,10 @@ class _Lowerer:
         }
         parameters = tuple(bindings[name] for name in routine.arguments)
         body = self.lower_routine_body(
-            _Frame(
-                routine=routine,
-                bindings=bindings,
-                declarations=declarations,
-                inlined_through_chain=(),
-                active_iterators=frozenset(),
-            )
+            routine,
+            dummy_argument_bindings=bindings,
+            inlined_through_chain=(),
+            active_iterators=frozenset(),
         )
         return FunctionIR(
             routine.name,
@@ -1195,17 +1192,23 @@ class _Lowerer:
             requires_numerical_environment=self.requires_numerical_environment,
         )
 
-    def lower_routine_body(self, frame: _Frame) -> Block:
+    def lower_routine_body(
+        self,
+        routine: _Routine,
+        dummy_argument_bindings: Mapping[str, _Storage],
+        inlined_through_chain: tuple[_Call, ...],
+        active_iterators: frozenset[Symbol],
+    ) -> Block:
         """
-        Lower the statements of the routine in `frame`.
+        Lower a routine whose dummy arguments already have storage.
 
-        `frame` includes caller bound arguments and, for a function, the result.
-        Here, the routine's own variables are bound.
+        `dummy_argument_bindings` holds that storage. For a function, it also
+        holds the storage of the result variable.
+
+        The routine's own variables get their storage here.
         """
-        routine = frame.routine
-        parameters = frame.bindings
         if (
-            len(frame.inlined_through_chain) >= _HELPER_DEPTH
+            len(inlined_through_chain) >= _HELPER_DEPTH
             or self.inline_calls >= _HELPER_CALLS
         ):
             raise CompilationError(
@@ -1213,8 +1216,11 @@ class _Lowerer:
             )
 
         self.inline_calls += 1
-        bindings: dict[str, _Storage] = dict(parameters)
-        declarations = frame.declarations
+        bindings: dict[str, _Storage] = dict(dummy_argument_bindings)
+        declarations = {
+            declaration.name: declaration
+            for declaration in routine.declarations
+        }
         if routine.parent is not None:
             host = next(
                 (
@@ -1238,7 +1244,7 @@ class _Lowerer:
                 **declarations,
             }
         for declaration in routine.declarations:
-            if declaration.name not in parameters:
+            if declaration.name not in dummy_argument_bindings:
                 if declaration.constant and declaration.rank:
                     bindings[declaration.name] = _ConstantArray(
                         declaration.name,
@@ -1255,7 +1261,13 @@ class _Lowerer:
         # Constant arrays have no elements yet.
         # They are added to `bindings` below, and the frame sees them
         # because it holds the same dict, not a copy.
-        frame = replace(frame, bindings=bindings, declarations=declarations)
+        frame = _Frame(
+            routine=routine,
+            declarations=declarations,
+            bindings=bindings,
+            inlined_through_chain=inlined_through_chain,
+            active_iterators=active_iterators,
+        )
         self.active_frames.append(frame)
         try:
             initializers: list[Statement] = []
@@ -2368,17 +2380,15 @@ class _Lowerer:
                     replace(element, indices=tuple(indices)),
                     copy,
                 )
-        callee_frame = _Frame(
-            routine=callee,
-            bindings=actuals,
-            declarations=formal_declarations,
-            inlined_through_chain=inlined_through_chain,
-            active_iterators=frame.active_iterators,
-        )
         read_only -= self.read_only
         self.read_only |= read_only
         try:
-            body = self.lower_routine_body(callee_frame)
+            body = self.lower_routine_body(
+                callee,
+                dummy_argument_bindings=actuals,
+                inlined_through_chain=inlined_through_chain,
+                active_iterators=frame.active_iterators,
+            )
         finally:
             self.read_only -= read_only
         # INTENT(OUT) kills prior definitions, including values from a previous
