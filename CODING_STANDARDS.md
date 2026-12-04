@@ -121,7 +121,9 @@ Why: one word for one idea lets a reader trust that two places with the same wor
 For example, a Fortran type as written is a **Type spec**, so a variable that holds one is `type_spec`, not
 `spelling`.
 
-## Comments above the code
+## Comments
+
+### Put comments above code
 
 A comment goes on its own line above the code it explains, never at the end of a line of code.
 
@@ -136,4 +138,29 @@ NOT_A_RESULT_TYPE = Rejected(
 # This:
 # Raised when reading a function's header.
 NOT_A_RESULT_TYPE = Rejected("unsupported function result type")
+```
+
+### Comment format
+
+Each line in a comment block is at most one sentence.
+A line in comment block can be empty (vertical visual separator).
+A long sentence may continue on the next line.
+
+Why: the reader takes in one fact per line, and a changed sentence does not rewrap the sentences around it.
+
+```python
+# Not this:
+
+# The value of an expression while it is lowered. It is an `Expr` for a scalar
+# and a `_FixedVector` for an array expression. A `_PrivateArray` is storage,
+# not a value.
+_Value = Expr | _FixedVector
+
+# This:
+
+# The value of an expression while it is lowered.
+# It is an `Expr` for a scalar and a `_FixedVector` for an array expression.
+#
+# A `_PrivateArray` is storage, not a value.
+_Value = Expr | _FixedVector
 ```
