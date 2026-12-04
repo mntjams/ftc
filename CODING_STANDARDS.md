@@ -3,12 +3,16 @@
 How the Python code of the compiler, under `compiler/`, is written. These rules are for a reviewer and for whoever
 writes the code.
 
+Write for a reader who knows Python but is new to this compiler and has limited Fortran knowledge.
+
 ## Formatting and lint
 
 `pyproject.toml` holds the formatting and lint rules, under `[tool.ruff]`. Code passes them when
 `python -m ruff check compiler` and `python -m ruff format --check compiler`, run from the repository root, both pass.
 The pre-commit hook `scripts/pre-commit` runs them.
 The rules ruff checks are not repeated here.
+
+Comments and docstrings wrap at 80 columns, which ruff does not check.
 
 ## Named types over nested data
 
@@ -72,6 +76,27 @@ header = " ".join(word for word in ("pure", type_spec, "function f(i)") if word)
 
 # This: Fortran ignores the extra space.
 header = f"pure {type_spec} function f(i)"
+```
+
+## Empty lines between steps
+
+An empty line separates the steps of a function.
+
+Why: the reader sees where one step ends and the next begins.
+
+```python
+# Not this:
+if key in frame.ancestors:
+    raise CompilationError("recursive kernel calls are unsupported", location)
+self.inline_calls += 1
+bindings = dict(frame.bindings)
+
+# This:
+if key in frame.ancestors:
+    raise CompilationError("recursive kernel calls are unsupported", location)
+
+self.inline_calls += 1
+bindings = dict(frame.bindings)
 ```
 
 ## Function names contain a verb
@@ -159,7 +184,9 @@ _Value = Expr | _FixedVector
 # This:
 
 # The value of an expression while it is lowered.
-# It is an `Expr` for a scalar and a `_FixedVector` for an array expression.
+# Is either:
+# - Expr - a scalar
+# - _FixedVector - an array expression
 #
 # A `_PrivateArray` is storage, not a value.
 _Value = Expr | _FixedVector
