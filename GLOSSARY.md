@@ -13,7 +13,7 @@ _Avoid_: kernel (a CUDA kernel is one device function that an **Entry** launches
 **Helper**:
 A routine of the same module that an **Entry** calls, directly or through other **Helpers**. It is never called in
 the generated code: **Inlining** puts its body in the **Entry**.
-_Avoid_: callee, subprocedure
+_Avoid_: subprocedure
 
 **Inlining**:
 Replacing a call to a **Helper** with the helper's statements. Inside them, each argument name of the helper means
