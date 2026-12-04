@@ -1388,6 +1388,7 @@ class _Lowerer:
                 "assignment targets must be scalar variables or array elements",
                 location,
             )
+
         self.check_targets_writable(target_node, targets, frame, location)
 
         value, value_prelude = self.evaluated(
@@ -1468,12 +1469,12 @@ class _Lowerer:
 
         The value is first saved in temporaries of the scalar type `dtype`.
 
-        For `w(1:2) = w(2:3)`, where `w_0` is the element `w(1)`:
+        For `w(2:3) = w(1:2)`, where `w_0` is the element `w(1)`:
 
-        fort_snapshot_7 = w_1
-        fort_snapshot_8 = w_2
-        w_0 = fort_snapshot_7
-        w_1 = fort_snapshot_8
+        fort_snapshot_7 = w_0
+        fort_snapshot_8 = w_1
+        w_1 = fort_snapshot_7
+        w_2 = fort_snapshot_8
 
         For `w(1:2) = x`:
 
@@ -1489,8 +1490,9 @@ class _Lowerer:
                     "array assignment vector extents differ", location
                 )
 
-            # Fortran evaluates all RHS values before defining any
-            # overlapping LHS element, including kind conversions.
+            # Fortran computes the whole right side before it changes the left.
+            # Without the temporaries, `w(2:3) = w(1:2)` would change `w(2)`
+            # before reading it.
             for expression in value.elements:
                 symbol = self.temporary(dtype, location, "fort_snapshot")
                 statements.append(
@@ -1575,8 +1577,8 @@ class _Lowerer:
 
         # Nest the branches, the last one first,
         # because each IF holds the branches after it.
-        # The conditions are lowered only here, so the temporaries of a later
-        # condition are numbered before those of an earlier one.
+        # So the temporaries of a later condition are numbered before those of
+        # an earlier one.
         statements: list[Statement] = []
         for header, body in reversed(branches):
             if type(header).__name__ == "Else_Stmt":
@@ -1624,7 +1626,7 @@ class _Lowerer:
         Lower a DO loop, such as `do i = 1, n`.
 
         It becomes one `Loop`, or one copy of its body per iteration when it
-        indexes a private array, see `lower_unrolled_loop`.
+        indexes a private or constant array, see `lower_unrolled_loop`.
         """
         loop_nodes = [
             child for child in node.content if type(child).__name__ != "Comment"
@@ -1638,6 +1640,7 @@ class _Lowerer:
             raise CompilationError(
                 "only nonlabel counted DO loops are supported", location
             )
+
         control = do_statement.items[1]
         if (
             control is None
@@ -1701,7 +1704,9 @@ class _Lowerer:
         self, iterator_node: Base, frame: _Frame, location: SourceLocation
     ) -> Symbol:
         """
-        Find the variable that a DO loop counts with, such as `i` in `do i = 1, n`.
+        Find the variable that a DO loop counts with.
+
+        For `do i = 1, n`, it is `i`.
 
         It must be an INTEGER scalar that the routine may change and that no
         loop around this one counts with.
@@ -1815,9 +1820,11 @@ class _Lowerer:
                 f"private array indexing loop exceeds the {SCALARIZED_ELEMENTS}-iteration unrolling budget",
                 location,
             )
+
         self.unrolled_iterations += trip_count
 
         # Raises an error when the value after the loop does not fit an INTEGER.
+        # For `do ii = i - 1, i + 1`, it checks only the distance from `i`.
         integer_literal(str(start + trip_count * stride), location)
 
         distances = [ordinal * stride for ordinal in range(trip_count + 1)]
@@ -1840,7 +1847,9 @@ class _Lowerer:
         location: SourceLocation,
     ) -> list[Statement]:
         """
-        Write out a loop that indexes a private array, once per iteration.
+        Write out a loop that indexes a private or constant array.
+
+        The body is written once per iteration.
 
         `values` come from `list_iterator_values`.
 
@@ -1892,7 +1901,7 @@ class _Lowerer:
     def lower_call_statement(
         self, node: Base, frame: _Frame, location: SourceLocation
     ) -> list[Statement]:
-        """Lower a CALL, such as `call bump(x)`, to the statements of the helper."""
+        """Lower a CALL, such as `call bump(x)`, to the helper's statements."""
         name_node, argument_list = node.items
         if type(name_node).__name__ != "Name":
             raise CompilationError(
