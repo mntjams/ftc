@@ -1336,44 +1336,29 @@ class _Lowerer:
             self.pending = previous
 
     def block(self, nodes: Sequence[Base], frame: _Frame) -> Block:
+        """Lower a list of statements, each with the method for its kind."""
         statements: list[Statement] = []
         for node in nodes:
             kind = type(node).__name__
             if kind in {"Comment", "Continue_Stmt"}:
                 continue
+
             location = self.location(node, frame.inlined_through_chain)
             if kind == "Assignment_Stmt":
-                statements.extend(self.lower_assignment(node, frame, location))
+                lowered = self.lower_assignment(node, frame, location)
             elif kind == "If_Stmt":
-                statements.extend(
-                    self.lower_if_statement(node, frame, location)
-                )
+                lowered = self.lower_if_statement(node, frame, location)
             elif kind == "If_Construct":
-                statements.extend(
-                    self.lower_if_construct(node, frame, location)
-                )
+                lowered = self.lower_if_construct(node, frame, location)
             elif kind == "Block_Nonlabel_Do_Construct":
-                statements.extend(self.lower_do_loop(node, frame))
+                lowered = self.lower_do_loop(node, frame)
             elif kind == "Call_Stmt":
-                name_node, argument_list = node.items
-                if type(name_node).__name__ != "Name":
-                    raise CompilationError(
-                        "only direct calls to module subroutines are supported",
-                        location,
-                    )
-                callee = self.call_target(
-                    str(name_node), frame.routine, location
-                )
-                if callee.result is not None:
-                    raise CompilationError(
-                        "function used as a subroutine", location
-                    )
-                block, _ = self.call(callee, argument_list, frame, location)
-                statements.extend(block.statements)
+                lowered = self.lower_call_statement(node, frame, location)
             else:
                 raise CompilationError(
                     f"unsupported execution construct {kind}: {node}", location
                 )
+            statements.extend(lowered)
         return Block(tuple(statements))
 
     def lower_assignment(
@@ -1903,6 +1888,24 @@ class _Lowerer:
         if isinstance(value, int):
             value = Literal(str(value), ScalarType.INTEGER)
         return Assignment(Reference(iterator), value, location)
+
+    def lower_call_statement(
+        self, node: Base, frame: _Frame, location: SourceLocation
+    ) -> list[Statement]:
+        """Lower a CALL, such as `call bump(x)`, to the statements of the helper."""
+        name_node, argument_list = node.items
+        if type(name_node).__name__ != "Name":
+            raise CompilationError(
+                "only direct calls to module subroutines are supported",
+                location,
+            )
+
+        callee = self.call_target(str(name_node), frame.routine, location)
+        if callee.result is not None:
+            raise CompilationError("function used as a subroutine", location)
+
+        block, _ = self.call(callee, argument_list, frame, location)
+        return list(block.statements)
 
     def call_key(self, name: str, routine: _Routine) -> tuple[str, str] | None:
         scope: tuple[str, str] | None = routine.key
