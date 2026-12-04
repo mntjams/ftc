@@ -56,7 +56,7 @@ from compiler.ir.intrinsics import (
 SCALARIZED_ELEMENTS = 256
 _SCALARIZED_TOTAL = 4096
 
-# The most helpers that may be nested, where each one calls the next.
+# The longest chain of calls from an entry, where each helper calls the next.
 _HELPER_DEPTH = 8
 # The most calls that may be inlined in one entry.
 _HELPER_CALLS = 128
@@ -1179,19 +1179,20 @@ class _Lowerer:
         Check that a routine can be an entry.
 
         It must be a module subroutine. Its array dummy arguments must have
-        assumed shape, such as `a(:)`, and it must not change its scalar ones.
+        assumed shape, such as `a(:)`, and its scalar ones must be read-only,
+        such as `integer, intent(in) :: n`.
         """
         if routine.result is not None or routine.parent is not None:
             raise CompilationError(
                 "entries must be module subroutines", routine.location
             )
 
-        dummy_arguments = [
+        declarations = [
             declaration
             for declaration in routine.declarations
             if declaration.name in routine.arguments
         ]
-        if any(declaration.bounds for declaration in dummy_arguments):
+        if any(declaration.bounds for declaration in declarations):
             raise CompilationError(
                 "entry arrays must have assumed shape ':' in every dimension",
                 routine.location,
@@ -1199,7 +1200,7 @@ class _Lowerer:
 
         if any(
             not declaration.rank and declaration.intent != "in"
-            for declaration in dummy_arguments
+            for declaration in declarations
         ):
             raise CompilationError(
                 "writable scalar entry dummy arguments are unsupported",
@@ -1277,9 +1278,8 @@ class _Lowerer:
             **self.create_local_storage(routine, dummy_argument_bindings),
         }
 
-        # The constant arrays in `bindings` have no elements yet.
-        # `lower_initializers` adds them, and the frame sees them because it
-        # holds the same dict, not a copy.
+        # The frame holds this dict, not a copy, so it also sees the elements
+        # that `lower_initializers` puts in `bindings`.
         frame = _Frame(
             routine=routine,
             declarations=declarations,
@@ -1340,8 +1340,9 @@ class _Lowerer:
         """
         Lower the initial values in a routine's declarations, top to bottom.
 
-        For a scalar, returns an assignment, which comes before the routine's
-        statements. For `real(8), parameter :: h = 0.5d0`:
+        For a scalar, returns an assignment, after the statements that compute
+        its value. They come before the routine's statements.
+        For `real(8), parameter :: h = 0.5d0`:
 
         h = 0.5d0
 
@@ -2055,7 +2056,8 @@ class _Lowerer:
         `(flow, outer::scale)` if `scale` is written inside `outer`, and
         `(flow, scale)` if it is written directly in the module.
 
-        It is `None` if the module has no such routine.
+        It is `None` if `routine` can call no routine of the module by that
+        name.
         """
         scope: tuple[str, str] | None = routine.key
         while scope is not None:
@@ -2072,7 +2074,7 @@ class _Lowerer:
         """
         Find the routine that `routine` calls by `name` at `location`.
 
-        Raises an error if the module has no such routine.
+        Raises an error if it can call no routine of the module by that name.
         """
         inlined_through_chain = (
             *location.call_stack,
@@ -3700,7 +3702,10 @@ class _Lowerer:
         Lower a function reference, such as `f(x)` in `y = f(x) + 1`.
 
         The statements of `f` go to `pending`, so they come before the statement
-        that contains the reference. The value is the result variable of `f`.
+        that contains the reference.
+
+        The value is the result variable of `f`, or a fixed vector of its
+        elements if it is an array.
         """
         # The active iterators of this frame do not include the loops opened
         # since its routine was inlined. A CALL statement in the same place sees

@@ -1,4 +1,4 @@
-"""Check how many helpers an entry may nest, and how many calls it may have."""
+"""Check the limits on how deep and how many calls to helpers are inlined."""
 
 from pathlib import Path
 from textwrap import dedent
@@ -9,9 +9,9 @@ from compiler.frontend import lower_file
 from compiler.ir import CompilationError, SourceLocation
 
 
-def write_nested_helpers(path: Path, depth: int) -> None:
+def write_nested_calls(path: Path, depth: int) -> None:
     """
-    Write an entry that reaches a helper through `depth` nested calls.
+    Write an entry and `depth` helpers, where each one calls the next.
 
     For a depth of 2:
 
@@ -42,7 +42,13 @@ def write_nested_helpers(path: Path, depth: int) -> None:
             """)
         for name, statement in zip(names, statements, strict=True)
     )
-    path.write_text(f"module example\ncontains\n{routines}end module example\n")
+    source = dedent("""\
+        module example
+        contains
+        {routines}
+        end module example
+        """)
+    path.write_text(source.format(routines=routines))
 
 
 def find_line(path: Path, statement: str) -> int:
@@ -52,26 +58,32 @@ def find_line(path: Path, statement: str) -> int:
     return lines.index(statement) + 1
 
 
-def test_8_nested_helpers_are_inlined(tmp_path: Path) -> None:
+def test_calls_nested_8_deep_are_inlined(tmp_path: Path) -> None:
     path = tmp_path / "example.f90"
-    write_nested_helpers(path, depth=8)
+    write_nested_calls(path, depth=8)
 
     function = lower_file(path, "entry")
 
+    # Tuple unpacking
+    # Checks there is exactly one elemnent and unpacks it into the variable
     (assignment,) = function.body.statements
+
     assert assignment.location.line == find_line(path, "a(1) = 1")
     assert len(assignment.location.call_stack) == 8
 
 
-def test_9_nested_helpers_are_rejected_at_the_last_call(tmp_path: Path) -> None:
+def test_calls_nested_9_deep_are_rejected_at_the_last_call(
+    tmp_path: Path,
+) -> None:
     path = tmp_path / "example.f90"
-    write_nested_helpers(path, depth=9)
+    write_nested_calls(path, depth=9)
 
     with pytest.raises(CompilationError) as failure:
         lower_file(path, "entry")
 
     callers = ["entry", *(f"helper_{level}" for level in range(1, 8))]
     callees = [f"helper_{level}" for level in range(1, 9)]
+
     assert failure.value.message == (
         "calls to helpers are nested more than 8 deep"
     )
@@ -105,7 +117,7 @@ def write_repeated_calls(path: Path, count: int) -> None:
     end subroutine entry
     end module example
     """
-    header = dedent("""\
+    source = dedent("""\
         module example
         contains
         subroutine helper(a)
@@ -114,11 +126,12 @@ def write_repeated_calls(path: Path, count: int) -> None:
         end subroutine helper
         subroutine entry(a)
             real(8), intent(inout) :: a(:)
+            {calls}
+        end subroutine entry
+        end module example
         """)
-    calls = "    call helper(a)\n" * count
-    path.write_text(
-        f"{header}{calls}end subroutine entry\nend module example\n"
-    )
+    calls = "\n    ".join(["call helper(a)"] * count)
+    path.write_text(source.format(calls=calls))
 
 
 def test_128_calls_are_inlined(tmp_path: Path) -> None:
@@ -134,10 +147,12 @@ def test_129_calls_are_rejected_at_the_last_call(tmp_path: Path) -> None:
     path = tmp_path / "example.f90"
     write_repeated_calls(path, count=129)
 
+    # Checks that code raised exception
     with pytest.raises(CompilationError) as failure:
         lower_file(path, "entry")
 
     last_call_line = find_line(path, "end subroutine entry") - 1
+
     assert failure.value.message == (
         "more than 128 calls to helpers are inlined"
     )
