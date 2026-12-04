@@ -55,9 +55,12 @@ from compiler.ir.intrinsics import (
 # The most elements a fixed array, vector or unrolled loop is expanded into, and the most for all of an entry's.
 SCALARIZED_ELEMENTS = 256
 _SCALARIZED_TOTAL = 4096
-# How deep helper calls may nest, and how many calls an entry may take in.
+
+# The most helpers that may be nested, where each one calls the next.
 _HELPER_DEPTH = 8
+# The most calls that may be inlined in one entry.
 _HELPER_CALLS = 128
+
 # The size of a bound expression of a fixed vector that is simplified: its depth and its terms.
 _BOUND_DEPTH = 64
 _BOUND_TERMS = 32
@@ -1236,16 +1239,6 @@ class _Lowerer:
 
         The routine's own variables get their storage here.
         """
-        if (
-            len(inlined_through_chain) >= _HELPER_DEPTH
-            or self.inline_calls >= _HELPER_CALLS
-        ):
-            raise CompilationError(
-                "numerical helper depth/call budget exhausted", routine.location
-            )
-
-        self.inline_calls += 1
-
         declarations = {
             declaration.name: declaration
             for declaration in routine.declarations
@@ -2114,6 +2107,19 @@ class _Lowerer:
         if any(call.caller.key == callee.key for call in inlined_through_chain):
             raise CompilationError(
                 f"recursive kernel call to {callee.name} is unsupported",
+                location,
+            )
+
+        if len(inlined_through_chain) > _HELPER_DEPTH:
+            raise CompilationError(
+                f"calls to helpers are nested more than {_HELPER_DEPTH} deep",
+                location,
+            )
+
+        self.inline_calls += 1
+        if self.inline_calls > _HELPER_CALLS:
+            raise CompilationError(
+                f"more than {_HELPER_CALLS} calls to helpers are inlined",
                 location,
             )
 
