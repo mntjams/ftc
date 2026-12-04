@@ -263,27 +263,47 @@ class _FixedVector:
     elements: tuple[Expr, ...]
 
 
-# What a name stands for in a routine being inlined: a variable (a scalar, or an array of assumed shape), a fixed
-# array of scalars, or a PARAMETER array.
+# Type of storage used by a variable during lowering.
+# Dictates what storage will be used in the resulting C++ code.
+# Is either:
+# - Symbol - scalar or assumed shape array
+# - _PrivateArray - fixed size array of (modifiable) scalars
+# - _ConstantArray - fixed size array of constants
 _Storage = Symbol | _PrivateArray | _ConstantArray
-# The value of an expression while it is lowered: a scalar, or a fixed vector of them.
+
+# Value of an expression while it is lowered
+# Is either:
+# - Expr - literal, reference, array access, ...
+# - _FixedVector - array expression
+#
+# _PrivateArray is the whole array and _FixedVector is an expression.
 _Value = Expr | _FixedVector
 
 
 @dataclass(frozen=True)
 class _Frame:
-    """Where lowering is: the routine it reads, and what holds at that point."""
+    """Lowered routine and auxiliary information used for lowering."""
 
     routine: _Routine
-    # What each name stands for.
-    bindings: Mapping[str, _Storage]
+
+    # What source declares for each name
     declarations: Mapping[str, _Declaration]
-    # The keys of the entry and of the helpers inlined on the way here. The
-    # routine's own key is added when its statements are lowered.
+
+    # What is in the actual name
+    bindings: Mapping[str, _Storage]
+
+    # TODO - Refactor ancestors and inlined_through_chain into one entity
+    # The routines that lowering is inside, such as ("m::entry", "m::outer").
+    # Used to reject recursion and to limit the depth of calls.
+    # The routine's own ID is added when its statements are lowered.
     ancestors: tuple[str, ...]
+
+    # The calls that led here, such as ("entry at m.f90:10 -> outer",).
+    # Used only in error messages.
     inlined_through_chain: tuple[str, ...]
-    # The counters of the loops around this point. A frame in `active_frames`
-    # has only those around the call that its routine was inlined for.
+
+    # Counters of the loops we are currently inside, including the callers' loops.
+    # Set is frozen because we create a new frame when entering a new loop.
     active_iterators: frozenset[Symbol]
 
 
@@ -1134,10 +1154,11 @@ class _Lowerer:
 
     def inline(self, frame: _Frame) -> Block:
         """
-        Lower the routine of `frame`.
+        Lower the statements of the routine in `frame`.
 
-        So far, `frame` binds only the arguments and the function result, and
-        its ancestors do not include the routine itself.
+        `frame` includes caller bound arguments and, for a function, the result.
+        Here, the routine's own variables are bound and it is added to
+        the ancestors list.
         """
         routine = frame.routine
         parameters = frame.bindings
@@ -1153,6 +1174,7 @@ class _Lowerer:
             raise CompilationError(
                 "numerical helper depth/call budget exhausted", routine.location
             )
+
         self.inline_calls += 1
         bindings: dict[str, _Storage] = dict(parameters)
         declarations = frame.declarations
@@ -1193,8 +1215,9 @@ class _Lowerer:
                     bindings[declaration.name] = self.new_symbol(declaration)
         previous_kinds = self.active_kinds
         self.active_kinds = routine.kinds
-        # The frame shares the `bindings` dict, so it also sees the elements
-        # that PARAMETER vectors get below.
+        # Constant arrays have no elements yet.
+        # They are added to `bindings` below, and the frame sees them
+        # because it holds the same dict, not a copy.
         frame = replace(
             frame,
             bindings=bindings,
