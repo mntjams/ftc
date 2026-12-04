@@ -281,6 +281,29 @@ _Value = Expr | _FixedVector
 
 
 @dataclass(frozen=True)
+class _Call:
+    """A call to a helper, such as `entry at m.f90:10 -> outer`."""
+
+    # The routine that contains the call.
+    caller: _Routine
+
+    # The source file and line of the call.
+    path: str
+    line: int
+
+    # The name of the called helper.
+    # It is not a `_Routine`, because an error in the helper's declarations
+    # names the call before the helper's `_Routine` exists.
+    helper_name: str
+
+    def __str__(self) -> str:
+        return (
+            f"{self.caller.name} at {self.path}:{self.line}"
+            f" -> {self.helper_name}"
+        )
+
+
+@dataclass(frozen=True)
 class _Frame:
     """Lowered routine and auxiliary information used for lowering."""
 
@@ -292,15 +315,13 @@ class _Frame:
     # What is in the actual name
     bindings: Mapping[str, _Storage]
 
-    # TODO - Refactor ancestors and inlined_through_chain into one entity
-    # The routines that lowering is inside, such as ("m::entry", "m::outer").
-    # Used to reject recursion and to limit the depth of calls.
-    # The routine's own ID is added when its statements are lowered.
-    ancestors: tuple[str, ...]
-
-    # The calls that led here, such as ("entry at m.f90:10 -> outer",).
-    # Used only in error messages.
-    inlined_through_chain: tuple[str, ...]
+    # The calls that led here, the entry's call first.
+    # For example `entry at m.f90:10 -> outer`, `outer at m.f90:20 -> inner`
+    # when `routine` is `inner`.
+    # Empty when `routine` is the entry.
+    # Used to reject recursion, to limit the depth of calls and in error
+    # messages.
+    inlined_through_chain: tuple[_Call, ...]
 
     # Counters of the loops we are currently inside, including the callers' loops.
     # Set is frozen because we create a new frame when entering a new loop.
@@ -537,26 +558,32 @@ class _Lowerer:
         self.requires_numerical_environment = False
 
     def location(
-        self, node: Base, stack: tuple[str, ...] = ()
+        self, node: Base, inlined_through_chain: tuple[_Call, ...] = ()
     ) -> SourceLocation:
+        call_stack = tuple(str(call) for call in inlined_through_chain)
         for child in walk(node):
             span = getattr(getattr(child, "item", None), "span", None)
             if span:
-                return SourceLocation(self.path, span[0], stack)
+                return SourceLocation(self.path, span[0], call_stack)
         # Embedded actions (for example single-line IF assignments/calls) inherit
         # their source span from the enclosing parser node.
         parent = getattr(node, "parent", None)
         while parent is not None:
             span = getattr(getattr(parent, "item", None), "span", None)
             if span:
-                return SourceLocation(self.path, span[0], stack)
+                return SourceLocation(self.path, span[0], call_stack)
             parent = getattr(parent, "parent", None)
-        return SourceLocation(self.path, 1, stack)
+        return SourceLocation(self.path, 1, call_stack)
 
     def error(
-        self, message: str, node: Base, stack: tuple[str, ...] = ()
+        self,
+        message: str,
+        node: Base,
+        inlined_through_chain: tuple[_Call, ...] = (),
     ) -> CompilationError:
-        return CompilationError(message, self.location(node, stack))
+        return CompilationError(
+            message, self.location(node, inlined_through_chain)
+        )
 
     def discover(self, tree: Base) -> None:
         for module in (
@@ -1137,7 +1164,6 @@ class _Lowerer:
                 routine=routine,
                 bindings=bindings,
                 declarations=declarations,
-                ancestors=(),
                 inlined_through_chain=(),
                 active_iterators=frozenset(),
             )
@@ -1157,18 +1183,12 @@ class _Lowerer:
         Lower the statements of the routine in `frame`.
 
         `frame` includes caller bound arguments and, for a function, the result.
-        Here, the routine's own variables are bound and it is added to
-        the ancestors list.
+        Here, the routine's own variables are bound.
         """
         routine = frame.routine
         parameters = frame.bindings
-        key = "::".join(routine.key)
-        if key in frame.ancestors:
-            raise CompilationError(
-                "recursive kernel calls are unsupported", routine.location
-            )
         if (
-            len(frame.ancestors) >= _HELPER_DEPTH
+            len(frame.inlined_through_chain) >= _HELPER_DEPTH
             or self.inline_calls >= _HELPER_CALLS
         ):
             raise CompilationError(
@@ -1218,12 +1238,7 @@ class _Lowerer:
         # Constant arrays have no elements yet.
         # They are added to `bindings` below, and the frame sees them
         # because it holds the same dict, not a copy.
-        frame = replace(
-            frame,
-            bindings=bindings,
-            declarations=declarations,
-            ancestors=(*frame.ancestors, key),
-        )
+        frame = replace(frame, bindings=bindings, declarations=declarations)
         self.active_frames.append(frame)
         try:
             initializers: list[Statement] = []
@@ -1748,7 +1763,7 @@ class _Lowerer:
     ) -> _Routine:
         inlined_through_chain = (
             *location.call_stack,
-            f"{routine.name} at {self.path}:{location.line} -> {name}",
+            str(_Call(routine, self.path, location.line, name)),
         )
         key = self.call_key(name, routine)
         if key is None:
@@ -1765,12 +1780,18 @@ class _Lowerer:
         location: SourceLocation,
     ) -> tuple[Block, _Storage | None]:
         """Inline a source-backed call after binding its actual storage."""
-        key = "::".join(callee.key)
-        if key in frame.ancestors:
+        inlined_through_chain = (
+            *frame.inlined_through_chain,
+            _Call(frame.routine, self.path, location.line, callee.name),
+        )
+
+        # Inlining a routine into itself would never end.
+        if any(call.caller.key == callee.key for call in inlined_through_chain):
             raise CompilationError(
                 f"recursive kernel call to {callee.name} is unsupported",
                 location,
             )
+
         actual_nodes = getattr(argument_list, "items", ())
         if any(
             type(node).__name__ == "Actual_Arg_Spec" for node in actual_nodes
@@ -1844,10 +1865,7 @@ class _Lowerer:
                 origin = SourceLocation(
                     origin.path,
                     origin.line,
-                    (
-                        *frame.inlined_through_chain,
-                        f"{frame.routine.name} at {self.path}:{location.line} -> {callee.name}",
-                    ),
+                    tuple(str(call) for call in inlined_through_chain),
                 )
                 raise CompilationError(
                     "writable scalar helper arguments require a PURE numerical closure",
@@ -2148,11 +2166,7 @@ class _Lowerer:
             routine=callee,
             bindings=actuals,
             declarations=formal_declarations,
-            ancestors=frame.ancestors,
-            inlined_through_chain=(
-                *frame.inlined_through_chain,
-                f"{frame.routine.name} at {self.path}:{location.line} -> {callee.name}",
-            ),
+            inlined_through_chain=inlined_through_chain,
             active_iterators=frame.active_iterators,
         )
         read_only -= self.read_only
