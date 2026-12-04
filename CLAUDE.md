@@ -2,7 +2,8 @@
 
 Prefer multiple shorter commits.
 A short subject naming what changed, like `Refactor type spec lowering test`.
-The body must contain an issue reference if it relates to an issue, e.g. `Closes #12`.
+The body of a commit that belongs to an issue must reference it, as `Part of #12`.
+Once the review is finished and its fixes are committed, amend the last commit to say `Closes #12` instead.
 Only a short summary or clarification of a decision is allowed in the body.
 It is recommended that the body stays empty for most commits.
 
