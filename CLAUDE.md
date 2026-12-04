@@ -1,5 +1,6 @@
 ## Commits
 
+Prefer multiple shorter commits.
 A short subject naming what changed, like `Refactor type spec lowering test`.
 The body must contain an issue reference if it relates to an issue, e.g. `Closes #12`.
 Only a short summary or clarification of a decision is allowed in the body.
