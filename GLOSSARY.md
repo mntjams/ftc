@@ -3,7 +3,11 @@
 A source-to-source compiler that moves the loop nests of a Fortran application to a GPU. These are the words it
 uses for what it reads and what it makes of it.
 
-## Procedures
+## Routines
+
+**Routine**:
+A Fortran subroutine or function. An **Entry** and a **Helper** are both routines.
+_Avoid_: procedure, kernel
 
 **Entry**:
 A Fortran module subroutine that the compiler replaces with generated code. The application calls the generated
@@ -21,6 +25,15 @@ A routine written inside another one has the outer routine's name in front, such
 apart from a routine `scale` written directly in the module.
 Fortran allows only one such nesting level (e.g. `(flow, outer::scale)`).
 _Avoid_: routine name (the name alone, which two routines can share), routine ID
+
+**Dummy argument**:
+A name in the header of a **Routine** that stands for what the caller passes, such as `arr` in
+`subroutine scale(arr, val, n)`.
+_Avoid_: parameter (in Fortran, a constant), formal argument
+
+**Actual argument**:
+What a call passes for a **Dummy argument**, such as `a` in `call scale(a, half, n)`.
+_Avoid_: passed value
 
 **Inlining**:
 Replacing a call to a **Helper** with the helper's statements. Inside them, each argument name of the helper means
@@ -58,7 +71,7 @@ _Avoid_: local array, fixed array
 **Constant array**:
 A one-dimensional array of constant bounds that an **Entry** or a **Helper** declares with the Fortran `parameter`
 attribute, such as `real(8), parameter :: c(2) = (/ 0.5d0, 2.0d0 /)`. Its elements never change.
-_Avoid_: PARAMETER array, PARAMETER vector, parameter (also an argument of a procedure)
+_Avoid_: PARAMETER array, PARAMETER vector, parameter (also used for a **Dummy argument**)
 
 **Fixed vector**:
 The value of an array expression whose length is known when the compiler runs, such as `a(i, 1:3)`, `(/ x, y, z /)`
