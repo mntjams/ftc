@@ -18,7 +18,8 @@ _Avoid_: subprocedure
 **Routine key**:
 What identifies a routine: the name of its module and its own name, both in lower case, such as `flow` and `outer`.
 A routine written inside another one has the outer routine's name in front, such as `outer::scale`. This keeps it
-apart from a routine `scale` written directly in the module. Fortran allows only one such level.
+apart from a routine `scale` written directly in the module.
+Fortran allows only one such nesting level (e.g. `(flow, outer::scale)`).
 _Avoid_: routine name (the name alone, which two routines can share), routine ID
 
 **Inlining**:
