@@ -1353,116 +1353,7 @@ class _Lowerer:
                     self.lower_if_construct(node, frame, location)
                 )
             elif kind == "Block_Nonlabel_Do_Construct":
-                loop_nodes = [
-                    child
-                    for child in node.content
-                    if type(child).__name__ != "Comment"
-                ]
-                header = loop_nodes[0]
-                location = self.location(header, frame.inlined_through_chain)
-                if type(header).__name__ != "Nonlabel_Do_Stmt":
-                    raise CompilationError(
-                        "only nonlabel counted DO loops are supported", location
-                    )
-                control = header.items[1]
-                if (
-                    control is None
-                    or control.items[0] is not None
-                    or control.items[1] is None
-                    or any(value is not None for value in control.items[2:])
-                ):
-                    raise CompilationError(
-                        "only counted DO loops are supported", location
-                    )
-                iterator_node, ranges = control.items[1]
-                iterator = self.lookup(iterator_node, frame.bindings, location)
-                if (
-                    isinstance(iterator, _BoundedArray)
-                    or iterator.rank
-                    or iterator.dtype != ScalarType.INTEGER
-                ):
-                    raise CompilationError(
-                        "loop iterators must be INTEGER scalars", location
-                    )
-                if (
-                    iterator.intent == "in"
-                    or frame.declarations[str(iterator_node).lower()].intent
-                    == "in"
-                ):
-                    raise CompilationError(
-                        "loop iterators must be writable local INTEGER scalars",
-                        location,
-                    )
-                if iterator in frame.active_iterators:
-                    raise CompilationError(
-                        "nested loops cannot reuse an active iterator", location
-                    )
-                step: _Value | int = 1
-                if len(ranges) == 3:
-                    step, prelude = self.evaluated(
-                        ranges[2], frame.bindings, location
-                    )
-                    statements.extend(prelude)
-                    if (
-                        isinstance(step, _FixedVector)
-                        or self.dtype(step) != ScalarType.INTEGER
-                    ):
-                        raise CompilationError(
-                            "loop strides must be INTEGER expressions", location
-                        )
-                    constant = step
-                    while isinstance(constant, Unary):
-                        constant = constant.operand
-                    if (
-                        isinstance(constant, Literal)
-                        and int(constant.value) == 0
-                    ):
-                        raise CompilationError(
-                            "loop stride must not be zero", location
-                        )
-                lower, prelude = self.evaluated(
-                    ranges[0], frame.bindings, location
-                )
-                statements.extend(prelude)
-                upper, prelude = self.evaluated(
-                    ranges[1], frame.bindings, location
-                )
-                statements.extend(prelude)
-                if (
-                    isinstance(lower, _FixedVector)
-                    or isinstance(upper, _FixedVector)
-                    or any(
-                        self.dtype(value) != ScalarType.INTEGER
-                        for value in (lower, upper)
-                    )
-                ):
-                    raise CompilationError(
-                        "loop bounds must be INTEGER expressions", location
-                    )
-                body_frame = replace(
-                    frame, active_iterators=frame.active_iterators | {iterator}
-                )
-                private_index = _indexes_bounded(
-                    loop_nodes[1:-1], str(iterator_node).lower(), frame.bindings
-                )
-                if private_index:
-                    values = self.list_iterator_values(
-                        lower, upper, step, frame, location
-                    )
-                    statements.extend(
-                        self.lower_unrolled_loop(
-                            iterator,
-                            values,
-                            loop_nodes[1:-1],
-                            body_frame,
-                            location,
-                        )
-                    )
-                    continue
-                body = self.block(tuple(loop_nodes[1:-1]), body_frame)
-                statements.append(
-                    Loop(iterator, lower, upper, body, location, step)
-                )
+                statements.extend(self.lower_do_loop(node, frame))
             elif kind == "Call_Stmt":
                 name_node, argument_list = node.items
                 if type(name_node).__name__ != "Name":
@@ -1742,6 +1633,144 @@ class _Lowerer:
             raise CompilationError("IF condition must be LOGICAL", location)
 
         return [*prelude, If(condition, then_body, else_body, location)]
+
+    def lower_do_loop(self, node: Base, frame: _Frame) -> list[Statement]:
+        """
+        Lower a DO loop, such as `do i = 1, n`.
+
+        It becomes one `Loop`, or one copy of its body per iteration when it
+        indexes a private array, see `lower_unrolled_loop`.
+        """
+        loop_nodes = [
+            child for child in node.content if type(child).__name__ != "Comment"
+        ]
+        # The lines `do i = 1, n` and `end do` are not part of the body.
+        do_statement, body_nodes = loop_nodes[0], loop_nodes[1:-1]
+        location = self.location(do_statement, frame.inlined_through_chain)
+
+        # Reject the other forms of DO, such as `do while (x > 0)`.
+        if type(do_statement).__name__ != "Nonlabel_Do_Stmt":
+            raise CompilationError(
+                "only nonlabel counted DO loops are supported", location
+            )
+        control = do_statement.items[1]
+        if (
+            control is None
+            or control.items[0] is not None
+            or control.items[1] is None
+            or any(value is not None for value in control.items[2:])
+        ):
+            raise CompilationError(
+                "only counted DO loops are supported", location
+            )
+
+        # For `do i = 1, n, 2`, the ranges are `1`, `n` and `2`.
+        iterator_node, ranges = control.items[1]
+        iterator = self.resolve_iterator(iterator_node, frame, location)
+
+        statements: list[Statement] = []
+        step: Expr | int = 1
+        if len(ranges) == 3:
+            step, prelude = self.lower_loop_step(ranges[2], frame, location)
+            statements.extend(prelude)
+
+        lower, prelude = self.evaluated(ranges[0], frame.bindings, location)
+        statements.extend(prelude)
+        upper, prelude = self.evaluated(ranges[1], frame.bindings, location)
+        statements.extend(prelude)
+        if (
+            isinstance(lower, _FixedVector)
+            or isinstance(upper, _FixedVector)
+            or any(
+                self.dtype(value) != ScalarType.INTEGER
+                for value in (lower, upper)
+            )
+        ):
+            raise CompilationError(
+                "loop bounds must be INTEGER expressions", location
+            )
+
+        # Inside the body, the iterator is active, so the body cannot change it.
+        body_frame = replace(
+            frame, active_iterators=frame.active_iterators | {iterator}
+        )
+        if _indexes_bounded(
+            body_nodes, str(iterator_node).lower(), frame.bindings
+        ):
+            values = self.list_iterator_values(
+                lower, upper, step, frame, location
+            )
+            statements.extend(
+                self.lower_unrolled_loop(
+                    iterator, values, body_nodes, body_frame, location
+                )
+            )
+        else:
+            body = self.block(body_nodes, body_frame)
+            statements.append(
+                Loop(iterator, lower, upper, body, location, step)
+            )
+        return statements
+
+    def resolve_iterator(
+        self, iterator_node: Base, frame: _Frame, location: SourceLocation
+    ) -> Symbol:
+        """
+        Find the variable that a DO loop counts with, such as `i` in `do i = 1, n`.
+
+        It must be an INTEGER scalar that the routine may change and that no
+        loop around this one counts with.
+        """
+        iterator = self.lookup(iterator_node, frame.bindings, location)
+        if (
+            isinstance(iterator, _BoundedArray)
+            or iterator.rank
+            or iterator.dtype != ScalarType.INTEGER
+        ):
+            raise CompilationError(
+                "loop iterators must be INTEGER scalars", location
+            )
+
+        if (
+            iterator.intent == "in"
+            or frame.declarations[str(iterator_node).lower()].intent == "in"
+        ):
+            raise CompilationError(
+                "loop iterators must be writable local INTEGER scalars",
+                location,
+            )
+
+        if iterator in frame.active_iterators:
+            raise CompilationError(
+                "nested loops cannot reuse an active iterator", location
+            )
+        return iterator
+
+    def lower_loop_step(
+        self, step_node: Base, frame: _Frame, location: SourceLocation
+    ) -> tuple[Expr, tuple[Statement, ...]]:
+        """
+        Lower the step of a DO loop, such as `2` in `do i = 1, n, 2`.
+
+        Also returns the statements that compute the step, which come before the
+        loop.
+        """
+        step, prelude = self.evaluated(step_node, frame.bindings, location)
+        if (
+            isinstance(step, _FixedVector)
+            or self.dtype(step) != ScalarType.INTEGER
+        ):
+            raise CompilationError(
+                "loop strides must be INTEGER expressions", location
+            )
+
+        # Reject `0`, and also `-0`, which is a `Unary` around the literal.
+        constant = step
+        while isinstance(constant, Unary):
+            constant = constant.operand
+        if isinstance(constant, Literal) and int(constant.value) == 0:
+            raise CompilationError("loop stride must not be zero", location)
+        return step, prelude
 
     def list_iterator_values(
         self,
