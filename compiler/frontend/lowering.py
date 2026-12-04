@@ -1446,104 +1446,15 @@ class _Lowerer:
                     loop_nodes[1:-1], str(iterator_node).lower(), frame.bindings
                 )
                 if private_index:
-                    start, stop = (
-                        constant_integer(lower, location),
-                        constant_integer(upper, location),
+                    values = self.list_iterator_values(
+                        lower, upper, step, frame, location
                     )
-                    stride = (
-                        step
-                        if isinstance(step, int)
-                        else constant_integer(step, location)
-                    )
-                    around = False
-                    if (start is None or stop is None) and stride:
-                        # A loop around a point of the loops it stands in, such as ``do ii = i-3, i+3``, has as
-                        # many iterations wherever the point is: its variable is the lower bound and a constant.
-                        point, first = self.integer_affine(lower, location)
-                        other, last = self.integer_affine(upper, location)
-                        if (
-                            point
-                            and point == other
-                            and all(
-                                isinstance(term, Reference)
-                                and term.symbol in frame.active_iterators
-                                for term in point
-                            )
-                        ):
-                            around, start, stop = True, first, last
-                    if (
-                        start is None
-                        or stop is None
-                        or stride is None
-                        or stride == 0
-                    ):
-                        raise CompilationError(
-                            "private array indexing loops require bounded constant ranges",
-                            location,
-                        )
-                    trip_count = max(0, (stop - start) // stride + 1)
-                    if (
-                        self.unrolled_iterations + trip_count
-                        > SCALARIZED_ELEMENTS
-                    ):
-                        raise CompilationError(
-                            f"private array indexing loop exceeds the {SCALARIZED_ELEMENTS}-iteration unrolling budget",
-                            location,
-                        )
-                    self.unrolled_iterations += trip_count
-                    integer_literal(str(start + trip_count * stride), location)
-
-                    def reached(
-                        ordinal: int,
-                        lower: Expr = lower,
-                        start: int = start,
-                        stride: int = stride,
-                        around: bool = around,
-                    ) -> int | Expr:
-                        if not around:
-                            return start + ordinal * stride
-                        return (
-                            Binary(
-                                "+",
-                                lower,
-                                Literal(
-                                    str(ordinal * stride), ScalarType.INTEGER
-                                ),
-                            )
-                            if ordinal
-                            else lower
-                        )
-
-                    def written(value: int | Expr) -> Expr:
-                        return (
-                            Literal(str(value), ScalarType.INTEGER)
-                            if isinstance(value, int)
-                            else value
-                        )
-
-                    old_values = dict(self.unrolled_values)
-                    try:
-                        for ordinal in range(trip_count):
-                            value = reached(ordinal)
-                            statements.append(
-                                Assignment(
-                                    Reference(iterator),
-                                    written(value),
-                                    location,
-                                )
-                            )
-                            self.unrolled_values[iterator] = value
-                            statements.extend(
-                                self.block(
-                                    tuple(loop_nodes[1:-1]), body_frame
-                                ).statements
-                            )
-                    finally:
-                        self.unrolled_values = old_values
-                    statements.append(
-                        Assignment(
-                            Reference(iterator),
-                            written(reached(trip_count)),
+                    statements.extend(
+                        self.lower_unrolled_loop(
+                            iterator,
+                            values,
+                            loop_nodes[1:-1],
+                            body_frame,
                             location,
                         )
                     )
@@ -1831,6 +1742,138 @@ class _Lowerer:
             raise CompilationError("IF condition must be LOGICAL", location)
 
         return [*prelude, If(condition, then_body, else_body, location)]
+
+    def list_iterator_values(
+        self,
+        lower: Expr,
+        upper: Expr,
+        step: Expr | int,
+        frame: _Frame,
+        location: SourceLocation,
+    ) -> list[int | Expr]:
+        """
+        List the values that the iterator of an unrolled loop takes.
+
+        The last value is the one the iterator has after the loop.
+
+        For `do k = 1, 3`: 1, 2, 3 and 4.
+
+        For `do ii = i - 1, i + 1` inside a loop over `i`:
+        `i - 1`, `i - 1 + 1`, `i - 1 + 2` and `i - 1 + 3`.
+
+        The iterations count towards the limit on all unrolled iterations of
+        the entry. `frame` is the one outside the loop.
+        """
+        start = constant_integer(lower, location)
+        stop = constant_integer(upper, location)
+        stride = (
+            step if isinstance(step, int) else constant_integer(step, location)
+        )
+
+        # The bounds of a loop such as `do ii = i - 1, i + 1` are not constants,
+        # but the number of its iterations is, because `i` is in both bounds.
+        # Then `start` and `stop` are the distances from `i`: -1 and 1.
+        is_relative = False
+        if (start is None or stop is None) and stride:
+            lower_terms, lower_offset = self.integer_affine(lower, location)
+            upper_terms, upper_offset = self.integer_affine(upper, location)
+            if (
+                lower_terms
+                and lower_terms == upper_terms
+                and all(
+                    isinstance(term, Reference)
+                    and term.symbol in frame.active_iterators
+                    for term in lower_terms
+                )
+            ):
+                is_relative = True
+                start, stop = lower_offset, upper_offset
+
+        if start is None or stop is None or stride is None or stride == 0:
+            raise CompilationError(
+                "private array indexing loops require bounded constant ranges",
+                location,
+            )
+
+        trip_count = max(0, (stop - start) // stride + 1)
+        if self.unrolled_iterations + trip_count > SCALARIZED_ELEMENTS:
+            raise CompilationError(
+                f"private array indexing loop exceeds the {SCALARIZED_ELEMENTS}-iteration unrolling budget",
+                location,
+            )
+        self.unrolled_iterations += trip_count
+
+        # Raises an error when the value after the loop does not fit an INTEGER.
+        integer_literal(str(start + trip_count * stride), location)
+
+        distances = [ordinal * stride for ordinal in range(trip_count + 1)]
+        if not is_relative:
+            return [start + distance for distance in distances]
+        return [
+            lower,
+            *(
+                Binary("+", lower, Literal(str(distance), ScalarType.INTEGER))
+                for distance in distances[1:]
+            ),
+        ]
+
+    def lower_unrolled_loop(
+        self,
+        iterator: Symbol,
+        values: Sequence[int | Expr],
+        body_nodes: Sequence[Base],
+        body_frame: _Frame,
+        location: SourceLocation,
+    ) -> list[Statement]:
+        """
+        Write out a loop that indexes a private array, once per iteration.
+
+        `values` come from `list_iterator_values`.
+
+        For a private array `w`, whose element `w(1)` is the scalar `w_0`:
+
+        do k = 1, 2
+            w(k) = a(k)
+        end do
+
+        becomes:
+
+        k = 1
+        w_0 = a(1)
+        k = 2
+        w_1 = a(2)
+        k = 3
+        """
+        *iteration_values, value_after_loop = values
+
+        statements: list[Statement] = []
+        previous_values = dict(self.unrolled_values)
+        try:
+            for value in iteration_values:
+                statements.append(
+                    self.assign_iterator(iterator, value, location)
+                )
+
+                # While the body is lowered, the iterator stands for `value`.
+                self.unrolled_values[iterator] = value
+                body = self.block(body_nodes, body_frame)
+                statements.extend(body.statements)
+        finally:
+            self.unrolled_values = previous_values
+
+        statements.append(
+            self.assign_iterator(iterator, value_after_loop, location)
+        )
+        return statements
+
+    @staticmethod
+    def assign_iterator(
+        iterator: Symbol, value: int | Expr, location: SourceLocation
+    ) -> Assignment:
+        """Assign a value from `list_iterator_values`, such as `k = 2`."""
+        if isinstance(value, int):
+            value = Literal(str(value), ScalarType.INTEGER)
+        return Assignment(Reference(iterator), value, location)
 
     def call_key(self, name: str, routine: _Routine) -> tuple[str, str] | None:
         scope: tuple[str, str] | None = routine.key
