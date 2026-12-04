@@ -32,6 +32,9 @@ A type as the Fortran source writes it, such as `integer`, `real(kind=8)` or `do
 can mean one type: `real(8)`, `real*8` and `double precision` all mean a REAL of kind 8.
 _Avoid_: spelling
 
+**Scalar**:
+A single value, not an array: a variable such as `integer :: x`, one element of an array, or a computed value such as `x + 1`.
+
 **Scalar type**:
 The type the compiler gives a variable or a value after it reads the source.
 An array has a scalar type too: the type of one element.
@@ -45,6 +48,11 @@ bounds is one too: the caller gives it a **Private array**, or an array expressi
 a new one. The compiler keeps it as one scalar variable per element, so each GPU thread has its own copy.
 _Avoid_: local array, fixed array
 
+**Constant array**:
+A one-dimensional array of constant bounds that an **Entry** or a **Helper** declares with the Fortran `parameter`
+attribute, such as `real(8), parameter :: c(2) = (/ 0.5d0, 2.0d0 /)`. Its elements never change.
+_Avoid_: PARAMETER array, PARAMETER vector, parameter (also an argument of a procedure)
+
 **Fixed vector**:
 The value of an array expression whose length is known when the compiler runs, such as `a(i, 1:3)`, `(/ x, y, z /)`
 or `w + 1.0` for a **Private array** `w`. It is one scalar expression per element and has no storage of its own:
@@ -54,7 +62,7 @@ _Avoid_: array value, short array
 
 **Scalarization**:
 Writing a **Private array** or a **Fixed vector** as separate scalars, and writing a loop that indexes a **Private
-array** as one copy of its body per iteration. Each has a size limit.
+array** as one copy of its body per iteration.
 _Avoid_: unrolling (only the loop part of it), flattening
 
 **Copy-back**:
