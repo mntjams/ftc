@@ -3514,25 +3514,9 @@ class _Lowerer:
                 "fixed vector section requires one varying axis", location
             )
 
-        bounded = isinstance(array, _BoundedArray)
-        elements: list[Expr] = []
-        for coordinate in varying_subscripts:
-            indices = tuple(
-                coordinate if value is None else value for value in axes
-            )
-            if bounded:
-                constants = tuple(
-                    self.constant_subscript(index, location)
-                    for index in indices
-                )
-                if not _constant(constants):
-                    raise CompilationError(
-                        "private sections require constant subscripts and bounds",
-                        location,
-                    )
-                elements.append(array.value(constants, location))
-            else:
-                elements.append(ArrayAccess(array, indices))
+        elements = self.make_section_elements(
+            array, axes, varying_subscripts, location
+        )
         return self.fixed_vector(array.dtype, elements, location)
 
     def read_fixed_axis(
@@ -3688,6 +3672,46 @@ class _Lowerer:
             )
             for index in range(extent)
         )
+
+    def make_section_elements(
+        self,
+        array: _Storage,
+        axes: Sequence[Expr | None],
+        varying_subscripts: Sequence[Expr],
+        location: SourceLocation,
+    ) -> list[Expr]:
+        """
+        Make the elements of a section from the subscripts of its axes.
+
+        `axes` holds the subscript of each fixed axis, and None for the varying
+        axis, whose subscripts are `varying_subscripts`.
+        For `a(i, 1:3)`: `axes` is `i` and None, `varying_subscripts` is `1`,
+        `1 + 1` and `1 + 2`, and the elements are `a(i, 1)`, `a(i, 1 + 1)`
+        and `a(i, 1 + 2)`.
+
+        An element of an array of assumed shape is an IR array access.
+        An element of a **Private array** or a **Constant array** is its
+        scalar variable or its value, so every subscript must be a constant.
+        """
+        elements: list[Expr] = []
+        for varying_subscript in varying_subscripts:
+            indices = tuple(
+                varying_subscript if value is None else value for value in axes
+            )
+            if isinstance(array, _BoundedArray):
+                constants = tuple(
+                    self.constant_subscript(index, location)
+                    for index in indices
+                )
+                if not _constant(constants):
+                    raise CompilationError(
+                        "private sections require constant subscripts and bounds",
+                        location,
+                    )
+                elements.append(array.value(constants, location))
+            else:
+                elements.append(ArrayAccess(array, indices))
+        return elements
 
     def array_constructor(
         self,
