@@ -945,7 +945,9 @@ class _Lowerer:
                             child,
                         )
                     continue
-                declarations.extend(self.declaration(child, arguments, kinds))
+                declarations.extend(
+                    self.read_declaration(child, arguments, kinds)
+                )
             elif kind == "Use_Stmt" and str(child.items[2]).lower() in {
                 *_KindScope.intrinsic_kinds,
                 "ieee_arithmetic",
@@ -973,115 +975,149 @@ class _Lowerer:
                 )
         return declarations
 
-    def declaration(
+    def read_declaration(
         self, node: Base, arguments: set[str], kinds: _KindScope
     ) -> list[_Declaration]:
+        """
+        Read one type declaration statement into one record per declared name.
+
+        For `real(8), intent(in) :: a(:), x`: the records of `a`, a REAL array
+        of rank 1, and of `x`, a REAL scalar, both of intent `in`.
+
+        `arguments` holds the routine's **Dummy argument** names, such as
+        `{"a", "x"}`.
+        """
         type_spec, attribute_list, entities = node.items
         dtype = self.convert_declared_type_spec(type_spec, node, kinds)
         attributes = self.read_declaration_attributes(attribute_list, node)
-        result: list[_Declaration] = []
-        for entity in entities.items:
-            name_node, entity_dimensions, length, initializer = entity.items
-            name = str(name_node).lower()
-            if length is not None or (
-                initializer is not None and not attributes.constant
-            ):
-                raise self.error(
-                    "initialized variables, PARAMETER declarations, and character lengths are unsupported",
-                    node,
-                )
-            if (
-                attributes.dimensions is not None
-                and entity_dimensions is not None
-            ):
-                raise self.error(f"duplicate array dimensions for {name}", node)
-            shape = (
-                entity_dimensions
-                if entity_dimensions is not None
-                else attributes.dimensions
+        return [
+            self.build_declared_name(
+                entity, dtype, attributes, arguments, kinds, node
             )
-            rank = 0
-            bounds: tuple[tuple[int, int], ...] = ()
-            if shape is not None:
-                rank = len(shape.items)
-                if dtype is ScalarType.LOGICAL:
-                    raise self.error("LOGICAL arrays are unsupported", node)
-                if type(shape).__name__ == "Explicit_Shape_Spec_List":
-                    bounds = tuple(
-                        (
-                            1
-                            if item.items[0] is None
-                            else kinds.integer(
-                                item.items[0], self.location(node)
-                            ),
-                            kinds.integer(item.items[1], self.location(node)),
-                        )
-                        for item in shape.items
-                    )
-                    count = 1
-                    for lower, upper in bounds:
-                        count *= max(0, upper - lower + 1)
-                    if count > SCALARIZED_ELEMENTS:
-                        raise self.error(
-                            f"private fixed array exceeds the {SCALARIZED_ELEMENTS}-element scalarization budget",
-                            node,
-                        )
-                elif type(shape).__name__ != "Assumed_Shape_Spec_List" or any(
-                    value.items != (None, None) for value in shape.items
-                ):
-                    raise self.error(
-                        "arrays require assumed shape ':' or bounded constant explicit shape",
-                        node,
-                    )
-                elif name not in arguments:
-                    raise self.error(
-                        f"local arrays are unsupported: {name}", node
-                    )
-            elif attributes.contiguous:
-                raise self.error("CONTIGUOUS requires an array", node)
-            entity_intent = attributes.intent
-            if name in arguments:
-                # Unspecified array intent conservatively preserves both the
-                # input and output storage. Scalar dummies remain value inputs;
-                # any attempted write is diagnosed during lowering.
-                if entity_intent is None:
-                    entity_intent = "inout" if rank else "in"
-            elif attributes.intent is not None:
-                raise self.error(
-                    f"INTENT is only valid for dummy arguments: {name}", node
-                )
-            if attributes.constant and (
-                name in arguments
-                or initializer is None
-                or rank
-                and (rank != 1 or not bounds)
-            ):
-                raise self.error(
-                    "PARAMETER declarations require initialized scalars or bounded rank-one vectors",
-                    node,
-                )
-            if attributes.by_value and (
-                name not in arguments or rank or entity_intent != "in"
-            ):
-                raise self.error(
-                    "VALUE currently requires a read-only scalar dummy", node
-                )
-            result.append(
-                _Declaration(
-                    name,
-                    dtype,
-                    rank,
-                    entity_intent,
-                    self.location(node),
-                    str(name_node),
-                    name in arguments and attributes.intent is None,
-                    bounds,
-                    initializer.items[1] if initializer else None,
-                    attributes.constant,
-                    attributes.by_value,
-                )
+            for entity in entities.items
+        ]
+
+    def build_declared_name(
+        self,
+        entity: Base,
+        dtype: ScalarType,
+        attributes: _DeclarationAttributes,
+        arguments: set[str],
+        kinds: _KindScope,
+        statement: Base,
+    ) -> _Declaration:
+        """
+        Check one name of a declaration statement and build its record.
+
+        For `x` in `real(8), intent(in) :: a(:), x`: a REAL scalar of intent
+        `in`.
+
+        `entity` is the name as declared, with its own shape and initializer
+        if it has them, such as `c(2) = (/ 0.5d0, 2.0d0 /)`.
+        """
+        name_node, entity_dimensions, length, initializer = entity.items
+        name = str(name_node).lower()
+        if length is not None or (
+            initializer is not None and not attributes.constant
+        ):
+            raise self.error(
+                "initialized variables, PARAMETER declarations, and character lengths are unsupported",
+                statement,
             )
-        return result
+
+        if attributes.dimensions is not None and entity_dimensions is not None:
+            raise self.error(
+                f"duplicate array dimensions for {name}", statement
+            )
+
+        shape = (
+            entity_dimensions
+            if entity_dimensions is not None
+            else attributes.dimensions
+        )
+        rank = 0
+        bounds: tuple[tuple[int, int], ...] = ()
+        if shape is not None:
+            rank = len(shape.items)
+            if dtype is ScalarType.LOGICAL:
+                raise self.error("LOGICAL arrays are unsupported", statement)
+            if type(shape).__name__ == "Explicit_Shape_Spec_List":
+                bounds = tuple(
+                    (
+                        1
+                        if item.items[0] is None
+                        else kinds.integer(
+                            item.items[0], self.location(statement)
+                        ),
+                        kinds.integer(item.items[1], self.location(statement)),
+                    )
+                    for item in shape.items
+                )
+                count = 1
+                for lower, upper in bounds:
+                    count *= max(0, upper - lower + 1)
+                if count > SCALARIZED_ELEMENTS:
+                    raise self.error(
+                        f"private fixed array exceeds the {SCALARIZED_ELEMENTS}-element scalarization budget",
+                        statement,
+                    )
+            elif type(shape).__name__ != "Assumed_Shape_Spec_List" or any(
+                value.items != (None, None) for value in shape.items
+            ):
+                raise self.error(
+                    "arrays require assumed shape ':' or bounded constant explicit shape",
+                    statement,
+                )
+            elif name not in arguments:
+                raise self.error(
+                    f"local arrays are unsupported: {name}", statement
+                )
+        elif attributes.contiguous:
+            raise self.error("CONTIGUOUS requires an array", statement)
+
+        intent = attributes.intent
+        if name in arguments:
+            # Unspecified array intent conservatively preserves both the
+            # input and output storage. Scalar dummies remain value inputs;
+            # any attempted write is diagnosed during lowering.
+            if intent is None:
+                intent = "inout" if rank else "in"
+        elif attributes.intent is not None:
+            raise self.error(
+                f"INTENT is only valid for dummy arguments: {name}", statement
+            )
+
+        if attributes.constant and (
+            name in arguments
+            or initializer is None
+            or rank
+            and (rank != 1 or not bounds)
+        ):
+            raise self.error(
+                "PARAMETER declarations require initialized scalars or bounded rank-one vectors",
+                statement,
+            )
+
+        if attributes.by_value and (
+            name not in arguments or rank or intent != "in"
+        ):
+            raise self.error(
+                "VALUE currently requires a read-only scalar dummy", statement
+            )
+
+        return _Declaration(
+            name,
+            dtype,
+            rank,
+            intent,
+            self.location(statement),
+            str(name_node),
+            name in arguments and attributes.intent is None,
+            bounds,
+            initializer.items[1] if initializer else None,
+            attributes.constant,
+            attributes.by_value,
+        )
 
     def convert_declared_type_spec(
         self, type_spec: Base, statement: Base, kinds: _KindScope
