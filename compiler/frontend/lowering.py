@@ -3482,12 +3482,13 @@ class _Lowerer:
         """
         if len(subscripts) != array.rank:
             raise CompilationError("array section rank mismatch", location)
-        # The subscript of each axis. The varying axis holds its first one here; its subscripts are ``coordinates``.
-        axes: list[Expr]
-        vector_axis: int | None
-        axes, vector_axis = [], None
-        coordinates: tuple[Expr, ...] = ()
-        bounded = isinstance(array, _BoundedArray)
+
+        # The subscript of each fixed axis, and None for the varying axis.
+        axes: list[Expr | None] = []
+
+        # The subscripts of the varying axis, one per element of the section.
+        varying_subscripts: tuple[Expr, ...] | None = None
+
         for axis, subscript in enumerate(subscripts):
             if (
                 subscript is not None
@@ -3497,105 +3498,27 @@ class _Lowerer:
                     self.read_fixed_axis(array, subscript, bindings, location)
                 )
                 continue
-            if vector_axis is not None:
+
+            if varying_subscripts is not None:
                 raise CompilationError(
                     "fixed vector sections require exactly one varying axis",
                     location,
                 )
-            vector_axis = axis
-            start_node, stop_node, stride_node = (
-                (None, None, None) if subscript is None else subscript.items
+            varying_subscripts = self.read_varying_axis(
+                array, axis, subscript, bindings, location
             )
-            stride = (
-                1
-                if stride_node is None
-                else _constant_value(
-                    self.lower_expression(stride_node, bindings, location),
-                    location,
-                )
-            )
-            if stride is None or stride == 0:
-                raise CompilationError(
-                    "fixed vector sections require a constant nonzero stride",
-                    location,
-                )
-            lower = Literal(
-                str(array.bounds[axis][0]) if bounded else "1",
-                ScalarType.INTEGER,
-            )
-            upper = (
-                Literal(str(array.bounds[axis][1]), ScalarType.INTEGER)
-                if bounded
-                else Size(array, axis + 1)
-            )
-            # Fortran's omitted first/last bounds are LBOUND/UBOUND even when
-            # the stride is negative. A reverse traversal needs explicit ends.
-            start = (
-                lower
-                if start_node is None
-                else self.lower_expression(start_node, bindings, location)
-            )
-            stop = (
-                upper
-                if stop_node is None
-                else self.lower_expression(stop_node, bindings, location)
-            )
-            if (
-                isinstance(start, _FixedVector)
-                or isinstance(stop, _FixedVector)
-                or any(
-                    self.dtype(item) is not ScalarType.INTEGER
-                    for item in (start, stop)
-                )
-            ):
-                raise CompilationError(
-                    "fixed vector bounds require scalar INTEGER expressions",
-                    location,
-                )
-            a, c = self.integer_affine(start, location)
-            b, d = self.integer_affine(stop, location)
-            if a != b:
-                raise CompilationError(
-                    "array section requires bounded constant cardinality",
-                    location,
-                )
-            extent = (
-                max(0, (d - c) // stride + 1) if (d - c) * stride >= 0 else 0
-            )
-            if extent > SCALARIZED_ELEMENTS:
-                raise CompilationError(
-                    f"fixed vector section exceeds the {SCALARIZED_ELEMENTS}-element scalarization budget",
-                    location,
-                )
-            if (
-                extent > 1
-                and not bounded
-                and self.target_node is not None
-                and not isinstance(start, Literal)
-            ):
-                snap = self.temporary(ScalarType.INTEGER, location, "fort_idx")
-                self.pending.append(
-                    Assignment(Reference(snap), start, location)
-                )
-                start = Reference(snap)
-            coordinates = tuple(
-                start
-                if index == 0
-                else Binary(
-                    "+", start, Literal(str(index * stride), ScalarType.INTEGER)
-                )
-                for index in range(extent)
-            )
-            axes.append(start)
-        if vector_axis is None:
+            axes.append(None)
+
+        if varying_subscripts is None:
             raise CompilationError(
                 "fixed vector section requires one varying axis", location
             )
+
+        bounded = isinstance(array, _BoundedArray)
         elements: list[Expr] = []
-        for coordinate in coordinates:
+        for coordinate in varying_subscripts:
             indices = tuple(
-                coordinate if axis == vector_axis else value
-                for axis, value in enumerate(axes)
+                coordinate if value is None else value for value in axes
             )
             if bounded:
                 constants = tuple(
@@ -3649,6 +3572,122 @@ class _Lowerer:
             self.pending.append(Assignment(Reference(snap), index, location))
             index = Reference(snap)
         return index
+
+    def read_varying_axis(
+        self,
+        array: _Storage,
+        axis: int,
+        triplet: Base | None,
+        bindings: Mapping[str, _Storage],
+        location: SourceLocation,
+    ) -> tuple[Expr, ...]:
+        """
+        Read the axis that varies in a section into its subscripts, one per
+        element.
+
+        For `1:5:2` in `a(i, 1:5:2)`: `1`, `1 + 2` and `1 + 4`.
+        For `j:j + 2`: `j`, `j + 1` and `j + 2`.
+
+        `triplet` is None for `:`, the whole axis.
+        An omitted start or stop is the lower or upper bound of the axis,
+        even when the stride is negative, as in Fortran.
+        So `w(::-1)` of a **Private array** `w(3)` is empty, and `w(3:1:-1)`
+        is `w` reversed.
+
+        The number of elements must be known when the compiler runs.
+        So the stride must be a constant other than 0, and the stop must
+        differ from the start by a constant.
+        `a(:)` of an array of assumed shape is rejected, because its size is
+        known only when the program runs.
+
+        In the target of an assignment, a start of an array of assumed shape
+        is first copied into a temporary, as `read_fixed_axis` describes.
+        """
+        bounded = isinstance(array, _BoundedArray)
+        start_node, stop_node, stride_node = (
+            (None, None, None) if triplet is None else triplet.items
+        )
+        stride = (
+            1
+            if stride_node is None
+            else _constant_value(
+                self.lower_expression(stride_node, bindings, location),
+                location,
+            )
+        )
+        if stride is None or stride == 0:
+            raise CompilationError(
+                "fixed vector sections require a constant nonzero stride",
+                location,
+            )
+
+        lower = Literal(
+            str(array.bounds[axis][0]) if bounded else "1",
+            ScalarType.INTEGER,
+        )
+        upper = (
+            Literal(str(array.bounds[axis][1]), ScalarType.INTEGER)
+            if bounded
+            else Size(array, axis + 1)
+        )
+        start = (
+            lower
+            if start_node is None
+            else self.lower_expression(start_node, bindings, location)
+        )
+        stop = (
+            upper
+            if stop_node is None
+            else self.lower_expression(stop_node, bindings, location)
+        )
+        if (
+            isinstance(start, _FixedVector)
+            or isinstance(stop, _FixedVector)
+            or any(
+                self.dtype(item) is not ScalarType.INTEGER
+                for item in (start, stop)
+            )
+        ):
+            raise CompilationError(
+                "fixed vector bounds require scalar INTEGER expressions",
+                location,
+            )
+
+        # The start and the stop as their variable terms and a constant.
+        # `j + 2` is the term `j`, with factor 1, and the constant 2.
+        start_terms, start_offset = self.integer_affine(start, location)
+        stop_terms, stop_offset = self.integer_affine(stop, location)
+        if start_terms != stop_terms:
+            raise CompilationError(
+                "array section requires bounded constant cardinality",
+                location,
+            )
+
+        distance = stop_offset - start_offset
+        extent = max(0, distance // stride + 1) if distance * stride >= 0 else 0
+        if extent > SCALARIZED_ELEMENTS:
+            raise CompilationError(
+                f"fixed vector section exceeds the {SCALARIZED_ELEMENTS}-element scalarization budget",
+                location,
+            )
+
+        if (
+            extent > 1
+            and not bounded
+            and self.target_node is not None
+            and not isinstance(start, Literal)
+        ):
+            snap = self.temporary(ScalarType.INTEGER, location, "fort_idx")
+            self.pending.append(Assignment(Reference(snap), start, location))
+            start = Reference(snap)
+        return tuple(
+            start
+            if index == 0
+            else Binary(
+                "+", start, Literal(str(index * stride), ScalarType.INTEGER)
+            )
+            for index in range(extent)
+        )
 
     def array_constructor(
         self,
