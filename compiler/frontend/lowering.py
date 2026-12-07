@@ -69,6 +69,18 @@ _SELECTED_ELEMENTS = 16
 # The largest constant INTEGER exponent of a power that is expanded into products.
 _POWER = 16
 
+# The binary operators whose operands are LOGICAL, such as `a .and. b`.
+_LOGICAL_OPERATORS = frozenset({".and.", ".or.", ".eqv.", ".neqv."})
+# The binary operators that lowering supports, in lowercase: `.AND.` is read as `.and.`.
+# They are arithmetic, comparison in both spellings (`<` and `.lt.`), and logical.
+# The power `**` is not one of them, because it is lowered on its own.
+_BINARY_OPERATORS = (
+    frozenset({"+", "-", "*", "/"})
+    | {"==", "/=", "<", "<=", ">", ">="}
+    | {".eq.", ".ne.", ".lt.", ".le.", ".gt.", ".ge."}
+    | _LOGICAL_OPERATORS
+)
+
 
 def _intrinsic_kind_imports(node: Base) -> dict[str, tuple[str, str, int]]:
     """Canonical standard kind exports of one unchanged original USE."""
@@ -4074,38 +4086,11 @@ class _Lowerer:
                 return self.elementwise(
                     (left,), power, self.dtype(left), location
                 )
-            operators = {
-                "+",
-                "-",
-                "*",
-                "/",
-                "==",
-                "/=",
-                "<",
-                "<=",
-                ">",
-                ">=",
-                ".eq.",
-                ".ne.",
-                ".lt.",
-                ".le.",
-                ".gt.",
-                ".ge.",
-                ".and.",
-                ".or.",
-                ".eqv.",
-                ".neqv.",
-            }
-            if operator in operators:
+            if operator in _BINARY_OPERATORS:
                 left, right = self.lower_operands(
                     left_node, right_node, bindings, location
                 )
-                logical_operator = operator in {
-                    ".and.",
-                    ".or.",
-                    ".eqv.",
-                    ".neqv.",
-                }
+                logical_operator = operator in _LOGICAL_OPERATORS
                 if any(
                     (self.dtype(operand) is ScalarType.LOGICAL)
                     != logical_operator
