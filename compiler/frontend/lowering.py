@@ -3922,100 +3922,153 @@ class _Lowerer:
             return self.lower_function_reference(node, bindings, location)
         if kind == "Intrinsic_Function_Reference":
             return self.lower_intrinsic_reference(node, bindings, location)
+
+        # fparser gives each operator its own kind of node, such as
+        # `Level_2_Expr` for `a + b` and `Or_Operand` for `a .and. b`.
+        # So an operator is found by its items: `-x` has ("-", x), and `a + b`
+        # has (a, "+", b).
         items = getattr(node, "items", ())
         if len(items) == 2 and str(items[0]).upper() in {"+", "-", ".NOT."}:
-            operator = str(items[0]).lower()
-            operand = self.lower_expression(items[1], bindings, location)
-            logical = self.dtype(operand) is ScalarType.LOGICAL
-            if (operator == ".not.") != logical:
-                raise CompilationError(
-                    "invalid operand type for unary operator", location
-                )
-            return self.elementwise(
-                (operand,),
-                lambda value: Unary(operator, value),
-                self.dtype(operand),
-                location,
-            )
-        if len(items) == 3:
-            left_node, operator, right_node = items
-            operator = str(operator).lower()
-            if operator == "**":
-                left = self.lower_expression(left_node, bindings, location)
-                right = self.lower_expression(right_node, bindings, location)
-                exponent = _constant_value(right, location)
-                if (
-                    exponent is None
-                    and self.dtype(left) in {ScalarType.REAL32, ScalarType.REAL}
-                    and self.dtype(right)
-                    in {ScalarType.REAL32, ScalarType.REAL}
-                    and not isinstance(left, _FixedVector)
-                    and not isinstance(right, _FixedVector)
-                ):
-                    # A REAL power of a REAL is POW of the two, in the kind of the wider one.
-                    self.requires_numerical_environment = True
-                    dtype = (
-                        ScalarType.REAL
-                        if ScalarType.REAL
-                        in {self.dtype(left), self.dtype(right)}
-                        else ScalarType.REAL32
-                    )
-                    widened = [
-                        value
-                        if self.dtype(value) is dtype
-                        else IntrinsicCall("dble", (value,), dtype)
-                        for value in (left, right)
-                    ]
-                    return IntrinsicCall("pow", tuple(widened), dtype)
-                if (
-                    exponent is None
-                    or not 0 <= exponent <= _POWER
-                    or self.dtype(left) is ScalarType.LOGICAL
-                ):
-                    raise CompilationError(
-                        f"numerical powers require an INTEGER constant exponent from 0 through {_POWER}",
-                        location,
-                    )
-
-                def power(value: Expr) -> Expr:
-                    if exponent == 0:
-                        return Literal(
-                            "1"
-                            if self.dtype(left) is ScalarType.INTEGER
-                            else "1.0",
-                            self.dtype(left),
-                        )
-                    result = value
-                    for _ in range(exponent - 1):
-                        result = Binary("*", result, value)
-                    return result
-
-                return self.elementwise(
-                    (left,), power, self.dtype(left), location
-                )
-            if operator in _BINARY_OPERATORS:
-                left, right = self.lower_operands(
-                    left_node, right_node, bindings, location
-                )
-                logical_operator = operator in _LOGICAL_OPERATORS
-                if any(
-                    (self.dtype(operand) is ScalarType.LOGICAL)
-                    != logical_operator
-                    for operand in (left, right)
-                ):
-                    raise CompilationError(
-                        "invalid operand types for operator " + operator,
-                        location,
-                    )
-                dtype = self.dtype(Binary(operator, left, right))
-                return self.elementwise(
-                    (left, right),
-                    lambda a, b: Binary(operator, a, b),
-                    dtype,
-                    location,
-                )
+            return self.lower_unary_operator(node, bindings, location)
+        if len(items) == 3 and str(items[1]).lower() == "**":
+            return self.lower_power(node, bindings, location)
+        if len(items) == 3 and str(items[1]).lower() in _BINARY_OPERATORS:
+            return self.lower_binary_operator(node, bindings, location)
         raise CompilationError(
             f"unsupported expression {kind}: {node}", location
+        )
+
+    def lower_unary_operator(
+        self,
+        node: Base,
+        bindings: Mapping[str, _Storage],
+        location: SourceLocation,
+    ) -> _Value:
+        """
+        Lower a unary operator: `-x` or `+x` of a number, or `.not. l` of a
+        LOGICAL.
+
+        On a **Fixed vector**, the operator applies to each element.
+        """
+        operator_node, operand_node = node.items
+        operator = str(operator_node).lower()
+        operand = self.lower_expression(operand_node, bindings, location)
+        logical = self.dtype(operand) is ScalarType.LOGICAL
+        if (operator == ".not.") != logical:
+            raise CompilationError(
+                "invalid operand type for unary operator", location
+            )
+        return self.elementwise(
+            (operand,),
+            lambda value: Unary(operator, value),
+            self.dtype(operand),
+            location,
+        )
+
+    def lower_power(
+        self,
+        node: Base,
+        bindings: Mapping[str, _Storage],
+        location: SourceLocation,
+    ) -> _Value:
+        """
+        Lower a power `x**y`.
+
+        An INTEGER constant exponent from 0 through `_POWER` gives products:
+        - `x**3` is `x * x * x`
+        - `x**0` is `1`, or `1.0` for a REAL `x`
+
+        On a **Fixed vector**, this applies to each element.
+
+        A REAL power of a REAL scalar, such as `x**y`, is POW of the two in
+        the wider kind: `pow(dble(x), y)` for a REAL32 `x` and a REAL `y`.
+        Any other exponent is rejected.
+        """
+        left_node, _, right_node = node.items
+        left = self.lower_expression(left_node, bindings, location)
+        right = self.lower_expression(right_node, bindings, location)
+        exponent = _constant_value(right, location)
+        if (
+            exponent is None
+            and self.dtype(left) in {ScalarType.REAL32, ScalarType.REAL}
+            and self.dtype(right) in {ScalarType.REAL32, ScalarType.REAL}
+            and not isinstance(left, _FixedVector)
+            and not isinstance(right, _FixedVector)
+        ):
+            self.requires_numerical_environment = True
+            dtype = (
+                ScalarType.REAL
+                if ScalarType.REAL in {self.dtype(left), self.dtype(right)}
+                else ScalarType.REAL32
+            )
+            widened = [
+                value
+                if self.dtype(value) is dtype
+                else IntrinsicCall("dble", (value,), dtype)
+                for value in (left, right)
+            ]
+            return IntrinsicCall("pow", tuple(widened), dtype)
+
+        if (
+            exponent is None
+            or not 0 <= exponent <= _POWER
+            or self.dtype(left) is ScalarType.LOGICAL
+        ):
+            raise CompilationError(
+                f"numerical powers require an INTEGER constant exponent from 0 through {_POWER}",
+                location,
+            )
+
+        def multiply_out(value: Expr) -> Expr:
+            if exponent == 0:
+                return Literal(
+                    "1" if self.dtype(left) is ScalarType.INTEGER else "1.0",
+                    self.dtype(left),
+                )
+            result = value
+            for _ in range(exponent - 1):
+                result = Binary("*", result, value)
+            return result
+
+        return self.elementwise(
+            (left,), multiply_out, self.dtype(left), location
+        )
+
+    def lower_binary_operator(
+        self,
+        node: Base,
+        bindings: Mapping[str, _Storage],
+        location: SourceLocation,
+    ) -> _Value:
+        """
+        Lower a binary operator of `_BINARY_OPERATORS`, such as `a + b`,
+        `a < b` or `l .and. m`.
+
+        A logical operator, such as `.and.`, needs LOGICAL operands.
+        Every other operator needs numbers.
+        On a **Fixed vector**, the operator applies to each element: `w + 1.0`
+        is `w_0 + 1.0`, `w_1 + 1.0`, and so on.
+        """
+        left_node, operator_node, right_node = node.items
+        operator = str(operator_node).lower()
+        left, right = self.lower_operands(
+            left_node, right_node, bindings, location
+        )
+        logical_operator = operator in _LOGICAL_OPERATORS
+        if any(
+            (self.dtype(operand) is ScalarType.LOGICAL) != logical_operator
+            for operand in (left, right)
+        ):
+            raise CompilationError(
+                "invalid operand types for operator " + operator,
+                location,
+            )
+        dtype = self.dtype(Binary(operator, left, right))
+        return self.elementwise(
+            (left, right),
+            lambda a, b: Binary(operator, a, b),
+            dtype,
+            location,
         )
 
     def lower_name(
