@@ -139,6 +139,29 @@ class _Declaration:
 
 
 @dataclass(frozen=True)
+class _DeclarationAttributes:
+    """
+    The attributes of one declaration statement, shared by every name it declares.
+
+    For `real(8), intent(in), dimension(:) :: a, b`: intent `in` and the shape
+    `(:)`, for both `a` and `b`.
+    """
+
+    # The INTENT, such as "in", "out" or "inout".
+    # None when the statement has no INTENT.
+    intent: str | None = None
+    # The shape of the DIMENSION attribute, such as `(:)` or `(3)`.
+    # None when the statement has no DIMENSION.
+    dimensions: Base | None = None
+    # CONTIGUOUS, which only an array may have.
+    contiguous: bool = False
+    # PARAMETER: each name is a constant, a scalar or a **Constant array**.
+    constant: bool = False
+    # VALUE: the **Dummy argument** is passed by value.
+    by_value: bool = False
+
+
+@dataclass(frozen=True)
 class _Routine:
     name: str
     module: str
@@ -953,7 +976,7 @@ class _Lowerer:
     def declaration(
         self, node: Base, arguments: set[str], kinds: _KindScope
     ) -> list[_Declaration]:
-        type_node, attributes, entities = node.items
+        type_node, attribute_list, entities = node.items
         if type(type_node).__name__ != "Intrinsic_Type_Spec":
             raise self.error(
                 "only INTEGER, LOGICAL, and REAL declarations are supported",
@@ -979,50 +1002,27 @@ class _Lowerer:
                 "only default INTEGER, LOGICAL, and REAL kinds 4 and 8 are supported",
                 node,
             )
-        intent: str | None = None
-        dimensions = None
-        contiguous = False
-        parameter = False
-        by_value = False
-        for attribute in attributes.items if attributes is not None else ():
-            kind = type(attribute).__name__
-            if kind == "Intent_Attr_Spec":
-                if intent is not None:
-                    raise self.error("duplicate INTENT attributes", node)
-                intent = str(attribute.items[1]).lower()
-            elif kind == "Dimension_Attr_Spec":
-                dimensions = attribute.items[1]
-            elif kind == "Attr_Spec" and str(attribute).upper() == "CONTIGUOUS":
-                contiguous = True
-            elif kind == "Attr_Spec" and str(attribute).upper() == "TARGET":
-                # Identity remains the Symbol itself. Pointer association is not
-                # supported, so TARGET does not change the computation model.
-                continue
-            elif kind == "Attr_Spec" and str(attribute).upper() == "PARAMETER":
-                parameter = True
-            elif kind == "Attr_Spec" and str(attribute).upper() == "VALUE":
-                by_value = True
-            else:
-                raise self.error(
-                    f"unsupported declaration attribute {attribute}", node
-                )
+        attributes = self.read_declaration_attributes(attribute_list, node)
         result: list[_Declaration] = []
         for entity in entities.items:
             name_node, entity_dimensions, length, initializer = entity.items
             name = str(name_node).lower()
             if length is not None or (
-                initializer is not None and not parameter
+                initializer is not None and not attributes.constant
             ):
                 raise self.error(
                     "initialized variables, PARAMETER declarations, and character lengths are unsupported",
                     node,
                 )
-            if dimensions is not None and entity_dimensions is not None:
+            if (
+                attributes.dimensions is not None
+                and entity_dimensions is not None
+            ):
                 raise self.error(f"duplicate array dimensions for {name}", node)
             shape = (
                 entity_dimensions
                 if entity_dimensions is not None
-                else dimensions
+                else attributes.dimensions
             )
             rank = 0
             bounds: tuple[tuple[int, int], ...] = ()
@@ -1061,20 +1061,20 @@ class _Lowerer:
                     raise self.error(
                         f"local arrays are unsupported: {name}", node
                     )
-            elif contiguous:
+            elif attributes.contiguous:
                 raise self.error("CONTIGUOUS requires an array", node)
-            entity_intent = intent
+            entity_intent = attributes.intent
             if name in arguments:
                 # Unspecified array intent conservatively preserves both the
                 # input and output storage. Scalar dummies remain value inputs;
                 # any attempted write is diagnosed during lowering.
                 if entity_intent is None:
                     entity_intent = "inout" if rank else "in"
-            elif intent is not None:
+            elif attributes.intent is not None:
                 raise self.error(
                     f"INTENT is only valid for dummy arguments: {name}", node
                 )
-            if parameter and (
+            if attributes.constant and (
                 name in arguments
                 or initializer is None
                 or rank
@@ -1084,7 +1084,7 @@ class _Lowerer:
                     "PARAMETER declarations require initialized scalars or bounded rank-one vectors",
                     node,
                 )
-            if by_value and (
+            if attributes.by_value and (
                 name not in arguments or rank or entity_intent != "in"
             ):
                 raise self.error(
@@ -1098,14 +1098,53 @@ class _Lowerer:
                     entity_intent,
                     self.location(node),
                     str(name_node),
-                    name in arguments and intent is None,
+                    name in arguments and attributes.intent is None,
                     bounds,
                     initializer.items[1] if initializer else None,
-                    parameter,
-                    by_value,
+                    attributes.constant,
+                    attributes.by_value,
                 )
             )
         return result
+
+    def read_declaration_attributes(
+        self, attributes: Base | None, statement: Base
+    ) -> _DeclarationAttributes:
+        """
+        Read the attributes of a declaration statement, such as
+        `intent(in), dimension(:)` in `real(8), intent(in), dimension(:) :: a`.
+        """
+        intent: str | None = None
+        dimensions = None
+        contiguous = False
+        constant = False
+        by_value = False
+        for attribute in attributes.items if attributes is not None else ():
+            kind = type(attribute).__name__
+            if kind == "Intent_Attr_Spec":
+                if intent is not None:
+                    raise self.error("duplicate INTENT attributes", statement)
+                intent = str(attribute.items[1]).lower()
+            elif kind == "Dimension_Attr_Spec":
+                dimensions = attribute.items[1]
+            elif kind == "Attr_Spec" and str(attribute).upper() == "CONTIGUOUS":
+                contiguous = True
+            elif kind == "Attr_Spec" and str(attribute).upper() == "TARGET":
+                # Identity remains the Symbol itself. Pointer association is not
+                # supported, so TARGET does not change the computation model.
+                continue
+            elif kind == "Attr_Spec" and str(attribute).upper() == "PARAMETER":
+                constant = True
+            elif kind == "Attr_Spec" and str(attribute).upper() == "VALUE":
+                by_value = True
+            else:
+                raise self.error(
+                    f"unsupported declaration attribute {attribute}", statement
+                )
+
+        return _DeclarationAttributes(
+            intent, dimensions, contiguous, constant, by_value
+        )
 
     def selected_element(
         self, symbol: _PrivateArray, index: Expr, location: SourceLocation
