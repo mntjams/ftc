@@ -3493,28 +3493,9 @@ class _Lowerer:
                 subscript is not None
                 and type(subscript).__name__ != "Subscript_Triplet"
             ):
-                index = self.lower_expression(subscript, bindings, location)
-                if (
-                    isinstance(index, _FixedVector)
-                    or self.dtype(index) is not ScalarType.INTEGER
-                ):
-                    raise CompilationError(
-                        "array subscripts require scalar INTEGER expressions",
-                        location,
-                    )
-                if (
-                    not bounded
-                    and self.target_node is not None
-                    and not isinstance(index, Literal)
-                ):
-                    snap = self.temporary(
-                        ScalarType.INTEGER, location, "fort_idx"
-                    )
-                    self.pending.append(
-                        Assignment(Reference(snap), index, location)
-                    )
-                    index = Reference(snap)
-                axes.append(index)
+                axes.append(
+                    self.read_fixed_axis(array, subscript, bindings, location)
+                )
                 continue
             if vector_axis is not None:
                 raise CompilationError(
@@ -3630,6 +3611,44 @@ class _Lowerer:
             else:
                 elements.append(ArrayAccess(array, indices))
         return self.fixed_vector(array.dtype, elements, location)
+
+    def read_fixed_axis(
+        self,
+        array: _Storage,
+        subscript: Base,
+        bindings: Mapping[str, _Storage],
+        location: SourceLocation,
+    ) -> Expr:
+        """
+        Read the subscript of an axis that does not vary in a section, such as
+        `i` in `a(i, 1:3)`.
+
+        The subscript must be one scalar INTEGER.
+
+        In the target of an assignment, the subscript of an array of assumed
+        shape is first copied into a temporary, unless it is a literal.
+        In `a(a(1, 1), 1:2) = 0`, writing `a(1, 1)` must not move the second
+        element to another row.
+        """
+        index = self.lower_expression(subscript, bindings, location)
+        if (
+            isinstance(index, _FixedVector)
+            or self.dtype(index) is not ScalarType.INTEGER
+        ):
+            raise CompilationError(
+                "array subscripts require scalar INTEGER expressions",
+                location,
+            )
+
+        if (
+            not isinstance(array, _BoundedArray)
+            and self.target_node is not None
+            and not isinstance(index, Literal)
+        ):
+            snap = self.temporary(ScalarType.INTEGER, location, "fort_idx")
+            self.pending.append(Assignment(Reference(snap), index, location))
+            index = Reference(snap)
+        return index
 
     def array_constructor(
         self,
