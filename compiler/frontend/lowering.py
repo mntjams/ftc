@@ -904,44 +904,9 @@ class _Lowerer:
                 statement,
             )
         if result_name is not None and result_name not in names:
-            if prefix.result_type is None:
-                raise self.error(
-                    "function result requires an explicit scalar declaration",
-                    statement,
-                )
-            type_name, selector = prefix.result_type.items
-            if str(type_name).upper() == "REAL":
-                dtype = (
-                    ScalarType.REAL32
-                    if selector is None
-                    else kinds.real_type(
-                        selector.items[1], self.location(statement)
-                    )
-                )
-            elif (
-                str(type_name).upper() == "DOUBLE PRECISION"
-                and selector is None
-            ):
-                dtype = ScalarType.REAL
-            elif (
-                str(type_name).upper() in {"INTEGER", "LOGICAL"}
-                and selector is None
-            ):
-                dtype = (
-                    ScalarType.INTEGER
-                    if str(type_name).upper() == "INTEGER"
-                    else ScalarType.LOGICAL
-                )
-            else:
-                raise self.error("unsupported function result type", statement)
             declarations.append(
-                _Declaration(
-                    result_name,
-                    dtype,
-                    0,
-                    None,
-                    self.location(statement),
-                    result_name,
+                self.build_result_declaration(
+                    result_name, prefix.result_type, kinds, statement
                 )
             )
         return _Routine(
@@ -1020,6 +985,57 @@ class _Lowerer:
                 for value in getattr(prefix, "items", ())
             ),
             result_type=result_type,
+        )
+
+    def build_result_declaration(
+        self,
+        result_name: str,
+        result_type: Base | None,
+        kinds: _KindScope,
+        statement: Base,
+    ) -> _Declaration:
+        """
+        Build the declaration of a function's result from the type spec in its
+        header, for a result that the function's body does not declare.
+
+        For `pure real(8) function twice(x)`: a REAL scalar `twice`.
+        """
+        if result_type is None:
+            raise self.error(
+                "function result requires an explicit scalar declaration",
+                statement,
+            )
+
+        type_name, selector = result_type.items
+        if str(type_name).upper() == "REAL":
+            dtype = (
+                ScalarType.REAL32
+                if selector is None
+                else kinds.real_type(
+                    selector.items[1], self.location(statement)
+                )
+            )
+        elif str(type_name).upper() == "DOUBLE PRECISION" and selector is None:
+            dtype = ScalarType.REAL
+        elif (
+            str(type_name).upper() in {"INTEGER", "LOGICAL"}
+            and selector is None
+        ):
+            dtype = (
+                ScalarType.INTEGER
+                if str(type_name).upper() == "INTEGER"
+                else ScalarType.LOGICAL
+            )
+        else:
+            raise self.error("unsupported function result type", statement)
+
+        return _Declaration(
+            result_name,
+            dtype,
+            0,
+            None,
+            self.location(statement),
+            result_name,
         )
 
     def specification(
