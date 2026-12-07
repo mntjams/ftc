@@ -849,8 +849,10 @@ class _Lowerer:
             if type(child).__name__ in {"Subroutine_Stmt", "Function_Stmt"}
         )
         _, name, argument_list, _ = statement.items
+
         result_name = self.find_result_name(statement)
         prefix = self.read_prefix(statement)
+
         arguments = (
             tuple(str(value).lower() for value in argument_list.items)
             if argument_list is not None
@@ -858,8 +860,10 @@ class _Lowerer:
         )
         if len(set(arguments)) != len(arguments):
             raise self.error("duplicate dummy argument names", statement)
-        declarations: list[_Declaration] = []
-        execution: tuple[Base, ...] = ()
+
+        # The kind constants that the declarations can use, such as `knd` in
+        # `real(knd)`: the routine's own, then those of its parent routine or
+        # of its module.
         specification = next(
             (
                 child
@@ -875,6 +879,9 @@ class _Lowerer:
             else self.module_kinds[module.lower()]
         )
         kinds = _KindScope(specification, parent_kinds)
+
+        declarations: list[_Declaration] = []
+        execution: tuple[Base, ...] = ()
         for child in node.content:
             kind = type(child).__name__
             if kind == "Specification_Part":
@@ -894,6 +901,7 @@ class _Lowerer:
                 raise self.error(
                     f"unsupported subroutine construct {kind}", child
                 )
+
         names = [declaration.name for declaration in declarations]
         if len(set(names)) != len(names):
             raise self.error("duplicate declarations", statement)
@@ -903,12 +911,14 @@ class _Lowerer:
                 f"dummy arguments require explicit declarations: {', '.join(sorted(undeclared))}",
                 statement,
             )
+
         if result_name is not None and result_name not in names:
             declarations.append(
                 self.build_result_declaration(
                     result_name, prefix.result_type, kinds, statement
                 )
             )
+
         return _Routine(
             str(name),
             module,
