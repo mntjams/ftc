@@ -207,7 +207,7 @@ class _DeclarationAttributes:
 
 
 @dataclass(frozen=True)
-class _Prefix:
+class _RoutinePrefix:
     """
     The prefix of a routine header, the words before SUBROUTINE or FUNCTION.
 
@@ -962,7 +962,7 @@ class _Lowerer:
             return str(suffix.items[0]).lower()
         return str(name).lower()
 
-    def read_prefix(self, statement: Base) -> _Prefix:
+    def read_prefix(self, statement: Base) -> _RoutinePrefix:
         """
         Read the prefix of a routine header into a `_Prefix`.
 
@@ -989,7 +989,7 @@ class _Lowerer:
                 f"unsupported subroutine prefix {prefix}", statement
             )
 
-        return _Prefix(
+        return _RoutinePrefix(
             pure=any(
                 str(value).upper() == "PURE"
                 for value in getattr(prefix, "items", ())
