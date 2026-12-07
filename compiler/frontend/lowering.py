@@ -3896,125 +3896,32 @@ class _Lowerer:
         bindings: Mapping[str, _Storage],
         location: SourceLocation,
     ) -> _Value:
+        """
+        Lower an expression to its value, by the kind of syntax node.
+
+        For `a(i) + 2`, the value is the IR expression `a(i) + 2`.
+        For `w + 1.0` with a **Private array** `w(3)`, it is a **Fixed vector**
+        of three values: `w_0 + 1.0`, `w_1 + 1.0` and `w_2 + 1.0`.
+        """
         kind = type(node).__name__
         if kind == "Name":
-            if str(
-                node
-            ).lower() not in bindings and self.active_kinds.has_constant(
-                str(node).lower()
-            ):
-                return Literal(
-                    str(self.active_kinds.integer(node, location)),
-                    ScalarType.INTEGER,
-                )
-            symbol = self.lookup(node, bindings, location)
-            if isinstance(symbol, _BoundedArray) or symbol.rank:
-                return self.vector_section(
-                    symbol, (None,) * symbol.rank, bindings, location
-                )
-            if symbol in self.unrolled_values:
-                value = self.unrolled_values[symbol]
-                return (
-                    Literal(str(value), ScalarType.INTEGER)
-                    if isinstance(value, int)
-                    else value
-                )
-            return Reference(symbol)
-        if kind == "Logical_Literal_Constant":
-            value, literal_kind = node.items
-            if literal_kind is not None:
-                raise CompilationError(
-                    "logical literal kinds are unsupported", location
-                )
-            return Literal(str(value).lower(), ScalarType.LOGICAL)
-        if kind in {"Int_Literal_Constant", "Real_Literal_Constant"}:
-            value, literal_kind = node.items
-            if kind == "Int_Literal_Constant" and literal_kind is not None:
-                raise CompilationError(
-                    "integer literal kinds are unsupported; only default INTEGER is supported",
-                    location,
-                )
-            if kind == "Int_Literal_Constant":
-                integer_literal(str(value), location, source_token=True)
-                dtype = ScalarType.INTEGER
-            elif literal_kind is not None:
-                dtype = self.active_kinds.real_type(literal_kind, location)
-            elif "d" in str(value).lower():
-                dtype = ScalarType.REAL
-            else:
-                dtype = ScalarType.REAL32
-            return Literal(
-                str(value).replace("D", "e").replace("d", "e"), dtype
-            )
+            return self.lower_name(node, bindings, location)
+        if kind in {
+            "Logical_Literal_Constant",
+            "Int_Literal_Constant",
+            "Real_Literal_Constant",
+        }:
+            return self.lower_literal(node, location)
         if kind == "Parenthesis":
             return self.lower_expression(node.items[1], bindings, location)
         if kind == "Array_Constructor":
             return self.array_constructor(node, bindings, location)
         if kind == "Part_Ref":
-            if str(node.items[0]).lower() not in bindings:
-                return self.lower_function_reference(node, bindings, location)
-            symbol = self.lookup(node.items[0], bindings, location)
-            subscripts = node.items[1].items
-            if not symbol.rank or len(subscripts) != symbol.rank:
-                raise CompilationError(
-                    f"array access rank mismatch for {symbol.name}", location
-                )
-            if any(
-                type(index).__name__ == "Subscript_Triplet"
-                for index in subscripts
-            ):
-                return self.vector_section(
-                    symbol, subscripts, bindings, location
-                )
-            indices = tuple(
-                self.lower_expression(index, bindings, location)
-                for index in subscripts
-            )
-            if not _scalars(indices) or any(
-                self.dtype(index) != ScalarType.INTEGER for index in indices
-            ):
-                raise CompilationError(
-                    "array subscripts must be INTEGER expressions", location
-                )
-            if isinstance(symbol, _BoundedArray):
-                constants = tuple(
-                    self.constant_subscript(index, location)
-                    for index in indices
-                )
-                if not _constant(constants):
-                    if (
-                        isinstance(symbol, _PrivateArray)
-                        and symbol.rank == 1
-                        and id(node) != self.target_node
-                        and symbol.bounds[0][1] - symbol.bounds[0][0]
-                        < _SELECTED_ELEMENTS
-                    ):
-                        # A read of a short private vector at an index known only when it runs: the element
-                        # is chosen among all of them.
-                        return self.selected_element(
-                            symbol, indices[0], location
-                        )
-                    raise CompilationError(
-                        "private fixed array accesses require constant subscripts",
-                        location,
-                    )
-                return symbol.value(constants, location)
-            return ArrayAccess(symbol, indices)
+            return self.lower_array_reference(node, bindings, location)
         if kind == "Function_Reference":
             return self.lower_function_reference(node, bindings, location)
         if kind == "Intrinsic_Function_Reference":
-            name = str(node.items[0]).lower()
-            if name in bindings:
-                raise CompilationError(
-                    "intrinsic name is shadowed by local storage: " + name,
-                    location,
-                )
-            if (
-                self.find_callee_key(name, self.active_frames[-1].routine)
-                is not None
-            ):
-                return self.lower_function_reference(node, bindings, location)
-            return self.lower_intrinsic_call(node, bindings, location)
+            return self.lower_intrinsic_reference(node, bindings, location)
         items = getattr(node, "items", ())
         if len(items) == 2 and str(items[0]).upper() in {"+", "-", ".NOT."}:
             operator = str(items[0]).lower()
@@ -4110,6 +4017,198 @@ class _Lowerer:
         raise CompilationError(
             f"unsupported expression {kind}: {node}", location
         )
+
+    def lower_name(
+        self,
+        node: Base,
+        bindings: Mapping[str, _Storage],
+        location: SourceLocation,
+    ) -> _Value:
+        """
+        Lower a name that stands alone in an expression, such as `x` in `x + 1`.
+
+        A name can be:
+        - an INTEGER constant that is not a variable, such as `n` from
+          `integer, parameter :: n = 3` in the module: the literal `3`
+        - a whole array, such as `w` in `w + 1.0`: a **Fixed vector** of its
+          elements
+        - the counter of a loop that **Scalarization** writes out once per
+          iteration: its value in this iteration, such as `2`
+        - any other variable: a reference to it
+        """
+        name = str(node).lower()
+        if name not in bindings and self.active_kinds.has_constant(name):
+            return Literal(
+                str(self.active_kinds.integer(node, location)),
+                ScalarType.INTEGER,
+            )
+
+        symbol = self.lookup(node, bindings, location)
+        if isinstance(symbol, _BoundedArray) or symbol.rank:
+            return self.vector_section(
+                symbol, (None,) * symbol.rank, bindings, location
+            )
+        if symbol in self.unrolled_values:
+            value = self.unrolled_values[symbol]
+            return (
+                Literal(str(value), ScalarType.INTEGER)
+                if isinstance(value, int)
+                else value
+            )
+        return Reference(symbol)
+
+    def lower_literal(self, node: Base, location: SourceLocation) -> Literal:
+        """
+        Lower a literal constant, such as `2`, `1.5`, `1.5d0` or `.true.`.
+
+        The literal gives its own type:
+        - `2` is INTEGER
+        - `1.5` is REAL32, and `1.5d0` is REAL
+        - `1.5_dp` has the kind of `dp`, such as REAL for
+          `integer, parameter :: dp = 8`
+        - `.true.` is LOGICAL
+
+        The exponent letter `d` becomes `e`: `1.5d0` is written `1.5e0`.
+        An INTEGER or LOGICAL literal with a kind, such as `2_8`, is rejected.
+        """
+        kind = type(node).__name__
+        value, literal_kind = node.items
+        if kind == "Logical_Literal_Constant":
+            if literal_kind is not None:
+                raise CompilationError(
+                    "logical literal kinds are unsupported", location
+                )
+            return Literal(str(value).lower(), ScalarType.LOGICAL)
+
+        if kind == "Int_Literal_Constant" and literal_kind is not None:
+            raise CompilationError(
+                "integer literal kinds are unsupported; only default INTEGER is supported",
+                location,
+            )
+        if kind == "Int_Literal_Constant":
+            integer_literal(str(value), location, source_token=True)
+            dtype = ScalarType.INTEGER
+        elif literal_kind is not None:
+            dtype = self.active_kinds.real_type(literal_kind, location)
+        elif "d" in str(value).lower():
+            dtype = ScalarType.REAL
+        else:
+            dtype = ScalarType.REAL32
+        return Literal(str(value).replace("D", "e").replace("d", "e"), dtype)
+
+    def lower_array_reference(
+        self,
+        node: Base,
+        bindings: Mapping[str, _Storage],
+        location: SourceLocation,
+    ) -> _Value:
+        """
+        Lower a name with subscripts, such as `a(i, j)` or `a(i, 1:3)`.
+
+        A section, such as `a(i, 1:3)`, is a **Fixed vector** of its elements.
+        An element of an argument of assumed shape, such as `a(i, j)` for
+        `real(8) :: a(:, :)`, is an IR array access.
+
+        fparser reads a function reference such as `f(x)` in the same way,
+        because it cannot tell it from an array element.
+        So a name that is not a variable here is lowered as a function
+        reference.
+        """
+        if str(node.items[0]).lower() not in bindings:
+            return self.lower_function_reference(node, bindings, location)
+
+        symbol = self.lookup(node.items[0], bindings, location)
+        subscripts = node.items[1].items
+        if not symbol.rank or len(subscripts) != symbol.rank:
+            raise CompilationError(
+                f"array access rank mismatch for {symbol.name}", location
+            )
+        if any(
+            type(index).__name__ == "Subscript_Triplet" for index in subscripts
+        ):
+            return self.vector_section(symbol, subscripts, bindings, location)
+
+        indices = tuple(
+            self.lower_expression(index, bindings, location)
+            for index in subscripts
+        )
+        if not _scalars(indices) or any(
+            self.dtype(index) != ScalarType.INTEGER for index in indices
+        ):
+            raise CompilationError(
+                "array subscripts must be INTEGER expressions", location
+            )
+        if isinstance(symbol, _BoundedArray):
+            return self.lower_bounded_array_element(
+                node, symbol, indices, location
+            )
+        return ArrayAccess(symbol, indices)
+
+    def lower_bounded_array_element(
+        self,
+        node: Base,
+        symbol: _BoundedArray,
+        indices: tuple[Expr, ...],
+        location: SourceLocation,
+    ) -> _Value:
+        """
+        Lower one element of a **Private array** or a **Constant array**.
+
+        The subscripts must be constants, once the counters of loops that
+        **Scalarization** writes out have their values.
+        For `w(2)` with `real(8) :: w(3)`, the value is the element's own
+        variable, `w_1`.
+        For `c(2)` with `real(8), parameter :: c(2) = (/ 0.5d0, 2.0d0 /)`, it
+        is the literal `2.0e0`.
+
+        One case allows a subscript known only when the code runs: reading,
+        not writing, a short one-dimensional **Private array**.
+        The element is then chosen by comparing the subscript with each index.
+        """
+        constants = tuple(
+            self.constant_subscript(index, location) for index in indices
+        )
+        if _constant(constants):
+            return symbol.value(constants, location)
+
+        if (
+            isinstance(symbol, _PrivateArray)
+            and symbol.rank == 1
+            and id(node) != self.target_node
+            and symbol.bounds[0][1] - symbol.bounds[0][0] < _SELECTED_ELEMENTS
+        ):
+            return self.selected_element(symbol, indices[0], location)
+        raise CompilationError(
+            "private fixed array accesses require constant subscripts",
+            location,
+        )
+
+    def lower_intrinsic_reference(
+        self,
+        node: Base,
+        bindings: Mapping[str, _Storage],
+        location: SourceLocation,
+    ) -> _Value:
+        """
+        Lower a reference to a name that fparser knows as an intrinsic, such as
+        `abs(x)` or `sum(w)`.
+
+        A **Helper** of the same name hides the intrinsic, so the reference is
+        then a function reference.
+        A variable of the same name is rejected.
+        """
+        name = str(node.items[0]).lower()
+        if name in bindings:
+            raise CompilationError(
+                "intrinsic name is shadowed by local storage: " + name,
+                location,
+            )
+        if (
+            self.find_callee_key(name, self.active_frames[-1].routine)
+            is not None
+        ):
+            return self.lower_function_reference(node, bindings, location)
+        return self.lower_intrinsic_call(node, bindings, location)
 
     def lower_function_reference(
         self,
