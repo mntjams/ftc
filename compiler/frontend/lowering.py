@@ -341,7 +341,7 @@ class _Frame:
     active_iterators: frozenset[Symbol]
 
 
-@dataclass(frozen=True)
+@dataclass
 class _CallBinding:
     """
     What binding the actual arguments of one call to a helper produces.
@@ -2310,9 +2310,9 @@ class _Lowerer:
         location: SourceLocation,
     ) -> None:
         """
-        Save the subscripts of each Copy-back element that the call could
-        change.
+        Save the subscripts that the call could change.
 
+        These are the subscripts of the elements passed by Copy-back.
         Fortran passes the element itself, chosen once when the call starts.
         So its copy must go back to that element, even if the helper changes
         a variable in its subscripts.
@@ -2339,6 +2339,7 @@ class _Lowerer:
         changing = binding.writable | {
             element.symbol for element, _copy in binding.copy_backs
         }
+
         for position, (element, copy) in enumerate(binding.copy_backs):
             if any(element.symbol in symbols for symbols in binding.storage):
                 raise CompilationError(
@@ -2383,8 +2384,7 @@ class _Lowerer:
         location: SourceLocation,
     ) -> None:
         """
-        Check that the helper's statements `body` define each of its outputs
-        completely.
+        Check that the helper's statements `body` define all of its outputs.
 
         The outputs are the scalars and private arrays bound to INTENT(OUT)
         dummy arguments, and the result of a function helper.
@@ -2434,9 +2434,9 @@ class _Lowerer:
         location: SourceLocation,
     ) -> Sequence[Base]:
         """
-        Order the actual arguments of a call as the helper's header orders its
-        dummy arguments.
+        Order the actual arguments of a call by the helper's header.
 
+        Each takes the place of its dummy argument.
         For the helper `subroutine scale(v, x)`, both `call scale(w, x=a(i))`
         and `call scale(x=a(i), v=w)` give `w` and `a(i)`.
 
@@ -2701,6 +2701,7 @@ class _Lowerer:
                 "explicit-shape numerical helpers require private fixed arrays",
                 location,
             )
+
         dummy_extents = tuple(
             max(0, upper - lower + 1) for lower, upper in dummy.bounds
         )
@@ -2811,9 +2812,9 @@ class _Lowerer:
         location: SourceLocation,
     ) -> None:
         """
-        Bind an array expression to an INTENT(IN) dummy array of constant
-        bounds.
+        Bind an array expression to an INTENT(IN) private array.
 
+        The dummy argument is an array of constant bounds.
         The values go into a new private array of the dummy's shape before the
         helper's statements.
         For `call show((/ x, 2 * x /))`, where `show` has the dummy argument
@@ -2844,9 +2845,9 @@ class _Lowerer:
         location: SourceLocation,
     ) -> None:
         """
-        Bind an array element or section, by Copy-back, to a dummy argument
-        that a PURE helper may change.
+        Bind an array element or section by Copy-back.
 
+        The dummy argument is one that a PURE helper may change.
         The helper works on a copy: a new scalar for an element, and a new
         private array for a section.
         After the helper's statements, each element of the copy goes back to
@@ -2868,10 +2869,12 @@ class _Lowerer:
                 callee, dummy, actual_node, frame, location
             )
             binding.prelude.extend(prelude)
+
             elements = self.check_copy_back_targets(
                 value.elements, array, dummy, callee, frame, location
             )
             binding.copy_backs.extend(zip(elements, copy.elements, strict=True))
+
             if dummy.intent != "out":
                 binding.prelude.extend(
                     Assignment(Reference(element), item, location)
@@ -2921,9 +2924,9 @@ class _Lowerer:
         location: SourceLocation,
     ) -> list[ArrayAccess]:
         """
-        Check that Copy-back may assign to the elements an actual argument
-        stands for, and return them.
+        Check that Copy-back may assign to an actual argument's elements.
 
+        Returns the elements.
         `values` are what the actual argument, such as `a(1:2)`, evaluates to,
         and `array` is the name of its array, here `a`.
         Each value must be an element of the array, which may not be INTENT(IN)
@@ -2951,9 +2954,10 @@ class _Lowerer:
         location: SourceLocation,
     ) -> tuple[_PrivateArray, _FixedVector, tuple[Statement, ...]]:
         """
-        Evaluate an array expression passed to a dummy array of constant
-        bounds, and create the private array that receives its values.
+        Evaluate an array expression for a private array dummy argument.
 
+        Also creates the private array that receives its values.
+        The dummy argument is an array of constant bounds.
         Returns the new private array, the value of the expression, and the
         statements that must come before the value.
         The value must have the dummy's scalar type and number of elements.
