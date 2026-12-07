@@ -2204,9 +2204,7 @@ class _Lowerer:
                 else None
             )
             actual = frame.bindings.get(name) if name is not None else None
-            if type(actual_node).__name__ == "Actual_Arg_Spec" or (
-                name is None and not callee.pure
-            ):
+            if name is None and not callee.pure:
                 raise CompilationError(
                     "call arguments must be positional whole variables for non-pure helpers",
                     location,
@@ -2221,7 +2219,6 @@ class _Lowerer:
                 and actual is None
                 and dummy.bounds
                 and (dummy.intent == "in" or section)
-                and type(actual_node).__name__ != "Actual_Arg_Spec"
             ):
                 # An expression for a fixed INTENT(IN) array, such as an array constructor: its values go into
                 # an array of the dummy's shape first.
