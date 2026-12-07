@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from io import StringIO
 from pathlib import Path
 from typing import Any, ClassVar, NamedTuple, TypeGuard
@@ -339,6 +339,48 @@ class _Frame:
     # Counters of the loops we are currently inside, including the callers' loops.
     # Set is frozen because we create a new frame when entering a new loop.
     active_iterators: frozenset[Symbol]
+
+
+@dataclass(frozen=True)
+class _CallBinding:
+    """
+    What binding the actual arguments of one call to a helper produces.
+
+    The examples are for `call scale(w, a(i))`, where `w` is a private array
+    and the helper is:
+
+        pure subroutine scale(v, x)
+            real(8), intent(inout) :: v(2)
+            real(8), intent(inout) :: x
+            x = x * v(1)
+        end subroutine scale
+    """
+
+    # The storage that each dummy argument stands for, by its name.
+    # Here `v` is `w` itself, and `x` is a new scalar copy of `a(i)`.
+    # The result variable of a function helper is added too.
+    actuals: dict[str, _Storage] = field(default_factory=dict)
+
+    # Statements that go before the helper's statements.
+    # Here `x = a(i)`, which gives the copy its value.
+    prelude: list[Statement] = field(default_factory=list)
+
+    # The scalar storage of each argument, one set per argument, in order.
+    # Here the elements of `w`, then the copy `x`.
+    storage: list[set[Symbol]] = field(default_factory=list)
+
+    # The storage the helper may change.
+    # Here the elements of `w` and the copy `x`.
+    writable: set[Symbol] = field(default_factory=set)
+
+    # Each element passed by Copy-back, with its copy.
+    # Here `a(i)` with `x`: after the helper's statements, `a(i) = x`.
+    copy_backs: list[tuple[ArrayAccess, Symbol]] = field(default_factory=list)
+
+    # Elements of private arrays that the helper may not change.
+    # They are passed to a dummy without INTENT from a variable that the caller
+    # may not change.
+    read_only: set[Symbol] = field(default_factory=set)
 
 
 def _constant(values: tuple[int | None, ...]) -> TypeGuard[tuple[int, ...]]:
@@ -2171,20 +2213,7 @@ class _Lowerer:
         helper_declarations = {
             declaration.name: declaration for declaration in callee.declarations
         }
-        actuals: dict[str, _Storage]
-        prelude: list[Statement]
-        storage: list[set[Symbol]]
-        writable: set[Symbol]
-        copied: list[tuple[ArrayAccess, Symbol]]
-        read_only: set[Symbol]
-        actuals, prelude, storage, writable, copied, read_only = (
-            {},
-            [],
-            [],
-            set(),
-            [],
-            set(),
-        )
+        binding = _CallBinding()
         for dummy_name, actual_node in zip(
             callee.arguments, actual_nodes, strict=True
         ):
@@ -2244,7 +2273,7 @@ class _Lowerer:
                         f"type or shape mismatch for argument {dummy_name} of {callee.name}",
                         location,
                     )
-                prelude.extend(prefix)
+                binding.prelude.extend(prefix)
                 if section:
                     # A section of an array for a dummy the helper may change: the helper works on a copy of its
                     # elements, each of which goes back to its element after the call, like one element does.
@@ -2264,9 +2293,11 @@ class _Lowerer:
                             f"writable argument {dummy_name} of {callee.name} aliases a read-only variable",
                             location,
                         )
-                    copied.extend(zip(elements, copy.elements, strict=True))
+                    binding.copy_backs.extend(
+                        zip(elements, copy.elements, strict=True)
+                    )
                 if dummy.intent != "out":
-                    prelude.extend(
+                    binding.prelude.extend(
                         Assignment(Reference(element), item, location)
                         for element, item in zip(
                             copy.elements, value.elements, strict=True
@@ -2337,16 +2368,16 @@ class _Lowerer:
                         f"type or rank mismatch for argument {dummy_name} of {callee.name}",
                         location,
                     )
-                prelude.extend(element_prelude)
+                binding.prelude.extend(element_prelude)
                 actual = self.new_symbol(replace(dummy, intent=None, rank=0))
                 if dummy.intent == "inout":
-                    prelude.append(
+                    binding.prelude.append(
                         Assignment(Reference(actual), element, location)
                     )
-                copied.append((element, actual))
-                storage.append({actual})
-                writable.add(actual)
-                actuals[dummy_name] = actual
+                binding.copy_backs.append((element, actual))
+                binding.storage.append({actual})
+                binding.writable.add(actual)
+                binding.actuals[dummy_name] = actual
                 continue
             elif actual is None or actual.rank:
                 if dummy.intent != "in":
@@ -2362,9 +2393,11 @@ class _Lowerer:
                         "scalar helper argument requires a scalar expression",
                         location,
                     )
-                prelude.extend(prefix)
+                binding.prelude.extend(prefix)
                 actual = self.new_symbol(replace(dummy, intent=None, rank=0))
-                prelude.append(Assignment(Reference(actual), value, location))
+                binding.prelude.append(
+                    Assignment(Reference(actual), value, location)
+                )
                 if self.dtype(value) is not dummy.dtype:
                     raise CompilationError(
                         f"type or rank mismatch for argument {dummy_name} of {callee.name}",
@@ -2421,19 +2454,19 @@ class _Lowerer:
                         "writable scalar helper arguments require pure calls and private storage",
                         location,
                     )
-                writable.update(symbols)
+                binding.writable.update(symbols)
             elif (
                 dummy.inferred_intent
                 and actual_readonly
                 and isinstance(actual, _PrivateArray)
             ):
-                read_only.update(actual.elements)
-            storage.append(symbols)
-            actuals[dummy_name] = actual
+                binding.read_only.update(actual.elements)
+            binding.storage.append(symbols)
+            binding.actuals[dummy_name] = actual
         if callee.pure:
-            for index, symbols in enumerate(storage):
-                if symbols & writable and any(
-                    symbols & other for other in storage[index + 1 :]
+            for index, symbols in enumerate(binding.storage):
+                if symbols & binding.writable and any(
+                    symbols & other for other in binding.storage[index + 1 :]
                 ):
                     raise CompilationError(
                         "pure helper arguments have overlapping writable storage",
@@ -2458,15 +2491,17 @@ class _Lowerer:
                     "numerical helper function results must be scalars or fixed arrays",
                     location,
                 )
-            actuals[callee.result] = (
+            binding.actuals[callee.result] = (
                 self.private_array(replace(declaration, intent=None))
                 if declaration.rank
                 else self.new_symbol(replace(declaration, intent=None))
             )
-        changing = writable | {element.symbol for element, _copy in copied}
-        for position, (element, copy) in enumerate(copied):
+        changing = binding.writable | {
+            element.symbol for element, _copy in binding.copy_backs
+        }
+        for position, (element, copy) in enumerate(binding.copy_backs):
             # No other argument passes the element's array.
-            if any(element.symbol in symbols for symbols in storage):
+            if any(element.symbol in symbols for symbols in binding.storage):
                 raise CompilationError(
                     f"an element passed to {callee.name} may not be the same one after the call",
                     location,
@@ -2485,21 +2520,21 @@ class _Lowerer:
                         snapshot = self.temporary(
                             ScalarType.INTEGER, location, "fort_idx"
                         )
-                        prelude.append(
+                        binding.prelude.append(
                             Assignment(Reference(snapshot), index, location)
                         )
                         index = Reference(snapshot)
                     indices.append(index)
-                copied[position] = (
+                binding.copy_backs[position] = (
                     replace(element, indices=tuple(indices)),
                     copy,
                 )
-        read_only -= self.read_only
+        read_only = binding.read_only - self.read_only
         self.read_only |= read_only
         try:
             body = self.lower_routine_body(
                 callee,
-                dummy_argument_bindings=actuals,
+                dummy_argument_bindings=binding.actuals,
                 inlined_through_chain=inlined_through_chain,
                 active_iterators=frame.active_iterators,
             )
@@ -2509,7 +2544,7 @@ class _Lowerer:
         # invocation/iteration. Require complete private outputs so scalarized
         # storage cannot accidentally keep an old element alive.
         output_symbols: set[Symbol] = set()
-        for dummy_name, actual in actuals.items():
+        for dummy_name, actual in binding.actuals.items():
             if (
                 helper_declarations[dummy_name].intent == "out"
                 or dummy_name == callee.result
@@ -2534,12 +2569,14 @@ class _Lowerer:
                 )
         back = tuple(
             Assignment(element, Reference(copy), location)
-            for element, copy in copied
+            for element, copy in binding.copy_backs
         )
         result = (
-            actuals.get(callee.result) if callee.result is not None else None
+            binding.actuals.get(callee.result)
+            if callee.result is not None
+            else None
         )
-        return Block(tuple(prelude) + body.statements + back), result
+        return Block(tuple(binding.prelude) + body.statements + back), result
 
     @staticmethod
     def lookup(
