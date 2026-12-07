@@ -3477,7 +3477,8 @@ class _Lowerer:
         For `a(i, 1:3)`: the elements `a(i, 1)`, `a(i, 2)` and `a(i, 3)`.
 
         A subscript that is None stands for `:`, the whole axis.
-        A whole array, such as `w` in `w + 1.0`, comes here as `w(:)`.
+        A whole array of rank 1, such as `w` in `w + 1.0`, comes here as
+        `w(:)`.
         Exactly one axis varies.
         """
         if len(subscripts) != array.rank:
@@ -3534,8 +3535,8 @@ class _Lowerer:
 
         In the target of an assignment, the subscript of an array of assumed
         shape is first copied into a temporary, unless it is a literal.
-        In `a(a(1, 1), 1:2) = 0`, writing `a(1, 1)` must not move the second
-        element to another row.
+        In `a(a(1, 1), 1:2) = 0` with `a(1, 1)` equal to 1, the first element
+        written is `a(1, 1)`, and the second must still go to row 1, not 0.
         """
         index = self.lower_expression(subscript, bindings, location)
         if (
@@ -3584,8 +3585,9 @@ class _Lowerer:
         `a(:)` of an array of assumed shape is rejected, because its size is
         known only when the program runs.
 
-        In the target of an assignment, a start of an array of assumed shape
-        is first copied into a temporary, as `read_fixed_axis` describes.
+        In the target of an assignment, the start of a section of more than
+        one element of an array of assumed shape is first copied into a
+        temporary, as `read_fixed_axis` describes.
         """
         bounded = isinstance(array, _BoundedArray)
         start_node, stop_node, stride_node = (
@@ -3614,6 +3616,7 @@ class _Lowerer:
             if bounded
             else Size(array, axis + 1)
         )
+
         start = (
             lower
             if start_node is None
@@ -3664,6 +3667,7 @@ class _Lowerer:
             snap = self.temporary(ScalarType.INTEGER, location, "fort_idx")
             self.pending.append(Assignment(Reference(snap), start, location))
             start = Reference(snap)
+
         return tuple(
             start
             if index == 0
@@ -3696,7 +3700,8 @@ class _Lowerer:
         elements: list[Expr] = []
         for varying_subscript in varying_subscripts:
             indices = tuple(
-                varying_subscript if value is None else value for value in axes
+                varying_subscript if subscript is None else subscript
+                for subscript in axes
             )
             if isinstance(array, _BoundedArray):
                 constants = tuple(
