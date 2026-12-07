@@ -2167,44 +2167,9 @@ class _Lowerer:
                 location,
             )
 
-        actual_nodes = getattr(argument_list, "items", ())
-        if any(
-            type(node).__name__ == "Actual_Arg_Spec" for node in actual_nodes
-        ):
-            # Keyword arguments, after the positional ones, name the dummies they are for.
-            seen_keyword = False
-            positional: list[Base] = []
-            for node in actual_nodes:
-                if type(node).__name__ == "Actual_Arg_Spec":
-                    seen_keyword = True
-                elif seen_keyword:
-                    raise CompilationError(
-                        f"positional argument cannot follow keyword argument in call to {callee.name}",
-                        location,
-                    )
-                else:
-                    positional.append(node)
-            ordered = dict(zip(callee.arguments, positional, strict=False))
-            for node in actual_nodes:
-                if type(node).__name__ == "Actual_Arg_Spec":
-                    keyword = str(node.items[0]).lower()
-                    if keyword not in callee.arguments or keyword in ordered:
-                        raise CompilationError(
-                            f"call to {callee.name} names argument {keyword} wrongly",
-                            location,
-                        )
-                    ordered[keyword] = node.items[1]
-            if set(ordered) != set(callee.arguments):
-                raise CompilationError(
-                    f"call to {callee.name} has the wrong number of arguments",
-                    location,
-                )
-            actual_nodes = tuple(ordered[name] for name in callee.arguments)
-        if len(actual_nodes) != len(callee.arguments):
-            raise CompilationError(
-                f"call to {callee.name} has the wrong number of arguments",
-                location,
-            )
+        actual_nodes = self.order_actual_arguments(
+            callee, argument_list, location
+        )
         if frame.routine.pure and not callee.pure:
             raise CompilationError(
                 f"PURE procedure cannot call non-pure helper {callee.name}",
@@ -2577,6 +2542,63 @@ class _Lowerer:
             else None
         )
         return Block(tuple(binding.prelude) + body.statements + back), result
+
+    def order_actual_arguments(
+        self,
+        callee: _Routine,
+        argument_list: Base | None,
+        location: SourceLocation,
+    ) -> Sequence[Base]:
+        """
+        Order the actual arguments of a call as the helper's header orders its
+        dummy arguments.
+
+        For the helper `subroutine scale(v, x)`, both `call scale(w, x=a(i))`
+        and `call scale(x=a(i), v=w)` give `w` and `a(i)`.
+
+        Keyword arguments must come after the positional ones, and every dummy
+        argument must get exactly one actual argument.
+        """
+        actual_nodes = getattr(argument_list, "items", ())
+        if any(
+            type(node).__name__ == "Actual_Arg_Spec" for node in actual_nodes
+        ):
+            # Keyword arguments, after the positional ones, name the dummies they are for.
+            seen_keyword = False
+            positional: list[Base] = []
+            for node in actual_nodes:
+                if type(node).__name__ == "Actual_Arg_Spec":
+                    seen_keyword = True
+                elif seen_keyword:
+                    raise CompilationError(
+                        f"positional argument cannot follow keyword argument in call to {callee.name}",
+                        location,
+                    )
+                else:
+                    positional.append(node)
+            ordered = dict(zip(callee.arguments, positional, strict=False))
+            for node in actual_nodes:
+                if type(node).__name__ == "Actual_Arg_Spec":
+                    keyword = str(node.items[0]).lower()
+                    if keyword not in callee.arguments or keyword in ordered:
+                        raise CompilationError(
+                            f"call to {callee.name} names argument {keyword} wrongly",
+                            location,
+                        )
+                    ordered[keyword] = node.items[1]
+            if set(ordered) != set(callee.arguments):
+                raise CompilationError(
+                    f"call to {callee.name} has the wrong number of arguments",
+                    location,
+                )
+            actual_nodes = tuple(ordered[name] for name in callee.arguments)
+
+        if len(actual_nodes) != len(callee.arguments):
+            raise CompilationError(
+                f"call to {callee.name} has the wrong number of arguments",
+                location,
+            )
+        return actual_nodes
 
     @staticmethod
     def lookup(
