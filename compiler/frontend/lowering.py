@@ -2139,6 +2139,15 @@ class _Lowerer:
         """
         Replace one call with the statements of the helper `callee`.
 
+        The block holds the statements that prepare the arguments, then the
+        helper's statements, then the Copy-back assignments.
+        For `call bump(a(i))`, where `bump` has the INTENT(INOUT) dummy
+        argument `x`:
+
+            x = a(i)
+            x = x + 1
+            a(i) = x
+
         Also returns the storage of the result, which is `None` for a
         subroutine.
         """
@@ -2170,9 +2179,11 @@ class _Lowerer:
         helper_declarations = {
             declaration.name: declaration for declaration in callee.declarations
         }
+
         actual_nodes = self.order_actual_arguments(
             callee, argument_list, location
         )
+
         binding = self.bind_arguments(
             callee,
             helper_declarations,
@@ -2181,72 +2192,21 @@ class _Lowerer:
             inlined_through_chain,
             location,
         )
+
+        # Only the arguments of a PURE helper are checked.
         if callee.pure:
-            for index, symbols in enumerate(binding.storage):
-                if symbols & binding.writable and any(
-                    symbols & other for other in binding.storage[index + 1 :]
-                ):
-                    raise CompilationError(
-                        "pure helper arguments have overlapping writable storage",
-                        location,
-                    )
+            self.check_writable_storage_disjoint(binding, location)
+
         if callee.result is not None:
-            if not callee.pure:
-                raise CompilationError(
-                    "numerical helper functions must be PURE", location
-                )
-            if any(
-                helper_declarations[name].intent != "in"
-                for name in callee.arguments
-            ):
-                raise CompilationError(
-                    "pure numerical function arguments must have INTENT(IN)",
-                    location,
-                )
-            declaration = helper_declarations[callee.result]
-            if declaration.rank and not declaration.bounds:
-                raise CompilationError(
-                    "numerical helper function results must be scalars or fixed arrays",
-                    location,
-                )
-            binding.actuals[callee.result] = (
-                self.private_array(replace(declaration, intent=None))
-                if declaration.rank
-                else self.new_symbol(replace(declaration, intent=None))
+            self.create_function_result(
+                callee, helper_declarations, binding, location
             )
-        changing = binding.writable | {
-            element.symbol for element, _copy in binding.copy_backs
-        }
-        for position, (element, copy) in enumerate(binding.copy_backs):
-            # No other argument passes the element's array.
-            if any(element.symbol in symbols for symbols in binding.storage):
-                raise CompilationError(
-                    f"an element passed to {callee.name} may not be the same one after the call",
-                    location,
-                )
-            # What the call, or a copy going back before this one, changes may select another element after the
-            # call: the copy goes back to the element the call was given, whose subscripts are taken before it.
-            if {
-                value.symbol
-                for index in element.indices
-                for value in walk_expr(index)
-                if isinstance(value, (Reference, ArrayAccess))
-            } & changing:
-                indices: list[Expr] = []
-                for index in element.indices:
-                    if not isinstance(index, Literal):
-                        snapshot = self.temporary(
-                            ScalarType.INTEGER, location, "fort_idx"
-                        )
-                        binding.prelude.append(
-                            Assignment(Reference(snapshot), index, location)
-                        )
-                        index = Reference(snapshot)
-                    indices.append(index)
-                binding.copy_backs[position] = (
-                    replace(element, indices=tuple(indices)),
-                    copy,
-                )
+
+        self.save_copy_back_subscripts(callee, binding, location)
+
+        # The helper's statements may not change the elements in
+        # `binding.read_only`.
+        # Those that were not read-only before are writable again afterwards.
         read_only = binding.read_only - self.read_only
         self.read_only |= read_only
         try:
@@ -2258,9 +2218,188 @@ class _Lowerer:
             )
         finally:
             self.read_only -= read_only
-        # INTENT(OUT) kills prior definitions, including values from a previous
-        # invocation/iteration. Require complete private outputs so scalarized
-        # storage cannot accidentally keep an old element alive.
+
+        self.check_outputs_defined(
+            callee, helper_declarations, binding, body, frame, location
+        )
+
+        copy_back_assignments = tuple(
+            Assignment(element, Reference(copy), location)
+            for element, copy in binding.copy_backs
+        )
+        result = (
+            binding.actuals.get(callee.result)
+            if callee.result is not None
+            else None
+        )
+        return (
+            Block(
+                tuple(binding.prelude) + body.statements + copy_back_assignments
+            ),
+            result,
+        )
+
+    @staticmethod
+    def check_writable_storage_disjoint(
+        binding: _CallBinding, location: SourceLocation
+    ) -> None:
+        """
+        Check that no two arguments share storage that the helper may change.
+
+        For `call swap(x, x)`, where `swap` changes both of its dummy
+        arguments, both would stand for the same variable `x`.
+        Fortran does not allow that.
+        """
+        for index, symbols in enumerate(binding.storage):
+            if symbols & binding.writable and any(
+                symbols & other for other in binding.storage[index + 1 :]
+            ):
+                raise CompilationError(
+                    "pure helper arguments have overlapping writable storage",
+                    location,
+                )
+
+    def create_function_result(
+        self,
+        callee: _Routine,
+        helper_declarations: Mapping[str, _Declaration],
+        binding: _CallBinding,
+        location: SourceLocation,
+    ) -> None:
+        """
+        Create the result variable of the function helper `callee`.
+
+        It is a new scalar, or a new private array for a result of constant
+        bounds, and goes into `binding.actuals` under the result's name.
+        For `y = twice(x)`, the helper's statements assign the new variable
+        `twice`, and `y = twice` comes after them.
+
+        A function helper must be PURE, and each of its dummy arguments
+        INTENT(IN).
+        """
+        if not callee.pure:
+            raise CompilationError(
+                "numerical helper functions must be PURE", location
+            )
+        if any(
+            helper_declarations[name].intent != "in"
+            for name in callee.arguments
+        ):
+            raise CompilationError(
+                "pure numerical function arguments must have INTENT(IN)",
+                location,
+            )
+
+        declaration = helper_declarations[callee.result]
+        if declaration.rank and not declaration.bounds:
+            raise CompilationError(
+                "numerical helper function results must be scalars or fixed arrays",
+                location,
+            )
+
+        binding.actuals[callee.result] = (
+            self.private_array(replace(declaration, intent=None))
+            if declaration.rank
+            else self.new_symbol(replace(declaration, intent=None))
+        )
+
+    def save_copy_back_subscripts(
+        self,
+        callee: _Routine,
+        binding: _CallBinding,
+        location: SourceLocation,
+    ) -> None:
+        """
+        Save the subscripts of each Copy-back element that the call could
+        change.
+
+        Fortran passes the element itself, chosen once when the call starts.
+        So its copy must go back to that element, even if the helper changes
+        a variable in its subscripts.
+        A copy that goes back earlier can change such a variable too.
+        Such subscripts are saved before the helper's statements, and the copy
+        goes back to the element at the saved subscripts.
+        For `call swap(k(1), k(k(1)))`, where `swap` exchanges its INTENT(INOUT)
+        dummy arguments `p` and `q`:
+
+            p = k(1)
+            q = k(k(1))
+            idx = k(1)
+            t = p
+            p = q
+            q = t
+            k(1) = p
+            k(idx) = q
+
+        Without `idx`, `q` would go to `k(k(1))` after `k(1)` has changed.
+
+        Also rejects a call that passes the array of a Copy-back element in
+        another argument too, such as `call f(a(i), a)`.
+        """
+        changing = binding.writable | {
+            element.symbol for element, _copy in binding.copy_backs
+        }
+        for position, (element, copy) in enumerate(binding.copy_backs):
+            if any(element.symbol in symbols for symbols in binding.storage):
+                raise CompilationError(
+                    f"an element passed to {callee.name} may not be the same one after the call",
+                    location,
+                )
+
+            if (
+                not {
+                    value.symbol
+                    for index in element.indices
+                    for value in walk_expr(index)
+                    if isinstance(value, (Reference, ArrayAccess))
+                }
+                & changing
+            ):
+                continue
+
+            indices: list[Expr] = []
+            for index in element.indices:
+                if not isinstance(index, Literal):
+                    snapshot = self.temporary(
+                        ScalarType.INTEGER, location, "fort_idx"
+                    )
+                    binding.prelude.append(
+                        Assignment(Reference(snapshot), index, location)
+                    )
+                    index = Reference(snapshot)
+                indices.append(index)
+            binding.copy_backs[position] = (
+                replace(element, indices=tuple(indices)),
+                copy,
+            )
+
+    def check_outputs_defined(
+        self,
+        callee: _Routine,
+        helper_declarations: Mapping[str, _Declaration],
+        binding: _CallBinding,
+        body: Block,
+        frame: _Frame,
+        location: SourceLocation,
+    ) -> None:
+        """
+        Check that the helper's statements `body` define each of its outputs
+        completely.
+
+        The outputs are the scalars and private arrays bound to INTENT(OUT)
+        dummy arguments, and the result of a function helper.
+        Each must be assigned on every path through `body`, before it is read.
+        Fortran makes an INTENT(OUT) dummy argument undefined when the call
+        starts, so its storage must not keep a value from before the call,
+        such as from an earlier iteration of a loop around it.
+        This rejects:
+
+            pure subroutine half(x, y)
+                real(8), intent(in) :: x
+                real(8), intent(out) :: y
+                if (x > 0) y = x / 2
+            end subroutine half
+        """
         output_symbols: set[Symbol] = set()
         for dummy_name, actual in binding.actuals.items():
             if (
@@ -2274,27 +2413,19 @@ class _Lowerer:
                     if isinstance(actual, Symbol) and not actual.rank
                     else ()
                 )
-        if output_symbols:
-            from compiler.analysis.semantics import validate_block
+        if not output_symbols:
+            return
 
-            defined = validate_block(
-                body, set(self.symbols) - output_symbols, frame.active_iterators
+        from compiler.analysis.semantics import validate_block
+
+        defined = validate_block(
+            body, set(self.symbols) - output_symbols, frame.active_iterators
+        )
+        if not output_symbols <= defined:
+            raise CompilationError(
+                "private INTENT(OUT) helper results require complete ordered definitions",
+                location,
             )
-            if not output_symbols <= defined:
-                raise CompilationError(
-                    "private INTENT(OUT) helper results require complete ordered definitions",
-                    location,
-                )
-        back = tuple(
-            Assignment(element, Reference(copy), location)
-            for element, copy in binding.copy_backs
-        )
-        result = (
-            binding.actuals.get(callee.result)
-            if callee.result is not None
-            else None
-        )
-        return Block(tuple(binding.prelude) + body.statements + back), result
 
     def order_actual_arguments(
         self,
