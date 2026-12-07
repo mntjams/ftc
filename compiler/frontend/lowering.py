@@ -3541,10 +3541,7 @@ class _Lowerer:
         written is `a(1, 1)`, and the second must still go to row 1, not 0.
         """
         index = self.lower_expression(subscript, bindings, location)
-        if (
-            isinstance(index, _FixedVector)
-            or self.dtype(index) is not ScalarType.INTEGER
-        ):
+        if not self.is_scalar_integer(index):
             raise CompilationError(
                 "array subscripts require scalar INTEGER expressions",
                 location,
@@ -3629,14 +3626,7 @@ class _Lowerer:
             if stop_node is None
             else self.lower_expression(stop_node, bindings, location)
         )
-        if (
-            isinstance(start, _FixedVector)
-            or isinstance(stop, _FixedVector)
-            or any(
-                self.dtype(item) is not ScalarType.INTEGER
-                for item in (start, stop)
-            )
-        ):
+        if not all(self.is_scalar_integer(value) for value in (start, stop)):
             raise CompilationError(
                 "fixed vector bounds require scalar INTEGER expressions",
                 location,
@@ -3677,6 +3667,16 @@ class _Lowerer:
                 "+", start, Literal(str(index * stride), ScalarType.INTEGER)
             )
             for index in range(extent)
+        )
+
+    def is_scalar_integer(self, value: _Value) -> TypeGuard[Expr]:
+        """
+        Check that a lowered value is one INTEGER, not a **Fixed vector** and
+        not a number of another type.
+        """
+        return (
+            not isinstance(value, _FixedVector)
+            and self.dtype(value) is ScalarType.INTEGER
         )
 
     def make_section_elements(
