@@ -997,6 +997,84 @@ class _Lowerer:
             for entity in entities.items
         ]
 
+    def convert_declared_type_spec(
+        self, type_spec: Base, statement: Base, kinds: _KindScope
+    ) -> ScalarType:
+        """
+        Convert the type spec of a declaration statement into a scalar type.
+
+        For example, `integer` gives `ScalarType.INTEGER`, `real` gives
+        `ScalarType.REAL32`, and `real(8)` and `double precision` give
+        `ScalarType.REAL`.
+
+        A function's header and an array constructor convert their type specs
+        in their own code.
+        """
+        if type(type_spec).__name__ != "Intrinsic_Type_Spec":
+            raise self.error(
+                "only INTEGER, LOGICAL, and REAL declarations are supported",
+                statement,
+            )
+
+        type_name, selector = type_spec.items
+        if str(type_name).upper() == "INTEGER" and selector is None:
+            return ScalarType.INTEGER
+        if str(type_name).upper() == "LOGICAL" and selector is None:
+            return ScalarType.LOGICAL
+        if str(type_name).upper() == "REAL" and selector is None:
+            return ScalarType.REAL32
+        if (
+            str(type_name).upper() == "REAL"
+            and selector is not None
+            and type(selector).__name__ == "Kind_Selector"
+        ):
+            return kinds.real_type(selector.items[1], self.location(statement))
+        if str(type_name).upper() == "DOUBLE PRECISION" and selector is None:
+            return ScalarType.REAL
+        raise self.error(
+            "only default INTEGER, LOGICAL, and REAL kinds 4 and 8 are supported",
+            statement,
+        )
+
+    def read_declaration_attributes(
+        self, attributes: Base | None, statement: Base
+    ) -> _DeclarationAttributes:
+        """
+        Read the attributes of a declaration statement, such as
+        `intent(in), dimension(:)` in `real(8), intent(in), dimension(:) :: a`.
+        """
+        intent: str | None = None
+        dimensions = None
+        contiguous = False
+        constant = False
+        by_value = False
+        for attribute in attributes.items if attributes is not None else ():
+            kind = type(attribute).__name__
+            if kind == "Intent_Attr_Spec":
+                if intent is not None:
+                    raise self.error("duplicate INTENT attributes", statement)
+                intent = str(attribute.items[1]).lower()
+            elif kind == "Dimension_Attr_Spec":
+                dimensions = attribute.items[1]
+            elif kind == "Attr_Spec" and str(attribute).upper() == "CONTIGUOUS":
+                contiguous = True
+            elif kind == "Attr_Spec" and str(attribute).upper() == "TARGET":
+                # TARGET lets a Fortran pointer point at the variable.
+                # The compiler supports no pointers, so TARGET changes nothing.
+                continue
+            elif kind == "Attr_Spec" and str(attribute).upper() == "PARAMETER":
+                constant = True
+            elif kind == "Attr_Spec" and str(attribute).upper() == "VALUE":
+                by_value = True
+            else:
+                raise self.error(
+                    f"unsupported declaration attribute {attribute}", statement
+                )
+
+        return _DeclarationAttributes(
+            intent, dimensions, contiguous, constant, by_value
+        )
+
     def build_declared_name(
         self,
         entity: Base,
@@ -1049,9 +1127,9 @@ class _Lowerer:
 
         intent = attributes.intent
         if name in arguments:
-            # Unspecified array intent conservatively preserves both the
-            # input and output storage. Scalar dummies remain value inputs;
-            # any attempted write is diagnosed during lowering.
+            # A dummy argument declared without INTENT, such as `a` in
+            # `real(8) :: a(:)`, is read and written if it is an array.
+            # A scalar one is only read, and a write to it is an error.
             if intent is None:
                 intent = "inout" if rank else "in"
         elif attributes.intent is not None:
@@ -1137,84 +1215,6 @@ class _Lowerer:
         if name not in arguments:
             raise self.error(f"local arrays are unsupported: {name}", statement)
         return ()
-
-    def convert_declared_type_spec(
-        self, type_spec: Base, statement: Base, kinds: _KindScope
-    ) -> ScalarType:
-        """
-        Convert the type spec of a declaration statement into a scalar type.
-
-        For example, `integer` gives `ScalarType.INTEGER`, `real` gives
-        `ScalarType.REAL32`, and `real(8)` and `double precision` give
-        `ScalarType.REAL`.
-
-        A function's header and an array constructor convert their type specs
-        in their own code.
-        """
-        if type(type_spec).__name__ != "Intrinsic_Type_Spec":
-            raise self.error(
-                "only INTEGER, LOGICAL, and REAL declarations are supported",
-                statement,
-            )
-
-        type_name, selector = type_spec.items
-        if str(type_name).upper() == "INTEGER" and selector is None:
-            return ScalarType.INTEGER
-        if str(type_name).upper() == "LOGICAL" and selector is None:
-            return ScalarType.LOGICAL
-        if str(type_name).upper() == "REAL" and selector is None:
-            return ScalarType.REAL32
-        if (
-            str(type_name).upper() == "REAL"
-            and selector is not None
-            and type(selector).__name__ == "Kind_Selector"
-        ):
-            return kinds.real_type(selector.items[1], self.location(statement))
-        if str(type_name).upper() == "DOUBLE PRECISION" and selector is None:
-            return ScalarType.REAL
-        raise self.error(
-            "only default INTEGER, LOGICAL, and REAL kinds 4 and 8 are supported",
-            statement,
-        )
-
-    def read_declaration_attributes(
-        self, attributes: Base | None, statement: Base
-    ) -> _DeclarationAttributes:
-        """
-        Read the attributes of a declaration statement, such as
-        `intent(in), dimension(:)` in `real(8), intent(in), dimension(:) :: a`.
-        """
-        intent: str | None = None
-        dimensions = None
-        contiguous = False
-        constant = False
-        by_value = False
-        for attribute in attributes.items if attributes is not None else ():
-            kind = type(attribute).__name__
-            if kind == "Intent_Attr_Spec":
-                if intent is not None:
-                    raise self.error("duplicate INTENT attributes", statement)
-                intent = str(attribute.items[1]).lower()
-            elif kind == "Dimension_Attr_Spec":
-                dimensions = attribute.items[1]
-            elif kind == "Attr_Spec" and str(attribute).upper() == "CONTIGUOUS":
-                contiguous = True
-            elif kind == "Attr_Spec" and str(attribute).upper() == "TARGET":
-                # Identity remains the Symbol itself. Pointer association is not
-                # supported, so TARGET does not change the computation model.
-                continue
-            elif kind == "Attr_Spec" and str(attribute).upper() == "PARAMETER":
-                constant = True
-            elif kind == "Attr_Spec" and str(attribute).upper() == "VALUE":
-                by_value = True
-            else:
-                raise self.error(
-                    f"unsupported declaration attribute {attribute}", statement
-                )
-
-        return _DeclarationAttributes(
-            intent, dimensions, contiguous, constant, by_value
-        )
 
     def selected_element(
         self, symbol: _PrivateArray, index: Expr, location: SourceLocation
