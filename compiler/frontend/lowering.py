@@ -831,23 +831,8 @@ class _Lowerer:
             for child in node.content
             if type(child).__name__ in {"Subroutine_Stmt", "Function_Stmt"}
         )
-        prefix, name, argument_list, suffix = statement.items
-        function = type(statement).__name__ == "Function_Stmt"
-        result_name = None
-        if function:
-            result_name = (
-                str(suffix.items[0]).lower()
-                if suffix is not None and suffix.items[0]
-                else str(name).lower()
-            )
-            if suffix is not None and suffix.items[1] is not None:
-                raise self.error(
-                    "BIND function suffixes are unsupported", statement
-                )
-        elif suffix is not None:
-            raise self.error(
-                "BIND and other subroutine suffixes are unsupported", statement
-            )
+        prefix, name, argument_list, _ = statement.items
+        result_name = self.find_result_name(statement)
         result_type = next(
             (
                 value
@@ -973,6 +958,35 @@ class _Lowerer:
                 for value in getattr(prefix, "items", ())
             ),
         )
+
+    def find_result_name(self, statement: Base) -> str | None:
+        """
+        Find the name of a function's result in its header statement.
+
+        For `function twice(x) result(y)`: `y`.
+        For `function twice(x)`: `twice`.
+        For a subroutine, which has no result: None.
+
+        A BIND suffix, such as `bind(c)` in `subroutine s(x) bind(c)`, is
+        rejected.
+        """
+        _, name, _, suffix = statement.items
+        if type(statement).__name__ != "Function_Stmt":
+            if suffix is not None:
+                raise self.error(
+                    "BIND and other subroutine suffixes are unsupported",
+                    statement,
+                )
+            return None
+
+        if suffix is not None and suffix.items[1] is not None:
+            raise self.error(
+                "BIND function suffixes are unsupported", statement
+            )
+
+        if suffix is not None and suffix.items[0]:
+            return str(suffix.items[0]).lower()
+        return str(name).lower()
 
     def specification(
         self, node: Base, arguments: set[str], kinds: _KindScope
