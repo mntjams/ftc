@@ -78,11 +78,12 @@ header = " ".join(word for word in ("pure", type_spec, "function f(i)") if word)
 header = f"pure {type_spec} function f(i)"
 ```
 
-## Empty lines between steps
+## Empty lines between groups
 
-An empty line separates the steps of a function.
+A comment and the code below it, up to the next empty line, form one group. An empty line separates the groups: the
+steps of a function, the fields of a class, the constants of a module.
 
-Why: the reader sees where one step ends and the next begins.
+Why: the reader sees where one step ends and the next begins, and which lines a comment explains.
 
 ```python
 # Not this:
@@ -97,6 +98,24 @@ if key in frame.ancestors:
 
 self.inline_calls += 1
 bindings = dict(frame.bindings)
+```
+
+```python
+# Not this:
+class _Declaration:
+    # The type of the variable, or of one element of an array.
+    dtype: ScalarType
+    # The number of axes: 0 for a scalar, 2 for `a(:, :)`.
+    rank: int
+
+
+# This:
+class _Declaration:
+    # The type of the variable, or of one element of an array.
+    dtype: ScalarType
+
+    # The number of axes: 0 for a scalar, 2 for `a(:, :)`.
+    rank: int
 ```
 
 ## Function names contain a verb
@@ -163,6 +182,28 @@ NOT_A_RESULT_TYPE = Rejected(
 # This:
 # Raised when reading a function's header.
 NOT_A_RESULT_TYPE = Rejected("unsupported function result type")
+```
+
+### Comment a field when it helps the reader
+
+A field gets a comment when its name and type leave out something the reader needs: the form of its values, such as
+`("flow", "outer::scale")` for a **Routine key**, when it is None, or what it is used for. A field whose name and type
+say it all gets none.
+
+Why: a comment that repeats the name is one more line to read, and it hides the comments that say something.
+
+```python
+# Not this:
+# The name of the variable.
+name: str
+
+# This: the name and type say it all.
+name: str
+
+# This: the comment says what the values are and when it is None.
+# The INTENT of a **Dummy argument**: "in", "out" or "inout".
+# None when the variable is not a dummy argument.
+intent: str | None
 ```
 
 ### Comment format
