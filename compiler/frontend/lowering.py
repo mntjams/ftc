@@ -141,7 +141,8 @@ class _Declaration:
 @dataclass(frozen=True)
 class _DeclarationAttributes:
     """
-    The attributes of one declaration statement, shared by every name it declares.
+    The attributes of one declaration statement, shared by the names it
+    declares.
 
     For `real(8), intent(in), dimension(:) :: a, b`: intent `in` and the shape
     `(:)`, for both `a` and `b`.
@@ -149,16 +150,18 @@ class _DeclarationAttributes:
 
     # The INTENT, such as "in", "out" or "inout".
     # None when the statement has no INTENT.
-    intent: str | None = None
+    intent: str | None
     # The shape of the DIMENSION attribute, such as `(:)` or `(3)`.
     # None when the statement has no DIMENSION.
-    dimensions: Base | None = None
-    # CONTIGUOUS, which only an array may have.
-    contiguous: bool = False
-    # PARAMETER: each name is a constant, a scalar or a **Constant array**.
-    constant: bool = False
-    # VALUE: the **Dummy argument** is passed by value.
-    by_value: bool = False
+    dimensions: Base | None
+    # True when the statement has CONTIGUOUS, which only an array may have.
+    contiguous: bool
+    # True when the statement has PARAMETER.
+    # Each name is then a constant: a scalar or a **Constant array**.
+    constant: bool
+    # True when the statement has VALUE.
+    # The **Dummy argument** is then passed by value.
+    by_value: bool
 
 
 @dataclass(frozen=True)
@@ -988,8 +991,11 @@ class _Lowerer:
         `{"a", "x"}`.
         """
         type_spec, attribute_list, entities = node.items
+
         dtype = self.convert_declared_type_spec(type_spec, node, kinds)
+
         attributes = self.read_declaration_attributes(attribute_list, node)
+
         return [
             self.build_declared_name(
                 entity, dtype, attributes, arguments, kinds, node
@@ -1006,9 +1012,6 @@ class _Lowerer:
         For example, `integer` gives `ScalarType.INTEGER`, `real` gives
         `ScalarType.REAL32`, and `real(8)` and `double precision` give
         `ScalarType.REAL`.
-
-        A function's header and an array constructor convert their type specs
-        in their own code.
         """
         if type(type_spec).__name__ != "Intrinsic_Type_Spec":
             raise self.error(
@@ -1072,7 +1075,11 @@ class _Lowerer:
                 )
 
         return _DeclarationAttributes(
-            intent, dimensions, contiguous, constant, by_value
+            intent=intent,
+            dimensions=dimensions,
+            contiguous=contiguous,
+            constant=constant,
+            by_value=by_value,
         )
 
     def build_declared_name(
@@ -1095,6 +1102,7 @@ class _Lowerer:
         """
         name_node, entity_dimensions, length, initializer = entity.items
         name = str(name_node).lower()
+
         if length is not None or (
             initializer is not None and not attributes.constant
         ):
@@ -1156,17 +1164,17 @@ class _Lowerer:
             )
 
         return _Declaration(
-            name,
-            dtype,
-            rank,
-            intent,
-            self.location(statement),
-            str(name_node),
-            name in arguments and attributes.intent is None,
-            bounds,
-            initializer.items[1] if initializer else None,
-            attributes.constant,
-            attributes.by_value,
+            name=name,
+            dtype=dtype,
+            rank=rank,
+            intent=intent,
+            location=self.location(statement),
+            spelling=str(name_node),
+            inferred_intent=name in arguments and attributes.intent is None,
+            bounds=bounds,
+            initializer=initializer.items[1] if initializer else None,
+            constant=attributes.constant,
+            by_value=attributes.by_value,
         )
 
     def read_array_bounds(
@@ -1183,6 +1191,7 @@ class _Lowerer:
         For `w(0:2, 3)`, a **Private array**: `((0, 2), (1, 3))`.
         For `a(:, :)`, a **Dummy argument** of assumed shape: `()`, because its
         bounds are known only when the program runs.
+        Only a **Dummy argument** may have an assumed shape.
         """
         if type(shape).__name__ == "Explicit_Shape_Spec_List":
             bounds = tuple(
@@ -1194,6 +1203,7 @@ class _Lowerer:
                 )
                 for item in shape.items
             )
+
             count = 1
             for lower, upper in bounds:
                 count *= max(0, upper - lower + 1)
