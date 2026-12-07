@@ -207,6 +207,23 @@ class _DeclarationAttributes:
 
 
 @dataclass(frozen=True)
+class _Prefix:
+    """
+    The prefix of a procedure header, the words before SUBROUTINE or FUNCTION.
+
+    For `pure real(8) function twice(x)`: pure, with the result type spec
+    `real(8)`.
+    """
+
+    pure: bool
+
+    # The type spec of a function's result, such as `real(8)`.
+    # None when the prefix has no type spec, as in a subroutine.
+    # A function's body must then declare its result.
+    result_type: Base | None
+
+
+@dataclass(frozen=True)
 class _Routine:
     name: str
     module: str
@@ -831,24 +848,9 @@ class _Lowerer:
             for child in node.content
             if type(child).__name__ in {"Subroutine_Stmt", "Function_Stmt"}
         )
-        prefix, name, argument_list, _ = statement.items
+        _, name, argument_list, _ = statement.items
         result_name = self.find_result_name(statement)
-        result_type = next(
-            (
-                value
-                for value in getattr(prefix, "items", ())
-                if type(value).__name__ == "Intrinsic_Type_Spec"
-            ),
-            None,
-        )
-        if prefix is not None and any(
-            str(value).upper() not in {"PURE", "RECURSIVE"}
-            and value is not result_type
-            for value in prefix.items
-        ):
-            raise self.error(
-                f"unsupported subroutine prefix {prefix}", statement
-            )
+        prefix = self.read_prefix(statement)
         arguments = (
             tuple(str(value).lower() for value in argument_list.items)
             if argument_list is not None
@@ -902,12 +904,12 @@ class _Lowerer:
                 statement,
             )
         if result_name is not None and result_name not in names:
-            if result_type is None:
+            if prefix.result_type is None:
                 raise self.error(
                     "function result requires an explicit scalar declaration",
                     statement,
                 )
-            type_name, selector = result_type.items
+            type_name, selector = prefix.result_type.items
             if str(type_name).upper() == "REAL":
                 dtype = (
                     ScalarType.REAL32
@@ -953,10 +955,7 @@ class _Lowerer:
             key,
             parent,
             result_name,
-            any(
-                str(value).upper() == "PURE"
-                for value in getattr(prefix, "items", ())
-            ),
+            prefix.pure,
         )
 
     def find_result_name(self, statement: Base) -> str | None:
@@ -987,6 +986,41 @@ class _Lowerer:
         if suffix is not None and suffix.items[0]:
             return str(suffix.items[0]).lower()
         return str(name).lower()
+
+    def read_prefix(self, statement: Base) -> _Prefix:
+        """
+        Read the prefix of a procedure header: the words before SUBROUTINE or
+        FUNCTION, such as `pure real(8)` in `pure real(8) function twice(x)`.
+
+        The prefix may hold PURE, RECURSIVE and the type spec of a function's
+        result.
+        Anything else, such as ELEMENTAL, is rejected.
+        """
+        prefix = statement.items[0]
+        result_type = next(
+            (
+                value
+                for value in getattr(prefix, "items", ())
+                if type(value).__name__ == "Intrinsic_Type_Spec"
+            ),
+            None,
+        )
+        if prefix is not None and any(
+            str(value).upper() not in {"PURE", "RECURSIVE"}
+            and value is not result_type
+            for value in prefix.items
+        ):
+            raise self.error(
+                f"unsupported subroutine prefix {prefix}", statement
+            )
+
+        return _Prefix(
+            pure=any(
+                str(value).upper() == "PURE"
+                for value in getattr(prefix, "items", ())
+            ),
+            result_type=result_type,
+        )
 
     def specification(
         self, node: Base, arguments: set[str], kinds: _KindScope
