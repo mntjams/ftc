@@ -3534,11 +3534,8 @@ class _Lowerer:
         `i` in `a(i, 1:3)`.
 
         The subscript must be one scalar INTEGER.
-
-        In the target of an assignment, the subscript of an array of assumed
-        shape is first copied into a temporary, unless it is a literal.
-        In `a(a(1, 1), 1:2) = 0` with `a(1, 1)` equal to 1, the first element
-        written is `a(1, 1)`, and the second must still go to row 1, not 0.
+        In the target of an assignment, it is copied as
+        `copy_target_subscript` describes.
         """
         index = self.lower_expression(subscript, bindings, location)
         if not self.is_scalar_integer(index):
@@ -3546,16 +3543,7 @@ class _Lowerer:
                 "array subscripts require scalar INTEGER expressions",
                 location,
             )
-
-        if (
-            not isinstance(array, _BoundedArray)
-            and self.target_node is not None
-            and not isinstance(index, Literal)
-        ):
-            snap = self.temporary(ScalarType.INTEGER, location, "fort_idx")
-            self.pending.append(Assignment(Reference(snap), index, location))
-            index = Reference(snap)
-        return index
+        return self.copy_target_subscript(array, index, location)
 
     def lower_varying_subscripts(
         self,
@@ -3585,8 +3573,7 @@ class _Lowerer:
         known only when the program runs.
 
         In the target of an assignment, the start of a section of more than
-        one element of an array of assumed shape is first copied into a
-        temporary, as `lower_fixed_subscript` describes.
+        one element is copied as `copy_target_subscript` describes.
         """
         bounded = isinstance(array, _BoundedArray)
         start_node, stop_node, stride_node = (
@@ -3650,15 +3637,8 @@ class _Lowerer:
                 location,
             )
 
-        if (
-            extent > 1
-            and not bounded
-            and self.target_node is not None
-            and not isinstance(start, Literal)
-        ):
-            snap = self.temporary(ScalarType.INTEGER, location, "fort_idx")
-            self.pending.append(Assignment(Reference(snap), start, location))
-            start = Reference(snap)
+        if extent > 1:
+            start = self.copy_target_subscript(array, start, location)
 
         return tuple(
             start
@@ -3678,6 +3658,32 @@ class _Lowerer:
             not isinstance(value, _FixedVector)
             and self.dtype(value) is ScalarType.INTEGER
         )
+
+    def copy_target_subscript(
+        self, array: _Storage, subscript: Expr, location: SourceLocation
+    ) -> Expr:
+        """
+        Copy a subscript in the target of an assignment into a temporary, so
+        that the assignment cannot change it.
+
+        In `a(a(1, 1), 1:2) = 0` with `a(1, 1)` equal to 1, the first element
+        written is `a(1, 1)`, and the second must still go to row 1, not 0.
+
+        Only a subscript of an array of assumed shape is copied, and only when
+        it is not a literal.
+        A subscript of a **Private array** or a **Constant array** is a
+        constant, so an assignment cannot change it.
+        """
+        if (
+            isinstance(array, _BoundedArray)
+            or self.target_node is None
+            or isinstance(subscript, Literal)
+        ):
+            return subscript
+
+        copy = self.temporary(ScalarType.INTEGER, location, "fort_idx")
+        self.pending.append(Assignment(Reference(copy), subscript, location))
+        return Reference(copy)
 
     def make_section_elements(
         self,
