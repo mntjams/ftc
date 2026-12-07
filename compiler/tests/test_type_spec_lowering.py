@@ -54,7 +54,7 @@ INTEGER, LOGICAL, REAL32, REAL = (
 NOT_A_DECLARATION_TYPE = Rejected(
     "only default INTEGER, LOGICAL, and REAL kinds 4 and 8 are supported"
 )
-# Raised by `routine`, which reads a function's header.
+# Raised by `read_routine`, which reads a function's header.
 NOT_A_RESULT_TYPE = Rejected("unsupported function result type")
 # Raised by `array_constructor`.
 NOT_A_CONSTRUCTOR_TYPE = Rejected(

@@ -799,7 +799,7 @@ class _Lowerer:
         if key not in self.routines:
             module, node = self.routine_nodes[key]
             try:
-                self.routines[key] = self.routine(node, module, key)
+                self.routines[key] = self.read_routine(node, module, key)
             except CompilationError as error:
                 location = error.location
                 if location is not None:
@@ -809,9 +809,23 @@ class _Lowerer:
                 raise CompilationError(error.message, location) from error
         return self.routines[key]
 
-    def routine(
+    def read_routine(
         self, node: Base, module: str, key: tuple[str, str]
     ) -> _Routine:
+        """
+        Read a subroutine or function: its header, its declarations and its
+        statements.
+
+        For
+
+            pure real(8) function twice(x)
+                real(8), intent(in) :: x
+                twice = 2 * x
+            end function twice
+
+        a pure **Routine** with the **Dummy argument** `x`, the result
+        `twice`, the declarations of `x` and `twice`, and one statement.
+        """
         statement = next(
             child
             for child in node.content
