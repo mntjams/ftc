@@ -2168,7 +2168,7 @@ class _Lowerer:
                 f"PURE procedure cannot call non-pure helper {callee.name}",
                 location,
             )
-        formal_declarations = {
+        helper_declarations = {
             declaration.name: declaration for declaration in callee.declarations
         }
         actuals: dict[str, _Storage]
@@ -2185,16 +2185,16 @@ class _Lowerer:
             [],
             set(),
         )
-        for formal, actual_node in zip(
+        for dummy_name, actual_node in zip(
             callee.arguments, actual_nodes, strict=True
         ):
-            expected = formal_declarations[formal]
+            dummy = helper_declarations[dummy_name]
             if (
-                not expected.rank
-                and expected.intent in {"out", "inout"}
+                not dummy.rank
+                and dummy.intent in {"out", "inout"}
                 and not callee.pure
             ):
-                origin = expected.location
+                origin = dummy.location
                 origin = SourceLocation(
                     origin.path,
                     origin.line,
@@ -2218,15 +2218,15 @@ class _Lowerer:
                     location,
                 )
             section = (
-                expected.intent in {"out", "inout"}
+                dummy.intent in {"out", "inout"}
                 and callee.pure
                 and type(actual_node).__name__ == "Part_Ref"
             )
             if (
-                expected.rank
+                dummy.rank
                 and actual is None
-                and expected.bounds
-                and (expected.intent == "in" or section)
+                and dummy.bounds
+                and (dummy.intent == "in" or section)
                 and type(actual_node).__name__ != "Actual_Arg_Spec"
             ):
                 # An expression for a fixed INTENT(IN) array, such as an array constructor: its values go into
@@ -2234,14 +2234,14 @@ class _Lowerer:
                 value, prefix = self.evaluated(
                     actual_node, frame.bindings, location
                 )
-                copy = self.private_array(replace(expected, intent=None))
+                copy = self.private_array(replace(dummy, intent=None))
                 if (
                     not isinstance(value, _FixedVector)
                     or len(value.elements) != len(copy.elements)
-                    or value.dtype is not expected.dtype
+                    or value.dtype is not dummy.dtype
                 ):
                     raise CompilationError(
-                        f"type or shape mismatch for argument {formal} of {callee.name}",
+                        f"type or shape mismatch for argument {dummy_name} of {callee.name}",
                         location,
                     )
                 prelude.extend(prefix)
@@ -2261,11 +2261,11 @@ class _Lowerer:
                         or any(item.symbol.intent == "in" for item in elements)
                     ):
                         raise CompilationError(
-                            f"writable argument {formal} of {callee.name} aliases a read-only variable",
+                            f"writable argument {dummy_name} of {callee.name} aliases a read-only variable",
                             location,
                         )
                     copied.extend(zip(elements, copy.elements, strict=True))
-                if expected.intent != "out":
+                if dummy.intent != "out":
                     prelude.extend(
                         Assignment(Reference(element), item, location)
                         for element, item in zip(
@@ -2273,36 +2273,36 @@ class _Lowerer:
                         )
                     )
                 actual = copy
-            if expected.rank:
+            if dummy.rank:
                 if actual is None or not actual.rank:
                     if actual is not None:
                         raise CompilationError(
-                            f"type or rank mismatch for argument {formal} of {callee.name}",
+                            f"type or rank mismatch for argument {dummy_name} of {callee.name}",
                             location,
                         )
                     raise CompilationError(
                         "array call arguments must be positional whole variables",
                         location,
                     )
-                if expected.bounds:
+                if dummy.bounds:
                     if not isinstance(actual, _BoundedArray):
                         raise CompilationError(
                             "explicit-shape numerical helpers require private fixed arrays",
                             location,
                         )
-                    expected_extents = tuple(
+                    dummy_extents = tuple(
                         max(0, upper - lower + 1)
-                        for lower, upper in expected.bounds
+                        for lower, upper in dummy.bounds
                     )
                     actual_extents = tuple(
                         max(0, upper - lower + 1)
                         for lower, upper in actual.bounds
                     )
-                    if expected_extents != actual_extents:
+                    if dummy_extents != actual_extents:
                         raise CompilationError(
                             "private array helper shape mismatch", location
                         )
-                    actual = replace(actual, bounds=expected.bounds)
+                    actual = replace(actual, bounds=dummy.bounds)
                 elif isinstance(actual, _BoundedArray):
                     actual = replace(
                         actual,
@@ -2312,7 +2312,7 @@ class _Lowerer:
                     )
             elif (
                 (actual is None or actual.rank)
-                and expected.intent in {"out", "inout"}
+                and dummy.intent in {"out", "inout"}
                 and type(actual_node).__name__ == "Part_Ref"
                 and callee.pure
             ):
@@ -2329,27 +2329,27 @@ class _Lowerer:
                     or element.symbol.intent == "in"
                 ):
                     raise CompilationError(
-                        f"writable argument {formal} of {callee.name} aliases a read-only variable",
+                        f"writable argument {dummy_name} of {callee.name} aliases a read-only variable",
                         location,
                     )
-                if self.dtype(element) is not expected.dtype:
+                if self.dtype(element) is not dummy.dtype:
                     raise CompilationError(
-                        f"type or rank mismatch for argument {formal} of {callee.name}",
+                        f"type or rank mismatch for argument {dummy_name} of {callee.name}",
                         location,
                     )
                 prelude.extend(element_prelude)
-                actual = self.new_symbol(replace(expected, intent=None, rank=0))
-                if expected.intent == "inout":
+                actual = self.new_symbol(replace(dummy, intent=None, rank=0))
+                if dummy.intent == "inout":
                     prelude.append(
                         Assignment(Reference(actual), element, location)
                     )
                 copied.append((element, actual))
                 storage.append({actual})
                 writable.add(actual)
-                actuals[formal] = actual
+                actuals[dummy_name] = actual
                 continue
             elif actual is None or actual.rank:
-                if expected.intent != "in":
+                if dummy.intent != "in":
                     raise CompilationError(
                         "writable scalar helper arguments require private whole variables",
                         location,
@@ -2363,16 +2363,16 @@ class _Lowerer:
                         location,
                     )
                 prelude.extend(prefix)
-                actual = self.new_symbol(replace(expected, intent=None, rank=0))
+                actual = self.new_symbol(replace(dummy, intent=None, rank=0))
                 prelude.append(Assignment(Reference(actual), value, location))
-                if self.dtype(value) is not expected.dtype:
+                if self.dtype(value) is not dummy.dtype:
                     raise CompilationError(
-                        f"type or rank mismatch for argument {formal} of {callee.name}",
+                        f"type or rank mismatch for argument {dummy_name} of {callee.name}",
                         location,
                     )
-            if actual.rank != expected.rank or actual.dtype != expected.dtype:
+            if actual.rank != dummy.rank or actual.dtype != dummy.dtype:
                 raise CompilationError(
-                    f"type or rank mismatch for argument {formal} of {callee.name}",
+                    f"type or rank mismatch for argument {dummy_name} of {callee.name}",
                     location,
                 )
             symbols = (
@@ -2405,16 +2405,15 @@ class _Lowerer:
                 )
             )
             modifies = (
-                expected.intent in {"out", "inout"}
-                and not expected.inferred_intent
+                dummy.intent in {"out", "inout"} and not dummy.inferred_intent
             )
             if modifies:
                 if actual_readonly:
                     raise CompilationError(
-                        f"writable argument {formal} of {callee.name} aliases a read-only variable",
+                        f"writable argument {dummy_name} of {callee.name} aliases a read-only variable",
                         location,
                     )
-                if not expected.rank and (
+                if not dummy.rank and (
                     not callee.pure
                     or any(symbol.parameter for symbol in symbols)
                 ):
@@ -2424,13 +2423,13 @@ class _Lowerer:
                     )
                 writable.update(symbols)
             elif (
-                expected.inferred_intent
+                dummy.inferred_intent
                 and actual_readonly
                 and isinstance(actual, _PrivateArray)
             ):
                 read_only.update(actual.elements)
             storage.append(symbols)
-            actuals[formal] = actual
+            actuals[dummy_name] = actual
         if callee.pure:
             for index, symbols in enumerate(storage):
                 if symbols & writable and any(
@@ -2446,14 +2445,14 @@ class _Lowerer:
                     "numerical helper functions must be PURE", location
                 )
             if any(
-                formal_declarations[name].intent != "in"
+                helper_declarations[name].intent != "in"
                 for name in callee.arguments
             ):
                 raise CompilationError(
                     "pure numerical function arguments must have INTENT(IN)",
                     location,
                 )
-            declaration = formal_declarations[callee.result]
+            declaration = helper_declarations[callee.result]
             if declaration.rank and not declaration.bounds:
                 raise CompilationError(
                     "numerical helper function results must be scalars or fixed arrays",
@@ -2510,10 +2509,10 @@ class _Lowerer:
         # invocation/iteration. Require complete private outputs so scalarized
         # storage cannot accidentally keep an old element alive.
         output_symbols: set[Symbol] = set()
-        for formal, actual in actuals.items():
+        for dummy_name, actual in actuals.items():
             if (
-                formal_declarations[formal].intent == "out"
-                or formal == callee.result
+                helper_declarations[dummy_name].intent == "out"
+                or dummy_name == callee.result
             ):
                 output_symbols.update(
                     actual.elements
