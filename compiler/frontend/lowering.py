@@ -3463,13 +3463,23 @@ class _Lowerer:
             return left, a + factor * b
         return {expression: 1}, 0
 
-    def vector_section(
+    def lower_array_section(
         self,
         array: _Storage,
         subscripts: Sequence[Base | None],
         bindings: Mapping[str, _Storage],
         location: SourceLocation,
     ) -> _FixedVector:
+        """
+        Lower an array section, such as `a(i, 1:3)`, to a **Fixed vector** of
+        its elements.
+
+        For `a(i, 1:3)`: the elements `a(i, 1)`, `a(i, 2)` and `a(i, 3)`.
+
+        A subscript that is None stands for `:`, the whole axis.
+        A whole array, such as `w` in `w + 1.0`, comes here as `w(:)`.
+        Exactly one axis varies.
+        """
         if len(subscripts) != array.rank:
             raise CompilationError("array section rank mismatch", location)
         # The subscript of each axis. The varying axis holds its first one here; its subscripts are ``coordinates``.
@@ -4394,7 +4404,7 @@ class _Lowerer:
 
         symbol = self.lookup(node, bindings, location)
         if isinstance(symbol, _BoundedArray) or symbol.rank:
-            return self.vector_section(
+            return self.lower_array_section(
                 symbol, (None,) * symbol.rank, bindings, location
             )
         if symbol in self.unrolled_values:
@@ -4475,7 +4485,9 @@ class _Lowerer:
         if any(
             type(index).__name__ == "Subscript_Triplet" for index in subscripts
         ):
-            return self.vector_section(symbol, subscripts, bindings, location)
+            return self.lower_array_section(
+                symbol, subscripts, bindings, location
+            )
 
         indices = tuple(
             self.lower_expression(index, bindings, location)
