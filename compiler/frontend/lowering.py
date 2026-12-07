@@ -71,8 +71,9 @@ _POWER = 16
 
 # The binary operators whose operands are LOGICAL, such as `a .and. b`.
 _LOGICAL_OPERATORS = frozenset({".and.", ".or.", ".eqv.", ".neqv."})
-# The binary operators that lowering supports, in lowercase: `.AND.` is read as `.and.`.
-# They are arithmetic, comparison in both spellings (`<` and `.lt.`), and logical.
+# The binary operators that lowering supports.
+# They are in lowercase, as lowering reads them: `.AND.` is `.and.`.
+# They are arithmetic, comparisons (`<` and `.lt.`) and logical.
 # The power `**` is not one of them, because it is lowered on its own.
 _BINARY_OPERATORS = (
     frozenset({"+", "-", "*", "/"})
@@ -3612,7 +3613,7 @@ class _Lowerer:
         bindings: Mapping[str, _Storage],
         location: SourceLocation,
     ) -> tuple[_Value, _Value]:
-        """Both operands of a binary operator.
+        """Lower both operands of a binary operator.
 
         An integer literal with a kind next to a REAL operand is converted to
         that operand's kind before anything else is done with it, so it is the
@@ -3688,8 +3689,8 @@ class _Lowerer:
         if vector.dtype in {ScalarType.REAL32, ScalarType.REAL}:
             self.requires_numerical_environment = True
 
-        # The supported native backend's bounded serial SUM uses this
-        # zero-seeded order. This is not an OpenMP reduction contract.
+        # The native backend's serial SUM adds in this order, starting at zero.
+        # This is not the order of an OpenMP reduction.
         result: Expr = Literal(
             "0" if vector.dtype is ScalarType.INTEGER else "0.0",
             vector.dtype,
@@ -3752,7 +3753,7 @@ class _Lowerer:
         bindings: Mapping[str, _Storage],
         location: SourceLocation,
     ) -> Expr:
-        """NORM2 of a fixed real vector, computed the way GNU Fortran expands it.
+        """Lower NORM2 of a fixed real vector, as GNU Fortran expands it.
 
         A running scale keeps the squares from overflowing: each nonzero
         element either becomes the new scale, which rescales the sum, or adds
@@ -3942,8 +3943,8 @@ class _Lowerer:
         Lower an expression to its value, by the kind of syntax node.
 
         For `a(i) + 2`, the value is the IR expression `a(i) + 2`.
-        For `w + 1.0` with a **Private array** `w(3)`, it is a **Fixed vector**
-        of three values: `w_0 + 1.0`, `w_1 + 1.0` and `w_2 + 1.0`.
+        For an array expression, such as `w + 1.0` with a **Private array**
+        `w(3)`, it is a **Fixed vector** of one value per element.
         """
         kind = type(node).__name__
         if kind == "Name":
@@ -3995,11 +3996,13 @@ class _Lowerer:
         operator_node, operand_node = node.items
         operator = str(operator_node).lower()
         operand = self.lower_expression(operand_node, bindings, location)
+
         logical = self.dtype(operand) is ScalarType.LOGICAL
         if (operator == ".not.") != logical:
             raise CompilationError(
                 "invalid operand type for unary operator", location
             )
+
         return self.elementwise(
             (operand,),
             lambda value: Unary(operator, value),
@@ -4096,6 +4099,7 @@ class _Lowerer:
         left, right = self.lower_operands(
             left_node, right_node, bindings, location
         )
+
         logical_operator = operator in _LOGICAL_OPERATORS
         if any(
             (self.dtype(operand) is ScalarType.LOGICAL) != logical_operator
@@ -4105,6 +4109,7 @@ class _Lowerer:
                 "invalid operand types for operator " + operator,
                 location,
             )
+
         dtype = self.dtype(Binary(operator, left, right))
         return self.elementwise(
             (left, right),
@@ -4166,21 +4171,21 @@ class _Lowerer:
         The exponent letter `d` becomes `e`: `1.5d0` is written `1.5e0`.
         An INTEGER or LOGICAL literal with a kind, such as `2_8`, is rejected.
         """
-        kind = type(node).__name__
+        node_kind = type(node).__name__
         value, literal_kind = node.items
-        if kind == "Logical_Literal_Constant":
+        if node_kind == "Logical_Literal_Constant":
             if literal_kind is not None:
                 raise CompilationError(
                     "logical literal kinds are unsupported", location
                 )
             return Literal(str(value).lower(), ScalarType.LOGICAL)
 
-        if kind == "Int_Literal_Constant" and literal_kind is not None:
+        if node_kind == "Int_Literal_Constant" and literal_kind is not None:
             raise CompilationError(
                 "integer literal kinds are unsupported; only default INTEGER is supported",
                 location,
             )
-        if kind == "Int_Literal_Constant":
+        if node_kind == "Int_Literal_Constant":
             integer_literal(str(value), location, source_token=True)
             dtype = ScalarType.INTEGER
         elif literal_kind is not None:
@@ -4201,8 +4206,8 @@ class _Lowerer:
         Lower a name with subscripts, such as `a(i, j)` or `a(i, 1:3)`.
 
         A section, such as `a(i, 1:3)`, is a **Fixed vector** of its elements.
-        An element of an argument of assumed shape, such as `a(i, j)` for
-        `real(8) :: a(:, :)`, is an IR array access.
+        An element of a **Dummy argument** of assumed shape, such as `a(i, j)`
+        for `real(8) :: a(:, :)`, is an IR array access.
 
         fparser reads a function reference such as `f(x)` in the same way,
         because it cannot tell it from an array element.
@@ -4257,7 +4262,8 @@ class _Lowerer:
         is the literal `2.0e0`.
 
         One case allows a subscript known only when the code runs: reading,
-        not writing, a short one-dimensional **Private array**.
+        not writing, a one-dimensional **Private array** of at most 16
+        (`_SELECTED_ELEMENTS`) elements.
         The element is then chosen by comparing the subscript with each index.
         """
         constants = tuple(
@@ -4298,6 +4304,7 @@ class _Lowerer:
                 "intrinsic name is shadowed by local storage: " + name,
                 location,
             )
+
         if (
             self.find_callee_key(name, self.active_frames[-1].routine)
             is not None
