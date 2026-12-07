@@ -2167,264 +2167,20 @@ class _Lowerer:
                 location,
             )
 
-        actual_nodes = self.order_actual_arguments(
-            callee, argument_list, location
-        )
-        if frame.routine.pure and not callee.pure:
-            raise CompilationError(
-                f"PURE procedure cannot call non-pure helper {callee.name}",
-                location,
-            )
         helper_declarations = {
             declaration.name: declaration for declaration in callee.declarations
         }
-        binding = _CallBinding()
-        for dummy_name, actual_node in zip(
-            callee.arguments, actual_nodes, strict=True
-        ):
-            dummy = helper_declarations[dummy_name]
-            if (
-                not dummy.rank
-                and dummy.intent in {"out", "inout"}
-                and not callee.pure
-            ):
-                origin = dummy.location
-                origin = SourceLocation(
-                    origin.path,
-                    origin.line,
-                    tuple(str(call) for call in inlined_through_chain),
-                )
-                raise CompilationError(
-                    "writable scalar helper arguments require a PURE numerical closure",
-                    origin,
-                )
-            name = (
-                str(actual_node).lower()
-                if type(actual_node).__name__ == "Name"
-                else None
-            )
-            actual = frame.bindings.get(name) if name is not None else None
-            if name is None and not callee.pure:
-                raise CompilationError(
-                    "call arguments must be positional whole variables for non-pure helpers",
-                    location,
-                )
-            section = (
-                dummy.intent in {"out", "inout"}
-                and callee.pure
-                and type(actual_node).__name__ == "Part_Ref"
-            )
-            if (
-                dummy.rank
-                and actual is None
-                and dummy.bounds
-                and (dummy.intent == "in" or section)
-            ):
-                # An expression for a fixed INTENT(IN) array, such as an array constructor: its values go into
-                # an array of the dummy's shape first.
-                value, prefix = self.evaluated(
-                    actual_node, frame.bindings, location
-                )
-                copy = self.private_array(replace(dummy, intent=None))
-                if (
-                    not isinstance(value, _FixedVector)
-                    or len(value.elements) != len(copy.elements)
-                    or value.dtype is not dummy.dtype
-                ):
-                    raise CompilationError(
-                        f"type or shape mismatch for argument {dummy_name} of {callee.name}",
-                        location,
-                    )
-                binding.prelude.extend(prefix)
-                if section:
-                    # A section of an array for a dummy the helper may change: the helper works on a copy of its
-                    # elements, each of which goes back to its element after the call, like one element does.
-                    array = str(actual_node.items[0]).lower()
-                    elements = [
-                        item
-                        for item in value.elements
-                        if isinstance(item, ArrayAccess)
-                    ]
-                    if (
-                        len(elements) != len(value.elements)
-                        or frame.declarations[array].intent == "in"
-                        or frame.declarations[array].constant
-                        or any(item.symbol.intent == "in" for item in elements)
-                    ):
-                        raise CompilationError(
-                            f"writable argument {dummy_name} of {callee.name} aliases a read-only variable",
-                            location,
-                        )
-                    binding.copy_backs.extend(
-                        zip(elements, copy.elements, strict=True)
-                    )
-                if dummy.intent != "out":
-                    binding.prelude.extend(
-                        Assignment(Reference(element), item, location)
-                        for element, item in zip(
-                            copy.elements, value.elements, strict=True
-                        )
-                    )
-                actual = copy
-            if dummy.rank:
-                if actual is None or not actual.rank:
-                    if actual is not None:
-                        raise CompilationError(
-                            f"type or rank mismatch for argument {dummy_name} of {callee.name}",
-                            location,
-                        )
-                    raise CompilationError(
-                        "array call arguments must be positional whole variables",
-                        location,
-                    )
-                if dummy.bounds:
-                    if not isinstance(actual, _BoundedArray):
-                        raise CompilationError(
-                            "explicit-shape numerical helpers require private fixed arrays",
-                            location,
-                        )
-                    dummy_extents = tuple(
-                        max(0, upper - lower + 1)
-                        for lower, upper in dummy.bounds
-                    )
-                    actual_extents = tuple(
-                        max(0, upper - lower + 1)
-                        for lower, upper in actual.bounds
-                    )
-                    if dummy_extents != actual_extents:
-                        raise CompilationError(
-                            "private array helper shape mismatch", location
-                        )
-                    actual = replace(actual, bounds=dummy.bounds)
-                elif isinstance(actual, _BoundedArray):
-                    actual = replace(
-                        actual,
-                        bounds=tuple(
-                            (1, max(0, hi - lo + 1)) for lo, hi in actual.bounds
-                        ),
-                    )
-            elif (
-                (actual is None or actual.rank)
-                and dummy.intent in {"out", "inout"}
-                and type(actual_node).__name__ == "Part_Ref"
-                and callee.pure
-            ):
-                # An array element: the helper works on a copy, which goes back to the element after the call.
-                # A conforming call cannot reach the element by another way while the copy is changed.
-                element, element_prelude = self.evaluated(
-                    actual_node, frame.bindings, location
-                )
-                array = str(actual_node.items[0]).lower()
-                if (
-                    not isinstance(element, ArrayAccess)
-                    or frame.declarations[array].intent == "in"
-                    or frame.declarations[array].constant
-                    or element.symbol.intent == "in"
-                ):
-                    raise CompilationError(
-                        f"writable argument {dummy_name} of {callee.name} aliases a read-only variable",
-                        location,
-                    )
-                if self.dtype(element) is not dummy.dtype:
-                    raise CompilationError(
-                        f"type or rank mismatch for argument {dummy_name} of {callee.name}",
-                        location,
-                    )
-                binding.prelude.extend(element_prelude)
-                actual = self.new_symbol(replace(dummy, intent=None, rank=0))
-                if dummy.intent == "inout":
-                    binding.prelude.append(
-                        Assignment(Reference(actual), element, location)
-                    )
-                binding.copy_backs.append((element, actual))
-                binding.storage.append({actual})
-                binding.writable.add(actual)
-                binding.actuals[dummy_name] = actual
-                continue
-            elif actual is None or actual.rank:
-                if dummy.intent != "in":
-                    raise CompilationError(
-                        "writable scalar helper arguments require private whole variables",
-                        location,
-                    )
-                value, prefix = self.evaluated(
-                    actual_node, frame.bindings, location
-                )
-                if isinstance(value, _FixedVector):
-                    raise CompilationError(
-                        "scalar helper argument requires a scalar expression",
-                        location,
-                    )
-                binding.prelude.extend(prefix)
-                actual = self.new_symbol(replace(dummy, intent=None, rank=0))
-                binding.prelude.append(
-                    Assignment(Reference(actual), value, location)
-                )
-                if self.dtype(value) is not dummy.dtype:
-                    raise CompilationError(
-                        f"type or rank mismatch for argument {dummy_name} of {callee.name}",
-                        location,
-                    )
-            if actual.rank != dummy.rank or actual.dtype != dummy.dtype:
-                raise CompilationError(
-                    f"type or rank mismatch for argument {dummy_name} of {callee.name}",
-                    location,
-                )
-            symbols = (
-                set(actual.elements)
-                if isinstance(actual, _PrivateArray)
-                else {
-                    value.symbol
-                    for expression in actual.elements
-                    for value in walk_expr(expression)
-                    if isinstance(value, Reference)
-                }
-                if isinstance(actual, _ConstantArray)
-                else {actual}
-            )
-            actual_declaration = (
-                frame.declarations.get(name) if name is not None else None
-            )
-            actual_readonly = (
-                isinstance(actual, _ConstantArray)
-                or (
-                    actual_declaration is not None
-                    and (
-                        actual_declaration.intent == "in"
-                        or actual_declaration.constant
-                    )
-                )
-                or any(
-                    symbol.intent == "in" or symbol in frame.active_iterators
-                    for symbol in symbols
-                )
-            )
-            modifies = (
-                dummy.intent in {"out", "inout"} and not dummy.inferred_intent
-            )
-            if modifies:
-                if actual_readonly:
-                    raise CompilationError(
-                        f"writable argument {dummy_name} of {callee.name} aliases a read-only variable",
-                        location,
-                    )
-                if not dummy.rank and (
-                    not callee.pure
-                    or any(symbol.parameter for symbol in symbols)
-                ):
-                    raise CompilationError(
-                        "writable scalar helper arguments require pure calls and private storage",
-                        location,
-                    )
-                binding.writable.update(symbols)
-            elif (
-                dummy.inferred_intent
-                and actual_readonly
-                and isinstance(actual, _PrivateArray)
-            ):
-                binding.read_only.update(actual.elements)
-            binding.storage.append(symbols)
-            binding.actuals[dummy_name] = actual
+        actual_nodes = self.order_actual_arguments(
+            callee, argument_list, location
+        )
+        binding = self.bind_arguments(
+            callee,
+            helper_declarations,
+            actual_nodes,
+            frame,
+            inlined_through_chain,
+            location,
+        )
         if callee.pure:
             for index, symbols in enumerate(binding.storage):
                 if symbols & binding.writable and any(
@@ -2596,6 +2352,493 @@ class _Lowerer:
                 location,
             )
         return actual_nodes
+
+    def bind_arguments(
+        self,
+        callee: _Routine,
+        helper_declarations: Mapping[str, _Declaration],
+        actual_nodes: Sequence[Base],
+        frame: _Frame,
+        inlined_through_chain: tuple[_Call, ...],
+        location: SourceLocation,
+    ) -> _CallBinding:
+        """
+        Bind each dummy argument of the helper `callee` to its actual argument.
+
+        `actual_nodes` are the actual arguments in the order of the dummy
+        arguments, see `order_actual_arguments`.
+        """
+        if frame.routine.pure and not callee.pure:
+            raise CompilationError(
+                f"PURE procedure cannot call non-pure helper {callee.name}",
+                location,
+            )
+
+        binding = _CallBinding()
+        for dummy_name, actual_node in zip(
+            callee.arguments, actual_nodes, strict=True
+        ):
+            self.bind_argument(
+                callee,
+                helper_declarations[dummy_name],
+                actual_node,
+                frame,
+                binding,
+                inlined_through_chain,
+                location,
+            )
+        return binding
+
+    def bind_argument(
+        self,
+        callee: _Routine,
+        dummy: _Declaration,
+        actual_node: Base,
+        frame: _Frame,
+        binding: _CallBinding,
+        inlined_through_chain: tuple[_Call, ...],
+        location: SourceLocation,
+    ) -> None:
+        """
+        Bind one dummy argument of the helper `callee` to its actual argument.
+
+        `dummy` is the declaration of the dummy argument, and `actual_node` is
+        the actual argument as written.
+        The kind of the actual argument decides which method binds it:
+        - `bind_copy_back`: an array element or section, such as `a(i)` or
+          `a(1:2)`, for a dummy argument that a PURE helper may change
+        - `bind_private_array_copy`: an array expression, such as
+          `(/ x, y /)`, for an INTENT(IN) dummy array of constant bounds
+        - `bind_value`: any other expression, such as `a(i) + 1`, for a scalar
+          dummy argument
+        - `bind_whole_variable`: a variable passed whole, such as `w`
+        """
+        if (
+            not dummy.rank
+            and dummy.intent in {"out", "inout"}
+            and not callee.pure
+        ):
+            origin = dummy.location
+            origin = SourceLocation(
+                origin.path,
+                origin.line,
+                tuple(str(call) for call in inlined_through_chain),
+            )
+            raise CompilationError(
+                "writable scalar helper arguments require a PURE numerical closure",
+                origin,
+            )
+
+        name = (
+            str(actual_node).lower()
+            if type(actual_node).__name__ == "Name"
+            else None
+        )
+        if name is None and not callee.pure:
+            raise CompilationError(
+                "call arguments must be positional whole variables for non-pure helpers",
+                location,
+            )
+
+        actual = frame.bindings.get(name) if name is not None else None
+        copy_back = (
+            dummy.intent in {"out", "inout"}
+            and callee.pure
+            and type(actual_node).__name__ == "Part_Ref"
+        )
+        if copy_back and (dummy.bounds or not dummy.rank):
+            self.bind_copy_back(
+                callee, dummy, actual_node, frame, binding, location
+            )
+        elif actual is None and dummy.bounds and dummy.intent == "in":
+            self.bind_private_array_copy(
+                callee, dummy, actual_node, frame, binding, location
+            )
+        elif not dummy.rank and (actual is None or actual.rank):
+            self.bind_value(
+                callee, dummy, actual_node, frame, binding, location
+            )
+        else:
+            self.bind_whole_variable(
+                callee, dummy, name, actual, frame, binding, location
+            )
+
+    def bind_whole_variable(
+        self,
+        callee: _Routine,
+        dummy: _Declaration,
+        name: str | None,
+        actual: _Storage | None,
+        frame: _Frame,
+        binding: _CallBinding,
+        location: SourceLocation,
+    ) -> None:
+        """
+        Bind a variable passed whole, such as `w`, to a dummy argument.
+
+        The dummy argument stands for the caller's own storage: inside the
+        helper, `v(1)` means `w(1)` and no copy is made.
+
+        `name` is the name of the variable and `actual` its storage.
+        Both are `None` when the actual argument is not a variable, which is an
+        error for a dummy array.
+        """
+        if dummy.rank:
+            actual = self.fit_array_to_dummy(callee, dummy, actual, location)
+
+        if actual.rank != dummy.rank or actual.dtype != dummy.dtype:
+            raise CompilationError(
+                f"type or rank mismatch for argument {dummy.name} of {callee.name}",
+                location,
+            )
+
+        symbols = self.list_storage_symbols(actual)
+        read_only = self.is_read_only_variable(name, actual, symbols, frame)
+        # A dummy argument declared without INTENT may be changed too, but is
+        # not checked here.
+        # Instead, if the caller may not change a private array passed to it,
+        # its elements are read-only during the call, see `_CallBinding`.
+        if dummy.intent in {"out", "inout"} and not dummy.inferred_intent:
+            if read_only:
+                raise CompilationError(
+                    f"writable argument {dummy.name} of {callee.name} aliases a read-only variable",
+                    location,
+                )
+            if not dummy.rank and (
+                not callee.pure or any(symbol.parameter for symbol in symbols)
+            ):
+                raise CompilationError(
+                    "writable scalar helper arguments require pure calls and private storage",
+                    location,
+                )
+            binding.writable.update(symbols)
+        elif (
+            dummy.inferred_intent
+            and read_only
+            and isinstance(actual, _PrivateArray)
+        ):
+            binding.read_only.update(actual.elements)
+
+        binding.storage.append(symbols)
+        binding.actuals[dummy.name] = actual
+
+    def fit_array_to_dummy(
+        self,
+        callee: _Routine,
+        dummy: _Declaration,
+        actual: _Storage | None,
+        location: SourceLocation,
+    ) -> _Storage:
+        """
+        Give a whole array the bounds of the dummy array it is passed to.
+
+        For a dummy array of constant bounds, such as `v(2)`, the actual
+        argument must be a private or constant array of the same extents.
+        It keeps its elements and takes the dummy's bounds: for `w(0:1)`, the
+        helper's `v(1)` is `w(0)`.
+
+        For an assumed-shape dummy array, such as `v(:)`, a private or constant
+        array takes the lower bound 1 on each axis, as Fortran gives it.
+        An assumed-shape array of the caller keeps its storage.
+
+        `actual` is `None` when the actual argument is not a variable, which
+        is an error.
+        """
+        if actual is None or not actual.rank:
+            if actual is not None:
+                raise CompilationError(
+                    f"type or rank mismatch for argument {dummy.name} of {callee.name}",
+                    location,
+                )
+            raise CompilationError(
+                "array call arguments must be positional whole variables",
+                location,
+            )
+
+        if not dummy.bounds:
+            if isinstance(actual, _BoundedArray):
+                return replace(
+                    actual,
+                    bounds=tuple(
+                        (1, max(0, hi - lo + 1)) for lo, hi in actual.bounds
+                    ),
+                )
+            return actual
+
+        if not isinstance(actual, _BoundedArray):
+            raise CompilationError(
+                "explicit-shape numerical helpers require private fixed arrays",
+                location,
+            )
+        dummy_extents = tuple(
+            max(0, upper - lower + 1) for lower, upper in dummy.bounds
+        )
+        actual_extents = tuple(
+            max(0, upper - lower + 1) for lower, upper in actual.bounds
+        )
+        if dummy_extents != actual_extents:
+            raise CompilationError(
+                "private array helper shape mismatch", location
+            )
+        return replace(actual, bounds=dummy.bounds)
+
+    @staticmethod
+    def list_storage_symbols(storage: _Storage) -> set[Symbol]:
+        """
+        List the scalar variables that hold the storage of a variable.
+
+        These are the elements of a private array, the variables that the
+        values of a constant array read, or the variable itself.
+        """
+        if isinstance(storage, _PrivateArray):
+            return set(storage.elements)
+        if isinstance(storage, _ConstantArray):
+            return {
+                value.symbol
+                for expression in storage.elements
+                for value in walk_expr(expression)
+                if isinstance(value, Reference)
+            }
+        return {storage}
+
+    @staticmethod
+    def is_read_only_variable(
+        name: str | None,
+        storage: _Storage,
+        symbols: set[Symbol],
+        frame: _Frame,
+    ) -> bool:
+        """
+        Tell whether the caller may not change the variable `name`.
+
+        That is a constant array, a variable declared INTENT(IN) or PARAMETER,
+        or a variable whose storage `symbols` holds an INTENT(IN) variable or
+        the counter of a loop around the call.
+        """
+        declaration = frame.declarations.get(name) if name is not None else None
+        return (
+            isinstance(storage, _ConstantArray)
+            or (
+                declaration is not None
+                and (declaration.intent == "in" or declaration.constant)
+            )
+            or any(
+                symbol.intent == "in" or symbol in frame.active_iterators
+                for symbol in symbols
+            )
+        )
+
+    def bind_value(
+        self,
+        callee: _Routine,
+        dummy: _Declaration,
+        actual_node: Base,
+        frame: _Frame,
+        binding: _CallBinding,
+        location: SourceLocation,
+    ) -> None:
+        """
+        Bind the value of an expression to a scalar INTENT(IN) dummy argument.
+
+        The value goes into a new scalar before the helper's statements.
+        For `twice(a(i) + 1)`, where `twice` has the dummy argument `y`:
+
+            y = a(i) + 1
+        """
+        if dummy.intent != "in":
+            raise CompilationError(
+                "writable scalar helper arguments require private whole variables",
+                location,
+            )
+
+        value, prelude = self.evaluated(actual_node, frame.bindings, location)
+        if isinstance(value, _FixedVector):
+            raise CompilationError(
+                "scalar helper argument requires a scalar expression",
+                location,
+            )
+
+        binding.prelude.extend(prelude)
+        actual = self.new_symbol(replace(dummy, intent=None, rank=0))
+        binding.prelude.append(Assignment(Reference(actual), value, location))
+        if self.dtype(value) is not dummy.dtype:
+            raise CompilationError(
+                f"type or rank mismatch for argument {dummy.name} of {callee.name}",
+                location,
+            )
+
+        binding.storage.append({actual})
+        binding.actuals[dummy.name] = actual
+
+    def bind_private_array_copy(
+        self,
+        callee: _Routine,
+        dummy: _Declaration,
+        actual_node: Base,
+        frame: _Frame,
+        binding: _CallBinding,
+        location: SourceLocation,
+    ) -> None:
+        """
+        Bind an array expression to an INTENT(IN) dummy array of constant
+        bounds.
+
+        The values go into a new private array of the dummy's shape before the
+        helper's statements.
+        For `call show((/ x, 2 * x /))`, where `show` has the dummy argument
+        `v(2)`:
+
+            v_0 = x
+            v_1 = 2 * x
+        """
+        copy, value, prelude = self.evaluate_private_array_copy(
+            callee, dummy, actual_node, frame, location
+        )
+        binding.prelude.extend(prelude)
+        binding.prelude.extend(
+            Assignment(Reference(element), item, location)
+            for element, item in zip(copy.elements, value.elements, strict=True)
+        )
+
+        binding.storage.append(set(copy.elements))
+        binding.actuals[dummy.name] = copy
+
+    def bind_copy_back(
+        self,
+        callee: _Routine,
+        dummy: _Declaration,
+        actual_node: Base,
+        frame: _Frame,
+        binding: _CallBinding,
+        location: SourceLocation,
+    ) -> None:
+        """
+        Bind an array element or section, by Copy-back, to a dummy argument
+        that a PURE helper may change.
+
+        The helper works on a copy: a new scalar for an element, and a new
+        private array for a section.
+        After the helper's statements, each element of the copy goes back to
+        the element it came from.
+        For `call bump(a(i))`, where `bump` has the INTENT(INOUT) dummy
+        argument `x`:
+
+            x = a(i)
+            x = x + 1
+            a(i) = x
+
+        The first line is only there for INTENT(INOUT), and the second is the
+        helper's statement.
+        """
+        array = str(actual_node.items[0]).lower()
+        if dummy.rank:
+            # A section, such as `a(1:2)`.
+            copy, value, prelude = self.evaluate_private_array_copy(
+                callee, dummy, actual_node, frame, location
+            )
+            binding.prelude.extend(prelude)
+            elements = self.check_copy_back_targets(
+                value.elements, array, dummy, callee, frame, location
+            )
+            binding.copy_backs.extend(zip(elements, copy.elements, strict=True))
+            if dummy.intent != "out":
+                binding.prelude.extend(
+                    Assignment(Reference(element), item, location)
+                    for element, item in zip(
+                        copy.elements, value.elements, strict=True
+                    )
+                )
+
+            # A dummy argument declared without INTENT is not counted as
+            # writable, as in `bind_whole_variable`.
+            if not dummy.inferred_intent:
+                binding.writable.update(copy.elements)
+            binding.storage.append(set(copy.elements))
+            binding.actuals[dummy.name] = copy
+            return
+
+        # An element, such as `a(i)`.
+        value, prelude = self.evaluated(actual_node, frame.bindings, location)
+        (element,) = self.check_copy_back_targets(
+            (value,), array, dummy, callee, frame, location
+        )
+        if self.dtype(element) is not dummy.dtype:
+            raise CompilationError(
+                f"type or rank mismatch for argument {dummy.name} of {callee.name}",
+                location,
+            )
+
+        binding.prelude.extend(prelude)
+        element_copy = self.new_symbol(replace(dummy, intent=None, rank=0))
+        if dummy.intent == "inout":
+            binding.prelude.append(
+                Assignment(Reference(element_copy), element, location)
+            )
+
+        binding.copy_backs.append((element, element_copy))
+        binding.storage.append({element_copy})
+        binding.writable.add(element_copy)
+        binding.actuals[dummy.name] = element_copy
+
+    def check_copy_back_targets(
+        self,
+        values: Sequence[_Value],
+        array: str,
+        dummy: _Declaration,
+        callee: _Routine,
+        frame: _Frame,
+        location: SourceLocation,
+    ) -> list[ArrayAccess]:
+        """
+        Check that Copy-back may assign to the elements an actual argument
+        stands for, and return them.
+
+        `values` are what the actual argument, such as `a(1:2)`, evaluates to,
+        and `array` is the name of its array, here `a`.
+        Each value must be an element of the array, which may not be INTENT(IN)
+        or a constant.
+        """
+        elements = [item for item in values if isinstance(item, ArrayAccess)]
+        if (
+            len(elements) != len(values)
+            or frame.declarations[array].intent == "in"
+            or frame.declarations[array].constant
+            or any(item.symbol.intent == "in" for item in elements)
+        ):
+            raise CompilationError(
+                f"writable argument {dummy.name} of {callee.name} aliases a read-only variable",
+                location,
+            )
+        return elements
+
+    def evaluate_private_array_copy(
+        self,
+        callee: _Routine,
+        dummy: _Declaration,
+        actual_node: Base,
+        frame: _Frame,
+        location: SourceLocation,
+    ) -> tuple[_PrivateArray, _FixedVector, tuple[Statement, ...]]:
+        """
+        Evaluate an array expression passed to a dummy array of constant
+        bounds, and create the private array that receives its values.
+
+        Returns the new private array, the value of the expression, and the
+        statements that must come before the value.
+        The value must have the dummy's scalar type and number of elements.
+        """
+        value, prelude = self.evaluated(actual_node, frame.bindings, location)
+        copy = self.private_array(replace(dummy, intent=None))
+        if (
+            not isinstance(value, _FixedVector)
+            or len(value.elements) != len(copy.elements)
+            or value.dtype is not dummy.dtype
+        ):
+            raise CompilationError(
+                f"type or shape mismatch for argument {dummy.name} of {callee.name}",
+                location,
+            )
+        return copy, value, prelude
 
     @staticmethod
     def lookup(
