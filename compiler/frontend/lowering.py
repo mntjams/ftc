@@ -3496,7 +3496,9 @@ class _Lowerer:
                 and type(subscript).__name__ != "Subscript_Triplet"
             ):
                 axes.append(
-                    self.read_fixed_axis(array, subscript, bindings, location)
+                    self.lower_fixed_subscript(
+                        array, subscript, bindings, location
+                    )
                 )
                 continue
 
@@ -3505,7 +3507,7 @@ class _Lowerer:
                     "fixed vector sections require exactly one varying axis",
                     location,
                 )
-            varying_subscripts = self.read_varying_axis(
+            varying_subscripts = self.lower_varying_subscripts(
                 array, axis, subscript, bindings, location
             )
             axes.append(None)
@@ -3520,7 +3522,7 @@ class _Lowerer:
         )
         return self.fixed_vector(array.dtype, elements, location)
 
-    def read_fixed_axis(
+    def lower_fixed_subscript(
         self,
         array: _Storage,
         subscript: Base,
@@ -3528,7 +3530,7 @@ class _Lowerer:
         location: SourceLocation,
     ) -> Expr:
         """
-        Read the subscript of an axis that does not vary in a section, such as
+        Lower the subscript of an axis that does not vary in a section, such as
         `i` in `a(i, 1:3)`.
 
         The subscript must be one scalar INTEGER.
@@ -3558,7 +3560,7 @@ class _Lowerer:
             index = Reference(snap)
         return index
 
-    def read_varying_axis(
+    def lower_varying_subscripts(
         self,
         array: _Storage,
         axis: int,
@@ -3567,7 +3569,7 @@ class _Lowerer:
         location: SourceLocation,
     ) -> tuple[Expr, ...]:
         """
-        Read the axis that varies in a section into its subscripts, one per
+        Lower the axis that varies in a section to its subscripts, one per
         element.
 
         For `1:5:2` in `a(i, 1:5:2)`: `1`, `1 + 2` and `1 + 4`.
@@ -3587,7 +3589,7 @@ class _Lowerer:
 
         In the target of an assignment, the start of a section of more than
         one element of an array of assumed shape is first copied into a
-        temporary, as `read_fixed_axis` describes.
+        temporary, as `lower_fixed_subscript` describes.
         """
         bounded = isinstance(array, _BoundedArray)
         start_node, stop_node, stride_node = (
