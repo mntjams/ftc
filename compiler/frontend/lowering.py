@@ -209,7 +209,7 @@ class _DeclarationAttributes:
 @dataclass(frozen=True)
 class _Prefix:
     """
-    The prefix of a procedure header, the words before SUBROUTINE or FUNCTION.
+    The prefix of a routine header, the words before SUBROUTINE or FUNCTION.
 
     For `pure real(8) function twice(x)`: pure, with the result type spec
     `real(8)`.
@@ -219,7 +219,6 @@ class _Prefix:
 
     # The type spec of a function's result, such as `real(8)`.
     # None when the prefix has no type spec, as in a subroutine.
-    # A function's body must then declare its result.
     result_type: Base | None
 
 
@@ -941,8 +940,9 @@ class _Lowerer:
         For `function twice(x)`: `twice`.
         For a subroutine, which has no result: None.
 
-        A BIND suffix, such as `bind(c)` in `subroutine s(x) bind(c)`, is
-        rejected.
+        Any suffix of a subroutine is rejected, and so is a BIND suffix of a
+        function, such as `bind(c)` in `function twice(x) result(y) bind(c)`.
+        A function with `bind(c)` and no RESULT crashes instead (#19).
         """
         _, name, _, suffix = statement.items
         if type(statement).__name__ != "Function_Stmt":
@@ -964,11 +964,10 @@ class _Lowerer:
 
     def read_prefix(self, statement: Base) -> _Prefix:
         """
-        Read the prefix of a procedure header: the words before SUBROUTINE or
-        FUNCTION, such as `pure real(8)` in `pure real(8) function twice(x)`.
+        Read the prefix of a routine header into a `_Prefix`.
 
-        The prefix may hold PURE, RECURSIVE and the type spec of a function's
-        result.
+        The prefix may hold PURE, RECURSIVE and the intrinsic type spec of a
+        function's result.
         Anything else, such as ELEMENTAL, is rejected.
         """
         prefix = statement.items[0]
@@ -980,6 +979,7 @@ class _Lowerer:
             ),
             None,
         )
+
         if prefix is not None and any(
             str(value).upper() not in {"PURE", "RECURSIVE"}
             and value is not result_type
