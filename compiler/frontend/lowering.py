@@ -976,32 +976,8 @@ class _Lowerer:
     def declaration(
         self, node: Base, arguments: set[str], kinds: _KindScope
     ) -> list[_Declaration]:
-        type_node, attribute_list, entities = node.items
-        if type(type_node).__name__ != "Intrinsic_Type_Spec":
-            raise self.error(
-                "only INTEGER, LOGICAL, and REAL declarations are supported",
-                node,
-            )
-        type_name, selector = type_node.items
-        if str(type_name).upper() == "INTEGER" and selector is None:
-            dtype = ScalarType.INTEGER
-        elif str(type_name).upper() == "LOGICAL" and selector is None:
-            dtype = ScalarType.LOGICAL
-        elif str(type_name).upper() == "REAL" and selector is None:
-            dtype = ScalarType.REAL32
-        elif (
-            str(type_name).upper() == "REAL"
-            and selector is not None
-            and type(selector).__name__ == "Kind_Selector"
-        ):
-            dtype = kinds.real_type(selector.items[1], self.location(node))
-        elif str(type_name).upper() == "DOUBLE PRECISION" and selector is None:
-            dtype = ScalarType.REAL
-        else:
-            raise self.error(
-                "only default INTEGER, LOGICAL, and REAL kinds 4 and 8 are supported",
-                node,
-            )
+        type_spec, attribute_list, entities = node.items
+        dtype = self.convert_declared_type_spec(type_spec, node, kinds)
         attributes = self.read_declaration_attributes(attribute_list, node)
         result: list[_Declaration] = []
         for entity in entities.items:
@@ -1106,6 +1082,45 @@ class _Lowerer:
                 )
             )
         return result
+
+    def convert_declared_type_spec(
+        self, type_spec: Base, statement: Base, kinds: _KindScope
+    ) -> ScalarType:
+        """
+        Convert the type spec of a declaration statement into a scalar type.
+
+        For example, `integer` gives `ScalarType.INTEGER`, `real` gives
+        `ScalarType.REAL32`, and `real(8)` and `double precision` give
+        `ScalarType.REAL`.
+
+        A function's header and an array constructor convert their type specs
+        in their own code.
+        """
+        if type(type_spec).__name__ != "Intrinsic_Type_Spec":
+            raise self.error(
+                "only INTEGER, LOGICAL, and REAL declarations are supported",
+                statement,
+            )
+
+        type_name, selector = type_spec.items
+        if str(type_name).upper() == "INTEGER" and selector is None:
+            return ScalarType.INTEGER
+        if str(type_name).upper() == "LOGICAL" and selector is None:
+            return ScalarType.LOGICAL
+        if str(type_name).upper() == "REAL" and selector is None:
+            return ScalarType.REAL32
+        if (
+            str(type_name).upper() == "REAL"
+            and selector is not None
+            and type(selector).__name__ == "Kind_Selector"
+        ):
+            return kinds.real_type(selector.items[1], self.location(statement))
+        if str(type_name).upper() == "DOUBLE PRECISION" and selector is None:
+            return ScalarType.REAL
+        raise self.error(
+            "only default INTEGER, LOGICAL, and REAL kinds 4 and 8 are supported",
+            statement,
+        )
 
     def read_declaration_attributes(
         self, attributes: Base | None, statement: Base
