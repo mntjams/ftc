@@ -1041,37 +1041,9 @@ class _Lowerer:
             rank = len(shape.items)
             if dtype is ScalarType.LOGICAL:
                 raise self.error("LOGICAL arrays are unsupported", statement)
-            if type(shape).__name__ == "Explicit_Shape_Spec_List":
-                bounds = tuple(
-                    (
-                        1
-                        if item.items[0] is None
-                        else kinds.integer(
-                            item.items[0], self.location(statement)
-                        ),
-                        kinds.integer(item.items[1], self.location(statement)),
-                    )
-                    for item in shape.items
-                )
-                count = 1
-                for lower, upper in bounds:
-                    count *= max(0, upper - lower + 1)
-                if count > SCALARIZED_ELEMENTS:
-                    raise self.error(
-                        f"private fixed array exceeds the {SCALARIZED_ELEMENTS}-element scalarization budget",
-                        statement,
-                    )
-            elif type(shape).__name__ != "Assumed_Shape_Spec_List" or any(
-                value.items != (None, None) for value in shape.items
-            ):
-                raise self.error(
-                    "arrays require assumed shape ':' or bounded constant explicit shape",
-                    statement,
-                )
-            elif name not in arguments:
-                raise self.error(
-                    f"local arrays are unsupported: {name}", statement
-                )
+            bounds = self.read_array_bounds(
+                shape, name, arguments, kinds, statement
+            )
         elif attributes.contiguous:
             raise self.error("CONTIGUOUS requires an array", statement)
 
@@ -1118,6 +1090,53 @@ class _Lowerer:
             attributes.constant,
             attributes.by_value,
         )
+
+    def read_array_bounds(
+        self,
+        shape: Base,
+        name: str,
+        arguments: set[str],
+        kinds: _KindScope,
+        statement: Base,
+    ) -> tuple[tuple[int, int], ...]:
+        """
+        Read the lower and upper bound of each axis of a declared array.
+
+        For `w(0:2, 3)`, a **Private array**: `((0, 2), (1, 3))`.
+        For `a(:, :)`, a **Dummy argument** of assumed shape: `()`, because its
+        bounds are known only when the program runs.
+        """
+        if type(shape).__name__ == "Explicit_Shape_Spec_List":
+            bounds = tuple(
+                (
+                    1
+                    if item.items[0] is None
+                    else kinds.integer(item.items[0], self.location(statement)),
+                    kinds.integer(item.items[1], self.location(statement)),
+                )
+                for item in shape.items
+            )
+            count = 1
+            for lower, upper in bounds:
+                count *= max(0, upper - lower + 1)
+            if count > SCALARIZED_ELEMENTS:
+                raise self.error(
+                    f"private fixed array exceeds the {SCALARIZED_ELEMENTS}-element scalarization budget",
+                    statement,
+                )
+            return bounds
+
+        if type(shape).__name__ != "Assumed_Shape_Spec_List" or any(
+            value.items != (None, None) for value in shape.items
+        ):
+            raise self.error(
+                "arrays require assumed shape ':' or bounded constant explicit shape",
+                statement,
+            )
+
+        if name not in arguments:
+            raise self.error(f"local arrays are unsupported: {name}", statement)
+        return ()
 
     def convert_declared_type_spec(
         self, type_spec: Base, statement: Base, kinds: _KindScope
