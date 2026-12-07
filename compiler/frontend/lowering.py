@@ -133,33 +133,42 @@ class _Declaration:
     Function results and the compiler's own temporaries have one too.
     """
 
-    # The name in lower case, such as "a".
     name: str
+
     # The type of the variable, or of one element of an array.
     dtype: ScalarType
+
     # The number of axes: 0 for a scalar, 2 for `a(:, :)`.
     rank: int
+
     # The INTENT of a **Dummy argument**: "in", "out" or "inout".
     # A dummy argument declared without INTENT gets "inout" if it is an array
     # and "in" if it is a scalar.
-    # None when the variable is not a dummy argument, such as a local scalar.
+    # None when the variable is not a dummy argument
     intent: str | None
+
     # Where the variable is declared.
     location: SourceLocation
+
     # The name as the source writes it, such as "A", used to name its `Symbol`.
     spelling: str
+
     # True when `intent` was filled in because the declaration has no INTENT.
     # A call to a **Helper** treats such an argument differently,
     # see `bind_whole_variable`.
     inferred_intent: bool = False
+
     # The lower and upper bound of each axis, such as `((1, 3),)` for `w(3)`.
     # Empty for a scalar and for an array of assumed shape, such as `a(:)`.
     bounds: tuple[tuple[int, int], ...] = ()
+
     # The value of a PARAMETER, such as `(/ 0.5d0, 2.0d0 /)`.
     # None for other variables.
     initializer: Base | None = None
+
     # True for a PARAMETER: a constant scalar or a **Constant array**.
     constant: bool = False
+
     # True for a **Dummy argument** declared with VALUE.
     by_value: bool = False
 
@@ -178,16 +187,20 @@ class _DeclarationAttributes:
     """
 
     # The INTENT, such as "in", "out" or "inout".
-    # None when the statement has no INTENT, unlike `_Declaration.intent`.
+    # None when the statement has no INTENT
     intent: str | None
+
     # The shape of the DIMENSION attribute, such as `(:)` or `(3)`.
     # None when the statement has no DIMENSION.
     dimensions: Base | None
+
     # True when the statement has CONTIGUOUS, which only an array may have.
     contiguous: bool
+
     # True when the statement has PARAMETER.
     # Each name is then a constant: a scalar or a **Constant array**.
     constant: bool
+
     # True when the statement has VALUE.
     # The **Dummy argument** is then passed by value.
     by_value: bool
