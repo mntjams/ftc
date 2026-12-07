@@ -3652,6 +3652,100 @@ class _Lowerer:
             self.lower_expression(right_node, bindings, location),
         )
 
+    def lower_sum(
+        self,
+        argument_list: Base | None,
+        bindings: Mapping[str, _Storage],
+        location: SourceLocation,
+    ) -> Expr:
+        """
+        Lower SUM of one **Fixed vector** of numbers, without DIM or MASK.
+
+        The value is the sum of its elements, added one by one to zero:
+        `sum(w)` with `real(8) :: w(3)` is `((0.0 + w_0) + w_1) + w_2`.
+        """
+        args = getattr(argument_list, "items", ())
+        if (
+            len(args) == 1
+            and type(args[0]).__name__ == "Actual_Arg_Spec"
+            and str(args[0].items[0]).lower() == "array"
+        ):
+            args = (args[0].items[1],)
+        if len(args) != 1 or type(args[0]).__name__ == "Actual_Arg_Spec":
+            raise CompilationError(
+                "short SUM supports only one fixed numeric vector without DIM or MASK",
+                location,
+            )
+
+        vector = self.lower_expression(args[0], bindings, location)
+        if (
+            not isinstance(vector, _FixedVector)
+            or vector.dtype is ScalarType.LOGICAL
+        ):
+            raise CompilationError(
+                "short SUM requires a fixed numeric vector", location
+            )
+        if vector.dtype in {ScalarType.REAL32, ScalarType.REAL}:
+            self.requires_numerical_environment = True
+
+        # The supported native backend's bounded serial SUM uses this
+        # zero-seeded order. This is not an OpenMP reduction contract.
+        result: Expr = Literal(
+            "0" if vector.dtype is ScalarType.INTEGER else "0.0",
+            vector.dtype,
+        )
+        for element in vector.elements:
+            result = Binary("+", result, element)
+        return result
+
+    def lower_dot_product(
+        self,
+        argument_list: Base | None,
+        bindings: Mapping[str, _Storage],
+        location: SourceLocation,
+    ) -> Expr:
+        """
+        Lower DOT_PRODUCT of two **Fixed vectors** of numbers of one kind and
+        one length.
+
+        The value is the sum of the products of their elements, added one by
+        one to zero: `dot_product(u, v)` with `real(8) :: u(2), v(2)` is
+        `(0.0 + u_0 * v_0) + u_1 * v_1`.
+        """
+        args = getattr(argument_list, "items", ())
+        if len(args) != 2:
+            raise CompilationError(
+                "DOT_PRODUCT requires two private constant vector sections",
+                location,
+            )
+
+        left, right = (
+            self.lower_expression(arg, bindings, location) for arg in args
+        )
+        if not isinstance(left, _FixedVector) or not isinstance(
+            right, _FixedVector
+        ):
+            raise CompilationError(
+                "DOT_PRODUCT requires two fixed numeric vectors", location
+            )
+        if len(left.elements) != len(right.elements):
+            raise CompilationError(
+                "DOT_PRODUCT vector extents differ", location
+            )
+        if left.dtype is not right.dtype or left.dtype is ScalarType.LOGICAL:
+            raise CompilationError(
+                "DOT_PRODUCT requires matching numeric kinds", location
+            )
+        if left.dtype in {ScalarType.REAL32, ScalarType.REAL}:
+            self.requires_numerical_environment = True
+
+        result: Expr = Literal(
+            "0" if left.dtype is ScalarType.INTEGER else "0.0", left.dtype
+        )
+        for a, b in zip(left.elements, right.elements, strict=True):
+            result = Binary("+", result, Binary("*", a, b))
+        return result
+
     def lower_norm2(
         self,
         argument_list: Base | None,
@@ -3756,75 +3850,23 @@ class _Lowerer:
         bindings: Mapping[str, _Storage],
         location: SourceLocation,
     ) -> _Value:
+        """
+        Lower a call of an intrinsic function, such as `abs(x)`, `size(a, 1)`
+        or `sum(w)`.
+
+        SUM, DOT_PRODUCT and NORM2 have methods of their own, and so have the
+        array inquiries, such as `size(a, 1)`.
+        A model inquiry, such as `huge(x)`, is a constant that depends only on
+        the type of `x`.
+        Any other intrinsic applies to each element of a **Fixed vector**:
+        `abs(w)` is `abs(w_0)`, `abs(w_1)`, and so on.
+        """
         name_node, argument_list = node.items
         name = str(name_node).lower()
         if name == "sum":
-            args = getattr(argument_list, "items", ())
-            if (
-                len(args) == 1
-                and type(args[0]).__name__ == "Actual_Arg_Spec"
-                and str(args[0].items[0]).lower() == "array"
-            ):
-                args = (args[0].items[1],)
-            if len(args) != 1 or type(args[0]).__name__ == "Actual_Arg_Spec":
-                raise CompilationError(
-                    "short SUM supports only one fixed numeric vector without DIM or MASK",
-                    location,
-                )
-            vector = self.lower_expression(args[0], bindings, location)
-            if (
-                not isinstance(vector, _FixedVector)
-                or vector.dtype is ScalarType.LOGICAL
-            ):
-                raise CompilationError(
-                    "short SUM requires a fixed numeric vector", location
-                )
-            if vector.dtype in {ScalarType.REAL32, ScalarType.REAL}:
-                self.requires_numerical_environment = True
-            # The supported native backend's bounded serial SUM uses this
-            # zero-seeded order. This is not an OpenMP reduction contract.
-            result = Literal(
-                "0" if vector.dtype is ScalarType.INTEGER else "0.0",
-                vector.dtype,
-            )
-            for element in vector.elements:
-                result = Binary("+", result, element)
-            return result
+            return self.lower_sum(argument_list, bindings, location)
         if name == "dot_product":
-            args = getattr(argument_list, "items", ())
-            if len(args) != 2:
-                raise CompilationError(
-                    "DOT_PRODUCT requires two private constant vector sections",
-                    location,
-                )
-            left, right = (
-                self.lower_expression(arg, bindings, location) for arg in args
-            )
-            if not isinstance(left, _FixedVector) or not isinstance(
-                right, _FixedVector
-            ):
-                raise CompilationError(
-                    "DOT_PRODUCT requires two fixed numeric vectors", location
-                )
-            if len(left.elements) != len(right.elements):
-                raise CompilationError(
-                    "DOT_PRODUCT vector extents differ", location
-                )
-            if (
-                left.dtype is not right.dtype
-                or left.dtype is ScalarType.LOGICAL
-            ):
-                raise CompilationError(
-                    "DOT_PRODUCT requires matching numeric kinds", location
-                )
-            if left.dtype in {ScalarType.REAL32, ScalarType.REAL}:
-                self.requires_numerical_environment = True
-            result: Expr = Literal(
-                "0" if left.dtype is ScalarType.INTEGER else "0.0", left.dtype
-            )
-            for a, b in zip(left.elements, right.elements, strict=True):
-                result = Binary("+", result, Binary("*", a, b))
-            return result
+            return self.lower_dot_product(argument_list, bindings, location)
         if name == "norm2":
             return self.lower_norm2(argument_list, bindings, location)
         args = self.intrinsic_arguments(name, argument_list, location)
