@@ -82,6 +82,15 @@ _BINARY_OPERATORS = (
     | _LOGICAL_OPERATORS
 )
 
+# The scalar type of each supported type name written without a kind, such
+# as `integer`.
+# REAL is read on its own, because it may have a kind.
+_DEFAULT_KIND_TYPES = {
+    "INTEGER": ScalarType.INTEGER,
+    "LOGICAL": ScalarType.LOGICAL,
+    "DOUBLE PRECISION": ScalarType.REAL,
+}
+
 
 def _intrinsic_kind_imports(node: Base) -> dict[str, tuple[str, str, int]]:
     """Canonical standard kind exports of one unchanged original USE."""
@@ -1016,32 +1025,11 @@ class _Lowerer:
                 statement,
             )
 
-        type_name, selector = result_type.items
-        if str(type_name).upper() == "REAL":
-            dtype = (
-                ScalarType.REAL32
-                if selector is None
-                else kinds.real_type(
-                    selector.items[1], self.location(statement)
-                )
-            )
-        elif str(type_name).upper() == "DOUBLE PRECISION" and selector is None:
-            dtype = ScalarType.REAL
-        elif (
-            str(type_name).upper() in {"INTEGER", "LOGICAL"}
-            and selector is None
-        ):
-            dtype = (
-                ScalarType.INTEGER
-                if str(type_name).upper() == "INTEGER"
-                else ScalarType.LOGICAL
-            )
-        else:
-            raise self.error("unsupported function result type", statement)
-
         return _Declaration(
             result_name,
-            dtype,
+            self.convert_type_spec(
+                result_type, kinds, self.location(statement)
+            ),
             0,
             None,
             self.location(statement),
@@ -1122,7 +1110,7 @@ class _Lowerer:
         """
         type_spec, attribute_list, entities = node.items
 
-        dtype = self.convert_declared_type_spec(type_spec, node, kinds)
+        dtype = self.convert_type_spec(type_spec, kinds, self.location(node))
 
         attributes = self.read_declaration_attributes(attribute_list, node)
 
@@ -1133,40 +1121,36 @@ class _Lowerer:
             for entity in entities.items
         ]
 
-    def convert_declared_type_spec(
-        self, type_spec: Base, statement: Base, kinds: _KindScope
+    def convert_type_spec(
+        self, type_spec: Base, kinds: _KindScope, location: SourceLocation
     ) -> ScalarType:
         """
-        Convert the type spec of a declaration statement into a scalar type.
+        Convert a Fortran type spec into a scalar type.
 
+        It alone decides which types the compiler supports.
         For example, `integer` gives `ScalarType.INTEGER`, `real` gives
         `ScalarType.REAL32`, and `real(8)` and `double precision` give
         `ScalarType.REAL`.
-        """
-        if type(type_spec).__name__ != "Intrinsic_Type_Spec":
-            raise self.error(
-                "only INTEGER, LOGICAL, and REAL declarations are supported",
-                statement,
-            )
+        Any other type, such as `integer(8)`, `complex` or `type(pair)`, is
+        rejected.
 
-        type_name, selector = type_spec.items
-        if str(type_name).upper() == "INTEGER" and selector is None:
-            return ScalarType.INTEGER
-        if str(type_name).upper() == "LOGICAL" and selector is None:
-            return ScalarType.LOGICAL
-        if str(type_name).upper() == "REAL" and selector is None:
-            return ScalarType.REAL32
-        if (
-            str(type_name).upper() == "REAL"
-            and selector is not None
-            and type(selector).__name__ == "Kind_Selector"
-        ):
-            return kinds.real_type(selector.items[1], self.location(statement))
-        if str(type_name).upper() == "DOUBLE PRECISION" and selector is None:
-            return ScalarType.REAL
-        raise self.error(
+        `kinds` resolves a named kind, such as `knd` in `real(knd)`.
+        """
+        if type(type_spec).__name__ == "Intrinsic_Type_Spec":
+            type_node, selector = type_spec.items
+            name = str(type_node).upper()
+
+            if name == "REAL" and selector is None:
+                return ScalarType.REAL32
+            if name == "REAL":
+                return kinds.real_type(selector.items[1], location)
+
+            if name in _DEFAULT_KIND_TYPES and selector is None:
+                return _DEFAULT_KIND_TYPES[name]
+
+        raise CompilationError(
             "only default INTEGER, LOGICAL, and REAL kinds 4 and 8 are supported",
-            statement,
+            location,
         )
 
     def read_declaration_attributes(
@@ -3736,29 +3720,9 @@ class _Lowerer:
         dtype: ScalarType | None = None
         if type(constructor).__name__ == "Ac_Spec":
             type_node, constructor = constructor.items
-            if type(type_node).__name__ != "Intrinsic_Type_Spec":
-                raise CompilationError(
-                    "array constructors require a supported numeric type",
-                    location,
-                )
-            name, selector = type_node.items
-            if str(name).upper() == "REAL":
-                dtype = (
-                    ScalarType.REAL32
-                    if selector is None
-                    else self.active_kinds.real_type(
-                        selector.items[1], location
-                    )
-                )
-            elif str(name).upper() == "DOUBLE PRECISION" and selector is None:
-                dtype = ScalarType.REAL
-            elif str(name).upper() == "INTEGER" and selector is None:
-                dtype = ScalarType.INTEGER
-            else:
-                raise CompilationError(
-                    "array constructors require a supported numeric type",
-                    location,
-                )
+            dtype = self.convert_type_spec(
+                type_node, self.active_kinds, location
+            )
         elements: list[Expr] = []
         for item in getattr(constructor, "items", ()):
             value = self.lower_expression(item, bindings, location)
