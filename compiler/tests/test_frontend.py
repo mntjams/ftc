@@ -769,6 +769,33 @@ def test_helper_without_intent_cannot_write_through_readonly_actual(
     assert failure.value.location.call_stack
 
 
+def test_assignment_to_a_function_reference_is_rejected(
+    tmp_path: Path,
+) -> None:
+    statement = "f(a(1)) = 1.0_knd"
+    path = source_file(
+        tmp_path,
+        dedent(f"""\
+            ! kernel
+            subroutine entry(a)
+                real(knd), intent(inout) :: a(:)
+                {statement}
+            end subroutine entry
+            pure real(knd) function f(y)
+                real(knd), value :: y
+                f = y
+            end function f
+            """),
+    )
+    with pytest.raises(
+        CompilationError, match="unknown or undeclared variable f"
+    ) as failure:
+        lower_file(path, "entry")
+
+    lines = [line.strip() for line in path.read_text().splitlines()]
+    assert failure.value.location.line == lines.index(statement) + 1
+
+
 @pytest.mark.parametrize(
     ("action", "message"),
     [("a(1)=missing", "unknown or undeclared"), ("n=0", "cannot write INTENT")],

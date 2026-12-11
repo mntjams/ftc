@@ -1610,6 +1610,15 @@ class _Lowerer:
         helper `f`.
         """
         target_node, _, value_node = node.items
+
+        # fparser reads `f(x) = 1` for a Helper function `f` as an array
+        # element, and lowering the left side would inline `f`.
+        name = _read_target_name(target_node)
+        if name not in frame.declarations:
+            raise CompilationError(
+                f"unknown or undeclared variable {name}", location
+            )
+
         self.target_node = id(target_node)
         try:
             target, target_prelude = self.evaluated(
