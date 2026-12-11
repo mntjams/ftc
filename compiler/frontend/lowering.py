@@ -91,9 +91,13 @@ from compiler.ir.nodes import (
 # The most elements a fixed array, vector or unrolled loop is expanded into, and the most for all of an entry's.
 SCALARIZED_ELEMENTS = 256
 _SCALARIZED_TOTAL = 4096
-# How deep helper calls may nest, and how many calls an entry may take in.
+
+# The most helpers that may be nested, where each one calls the next.
 _HELPER_DEPTH = 8
+
+# The most calls that may be inlined in one entry.
 _HELPER_CALLS = 128
+
 # The most terms of a bound expression of a fixed vector that is simplified.
 _BOUND_TERMS = 32
 # A private vector shorter than this is read at a run-time index by choosing among its elements.
@@ -1095,15 +1099,6 @@ class _Lowerer:
         The routine's own variables get their storage here.
         `ancestors` are the routines that it is inlined into, without itself.
         """
-        if (
-            len(ancestors) >= _HELPER_DEPTH
-            or self.inline_calls >= _HELPER_CALLS
-        ):
-            raise CompilationError(
-                "numerical helper depth/call budget exhausted", routine.location
-            )
-        self.inline_calls += 1
-
         bindings: dict[str, _Storage] = dict(dummy_argument_bindings)
         declarations = {
             declaration.name: declaration
@@ -1870,11 +1865,30 @@ class _Lowerer:
         location: SourceLocation,
     ) -> tuple[Block, _Storage | None]:
         """Inline a source-backed call after binding its actual storage."""
+        # Inlining a routine into itself would never end.
         if "::".join(callee.key) in frame.ancestors:
             raise CompilationError(
                 f"recursive kernel call to {callee.name} is unsupported",
                 location,
             )
+
+        inlined_through_chain = (
+            *frame.inlined_through_chain,
+            f"{frame.routine.name} at {self.path}:{location.line} -> {callee.name}",
+        )
+        if len(inlined_through_chain) > _HELPER_DEPTH:
+            raise CompilationError(
+                f"calls to helpers are nested more than {_HELPER_DEPTH} deep",
+                location,
+            )
+
+        self.inline_calls += 1
+        if self.inline_calls > _HELPER_CALLS:
+            raise CompilationError(
+                f"more than {_HELPER_CALLS} calls to helpers are inlined",
+                location,
+            )
+
         actual_nodes = self.arranged_actuals(callee, argument_list, location)
         if (
             self.active_frames
@@ -1885,10 +1899,6 @@ class _Lowerer:
                 f"PURE procedure cannot call non-pure helper {callee.name}",
                 location,
             )
-        inlined_through_chain = (
-            *frame.inlined_through_chain,
-            f"{frame.routine.name} at {self.path}:{location.line} -> {callee.name}",
-        )
         call = _Call(
             callee,
             frame,
