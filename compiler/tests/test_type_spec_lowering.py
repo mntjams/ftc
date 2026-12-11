@@ -49,18 +49,12 @@ INTEGER, LOGICAL, REAL32, REAL = (
     ScalarType.REAL,
 )
 
-# Raised by `read_declaration`.
-NOT_A_DECLARATION_TYPE = Rejected(
+# Raised by `convert_type_spec`, which reads the type in a declaration, a
+# function result and an array constructor.
+NOT_A_SUPPORTED_TYPE = Rejected(
     "only default INTEGER, LOGICAL, and REAL kinds 4 and 8 are supported"
 )
-# Raised by `build_result_declaration`, which builds a function's result
-# declaration from the type spec in its header.
-NOT_A_RESULT_TYPE = Rejected("unsupported function result type")
-# Raised by `array_constructor`.
-NOT_A_CONSTRUCTOR_TYPE = Rejected(
-    "array constructors require a supported numeric type"
-)
-# Raised by `_KindScope.real_type`, which all three places use for the kind
+# Raised by `KindScope.real_type`, which `convert_type_spec` uses for the kind
 # of a REAL.
 NOT_A_REAL_KIND = Rejected(
     "unsupported REAL kind 16; supported kinds are 4 and 8"
@@ -87,12 +81,28 @@ TYPES = [
     Row("integer", INTEGER, INTEGER, INTEGER),
     Row(
         "integer(8)",
-        NOT_A_DECLARATION_TYPE,
-        NOT_A_RESULT_TYPE,
-        NOT_A_CONSTRUCTOR_TYPE,
+        NOT_A_SUPPORTED_TYPE,
+        NOT_A_SUPPORTED_TYPE,
+        NOT_A_SUPPORTED_TYPE,
     ),
-    Row("logical", LOGICAL, LOGICAL, NOT_A_CONSTRUCTOR_TYPE),
-    Row("logical(4)", LOGICAL, LOGICAL, NOT_A_CONSTRUCTOR_TYPE),
+    # The constructor accepts LOGICAL, but its elements `1, 2` cannot become
+    # LOGICAL.
+    Row(
+        "logical",
+        LOGICAL,
+        LOGICAL,
+        Rejected(
+            "constant initialization requires compatible logical or numeric types"
+        ),
+    ),
+    Row(
+        "logical(4)",
+        LOGICAL,
+        LOGICAL,
+        Rejected(
+            "constant initialization requires compatible logical or numeric types"
+        ),
+    ),
     Row("real", REAL32, REAL32, REAL32),
     Row("real(4)", REAL32, REAL32, REAL32),
     Row("real(8)", REAL, REAL, REAL),
@@ -102,19 +112,20 @@ TYPES = [
     Row("double precision", REAL, REAL, REAL),
     Row(
         "complex",
-        NOT_A_DECLARATION_TYPE,
-        NOT_A_RESULT_TYPE,
-        NOT_A_CONSTRUCTOR_TYPE,
+        NOT_A_SUPPORTED_TYPE,
+        NOT_A_SUPPORTED_TYPE,
+        NOT_A_SUPPORTED_TYPE,
     ),
     Row("real(16)", NOT_A_REAL_KIND, NOT_A_REAL_KIND, NOT_A_REAL_KIND),
-    # A derived type, which the module never defines: each place rejects it
-    # before it reads the type. A function header rejects it even earlier, as
-    # a word it does not allow before FUNCTION.
+    # A derived type, which the module never defines.
+    # `convert_type_spec` rejects it without looking the type up.
+    # A function header rejects it earlier, as a word it does not allow before
+    # FUNCTION.
     Row(
         "type(pair)",
-        Rejected("only INTEGER, LOGICAL, and REAL declarations are supported"),
+        NOT_A_SUPPORTED_TYPE,
         Rejected("unsupported subroutine prefix PURE TYPE(pair)"),
-        NOT_A_CONSTRUCTOR_TYPE,
+        NOT_A_SUPPORTED_TYPE,
     ),
 ]
 
