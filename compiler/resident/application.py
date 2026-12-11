@@ -216,7 +216,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from fnmatch import fnmatchcase
 from pathlib import Path
-from typing import Any, TypedDict, TypeVar
+from typing import Any, TypedDict
 
 from compiler.resident.anchors import (
     find_all_calls,
@@ -259,8 +259,6 @@ GPU = "gpu"
 _BUILDS = (NATIVE, GPU)
 # The keys that say who gets an edit; without one, the GPU build.
 _SCOPE = ("builds", "option")
-_Value = TypeVar("_Value", str, bool, int)
-_Default = TypeVar("_Default")
 # The runtime's source that the ``phase`` and ``report`` edits call.
 PHASE_CLOCK = "phase_clock.f90"
 # What a build's directory holds: the copies of the inputs, the preparation, the runtime, the description's own
@@ -486,13 +484,13 @@ def _string(table: Mapping[str, Any], key: str, where: str) -> str:
 _KINDS = {str: "a string", bool: "true or false", int: "a whole number"}
 
 
-def _optional[_Value: (str, bool, int), _Default](
+def _optional[Value: (str, bool, int), Default](
     table: Mapping[str, Any],
     key: str,
-    kind: type[_Value],
-    default: _Default,
+    kind: type[Value],
+    default: Default,
     where: str,
-) -> _Value | _Default:
+) -> Value | Default:
     """The value under a key, which is of ``kind``, or ``default`` where the key is absent."""
     if key not in table:
         return default

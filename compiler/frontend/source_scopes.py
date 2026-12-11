@@ -11,15 +11,13 @@ from collections.abc import Callable, Hashable, Iterable, Mapping
 from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
-from typing import Generic, NamedTuple, NotRequired, TypedDict, TypeVar
+from typing import NamedTuple, NotRequired, TypedDict
 
 from fparser.two.utils import Base
 
 from compiler.frontend.kinds import KindScope, KindValue
 from compiler.frontend.syntax import children_of, kind_of
 from compiler.ir import CompilationError, SourceLocation
-
-_Found = TypeVar("_Found")
 
 
 class _AxisRecord(TypedDict):
@@ -282,7 +280,7 @@ def use_sources(scope: Scope, name: str) -> tuple[tuple[str, str], ...] | None:
     return tuple(dict.fromkeys(choices))
 
 
-class Resolver(Generic[_Found]):
+class Resolver[Found]:
     """Finds what a name means in a scope, for one kind of thing that names mean.
 
     ``local`` gives what a scope itself declares under a name. Where it has
@@ -296,8 +294,8 @@ class Resolver(Generic[_Found]):
     def __init__(
         self,
         modules: Mapping[str, Scope],
-        local: Callable[[Scope, str], _Found | None],
-        identity: Callable[[_Found], Hashable],
+        local: Callable[[Scope, str], Found | None],
+        identity: Callable[[Found], Hashable],
         *,
         closed: Callable[[Scope, str], bool] = lambda scope, name: False,
         visit: Callable[[int], None] = lambda depth: None,
@@ -311,7 +309,7 @@ class Resolver(Generic[_Found]):
         )
         # What the names of modules mean, kept from ``remember`` on, and the lookups that ended at a scope and
         # name they were already looking through.
-        self._kept: dict[tuple[int, str], _Found | None] | None = None
+        self._kept: dict[tuple[int, str], Found | None] | None = None
         self._cycles = 0
 
     def remember(self) -> None:
@@ -327,7 +325,7 @@ class Resolver(Generic[_Found]):
         scope: Scope | None,
         name: str,
         active: tuple[tuple[int, str], ...] = (),
-    ) -> _Found | None:
+    ) -> Found | None:
         """What a name, in lower case, means in a scope; None where it means nothing or more than one thing."""
         if scope is None:
             return None
@@ -349,7 +347,7 @@ class Resolver(Generic[_Found]):
 
     def _resolve(
         self, scope: Scope, name: str, active: tuple[tuple[int, str], ...]
-    ) -> _Found | None:
+    ) -> Found | None:
         local = self.local(scope, name)
         if local is not None:
             return local
@@ -358,7 +356,7 @@ class Resolver(Generic[_Found]):
         sources = use_sources(scope, name)
         if sources is None:
             return None
-        found: dict[Hashable, _Found] = {}
+        found: dict[Hashable, Found] = {}
         for module, remote in sources:
             owner = self.modules.get(module)
             if owner is None:

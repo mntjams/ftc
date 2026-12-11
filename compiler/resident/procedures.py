@@ -11,7 +11,7 @@ from collections.abc import Container, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from fnmatch import fnmatchcase
 from functools import cached_property, lru_cache
-from typing import Any, NamedTuple, TypedDict, TypeVar
+from typing import Any, NamedTuple, TypedDict
 
 from fparser.two.utils import Base
 
@@ -30,8 +30,6 @@ from compiler.resident.editing import (
     margin_of,
     wrapped,
 )
-
-_Known = TypeVar("_Known")
 
 
 class Place(TypedDict):
@@ -709,9 +707,9 @@ class Rewrite:
         )
 
 
-def called(
-    scope: Procedure, name: str, procedures: Mapping[str, _Known]
-) -> _Known | None:
+def called[Known](
+    scope: Procedure, name: str, procedures: Mapping[str, Known]
+) -> Known | None:
     """What ``procedures`` holds, by qualified name, for the procedure a call of ``name`` in ``scope`` means.
 
     A name is that of the innermost procedure that declares it: an internal

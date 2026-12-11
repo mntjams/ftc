@@ -3,20 +3,17 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Hashable, Iterable, Mapping
-from typing import TypeVar
-
-_T = TypeVar("_T", bound=Hashable)
 
 
-def closure(
-    seeds: Iterable[_T], step: Callable[[_T], Iterable[_T]]
-) -> list[_T]:
+def closure[T: Hashable](
+    seeds: Iterable[T], step: Callable[[T], Iterable[T]]
+) -> list[T]:
     """The seeds and what ``step`` reaches from them in turn, each once, in the order they are taken up.
 
     The items wait on a stack: the last seed is taken up first, and the last
     of what ``step`` gives for an item next.
     """
-    found: dict[_T, None] = {}
+    found: dict[T, None] = {}
     pending = list(seeds)
     while pending:
         item = pending.pop()
@@ -26,9 +23,9 @@ def closure(
     return list(found)
 
 
-def inverse(edges: Mapping[_T, Iterable[_T]]) -> dict[_T, set[_T]]:
+def inverse[T: Hashable](edges: Mapping[T, Iterable[T]]) -> dict[T, set[T]]:
     """The edges the other way round: by each item they lead to, the items they lead from."""
-    found: dict[_T, set[_T]] = {}
+    found: dict[T, set[T]] = {}
     for source, targets in edges.items():
         for target in targets:
             found.setdefault(target, set()).add(source)
