@@ -2541,6 +2541,12 @@ class _Lowerer:
         bindings: Mapping[str, _Storage],
         location: SourceLocation,
     ) -> _Value:
+        """
+        Lower an expression, and check every INTEGER constant in it.
+
+        It rejects, for example, an INTEGER literal too large for the INTEGER
+        kind, or an INTEGER division by the constant zero.
+        """
         expression = self.lower_expression(node, bindings, location)
         for value in (
             expression.elements
@@ -3078,11 +3084,12 @@ class _Lowerer:
         bindings: Mapping[str, _Storage],
         location: SourceLocation,
     ) -> tuple[_Value, _Value]:
-        """Both operands of a binary operator.
+        """
+        Lower both operands of a binary operator.
 
-        An integer literal with a kind next to a REAL operand is converted to
-        that operand's kind before anything else is done with it, so it is the
-        REAL literal of its value.
+        An integer literal with a kind next to a REAL operand is converted to that
+        operand's kind before anything else is done with it, so it is the REAL
+        literal of its value.
         """
 
         def kinded(node: Base) -> bool:
@@ -3124,7 +3131,7 @@ class _Lowerer:
         bindings: Mapping[str, _Storage],
         location: SourceLocation,
     ) -> Expr:
-        """NORM2 of a fixed real vector, computed the way GNU Fortran expands it.
+        """Lower NORM2 of a fixed real vector, the way GNU Fortran expands it.
 
         A running scale keeps the squares from overflowing: each nonzero
         element either becomes the new scale, which rescales the sum, or adds
@@ -3216,7 +3223,12 @@ class _Lowerer:
         bindings: Mapping[str, _Storage],
         location: SourceLocation,
     ) -> Expr:
-        """SUM of a fixed vector, as the sum of its elements from the first on."""
+        """
+        Lower SUM of one fixed vector of numbers, without DIM or MASK.
+
+        The value is the sum of its elements, added one by one to zero:
+        `sum(w)` with `real(8) :: w(3)` is `((0.0 + w_0) + w_1) + w_2`.
+        """
         argument = sole_actual(argument_list, "array")
         if argument is None:
             raise CompilationError(
@@ -3239,7 +3251,14 @@ class _Lowerer:
         bindings: Mapping[str, _Storage],
         location: SourceLocation,
     ) -> Expr:
-        """DOT_PRODUCT of two fixed vectors, as the sum of the products of their elements from the first on."""
+        """
+        Lower DOT_PRODUCT of two fixed vectors of numbers of one kind and one
+        length.
+
+        The value is the sum of the products of their elements, added one by one to
+        zero: `dot_product(u, v)` with `real(8) :: u(2), v(2)` is
+        `(0.0 + u_0 * v_0) + u_1 * v_1`.
+        """
         args = getattr(argument_list, "items", ())
         if len(args) != 2:
             raise CompilationError(
@@ -3286,6 +3305,17 @@ class _Lowerer:
         bindings: Mapping[str, _Storage],
         location: SourceLocation,
     ) -> _Value:
+        """
+        Lower a call of an intrinsic function, such as `abs(x)`, `size(a, 1)` or
+        `sum(w)`.
+
+        SUM, DOT_PRODUCT and NORM2 have methods of their own, and so have the array
+        inquiries, such as `size(a, 1)`.
+        A model inquiry, such as `huge(x)`, is a constant that depends only on the
+        type of `x`.
+        Any other intrinsic applies to each element of a fixed vector: `abs(w)` is
+        `abs(w_0)`, `abs(w_1)`, and so on.
+        """
         name_node, argument_list = node.items
         name = str(name_node).lower()
         if name == "sum":
@@ -3361,6 +3391,13 @@ class _Lowerer:
         bindings: Mapping[str, _Storage],
         location: SourceLocation,
     ) -> _Value:
+        """
+        Lower an expression to its value, by the kind of syntax node.
+
+        For `a(i) + 2`, the value is the IR expression `a(i) + 2`.
+        For an array expression, such as `w + 1.0` with a private array `w(3)`, it
+        is a fixed vector of one value per element.
+        """
         kind = kind_of(node)
         if kind == "Name":
             return self.lower_name(node, bindings, location)
@@ -3410,7 +3447,17 @@ class _Lowerer:
         bindings: Mapping[str, _Storage],
         location: SourceLocation,
     ) -> _Value:
-        """What a name is the value of: a constant, a variable, or all of an array."""
+        """
+        Lower a name that stands alone in an expression, such as `x` in `x + 1`.
+
+        A name can be:
+        - an INTEGER constant that is not a variable, such as `n` from
+          `integer, parameter :: n = 3` in the module: the literal `3`
+        - a whole array, such as `w` in `w + 1.0`: a fixed vector of its elements
+        - the counter of a loop that Scalarization writes out once per iteration:
+          its value in this iteration, such as `2`
+        - any other variable: a reference to it
+        """
         if str(node).lower() not in bindings and self.active_kinds.has_constant(
             str(node).lower()
         ):
@@ -3425,6 +3472,19 @@ class _Lowerer:
         return Reference(symbol)
 
     def lower_literal(self, node: Base, location: SourceLocation) -> Literal:
+        """
+        Lower a literal constant, such as `2`, `1.5`, `1.5d0` or `.true.`.
+
+        The literal gives its own type:
+        - `2` is INTEGER
+        - `1.5` is REAL32, and `1.5d0` is REAL
+        - `1.5_dp` has the kind of `dp`, such as REAL for
+          `integer, parameter :: dp = 8`
+        - `.true.` is LOGICAL
+
+        The exponent letter `d` becomes `e`: `1.5d0` is written `1.5e0`.
+        An INTEGER or LOGICAL literal with a kind, such as `2_8`, is rejected.
+        """
         value, literal_kind = node.items
         kind = kind_of(node)
         if kind == "Logical_Literal_Constant":
@@ -3455,7 +3515,17 @@ class _Lowerer:
         bindings: Mapping[str, _Storage],
         location: SourceLocation,
     ) -> _Value:
-        """An element or a section of an array, or the result of a function whose name no variable has."""
+        """
+        Lower a name with subscripts, such as `a(i, j)` or `a(i, 1:3)`.
+
+        A section, such as `a(i, 1:3)`, is a fixed vector of its elements.
+        An element of a dummy argument of assumed shape, such as `a(i, j)` for
+        `real(8) :: a(:, :)`, is an IR array access.
+
+        fparser reads a function reference such as `f(x)` in the same way, because
+        it cannot tell it from an array element.
+        So a name that is not a variable here is lowered as a function reference.
+        """
         if str(node.items[0]).lower() not in bindings:
             return self.lower_function_reference(node, location)
         symbol = self.lookup(node.items[0], bindings, location)
@@ -3560,6 +3630,12 @@ class _Lowerer:
         bindings: Mapping[str, _Storage],
         location: SourceLocation,
     ) -> _Value:
+        """
+        Lower a unary operator: `-x` or `+x` of a number, or `.not. l` of a
+        LOGICAL.
+
+        On a fixed vector, the operator applies to each element.
+        """
         operand = self.lower_expression(operand_node, bindings, location)
         logical = self.dtype(operand) is ScalarType.LOGICAL
         if (operator == ".not.") != logical:
@@ -3580,7 +3656,19 @@ class _Lowerer:
         bindings: Mapping[str, _Storage],
         location: SourceLocation,
     ) -> _Value:
-        """A power: POW of two REAL scalars, or the product a small constant INTEGER exponent stands for."""
+        """
+        Lower a power `x**y`.
+
+        An INTEGER constant exponent from 0 through `_POWER` gives products:
+        - `x**3` is `x * x * x`
+        - `x**0` is `1`, or `1.0` for a REAL `x`
+
+        On a fixed vector, this applies to each element.
+
+        A REAL power of a REAL scalar, such as `x**y`, is POW of the two in the
+        wider kind: `pow(dble(x), y)` for a REAL32 `x` and a REAL `y`.
+        Any other exponent is rejected.
+        """
         left = self.lower_expression(left_node, bindings, location)
         right = self.lower_expression(right_node, bindings, location)
         exponent = _constant_value(right, location)
@@ -3634,6 +3722,15 @@ class _Lowerer:
         bindings: Mapping[str, _Storage],
         location: SourceLocation,
     ) -> _Value:
+        """
+        Lower a binary operator of `BINARY_OPERATORS`, such as `a + b`, `a < b` or
+        `l .and. m`.
+
+        A logical operator, such as `.and.`, needs LOGICAL operands.
+        Every other operator needs numbers.
+        On a fixed vector, the operator applies to each element: `w + 1.0` is
+        `w_0 + 1.0`, `w_1 + 1.0`, and so on.
+        """
         left, right = self.lower_operands(
             left_node, right_node, bindings, location
         )
