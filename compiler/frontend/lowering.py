@@ -3377,18 +3377,12 @@ class _Lowerer:
         if kind == "Part_Ref":
             return self.lower_array_reference(node, bindings, location)
         if kind == "Intrinsic_Function_Reference":
-            name = str(node.items[0]).lower()
-            if name in bindings:
-                raise CompilationError(
-                    "intrinsic name is shadowed by local storage: " + name,
-                    location,
-                )
-            if (
-                self.find_callee_key(name, self.active_frames[-1].routine)
-                is not None
-            ):
-                return self.lower_function_reference(node, location)
-            return self.lower_intrinsic_call(node, bindings, location)
+            return self.lower_intrinsic_reference(node, bindings, location)
+
+        # fparser gives each operator its own kind of node, such as
+        # `Level_2_Expr` for `a + b` and `Or_Operand` for `a .and. b`.
+        # So an operator is found by its items: `-x` has ("-", x), and `a + b`
+        # has (a, "+", b).
         items = getattr(node, "items", ())
         if len(items) == 2 and str(items[0]).lower() in UNARY_OPERATORS:
             return self.lower_unary_operator(
@@ -3486,26 +3480,78 @@ class _Lowerer:
             for value in values
         )
         if isinstance(symbol, _BoundedArray):
-            constants = tuple(
-                self.constant_subscript(index, location) for index in indices
+            return self.lower_bounded_array_element(
+                node, symbol, indices, location
             )
-            if not _constant(constants):
-                if (
-                    isinstance(symbol, _PrivateArray)
-                    and symbol.rank == 1
-                    and id(node) != self.target_node
-                    and symbol.bounds[0][1] - symbol.bounds[0][0]
-                    < _SELECTED_ELEMENTS
-                ):
-                    # A read of a short private vector at an index known only when it runs: the element
-                    # is chosen among all of them.
-                    return self.selected_element(symbol, indices[0], location)
-                raise CompilationError(
-                    "private fixed array accesses require constant subscripts",
-                    location,
-                )
-            return symbol.value(constants, location)
         return ArrayAccess(symbol, indices)
+
+    def lower_bounded_array_element(
+        self,
+        node: Base,
+        symbol: _BoundedArray,
+        indices: tuple[Expr, ...],
+        location: SourceLocation,
+    ) -> Expr:
+        """
+        Lower one element of a private array or a constant array.
+
+        The subscripts must be constants, once the counters of loops that
+        Scalarization writes out have their values.
+        For `w(2)` with `real(8) :: w(3)`, the value is the element's own
+        variable, `w_1`.
+        For `c(2)` with `real(8), parameter :: c(2) = (/ 0.5d0, 2.0d0 /)`, it
+        is the literal `2.0e0`.
+
+        One case allows a subscript known only when the code runs: reading,
+        not writing, a one-dimensional private array of at most 16
+        (`_SELECTED_ELEMENTS`) elements.
+        The element is then chosen by comparing the subscript with each index.
+        """
+        constants = tuple(
+            self.constant_subscript(index, location) for index in indices
+        )
+        if _constant(constants):
+            return symbol.value(constants, location)
+
+        if (
+            isinstance(symbol, _PrivateArray)
+            and symbol.rank == 1
+            and id(node) != self.target_node
+            and symbol.bounds[0][1] - symbol.bounds[0][0] < _SELECTED_ELEMENTS
+        ):
+            return self.selected_element(symbol, indices[0], location)
+        raise CompilationError(
+            "private fixed array accesses require constant subscripts",
+            location,
+        )
+
+    def lower_intrinsic_reference(
+        self,
+        node: Base,
+        bindings: Mapping[str, _Storage],
+        location: SourceLocation,
+    ) -> _Value:
+        """
+        Lower a reference to a name that fparser knows as an intrinsic, such as
+        `abs(x)` or `sum(w)`.
+
+        A Helper of the same name hides the intrinsic, so the reference is
+        then a function reference.
+        A variable of the same name is rejected.
+        """
+        name = str(node.items[0]).lower()
+        if name in bindings:
+            raise CompilationError(
+                "intrinsic name is shadowed by local storage: " + name,
+                location,
+            )
+
+        if (
+            self.find_callee_key(name, self.active_frames[-1].routine)
+            is not None
+        ):
+            return self.lower_function_reference(node, location)
+        return self.lower_intrinsic_call(node, bindings, location)
 
     def lower_unary_operator(
         self,
