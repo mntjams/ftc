@@ -1264,6 +1264,7 @@ class _Lowerer:
             )
         finally:
             self.target_node = None
+
         targets = (
             target.elements if isinstance(target, _FixedVector) else (target,)
         )
@@ -1272,6 +1273,52 @@ class _Lowerer:
                 "assignment targets must be scalar variables or array elements",
                 location,
             )
+
+        self.check_targets_writable(target_node, targets, frame, location)
+
+        value, value_prelude = self.evaluated(
+            value_node, frame.bindings, location
+        )
+        if (self.dtype(target) is ScalarType.LOGICAL) != (
+            self.dtype(value) is ScalarType.LOGICAL
+        ):
+            raise CompilationError(
+                "assignment requires compatible logical or numeric types",
+                location,
+            )
+
+        statements: list[Statement] = [*target_prelude, *value_prelude]
+        if isinstance(target, _FixedVector):
+            if (
+                not isinstance(value, _FixedVector)
+                and self.has_floating_value(value)
+            ) or self.has_floating_work(statements):
+                self.requires_numerical_environment = True
+
+            statements.extend(
+                self.assign_elements(targets, target.dtype, value, location)
+            )
+        elif isinstance(value, _FixedVector):
+            raise CompilationError(
+                "scalar assignment requires a scalar expression", location
+            )
+        else:
+            statements.append(Assignment(targets[0], value, location))
+        return statements
+
+    def check_targets_writable(
+        self,
+        target_node: Base,
+        targets: tuple[Reference | ArrayAccess, ...],
+        frame: _Frame,
+        location: SourceLocation,
+    ) -> None:
+        """
+        Check that an assignment may change each of its targets.
+
+        `target_node` is the left side as written, such as `w(1:2)`, and
+        `targets` are the variables and array elements it stands for.
+        """
         name = str(
             target_node
             if kind_of(target_node) == "Name"
@@ -1284,66 +1331,64 @@ class _Lowerer:
             raise CompilationError(
                 f"cannot write INTENT(IN) variable {name}", location
             )
+
         if any(item.symbol in frame.active_iterators for item in targets):
             raise CompilationError(
                 f"cannot modify active loop iterator {name}", location
             )
-        value, value_prelude = self.evaluated(
-            value_node, frame.bindings, location
-        )
-        if (self.dtype(target) is ScalarType.LOGICAL) != (
-            self.dtype(value) is ScalarType.LOGICAL
-        ):
-            raise CompilationError(
-                "assignment requires compatible logical or numeric types",
-                location,
-            )
-        statements: list[Statement] = [*target_prelude, *value_prelude]
-        if isinstance(target, _FixedVector):
-            if (
-                not isinstance(value, _FixedVector)
-                and self.has_floating_value(value)
-            ) or self.has_floating_work((*target_prelude, *value_prelude)):
-                self.requires_numerical_environment = True
-            if isinstance(value, _FixedVector):
-                if len(target.elements) != len(value.elements):
-                    raise CompilationError(
-                        "array assignment vector extents differ", location
-                    )
-                # Fortran evaluates all RHS values before defining any
-                # overlapping LHS element, including kind conversions.
-                snapshots = [
-                    self.stored(
-                        expression,
-                        self.dtype(target),
-                        location,
-                        "fort_snapshot",
-                        statements,
-                    )
-                    for expression in value.elements
-                ]
-            else:
-                snapshots = [
-                    self.stored(
-                        value,
-                        self.dtype(target),
-                        location,
-                        "fort_broadcast",
-                        statements,
-                    )
-                ] * len(target.elements)
-            statements.extend(
-                Assignment(destination, expression, location)
-                for destination, expression in zip(
-                    targets, snapshots, strict=True
+
+    def assign_elements(
+        self,
+        targets: tuple[Reference | ArrayAccess, ...],
+        dtype: ScalarType,
+        value: _Value,
+        location: SourceLocation,
+    ) -> list[Statement]:
+        """
+        Assign `value` to the elements of an array or an array section.
+
+        The value is first saved in temporaries of the scalar type `dtype`.
+
+        For `w(2:3) = w(1:2)`, where `w_0` is the element `w(1)`:
+
+            fort_snapshot_7 = w_0
+            fort_snapshot_8 = w_1
+            w_1 = fort_snapshot_7
+            w_2 = fort_snapshot_8
+
+        For `w(1:2) = x`:
+
+            fort_broadcast_7 = x
+            w_0 = fort_broadcast_7
+            w_1 = fort_broadcast_7
+        """
+        statements: list[Statement] = []
+        if isinstance(value, _FixedVector):
+            if len(targets) != len(value.elements):
+                raise CompilationError(
+                    "array assignment vector extents differ", location
                 )
-            )
-        elif isinstance(value, _FixedVector):
-            raise CompilationError(
-                "scalar assignment requires a scalar expression", location
-            )
+
+            # Fortran computes the whole right side before it changes the left.
+            # Without the temporaries, `w(2:3) = w(1:2)` would change `w(2)`
+            # before reading it.
+            saved = [
+                self.stored(
+                    expression, dtype, location, "fort_snapshot", statements
+                )
+                for expression in value.elements
+            ]
         else:
-            statements.append(Assignment(targets[0], value, location))
+            saved = [
+                self.stored(
+                    value, dtype, location, "fort_broadcast", statements
+                )
+            ] * len(targets)
+
+        statements.extend(
+            Assignment(target, expression, location)
+            for target, expression in zip(targets, saved, strict=True)
+        )
         return statements
 
     def lower_if_statement(
