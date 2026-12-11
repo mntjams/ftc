@@ -1005,10 +1005,42 @@ class _Lowerer:
         return symbol
 
     def lower_entry(self, routine: _Routine) -> FunctionIR:
+        """Lower an entry, with the helpers that it calls inlined."""
+        self.check_entry(routine)
+
+        dummy_argument_symbols = self.create_dummy_argument_symbols(routine)
+        body = self.lower_routine_body(
+            routine,
+            dummy_argument_bindings=dummy_argument_symbols,
+            ancestors=(),
+            inlined_through_chain=(),
+            active_iterators=frozenset(),
+        )
+
+        return FunctionIR(
+            routine.name,
+            routine.module,
+            tuple(dummy_argument_symbols.values()),
+            tuple(self.symbols),
+            body,
+            self.path,
+            requires_numerical_environment=self.requires_numerical_environment,
+        )
+
+    @staticmethod
+    def check_entry(routine: _Routine) -> None:
+        """
+        Check that a routine can be an entry.
+
+        It must be a module subroutine. Its array dummy arguments must have
+        assumed shape, such as `a(:)`, and its scalar ones must be read-only,
+        such as `integer, intent(in) :: n`.
+        """
         if routine.result is not None or routine.parent is not None:
             raise CompilationError(
                 "entries must be module subroutines", routine.location
             )
+
         declarations = {
             declaration.name: declaration
             for declaration in routine.declarations
@@ -1018,6 +1050,7 @@ class _Lowerer:
                 "entry arrays must have assumed shape ':' in every dimension",
                 routine.location,
             )
+
         if any(
             not declarations[name].rank and declarations[name].intent != "in"
             for name in routine.arguments
@@ -1026,31 +1059,42 @@ class _Lowerer:
                 "writable scalar entry dummy arguments are unsupported",
                 routine.location,
             )
-        bindings = {
+
+    def create_dummy_argument_symbols(
+        self, routine: _Routine
+    ) -> dict[str, Symbol]:
+        """
+        Create one symbol for each dummy argument of an entry.
+
+        They are in the order of the header, such as `a`, `n` for
+        `subroutine entry(a, n)`.
+        """
+        declarations = {
+            declaration.name: declaration
+            for declaration in routine.declarations
+        }
+        return {
             name: self.new_symbol(declarations[name], parameter=True)
             for name in routine.arguments
         }
-        parameters = tuple(bindings[name] for name in routine.arguments)
-        body = self.lower_routine_body(routine, bindings, (), (), frozenset())
-        return FunctionIR(
-            routine.name,
-            routine.module,
-            parameters,
-            tuple(self.symbols),
-            body,
-            self.path,
-            requires_numerical_environment=self.requires_numerical_environment,
-        )
 
     def lower_routine_body(
         self,
         routine: _Routine,
-        parameters: Mapping[str, _Storage],
+        dummy_argument_bindings: Mapping[str, _Storage],
         ancestors: tuple[str, ...],
         inlined_through_chain: tuple[str, ...],
         active_iterators: frozenset[Symbol],
     ) -> Block:
-        key = "::".join(routine.key)
+        """
+        Lower a routine whose dummy arguments already have storage.
+
+        `dummy_argument_bindings` holds that storage. For a function, it also
+        holds the storage of the result variable.
+
+        The routine's own variables get their storage here.
+        `ancestors` are the routines that it is inlined into, without itself.
+        """
         if (
             len(ancestors) >= _HELPER_DEPTH
             or self.inline_calls >= _HELPER_CALLS
@@ -1059,11 +1103,15 @@ class _Lowerer:
                 "numerical helper depth/call budget exhausted", routine.location
             )
         self.inline_calls += 1
-        bindings: dict[str, _Storage] = dict(parameters)
+
+        bindings: dict[str, _Storage] = dict(dummy_argument_bindings)
         declarations = {
             declaration.name: declaration
             for declaration in routine.declarations
         }
+
+        # A routine written inside another one also sees the names of the outer
+        # routine, except those that it declares itself.
         if routine.parent is not None:
             host = next(
                 (
@@ -1086,21 +1134,26 @@ class _Lowerer:
                 },
                 **declarations,
             }
+
         for declaration in routine.declarations:
-            if declaration.name not in parameters:
+            if declaration.name not in dummy_argument_bindings:
                 bindings[declaration.name] = self.create_local_storage(
                     declaration
                 )
-        previous_kinds = self.active_kinds
-        self.active_kinds = routine.kinds
+
+        # The frame holds this dict, not a copy, so it also sees the elements
+        # that `lower_initializers` puts in `bindings`.
         frame = _Frame(
             routine,
             bindings,
             declarations,
-            (*ancestors, key),
+            (*ancestors, "::".join(routine.key)),
             inlined_through_chain,
             active_iterators,
         )
+
+        previous_kinds = self.active_kinds
+        self.active_kinds = routine.kinds
         self.active_frames.append(frame)
         try:
             initializers = self.lower_initializers(frame)
