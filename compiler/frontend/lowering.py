@@ -1938,6 +1938,7 @@ class _Lowerer:
                 f"PURE procedure cannot call non-pure helper {callee.name}",
                 location,
             )
+
         call = _Call(
             callee,
             frame,
@@ -1952,18 +1953,19 @@ class _Lowerer:
             callee.arguments, actual_nodes, strict=True
         ):
             self.bind_argument(call, dummy_name, actual_node)
+
+        # Only the arguments of a PURE helper are checked.
         if callee.pure:
-            for index, symbols in enumerate(call.storage):
-                if symbols & call.writable and any(
-                    symbols & other for other in call.storage[index + 1 :]
-                ):
-                    raise CompilationError(
-                        "pure helper arguments have overlapping writable storage",
-                        location,
-                    )
+            self.check_writable_storage_disjoint(call)
+
         if callee.result is not None:
             call.actuals[callee.result] = self.create_function_result(call)
+
         self.save_copy_back_subscripts(call)
+
+        # The helper's statements may not change the elements in
+        # `call.read_only`.
+        # Those that were not read-only before are writable again afterwards.
         read_only = call.read_only - self.read_only
         self.read_only |= read_only
         try:
@@ -1976,7 +1978,9 @@ class _Lowerer:
             )
         finally:
             self.read_only -= read_only
+
         self.check_outputs_defined(call, body)
+
         back = tuple(
             Assignment(element, Reference(copy), location)
             for element, copy in call.copy_backs
@@ -1987,6 +1991,24 @@ class _Lowerer:
             else None
         )
         return Block(tuple(call.prelude) + body.statements + back), result
+
+    @staticmethod
+    def check_writable_storage_disjoint(call: _Call) -> None:
+        """
+        Check that no two arguments share storage that the helper may change.
+
+        For `call swap(x, x)`, where `swap` changes both of its dummy
+        arguments, both would stand for the same variable `x`.
+        Fortran does not allow that.
+        """
+        for index, symbols in enumerate(call.storage):
+            if symbols & call.writable and any(
+                symbols & other for other in call.storage[index + 1 :]
+            ):
+                raise CompilationError(
+                    "pure helper arguments have overlapping writable storage",
+                    call.location,
+                )
 
     @staticmethod
     def order_actual_arguments(
