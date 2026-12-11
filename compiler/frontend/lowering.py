@@ -1405,14 +1405,42 @@ class _Lowerer:
     def lower_if_construct(
         self, node: Base, frame: _Frame, location: SourceLocation
     ) -> tuple[Statement, ...]:
-        """An IF construct as nested two-way branches: each ELSE IF is the ELSE of the branch before it."""
-        branches: list[tuple[Base, Block]] = []
-        children: list[Base] = []
+        """
+        Lower an IF construct, which ends with `end if`.
+
+        An ELSE IF becomes an IF inside the else branch of the IF before it.
+
+        For example:
+
+            if (p) then
+                x = 1
+            else if (q) then
+                x = 2
+            else
+                x = 3
+            end if
+
+        becomes:
+
+            if (p) then
+                x = 1
+            else
+                if (q) then
+                    x = 2
+                else
+                    x = 3
+                end if
+            end if
+        """
+        # The first node can be a comment that stands before the construct.
         branch_nodes = list(node.content)
-        # fparser can attach a preceding ordinary comment to the
-        # construct. It is not the IF header or an executable arm.
         while kind_of(branch_nodes[0]) == "Comment":
             branch_nodes.pop(0)
+
+        # Lower the statements of each branch.
+        # A header is the line that starts a branch, such as `else if (q) then`.
+        branches: list[tuple[Base, Block]] = []
+        children: list[Base] = []
         header = branch_nodes[0]
         for child in branch_nodes[1:]:
             if kind_of(child) in {"Else_If_Stmt", "Else_Stmt", "End_If_Stmt"}:
@@ -1420,25 +1448,32 @@ class _Lowerer:
                 header, children = child, []
             else:
                 children.append(child)
+
+        # Nest the branches, the last one first,
+        # because each IF holds the branches after it.
+        # So the temporaries of a later condition are numbered before those of
+        # an earlier one.
         else_body = Block(())
         for header, branch_body in reversed(branches):
             if kind_of(header) == "Else_Stmt":
                 else_body = branch_body
-                continue
-            branch_location = self.location(header, frame.inlined_through_chain)
-            value, prelude = self.evaluated(
-                header.items[0], frame.bindings, branch_location
-            )
-            condition = self.checked_scalar(
-                value,
-                ScalarType.LOGICAL,
-                "IF condition must be LOGICAL",
-                branch_location,
-            )
-            else_body = Block(
-                prelude
-                + (If(condition, branch_body, else_body, branch_location),)
-            )
+            else:
+                branch_location = self.location(
+                    header, frame.inlined_through_chain
+                )
+                value, prelude = self.evaluated(
+                    header.items[0], frame.bindings, branch_location
+                )
+                condition = self.checked_scalar(
+                    value,
+                    ScalarType.LOGICAL,
+                    "IF condition must be LOGICAL",
+                    branch_location,
+                )
+                else_body = Block(
+                    prelude
+                    + (If(condition, branch_body, else_body, branch_location),)
+                )
         return else_body.statements
 
     def lower_do_loop(self, node: Base, frame: _Frame) -> list[Statement]:
