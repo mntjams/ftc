@@ -2541,7 +2541,7 @@ class _Lowerer:
         bindings: Mapping[str, _Storage],
         location: SourceLocation,
     ) -> _Value:
-        expression = self._expression(node, bindings, location)
+        expression = self.lower_expression(node, bindings, location)
         for value in (
             expression.elements
             if isinstance(expression, _FixedVector)
@@ -2753,7 +2753,7 @@ class _Lowerer:
                 and kind_of(subscript) != "Subscript_Triplet"
             ):
                 index = self.checked_scalar(
-                    self._expression(subscript, bindings, location),
+                    self.lower_expression(subscript, bindings, location),
                     ScalarType.INTEGER,
                     "array subscripts require scalar INTEGER expressions",
                     location,
@@ -2785,7 +2785,8 @@ class _Lowerer:
                 1
                 if stride_node is None
                 else _constant_value(
-                    self._expression(stride_node, bindings, location), location
+                    self.lower_expression(stride_node, bindings, location),
+                    location,
                 )
             )
             if stride is None or stride == 0:
@@ -2804,12 +2805,12 @@ class _Lowerer:
             start = (
                 lower
                 if start_node is None
-                else self._expression(start_node, bindings, location)
+                else self.lower_expression(start_node, bindings, location)
             )
             stop = (
                 upper
                 if stop_node is None
-                else self._expression(stop_node, bindings, location)
+                else self.lower_expression(stop_node, bindings, location)
             )
             start, stop = (
                 self.checked_scalar(
@@ -2899,7 +2900,7 @@ class _Lowerer:
                 )
         elements: list[Expr] = []
         for item in getattr(constructor, "items", ()):
-            value = self._expression(item, bindings, location)
+            value = self.lower_expression(item, bindings, location)
             if dtype is None:
                 dtype = self.dtype(value)
             if (
@@ -2980,7 +2981,7 @@ class _Lowerer:
             value = self.active_kinds.integer(node, location)
         else:
             value = _constant_value(
-                self._expression(node, bindings, location), location
+                self.lower_expression(node, bindings, location), location
             )
         if value is None:
             raise CompilationError(
@@ -3024,7 +3025,7 @@ class _Lowerer:
                 total = Binary("*", total, Size(symbol, dimension))
             return total
         dim = self.checked_scalar(
-            self._expression(args[1], bindings, location),
+            self.lower_expression(args[1], bindings, location),
             ScalarType.INTEGER,
             f"{name.upper()} dimension must be INTEGER",
             location,
@@ -3070,7 +3071,7 @@ class _Lowerer:
             )
         return result
 
-    def operands(
+    def lower_operands(
         self,
         left_node: Base,
         right_node: Base,
@@ -3091,7 +3092,7 @@ class _Lowerer:
             )
 
         if kinded(left_node) != kinded(right_node):
-            other = self._expression(
+            other = self.lower_expression(
                 right_node if kinded(left_node) else left_node,
                 bindings,
                 location,
@@ -3113,11 +3114,11 @@ class _Lowerer:
                 )
                 return (value, other) if kinded(left_node) else (other, value)
         return (
-            self._expression(left_node, bindings, location),
-            self._expression(right_node, bindings, location),
+            self.lower_expression(left_node, bindings, location),
+            self.lower_expression(right_node, bindings, location),
         )
 
-    def norm2(
+    def lower_norm2(
         self,
         argument_list: Base | None,
         bindings: Mapping[str, _Storage],
@@ -3135,7 +3136,7 @@ class _Lowerer:
             raise CompilationError(
                 "NORM2 supports one fixed real vector without DIM", location
             )
-        vector = self._expression(argument, bindings, location)
+        vector = self.lower_expression(argument, bindings, location)
         if (
             not isinstance(vector, _FixedVector)
             or vector.dtype not in REAL_TYPES
@@ -3209,7 +3210,7 @@ class _Lowerer:
             )
         return Binary("*", IntrinsicCall("sqrt", (total,), dtype), scale)
 
-    def short_sum(
+    def lower_sum(
         self,
         argument_list: Base | None,
         bindings: Mapping[str, _Storage],
@@ -3222,7 +3223,7 @@ class _Lowerer:
                 "short SUM supports only one fixed numeric vector without DIM or MASK",
                 location,
             )
-        vector = self._expression(argument, bindings, location)
+        vector = self.lower_expression(argument, bindings, location)
         if (
             not isinstance(vector, _FixedVector)
             or vector.dtype is ScalarType.LOGICAL
@@ -3232,7 +3233,7 @@ class _Lowerer:
             )
         return self.ordered_sum(vector.dtype, vector.elements)
 
-    def dot_product(
+    def lower_dot_product(
         self,
         argument_list: Base | None,
         bindings: Mapping[str, _Storage],
@@ -3246,7 +3247,7 @@ class _Lowerer:
                 location,
             )
         left, right = (
-            self._expression(arg, bindings, location) for arg in args
+            self.lower_expression(arg, bindings, location) for arg in args
         )
         if not isinstance(left, _FixedVector) or not isinstance(
             right, _FixedVector
@@ -3279,7 +3280,7 @@ class _Lowerer:
         zero: Expr = _zero(dtype)
         return reduce(partial(Binary, "+"), terms, zero)
 
-    def intrinsic(
+    def lower_intrinsic_call(
         self,
         node: Base,
         bindings: Mapping[str, _Storage],
@@ -3288,11 +3289,11 @@ class _Lowerer:
         name_node, argument_list = node.items
         name = str(name_node).lower()
         if name == "sum":
-            return self.short_sum(argument_list, bindings, location)
+            return self.lower_sum(argument_list, bindings, location)
         if name == "dot_product":
-            return self.dot_product(argument_list, bindings, location)
+            return self.lower_dot_product(argument_list, bindings, location)
         if name == "norm2":
-            return self.norm2(argument_list, bindings, location)
+            return self.lower_norm2(argument_list, bindings, location)
         args = self.intrinsic_arguments(name, argument_list, location)
         if name in ARRAY_INQUIRIES:
             return self.array_inquiry(name, args, bindings, location)
@@ -3302,13 +3303,13 @@ class _Lowerer:
                 dtype = self.lookup(args[0], bindings, location).dtype
             else:
                 dtype = self.dtype(
-                    self._expression(args[0], bindings, location)
+                    self.lower_expression(args[0], bindings, location)
                 )
             return model_inquiry(name, dtype, location)
         arguments = tuple(
             self.kind_argument(arg, bindings, location)
             if name in KIND_ARGUMENT and index == 1
-            else self._expression(arg, bindings, location)
+            else self.lower_expression(arg, bindings, location)
             for index, arg in enumerate(args)
         )
         kinds = {self.dtype(arg) for arg in arguments}
@@ -3354,7 +3355,7 @@ class _Lowerer:
             else frozenset(),
         )
 
-    def _expression(
+    def lower_expression(
         self,
         node: Base,
         bindings: Mapping[str, _Storage],
@@ -3362,19 +3363,19 @@ class _Lowerer:
     ) -> _Value:
         kind = kind_of(node)
         if kind == "Name":
-            return self.named(node, bindings, location)
+            return self.lower_name(node, bindings, location)
         if kind in {
             "Logical_Literal_Constant",
             "Int_Literal_Constant",
             "Real_Literal_Constant",
         }:
-            return self.literal(node, location)
+            return self.lower_literal(node, location)
         if kind == "Parenthesis":
-            return self._expression(node.items[1], bindings, location)
+            return self.lower_expression(node.items[1], bindings, location)
         if kind == "Array_Constructor":
             return self.array_constructor(node, bindings, location)
         if kind == "Part_Ref":
-            return self.part_reference(node, bindings, location)
+            return self.lower_array_reference(node, bindings, location)
         if kind == "Intrinsic_Function_Reference":
             name = str(node.items[0]).lower()
             if name in bindings:
@@ -3387,10 +3388,10 @@ class _Lowerer:
                 is not None
             ):
                 return self.lower_function_reference(node, location)
-            return self.intrinsic(node, bindings, location)
+            return self.lower_intrinsic_call(node, bindings, location)
         items = getattr(node, "items", ())
         if len(items) == 2 and str(items[0]).lower() in UNARY_OPERATORS:
-            return self.unary(
+            return self.lower_unary_operator(
                 str(items[0]).lower(), items[1], bindings, location
             )
         if len(items) == 3:
@@ -3398,16 +3399,18 @@ class _Lowerer:
             operator = str(operator).lower()
             operator = _COMPARISONS.get(operator, operator)
             if operator == "**":
-                return self.power(left_node, right_node, bindings, location)
+                return self.lower_power(
+                    left_node, right_node, bindings, location
+                )
             if operator in BINARY_OPERATORS:
-                return self.binary(
+                return self.lower_binary_operator(
                     operator, left_node, right_node, bindings, location
                 )
         raise CompilationError(
             f"unsupported expression {kind}: {node}", location
         )
 
-    def named(
+    def lower_name(
         self,
         node: Base,
         bindings: Mapping[str, _Storage],
@@ -3427,7 +3430,7 @@ class _Lowerer:
             return _written(self.unrolled_values[symbol])
         return Reference(symbol)
 
-    def literal(self, node: Base, location: SourceLocation) -> Literal:
+    def lower_literal(self, node: Base, location: SourceLocation) -> Literal:
         value, literal_kind = node.items
         kind = kind_of(node)
         if kind == "Logical_Literal_Constant":
@@ -3452,7 +3455,7 @@ class _Lowerer:
             dtype = ScalarType.REAL32
         return Literal(str(value).replace("D", "e").replace("d", "e"), dtype)
 
-    def part_reference(
+    def lower_array_reference(
         self,
         node: Base,
         bindings: Mapping[str, _Storage],
@@ -3470,7 +3473,8 @@ class _Lowerer:
         if any(kind_of(index) == "Subscript_Triplet" for index in subscripts):
             return self.vector_section(symbol, subscripts, bindings, location)
         values = tuple(
-            self._expression(index, bindings, location) for index in subscripts
+            self.lower_expression(index, bindings, location)
+            for index in subscripts
         )
         indices = tuple(
             self.checked_scalar(
@@ -3503,14 +3507,14 @@ class _Lowerer:
             return symbol.value(constants, location)
         return ArrayAccess(symbol, indices)
 
-    def unary(
+    def lower_unary_operator(
         self,
         operator: str,
         operand_node: Base,
         bindings: Mapping[str, _Storage],
         location: SourceLocation,
     ) -> _Value:
-        operand = self._expression(operand_node, bindings, location)
+        operand = self.lower_expression(operand_node, bindings, location)
         logical = self.dtype(operand) is ScalarType.LOGICAL
         if (operator == ".not.") != logical:
             raise CompilationError(
@@ -3523,7 +3527,7 @@ class _Lowerer:
             location,
         )
 
-    def power(
+    def lower_power(
         self,
         left_node: Base,
         right_node: Base,
@@ -3531,8 +3535,8 @@ class _Lowerer:
         location: SourceLocation,
     ) -> _Value:
         """A power: POW of two REAL scalars, or the product a small constant INTEGER exponent stands for."""
-        left = self._expression(left_node, bindings, location)
-        right = self._expression(right_node, bindings, location)
+        left = self.lower_expression(left_node, bindings, location)
+        right = self.lower_expression(right_node, bindings, location)
         exponent = _constant_value(right, location)
         if (
             exponent is None
@@ -3561,7 +3565,7 @@ class _Lowerer:
                 location,
             )
 
-        def product(value: Expr) -> Expr:
+        def multiply_out(value: Expr) -> Expr:
             if exponent == 0:
                 return Literal(
                     "1" if self.dtype(left) is ScalarType.INTEGER else "1.0",
@@ -3572,9 +3576,11 @@ class _Lowerer:
                 result = Binary("*", result, value)
             return result
 
-        return self.elementwise((left,), product, self.dtype(left), location)
+        return self.elementwise(
+            (left,), multiply_out, self.dtype(left), location
+        )
 
-    def binary(
+    def lower_binary_operator(
         self,
         operator: str,
         left_node: Base,
@@ -3582,7 +3588,9 @@ class _Lowerer:
         bindings: Mapping[str, _Storage],
         location: SourceLocation,
     ) -> _Value:
-        left, right = self.operands(left_node, right_node, bindings, location)
+        left, right = self.lower_operands(
+            left_node, right_node, bindings, location
+        )
         logical_operator = operator in LOGICAL_OPERATORS
         if any(
             (self.dtype(operand) is ScalarType.LOGICAL) != logical_operator
