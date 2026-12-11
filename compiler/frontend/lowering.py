@@ -1164,9 +1164,12 @@ class _Lowerer:
             self.active_kinds = previous_kinds
 
     def create_local_storage(self, declaration: _Declaration) -> _Storage:
-        """What a name that a routine declares for itself stands for while the routine is inlined."""
+        """
+        Create the storage of a variable that a routine declares itself.
+
+        A constant array has no elements yet, see `lower_initializers`.
+        """
         if declaration.constant and declaration.rank:
-            # The elements come with the initializer.
             return _ConstantArray(
                 declaration.name, declaration.dtype, declaration.bounds, ()
             )
@@ -1175,7 +1178,18 @@ class _Lowerer:
         return self.new_symbol(declaration)
 
     def lower_initializers(self, frame: _Frame) -> list[Statement]:
-        """The assignments that give a routine's scalar constants their values; its constant vectors get theirs."""
+        """
+        Lower the initial values in a routine's declarations, top to bottom.
+
+        For a scalar, returns an assignment, after the statements that compute
+        its value. They come before the routine's statements.
+        For `real(8), parameter :: h = 0.5d0`:
+
+            h = 0.5d0
+
+        For a constant array, returns nothing. It fills the array instead: it
+        puts the array with its elements in `frame.bindings`.
+        """
         initializers: list[Statement] = []
         for declaration in frame.routine.declarations:
             if declaration.initializer is None:
@@ -1217,7 +1231,16 @@ class _Lowerer:
         prelude: tuple[Statement, ...],
         frame: _Frame,
     ) -> _ConstantArray:
-        """A PARAMETER vector with the elements its initializer gives it, each a constant expression."""
+        """
+        Fill one constant array with the elements of its initial value.
+
+        For `real(8), parameter :: c(2) = (/ 0.5d0, 2.0d0 /)`, they are `0.5d0`
+        and `2.0d0`.
+        For `real(8), parameter :: c(2) = 0.5d0`, both are `0.5d0`.
+
+        The initial value can use a constant array that is declared above this
+        one, because `frame.bindings` already holds its elements.
+        """
         bindings = frame.bindings
         constant = bindings[declaration.name]
         count = _extents(declaration.bounds)[0]
@@ -1231,6 +1254,9 @@ class _Lowerer:
                 "PARAMETER vector initializer extent differs from its declaration",
                 declaration.location,
             )
+
+        # The only variables that an element may use are scalar constants, such
+        # as `h` in `real(8), parameter :: c(2) = (/ h, 2 * h /)`.
         constant_symbols = {
             bindings[name]
             for name, item in frame.declarations.items()
