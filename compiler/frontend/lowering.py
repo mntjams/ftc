@@ -128,16 +128,51 @@ _MISPLACED = {
 
 @dataclass(frozen=True)
 class _Declaration:
+    """
+    One variable of a routine, checked and complete.
+
+    For `real(8), intent(in), dimension(:) :: a, b`, two records: one for `a`
+    and one for `b`.
+    Function results and the compiler's own temporaries have one too.
+    """
+
     name: str
+
+    # The type of the variable, or of one element of an array.
     dtype: ScalarType
+
+    # The number of axes: 0 for a scalar, 2 for `a(:, :)`.
     rank: int
+
+    # The INTENT of a dummy argument: "in", "out" or "inout".
+    # A dummy argument declared without INTENT gets "inout" if it is an array
+    # and "in" if it is a scalar.
+    # None when the variable is not a dummy argument.
     intent: str | None
+
+    # Where the variable is declared.
     location: SourceLocation
+
+    # The name as the source writes it, such as "A", used to name its `Symbol`.
     spelling: str
+
+    # True when `intent` was filled in because the declaration has no INTENT.
+    # A call to a Helper treats such an argument differently, see
+    # `bind_argument`.
     inferred_intent: bool = False
+
+    # The lower and upper bound of each axis, such as `((1, 3),)` for `w(3)`.
+    # Empty for a scalar and for an array of assumed shape, such as `a(:)`.
     bounds: tuple[tuple[int, int], ...] = ()
+
+    # The value of a PARAMETER, such as `(/ 0.5d0, 2.0d0 /)`.
+    # None for other variables.
     initializer: Base | None = None
+
+    # True for a PARAMETER: a constant scalar or a constant array.
     constant: bool = False
+
+    # True for a dummy argument declared with VALUE.
     by_value: bool = False
 
     @property
