@@ -2942,136 +2942,238 @@ class _Lowerer:
             )
         return value
 
-    def vector_section(
+    def lower_array_section(
         self,
         array: _Storage,
         subscripts: Sequence[Base | None],
         bindings: Mapping[str, _Storage],
         location: SourceLocation,
     ) -> _FixedVector:
-        """The elements of a section with one varying axis; ``subscripts`` has one per axis, None for a whole one."""
-        # The subscript of each axis. The varying axis holds its first one here; its subscripts are ``coordinates``.
-        axes: list[Expr]
-        vector_axis: int | None
-        axes, vector_axis = [], None
-        coordinates: tuple[Expr, ...] = ()
-        bounded = isinstance(array, _BoundedArray)
+        """
+        Lower an array section, such as `a(i, 1:3)`, to a fixed vector of its
+        elements.
+
+        For `a(i, 1:3)`: the elements `a(i, 1)`, `a(i, 2)` and `a(i, 3)`.
+
+        `subscripts` has one subscript per axis, and None stands for `:`, the
+        whole axis.
+        A whole array of rank 1, such as `w` in `w + 1.0`, comes here as
+        `w(:)`.
+        Exactly one axis varies.
+        """
+        # The subscript of each fixed axis, and None for the varying axis.
+        axes: list[Expr | None] = []
+
+        # The subscripts of the varying axis, one per element of the section.
+        varying_subscripts: tuple[Expr, ...] = ()
+        vector_axis: int | None = None
+
         for axis, subscript in enumerate(subscripts):
             if (
                 subscript is not None
                 and kind_of(subscript) != "Subscript_Triplet"
             ):
-                index = self.checked_scalar(
-                    self.lower_expression(subscript, bindings, location),
-                    ScalarType.INTEGER,
-                    "array subscripts require scalar INTEGER expressions",
-                    location,
-                )
-                if (
-                    not bounded
-                    and self.target_node is not None
-                    and not isinstance(index, Literal)
-                ):
-                    index = self.stored(
-                        index,
-                        ScalarType.INTEGER,
-                        location,
-                        "fort_idx",
-                        self.pending,
+                axes.append(
+                    self.lower_fixed_subscript(
+                        array, subscript, bindings, location
                     )
-                axes.append(index)
+                )
                 continue
+
             if vector_axis is not None:
                 raise CompilationError(
                     "fixed vector sections require exactly one varying axis",
                     location,
                 )
             vector_axis = axis
-            start_node, stop_node, stride_node = (
-                (None, None, None) if subscript is None else subscript.items
+            varying_subscripts = self.lower_varying_subscripts(
+                array, axis, subscript, bindings, location
             )
-            stride = (
-                1
-                if stride_node is None
-                else _constant_value(
-                    self.lower_expression(stride_node, bindings, location),
-                    location,
-                )
+            axes.append(None)
+
+        elements = self.make_section_elements(
+            array, axes, varying_subscripts, location
+        )
+        return self.fixed_vector(array.dtype, elements, location)
+
+    def lower_fixed_subscript(
+        self,
+        array: _Storage,
+        subscript: Base,
+        bindings: Mapping[str, _Storage],
+        location: SourceLocation,
+    ) -> Expr:
+        """
+        Lower the subscript of an axis that does not vary in a section, such as
+        `i` in `a(i, 1:3)`.
+
+        The subscript must be one scalar INTEGER.
+        In the target of an assignment, it is copied as
+        `copy_target_subscript` describes.
+        """
+        index = self.checked_scalar(
+            self.lower_expression(subscript, bindings, location),
+            ScalarType.INTEGER,
+            "array subscripts require scalar INTEGER expressions",
+            location,
+        )
+        return self.copy_target_subscript(array, index, location)
+
+    def lower_varying_subscripts(
+        self,
+        array: _Storage,
+        axis: int,
+        triplet: Base | None,
+        bindings: Mapping[str, _Storage],
+        location: SourceLocation,
+    ) -> tuple[Expr, ...]:
+        """
+        Lower the axis that varies in a section to its subscripts, one per
+        element.
+
+        For `1:5:2` in `a(i, 1:5:2)`: `1`, `1 + 2` and `1 + 4`.
+        For `j:j + 2`: `j`, `j + 1` and `j + 2`.
+
+        `triplet` is None for `:`, the whole axis.
+        An omitted start or stop is the lower or upper bound of the axis,
+        even when the stride is negative, as in Fortran.
+        So `w(::-1)` of a private array `w(3)` is empty, and `w(3:1:-1)` is
+        `w` reversed.
+
+        The number of elements must be known when the compiler runs.
+        So the stride must be a constant other than 0, and the stop must
+        differ from the start by a constant.
+        `a(:)` of an array of assumed shape is rejected, because its size is
+        known only when the program runs.
+
+        In the target of an assignment, the start of a section of more than
+        one element is copied as `copy_target_subscript` describes.
+        """
+        bounded = isinstance(array, _BoundedArray)
+        start_node, stop_node, stride_node = (
+            (None, None, None) if triplet is None else triplet.items
+        )
+        stride = (
+            1
+            if stride_node is None
+            else _constant_value(
+                self.lower_expression(stride_node, bindings, location),
+                location,
             )
-            if stride is None or stride == 0:
-                raise CompilationError(
-                    "fixed vector sections require a constant nonzero stride",
-                    location,
-                )
-            lower = integer_of(array.bounds[axis][0] if bounded else 1)
-            upper = (
-                integer_of(array.bounds[axis][1])
-                if bounded
-                else Size(array, axis + 1)
+        )
+        if stride is None or stride == 0:
+            raise CompilationError(
+                "fixed vector sections require a constant nonzero stride",
+                location,
             )
-            # Fortran's omitted first/last bounds are LBOUND/UBOUND even when
-            # the stride is negative. A reverse traversal needs explicit ends.
-            start = (
-                lower
-                if start_node is None
-                else self.lower_expression(start_node, bindings, location)
+
+        lower = integer_of(array.bounds[axis][0] if bounded else 1)
+        upper = (
+            integer_of(array.bounds[axis][1])
+            if bounded
+            else Size(array, axis + 1)
+        )
+        start = (
+            lower
+            if start_node is None
+            else self.lower_expression(start_node, bindings, location)
+        )
+        stop = (
+            upper
+            if stop_node is None
+            else self.lower_expression(stop_node, bindings, location)
+        )
+        start, stop = (
+            self.checked_scalar(
+                item,
+                ScalarType.INTEGER,
+                "fixed vector bounds require scalar INTEGER expressions",
+                location,
             )
-            stop = (
-                upper
-                if stop_node is None
-                else self.lower_expression(stop_node, bindings, location)
+            for item in (start, stop)
+        )
+
+        # The start and the stop as their variable terms and a constant.
+        # `j + 2` is the term `j`, with factor 1, and the constant 2.
+        start_terms, start_offset = self.integer_affine(start, location)
+        stop_terms, stop_offset = self.integer_affine(stop, location)
+        if start_terms != stop_terms:
+            raise CompilationError(
+                "array section requires bounded constant cardinality",
+                location,
             )
-            start, stop = (
-                self.checked_scalar(
-                    item,
-                    ScalarType.INTEGER,
-                    "fixed vector bounds require scalar INTEGER expressions",
-                    location,
-                )
-                for item in (start, stop)
+
+        distance = stop_offset - start_offset
+        extent = max(0, distance // stride + 1) if distance * stride >= 0 else 0
+        if extent > SCALARIZED_ELEMENTS:
+            raise CompilationError(
+                f"fixed vector section exceeds the {SCALARIZED_ELEMENTS}-element scalarization budget",
+                location,
             )
-            a, c = self.integer_affine(start, location)
-            b, d = self.integer_affine(stop, location)
-            if a != b:
-                raise CompilationError(
-                    "array section requires bounded constant cardinality",
-                    location,
-                )
-            extent = (
-                max(0, (d - c) // stride + 1) if (d - c) * stride >= 0 else 0
-            )
-            if extent > SCALARIZED_ELEMENTS:
-                raise CompilationError(
-                    f"fixed vector section exceeds the {SCALARIZED_ELEMENTS}-element scalarization budget",
-                    location,
-                )
-            if (
-                extent > 1
-                and not bounded
-                and self.target_node is not None
-                and not isinstance(start, Literal)
-            ):
-                start = self.stored(
-                    start,
-                    ScalarType.INTEGER,
-                    location,
-                    "fort_idx",
-                    self.pending,
-                )
-            coordinates = tuple(
-                start
-                if index == 0
-                else Binary("+", start, integer_of(index * stride))
-                for index in range(extent)
-            )
-            axes.append(start)
+
+        if extent > 1:
+            start = self.copy_target_subscript(array, start, location)
+
+        return tuple(
+            start
+            if index == 0
+            else Binary("+", start, integer_of(index * stride))
+            for index in range(extent)
+        )
+
+    def copy_target_subscript(
+        self, array: _Storage, subscript: Expr, location: SourceLocation
+    ) -> Expr:
+        """
+        Copy a subscript in the target of an assignment into a temporary, so
+        that the assignment cannot change it.
+
+        In `a(a(1, 1), 1:2) = 0` with `a(1, 1)` equal to 1, the first element
+        written is `a(1, 1)`, and the second must still go to row 1, not 0.
+
+        Only a subscript of an array of assumed shape is copied, and only when
+        it is not a literal.
+        A subscript of a private array or a constant array is a constant, so
+        an assignment cannot change it.
+        """
+        if (
+            isinstance(array, _BoundedArray)
+            or self.target_node is None
+            or isinstance(subscript, Literal)
+        ):
+            return subscript
+
+        return self.stored(
+            subscript, ScalarType.INTEGER, location, "fort_idx", self.pending
+        )
+
+    def make_section_elements(
+        self,
+        array: _Storage,
+        axes: Sequence[Expr | None],
+        varying_subscripts: Sequence[Expr],
+        location: SourceLocation,
+    ) -> list[Expr]:
+        """
+        Make the elements of a section from the subscripts of its axes.
+
+        `axes` holds the subscript of each fixed axis, and None for the varying
+        axis, whose subscripts are `varying_subscripts`.
+        For `a(i, 1:3)`: `axes` is `i` and None, `varying_subscripts` is `1`,
+        `1 + 1` and `1 + 2`, and the elements are `a(i, 1)`, `a(i, 1 + 1)`
+        and `a(i, 1 + 2)`.
+
+        An element of an array of assumed shape is an IR array access.
+        An element of a private array or a constant array is its scalar
+        variable or its value, so every subscript must be a constant.
+        """
         elements: list[Expr] = []
-        for coordinate in coordinates:
+        for varying_subscript in varying_subscripts:
             indices = tuple(
-                coordinate if axis == vector_axis else value
-                for axis, value in enumerate(axes)
+                varying_subscript if subscript is None else subscript
+                for subscript in axes
             )
-            if bounded:
+            if isinstance(array, _BoundedArray):
                 constants = tuple(
                     self.constant_subscript(index, location)
                     for index in indices
@@ -3084,7 +3186,7 @@ class _Lowerer:
                 elements.append(array.value(constants, location))
             else:
                 elements.append(ArrayAccess(array, indices))
-        return self.fixed_vector(array.dtype, elements, location)
+        return elements
 
     def array_constructor(
         self,
@@ -3667,7 +3769,7 @@ class _Lowerer:
             return integer_of(self.active_kinds.integer(node, location))
         symbol = self.lookup(node, bindings, location)
         if isinstance(symbol, _BoundedArray) or symbol.rank:
-            return self.vector_section(
+            return self.lower_array_section(
                 symbol, (None,) * symbol.rank, bindings, location
             )
         if symbol in self.unrolled_values:
@@ -3738,7 +3840,9 @@ class _Lowerer:
                 f"array access rank mismatch for {symbol.name}", location
             )
         if any(kind_of(index) == "Subscript_Triplet" for index in subscripts):
-            return self.vector_section(symbol, subscripts, bindings, location)
+            return self.lower_array_section(
+                symbol, subscripts, bindings, location
+            )
         values = tuple(
             self.lower_expression(index, bindings, location)
             for index in subscripts
