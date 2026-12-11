@@ -310,12 +310,21 @@ class _Frame:
     """A routine being inlined, as one place of its body sees it."""
 
     routine: _Routine
-    # What its names stand for and their declarations, the host's among them for an internal procedure.
+
+    # What its names stand for and their declarations.
+    # For an internal procedure, these include its host's.
     bindings: dict[str, _Storage]
     declarations: dict[str, _Declaration]
-    # The routines it is inlined into, itself last, and the calls that lead to it.
+    # The routines it is inlined into, itself last, such as "m::entry".
+    # Used to reject recursion and to limit how deep calls nest.
     ancestors: tuple[str, ...]
-    provenance: tuple[str, ...]
+
+    # The calls that lead to it, the entry's call first.
+    # For example "entry at m.f90:10 -> outer", "outer at m.f90:20 -> inner".
+    # Empty for the entry.
+    # Error messages name these calls.
+    inlined_through_chain: tuple[str, ...]
+
     # The iterators of the loops around the place.
     active_iterators: frozenset[Symbol]
 
@@ -346,8 +355,8 @@ class _Call:
     # The caller's frame at the call, and where the call stands.
     frame: _Frame
     location: SourceLocation
-    # The calls that lead into the callee.
-    provenance: tuple[str, ...]
+    # The calls that lead into the callee, this call last.
+    inlined_through_chain: tuple[str, ...]
     # The declarations of the callee's names.
     formals: dict[str, _Declaration]
     # What each dummy stands for in the callee, and the statements that run before the callee's.
@@ -542,7 +551,7 @@ class _Lowerer:
                 self.register_routine(child, module, key)
 
     def resolve_routine(
-        self, key: tuple[str, str], provenance: tuple[str, ...] = ()
+        self, key: tuple[str, str], inlined_through_chain: tuple[str, ...] = ()
     ) -> _Routine:
         if key not in self.routines:
             module, node = self.routine_nodes[key]
@@ -552,7 +561,7 @@ class _Lowerer:
                 location = error.location
                 if location is not None:
                     location = SourceLocation(
-                        location.path, location.line, provenance
+                        location.path, location.line, inlined_through_chain
                     )
                 raise CompilationError(error.message, location) from error
         return self.routines[key]
@@ -1028,7 +1037,7 @@ class _Lowerer:
         routine: _Routine,
         parameters: Mapping[str, _Storage],
         ancestors: tuple[str, ...],
-        provenance: tuple[str, ...],
+        inlined_through_chain: tuple[str, ...],
         active_iterators: frozenset[Symbol],
     ) -> Block:
         key = "::".join(routine.key)
@@ -1077,7 +1086,7 @@ class _Lowerer:
             bindings,
             declarations,
             (*ancestors, key),
-            provenance,
+            inlined_through_chain,
             active_iterators,
         )
         self.active_frames.append(frame)
@@ -1217,7 +1226,7 @@ class _Lowerer:
             kind = kind_of(node)
             if kind in {"Comment", "Continue_Stmt"}:
                 continue
-            location = self.location(node, frame.provenance)
+            location = self.location(node, frame.inlined_through_chain)
             if kind == "Assignment_Stmt":
                 statements.extend(self.assignment(node, frame, location))
             elif kind == "If_Stmt":
@@ -1360,7 +1369,7 @@ class _Lowerer:
             if kind_of(header) == "Else_Stmt":
                 else_body = branch_body
                 continue
-            branch_location = self.location(header, frame.provenance)
+            branch_location = self.location(header, frame.inlined_through_chain)
             value, prelude = self.evaluated(
                 header.items[0], frame.bindings, branch_location
             )
@@ -1381,7 +1390,7 @@ class _Lowerer:
             child for child in node.content if kind_of(child) != "Comment"
         ]
         header = loop_nodes[0]
-        location = self.location(header, frame.provenance)
+        location = self.location(header, frame.inlined_through_chain)
         control = header.items[1]
         if (
             control is None
@@ -1569,7 +1578,7 @@ class _Lowerer:
     def call_target(
         self, name: str, routine: _Routine, location: SourceLocation
     ) -> _Routine:
-        provenance = (
+        inlined_through_chain = (
             *location.call_stack,
             f"{routine.name} at {self.path}:{location.line} -> {name}",
         )
@@ -1578,7 +1587,7 @@ class _Lowerer:
             raise CompilationError(
                 f"call to unknown or external kernel {name}", location
             )
-        return self.resolve_routine(key, provenance)
+        return self.resolve_routine(key, inlined_through_chain)
 
     def call(
         self,
@@ -1603,15 +1612,15 @@ class _Lowerer:
                 f"PURE procedure cannot call non-pure helper {callee.name}",
                 location,
             )
-        provenance = (
-            *frame.provenance,
+        inlined_through_chain = (
+            *frame.inlined_through_chain,
             f"{frame.routine.name} at {self.path}:{location.line} -> {callee.name}",
         )
         call = _Call(
             callee,
             frame,
             location,
-            provenance,
+            inlined_through_chain,
             {
                 declaration.name: declaration
                 for declaration in callee.declarations
@@ -1640,7 +1649,7 @@ class _Lowerer:
                 callee,
                 call.actuals,
                 frame.ancestors,
-                provenance,
+                inlined_through_chain,
                 frame.active_iterators,
             )
         finally:
@@ -1718,7 +1727,9 @@ class _Lowerer:
             origin = expected.location
             raise CompilationError(
                 "writable scalar helper arguments require a PURE numerical closure",
-                SourceLocation(origin.path, origin.line, call.provenance),
+                SourceLocation(
+                    origin.path, origin.line, call.inlined_through_chain
+                ),
             )
         name = (
             str(actual_node).lower() if kind_of(actual_node) == "Name" else None
@@ -3087,6 +3098,11 @@ class _Lowerer:
 
     def function_call(self, node: Base, location: SourceLocation) -> _Value:
         """The result of a function of the source, whose statements run before the expression's."""
+        # The active iterators of this frame do not include the loops opened
+        # since its routine was inlined.
+        # A CALL statement in the same place sees those too.
+        # This difference is kept on purpose: removing it could change which
+        # calls are accepted.
         frame = self.active_frames[-1]
         callee = self.call_target(str(node.items[0]), frame.routine, location)
         if callee.result is None:
