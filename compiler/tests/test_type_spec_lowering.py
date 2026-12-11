@@ -49,7 +49,7 @@ INTEGER, LOGICAL, REAL32, REAL = (
     ScalarType.REAL,
 )
 
-# Raised by `declaration`.
+# Raised by `read_declaration`.
 NOT_A_DECLARATION_TYPE = Rejected(
     "only default INTEGER, LOGICAL, and REAL kinds 4 and 8 are supported"
 )
