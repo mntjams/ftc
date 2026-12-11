@@ -182,6 +182,22 @@ class _Declaration:
 
 
 @dataclass(frozen=True)
+class _RoutinePrefix:
+    """
+    The prefix of a routine header, the words before SUBROUTINE or FUNCTION.
+
+    For `pure real(8) function twice(x)`: pure, with the result type spec
+    `real(8)`.
+    """
+
+    pure: bool
+
+    # The type spec of a function's result, such as `real(8)`.
+    # None when the prefix has no type spec, as in a subroutine.
+    result_type: Base | None
+
+
+@dataclass(frozen=True)
 class _Routine:
     name: str
     module: str
@@ -665,7 +681,7 @@ class _Lowerer:
         if key not in self.routines:
             module, node = self.routine_nodes[key]
             try:
-                self.routines[key] = self.routine(node, module, key)
+                self.routines[key] = self.read_routine(node, module, key)
             except CompilationError as error:
                 location = error.location
                 if location is not None:
@@ -675,45 +691,29 @@ class _Lowerer:
                 raise CompilationError(error.message, location) from error
         return self.routines[key]
 
-    def routine(
+    def read_routine(
         self, node: Base, module: str, key: tuple[str, str]
     ) -> _Routine:
+        """
+        Read a subroutine or function: its header, its declarations and its
+        statements.
+
+        For
+
+            pure real(8) function twice(x)
+                real(8), intent(in) :: x
+                twice = 2 * x
+            end function twice
+
+        a pure Routine with the dummy argument `x`, the result `twice`, the
+        declarations of `x` and `twice`, and one statement.
+        """
         statement = _heading(node)
-        prefix, name, argument_list, suffix = statement.items
-        function = kind_of(statement) == "Function_Stmt"
-        result_name = None
-        if function:
-            result_name = (
-                str(suffix.items[0]).lower()
-                if suffix is not None and suffix.items[0]
-                else str(name).lower()
-            )
-            if suffix is not None and suffix.items[1] is not None:
-                raise self.error(
-                    "BIND function suffixes are unsupported", statement
-                )
-        elif suffix is not None:
-            raise self.error(
-                "BIND and other subroutine suffixes are unsupported", statement
-            )
-        result_type = next(
-            (
-                value
-                for value in getattr(prefix, "items", ())
-                if kind_of(value) == "Intrinsic_Type_Spec"
-            ),
-            None,
-        )
-        # An ELEMENTAL procedure is PURE; a nest calls it with scalars, element by element.
-        words = {
-            str(value).upper()
-            for value in getattr(prefix, "items", ())
-            if value is not result_type
-        }
-        if words - {"PURE", "RECURSIVE", "ELEMENTAL"}:
-            raise self.error(
-                f"unsupported subroutine prefix {prefix}", statement
-            )
+        _, name, argument_list, _ = statement.items
+
+        result_name = self.find_result_name(statement)
+        prefix = self.read_prefix(statement)
+
         arguments = (
             tuple(str(value).lower() for value in argument_list.items)
             if argument_list is not None
@@ -721,8 +721,10 @@ class _Lowerer:
         )
         if len(set(arguments)) != len(arguments):
             raise self.error("duplicate dummy argument names", statement)
-        declarations: list[_Declaration] = []
-        execution: tuple[Base, ...] = ()
+
+        # The kind constants that the declarations can use, such as `knd` in
+        # `real(knd)`: the routine's own, then those of its parent routine or
+        # of its module.
         specification = part_of(node, "Specification_Part")
         parent = self.parents[key]
         parent_kinds = (
@@ -731,6 +733,9 @@ class _Lowerer:
             else self.module_kinds[module.lower()]
         )
         kinds = KindScope(specification, parent_kinds)
+
+        declarations: list[_Declaration] = []
+        execution: tuple[Base, ...] = ()
         for child in node.content:
             kind = kind_of(child)
             if kind == "Specification_Part":
@@ -750,6 +755,7 @@ class _Lowerer:
                 raise self.error(
                     f"unsupported subroutine construct {kind}", child
                 )
+
         names = [declaration.name for declaration in declarations]
         if len(set(names)) != len(names):
             raise self.error("duplicate declarations", statement)
@@ -759,25 +765,14 @@ class _Lowerer:
                 f"dummy arguments require explicit declarations: {', '.join(sorted(undeclared))}",
                 statement,
             )
+
         if result_name is not None and result_name not in names:
-            if result_type is None:
-                raise self.error(
-                    "function result requires an explicit scalar declaration",
-                    statement,
-                )
-            dtype = scalar_type(result_type, kinds, self.location(statement))
-            if dtype is None:
-                raise self.error("unsupported function result type", statement)
             declarations.append(
-                _Declaration(
-                    result_name,
-                    dtype,
-                    0,
-                    None,
-                    self.location(statement),
-                    result_name,
+                self.build_result_declaration(
+                    result_name, prefix.result_type, kinds, statement
                 )
             )
+
         return _Routine(
             str(name),
             module,
@@ -789,7 +784,104 @@ class _Lowerer:
             key,
             parent,
             result_name,
-            bool(words & {"PURE", "ELEMENTAL"}),
+            prefix.pure,
+        )
+
+    def find_result_name(self, statement: Base) -> str | None:
+        """
+        Find the name of a function's result in its header statement.
+
+        For `function twice(x) result(y)`: `y`.
+        For `function twice(x)`: `twice`.
+        For a subroutine, which has no result: None.
+
+        Any suffix of a subroutine is rejected, and so is a BIND suffix of a
+        function, such as `bind(c)` in `function twice(x) result(y) bind(c)`.
+        A function with `bind(c)` and no RESULT crashes instead (#19).
+        """
+        _, name, _, suffix = statement.items
+        if kind_of(statement) != "Function_Stmt":
+            if suffix is not None:
+                raise self.error(
+                    "BIND and other subroutine suffixes are unsupported",
+                    statement,
+                )
+            return None
+
+        if suffix is not None and suffix.items[1] is not None:
+            raise self.error(
+                "BIND function suffixes are unsupported", statement
+            )
+
+        if suffix is not None and suffix.items[0]:
+            return str(suffix.items[0]).lower()
+        return str(name).lower()
+
+    def read_prefix(self, statement: Base) -> _RoutinePrefix:
+        """
+        Read the prefix of a routine header into a `_RoutinePrefix`.
+
+        The prefix may hold PURE, RECURSIVE, ELEMENTAL and the intrinsic type
+        spec of a function's result.
+        Anything else is rejected.
+        """
+        prefix = statement.items[0]
+        result_type = next(
+            (
+                value
+                for value in getattr(prefix, "items", ())
+                if kind_of(value) == "Intrinsic_Type_Spec"
+            ),
+            None,
+        )
+
+        words = {
+            str(value).upper()
+            for value in getattr(prefix, "items", ())
+            if value is not result_type
+        }
+        if words - {"PURE", "RECURSIVE", "ELEMENTAL"}:
+            raise self.error(
+                f"unsupported subroutine prefix {prefix}", statement
+            )
+
+        # An ELEMENTAL procedure is PURE.
+        # A loop nest calls it with scalars, element by element.
+        return _RoutinePrefix(
+            pure=bool(words & {"PURE", "ELEMENTAL"}),
+            result_type=result_type,
+        )
+
+    def build_result_declaration(
+        self,
+        result_name: str,
+        result_type: Base | None,
+        kinds: KindScope,
+        statement: Base,
+    ) -> _Declaration:
+        """
+        Build the declaration of a function's result from the type spec in its
+        header, for a result that the function's body does not declare.
+
+        For `pure real(8) function twice(x)`: a REAL scalar `twice`.
+        """
+        if result_type is None:
+            raise self.error(
+                "function result requires an explicit scalar declaration",
+                statement,
+            )
+
+        dtype = scalar_type(result_type, kinds, self.location(statement))
+        if dtype is None:
+            raise self.error("unsupported function result type", statement)
+
+        return _Declaration(
+            result_name,
+            dtype,
+            0,
+            None,
+            self.location(statement),
+            result_name,
         )
 
     def specification(
