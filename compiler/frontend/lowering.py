@@ -1873,22 +1873,29 @@ class _Lowerer:
 
         # Inside the body, the iterator is active, so the body cannot change it.
         body_frame = frame.within(iterator)
-        if _indexes_bounded(
-            body_nodes, str(iterator_node).lower(), frame.bindings
-        ):
-            values = self.list_iterator_values(
-                lower, upper, step, frame, location
-            )
-            statements.extend(
-                self.lower_unrolled_loop(
-                    iterator, values, body_nodes, body_frame, location
+
+        # A function reference in the body takes the last frame of
+        # `active_frames`, so that frame must also have the iterator.
+        self.active_frames.append(body_frame)
+        try:
+            if _indexes_bounded(
+                body_nodes, str(iterator_node).lower(), frame.bindings
+            ):
+                values = self.list_iterator_values(
+                    lower, upper, step, frame, location
                 )
-            )
-        else:
-            body = self.lower_statements(body_nodes, body_frame)
-            statements.append(
-                Loop(iterator, lower, upper, body, location, step)
-            )
+                statements.extend(
+                    self.lower_unrolled_loop(
+                        iterator, values, body_nodes, body_frame, location
+                    )
+                )
+            else:
+                body = self.lower_statements(body_nodes, body_frame)
+                statements.append(
+                    Loop(iterator, lower, upper, body, location, step)
+                )
+        finally:
+            self.active_frames.pop()
         return statements
 
     def resolve_iterator(
@@ -4074,11 +4081,6 @@ class _Lowerer:
         The value is the result variable of `f`, or a fixed vector of its
         elements if it is an array.
         """
-        # The active iterators of this frame do not include the loops opened
-        # since its routine was inlined.
-        # A CALL statement in the same place sees those too.
-        # This difference is kept on purpose: removing it could change which
-        # calls are accepted.
         frame = self.active_frames[-1]
         callee = self.find_callee(str(node.items[0]), frame.routine, location)
         if callee.result is None:

@@ -2,6 +2,7 @@
 
 from dataclasses import FrozenInstanceError
 from pathlib import Path
+from textwrap import dedent
 
 import pytest
 
@@ -827,3 +828,55 @@ def test_inlined_single_line_actions_preserve_source_and_call_lines(
     assert location.call_stack == (
         f"entry at {path}:{source.index(call) + 1} -> helper",
     )
+
+
+@pytest.mark.parametrize(
+    "call", ["call sub(i, t)", "t = fun(i)"], ids=["subroutine", "function"]
+)
+def test_helper_called_in_a_loop_sees_its_counter(
+    tmp_path: Path, call: str
+) -> None:
+    # The `k` loop indexes the private array `w`, so it is written out once per
+    # iteration. Its bounds are `i - 1` and `i + 1`, which is allowed only if
+    # `i` is the counter of a loop around the call.
+    path = source_file(
+        tmp_path,
+        dedent(f"""\
+            ! kernel
+            subroutine entry(a, n)
+                integer, intent(in) :: n
+                real(knd), intent(inout) :: a(:)
+                real(knd) :: t
+                integer :: i
+                do i = 1, n
+                    {call}
+                    a(i) = t
+                end do
+            end subroutine entry
+            pure subroutine sub(p, r)
+                integer, intent(in) :: p
+                real(knd), intent(out) :: r
+                real(knd) :: w(3)
+                integer :: k
+                w = 1.0_knd
+                r = 0.0_knd
+                do k = p - 1, p + 1
+                    r = r + w(k - p + 2)
+                end do
+            end subroutine sub
+            pure function fun(p) result(r)
+                integer, intent(in) :: p
+                real(knd) :: r
+                real(knd) :: w(3)
+                integer :: k
+                w = 1.0_knd
+                r = 0.0_knd
+                do k = p - 1, p + 1
+                    r = r + w(k - p + 2)
+                end do
+            end function fun
+            """),
+    )
+    (loop,) = lower_file(path, "entry").body.statements
+    assert isinstance(loop, Loop)
+    assert not any(isinstance(item, Loop) for item in loop.body.statements)
