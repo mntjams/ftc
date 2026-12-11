@@ -1221,31 +1221,41 @@ class _Lowerer:
         return Reference(symbol)
 
     def block(self, nodes: Sequence[Base], frame: _Frame) -> Block:
+        """Lower a list of statements, each with the method for its kind."""
         statements: list[Statement] = []
         for node in nodes:
             kind = kind_of(node)
             if kind in {"Comment", "Continue_Stmt"}:
                 continue
+
             location = self.location(node, frame.inlined_through_chain)
+            lowered: Sequence[Statement]
             if kind == "Assignment_Stmt":
-                statements.extend(self.assignment(node, frame, location))
+                lowered = self.lower_assignment(node, frame, location)
             elif kind == "If_Stmt":
-                statements.extend(self.if_statement(node, frame, location))
+                lowered = self.lower_if_statement(node, frame, location)
             elif kind == "If_Construct":
-                statements.extend(self.if_construct(node, frame, location))
+                lowered = self.lower_if_construct(node, frame, location)
             elif kind == "Block_Nonlabel_Do_Construct":
-                statements.extend(self.do_construct(node, frame))
+                lowered = self.lower_do_loop(node, frame)
             elif kind == "Call_Stmt":
-                statements.extend(self.call_statement(node, frame, location))
+                lowered = self.lower_call_statement(node, frame, location)
             else:
                 raise CompilationError(
                     f"unsupported execution construct {kind}: {node}", location
                 )
+            statements.extend(lowered)
         return Block(tuple(statements))
 
-    def assignment(
+    def lower_assignment(
         self, node: Base, frame: _Frame, location: SourceLocation
     ) -> list[Statement]:
+        """
+        Lower an assignment, such as `a(i) = f(x)`.
+
+        Statements that compute the two sides come first, such as those of the
+        helper `f`.
+        """
         target_node, _, value_node = node.items
         self.target_node = id(target_node)
         try:
@@ -1336,9 +1346,10 @@ class _Lowerer:
             statements.append(Assignment(targets[0], value, location))
         return statements
 
-    def if_statement(
+    def lower_if_statement(
         self, node: Base, frame: _Frame, location: SourceLocation
     ) -> list[Statement]:
+        """Lower a one-line IF, such as `if (x > 0) y = x`."""
         value, prelude = self.evaluated(node.items[0], frame.bindings, location)
         then_body = self.block((node.items[1],), frame)
         condition = self.checked_scalar(
@@ -1346,7 +1357,7 @@ class _Lowerer:
         )
         return [*prelude, If(condition, then_body, Block(()), location)]
 
-    def if_construct(
+    def lower_if_construct(
         self, node: Base, frame: _Frame, location: SourceLocation
     ) -> tuple[Statement, ...]:
         """An IF construct as nested two-way branches: each ELSE IF is the ELSE of the branch before it."""
@@ -1385,7 +1396,13 @@ class _Lowerer:
             )
         return else_body.statements
 
-    def do_construct(self, node: Base, frame: _Frame) -> list[Statement]:
+    def lower_do_loop(self, node: Base, frame: _Frame) -> list[Statement]:
+        """
+        Lower a DO loop, such as `do i = 1, n`.
+
+        It becomes one `Loop`, or one copy of its body per iteration when it
+        indexes a private or constant array, see `lower_unrolled_loop`.
+        """
         loop_nodes = [
             child for child in node.content if kind_of(child) != "Comment"
         ]
@@ -1402,7 +1419,7 @@ class _Lowerer:
                 "only counted DO loops are supported", location
             )
         iterator_node, ranges = control.items[1]
-        iterator = self.loop_iterator(iterator_node, frame, location)
+        iterator = self.resolve_iterator(iterator_node, frame, location)
         statements: list[Statement] = []
         step: Expr | int = 1
         if len(ranges) == 3:
@@ -1433,14 +1450,14 @@ class _Lowerer:
         if _indexes_bounded(
             body_nodes, str(iterator_node).lower(), frame.bindings
         ):
-            return statements + self.unrolled_loop(
+            return statements + self.lower_unrolled_loop(
                 iterator, lower, upper, step, body_nodes, frame, location
             )
         body = self.block(body_nodes, frame.within(iterator))
         statements.append(Loop(iterator, lower, upper, body, location, step))
         return statements
 
-    def loop_iterator(
+    def resolve_iterator(
         self, node: Base, frame: _Frame, location: SourceLocation
     ) -> Symbol:
         """The variable of a DO loop, which the loops around it leave free."""
@@ -1467,7 +1484,7 @@ class _Lowerer:
             )
         return iterator
 
-    def unrolled_loop(
+    def lower_unrolled_loop(
         self,
         iterator: Symbol,
         lower: Expr,
@@ -1550,9 +1567,10 @@ class _Lowerer:
         )
         return statements
 
-    def call_statement(
+    def lower_call_statement(
         self, node: Base, frame: _Frame, location: SourceLocation
     ) -> tuple[Statement, ...]:
+        """Lower a CALL, such as `call bump(x)`, to the helper's statements."""
         name_node, argument_list = node.items
         if kind_of(name_node) != "Name":
             raise CompilationError(
