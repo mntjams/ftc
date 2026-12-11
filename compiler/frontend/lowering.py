@@ -11,7 +11,7 @@ from dataclasses import dataclass, field, replace
 from functools import partial, reduce
 from math import prod
 from pathlib import Path
-from typing import Any, ClassVar, TypeGuard
+from typing import Any, ClassVar, NamedTuple, TypeGuard
 
 from fparser.common.readfortran import FortranFileReader
 from fparser.two.Fortran2003 import Program
@@ -303,6 +303,16 @@ class _FixedVector:
 _Storage = Symbol | _PrivateArray | _ConstantArray
 # The value of an expression while it is lowered: a scalar, or a fixed vector of them.
 _Value = Expr | _FixedVector
+
+
+class _IteratorValues(NamedTuple):
+    """The values that the iterator of an unrolled loop takes."""
+
+    # One value per iteration, such as 1, 2 and 3 for `do k = 1, 3`.
+    iterations: list[int | Expr]
+
+    # The value the iterator has after the loop, such as 4 for `do k = 1, 3`.
+    after_loop: int | Expr
 
 
 @dataclass(frozen=True)
@@ -1486,8 +1496,11 @@ class _Lowerer:
         loop_nodes = [
             child for child in node.content if kind_of(child) != "Comment"
         ]
-        header = loop_nodes[0]
+        # The lines `do i = 1, n` and `end do` are not part of the body.
+        header, body_nodes = loop_nodes[0], tuple(loop_nodes[1:-1])
         location = self.location(header, frame.inlined_through_chain)
+
+        # Reject the other forms of DO, such as `do while (x > 0)`.
         control = header.items[1]
         if (
             control is None
@@ -1498,21 +1511,17 @@ class _Lowerer:
             raise CompilationError(
                 "only counted DO loops are supported", location
             )
+
+        # For `do i = 1, n, 2`, the ranges are `1`, `n` and `2`.
         iterator_node, ranges = control.items[1]
         iterator = self.resolve_iterator(iterator_node, frame, location)
+
         statements: list[Statement] = []
         step: Expr | int = 1
         if len(ranges) == 3:
-            value, prelude = self.evaluated(ranges[2], frame.bindings, location)
+            step, prelude = self.lower_loop_step(ranges[2], frame, location)
             statements.extend(prelude)
-            step = self.checked_scalar(
-                value,
-                ScalarType.INTEGER,
-                "loop strides must be INTEGER expressions",
-                location,
-            )
-            if constant_integer(step, location) == 0:
-                raise CompilationError("loop stride must not be zero", location)
+
         lower, prelude = self.evaluated(ranges[0], frame.bindings, location)
         statements.extend(prelude)
         upper, prelude = self.evaluated(ranges[1], frame.bindings, location)
@@ -1526,21 +1535,38 @@ class _Lowerer:
             )
             for value in (lower, upper)
         )
-        body_nodes = tuple(loop_nodes[1:-1])
+
+        # Inside the body, the iterator is active, so the body cannot change it.
+        body_frame = frame.within(iterator)
         if _indexes_bounded(
             body_nodes, str(iterator_node).lower(), frame.bindings
         ):
-            return statements + self.lower_unrolled_loop(
-                iterator, lower, upper, step, body_nodes, frame, location
+            values = self.list_iterator_values(
+                lower, upper, step, frame, location
             )
-        body = self.block(body_nodes, frame.within(iterator))
-        statements.append(Loop(iterator, lower, upper, body, location, step))
+            statements.extend(
+                self.lower_unrolled_loop(
+                    iterator, values, body_nodes, body_frame, location
+                )
+            )
+        else:
+            body = self.block(body_nodes, body_frame)
+            statements.append(
+                Loop(iterator, lower, upper, body, location, step)
+            )
         return statements
 
     def resolve_iterator(
         self, node: Base, frame: _Frame, location: SourceLocation
     ) -> Symbol:
-        """The variable of a DO loop, which the loops around it leave free."""
+        """
+        Find the variable that a DO loop counts with.
+
+        For `do i = 1, n`, it is `i`.
+
+        It must be an INTEGER scalar that the routine may change and that no
+        loop around this one counts with.
+        """
         iterator = self.lookup(node, frame.bindings, location)
         if (
             isinstance(iterator, _BoundedArray)
@@ -1550,6 +1576,7 @@ class _Lowerer:
             raise CompilationError(
                 "loop iterators must be INTEGER scalars", location
             )
+
         if (
             iterator.intent == "in"
             or frame.declarations[str(node).lower()].intent == "in"
@@ -1558,91 +1585,152 @@ class _Lowerer:
                 "loop iterators must be writable local INTEGER scalars",
                 location,
             )
+
         if iterator in frame.active_iterators:
             raise CompilationError(
                 "nested loops cannot reuse an active iterator", location
             )
         return iterator
 
-    def lower_unrolled_loop(
+    def lower_loop_step(
+        self, step_node: Base, frame: _Frame, location: SourceLocation
+    ) -> tuple[Expr, tuple[Statement, ...]]:
+        """
+        Lower the step of a DO loop, such as `2` in `do i = 1, n, 2`.
+
+        Also returns the statements that compute the step, which come before the
+        loop.
+        """
+        value, prelude = self.evaluated(step_node, frame.bindings, location)
+        step = self.checked_scalar(
+            value,
+            ScalarType.INTEGER,
+            "loop strides must be INTEGER expressions",
+            location,
+        )
+        if constant_integer(step, location) == 0:
+            raise CompilationError("loop stride must not be zero", location)
+        return step, prelude
+
+    def list_iterator_values(
         self,
-        iterator: Symbol,
         lower: Expr,
         upper: Expr,
         step: Expr | int,
-        body_nodes: tuple[Base, ...],
         frame: _Frame,
         location: SourceLocation,
-    ) -> list[Statement]:
-        """The iterations of a loop whose variable is a subscript of a fixed array, written out one by one.
-
-        ``step`` is 1 where the DO statement writes none.
+    ) -> _IteratorValues:
         """
-        start, stop = (
-            constant_integer(lower, location),
-            constant_integer(upper, location),
-        )
+        List the values that the iterator of an unrolled loop takes.
+
+        For `do k = 1, 3`: 1, 2 and 3, and 4 after the loop.
+
+        For `do ii = i - 1, i + 1` inside a loop over `i`:
+        `i - 1`, `i - 1 + 1` and `i - 1 + 2`, and `i - 1 + 3` after the loop.
+
+        The iterations count towards the limit on all unrolled iterations of
+        the entry. `step` is 1 where the DO statement writes none. `frame` is
+        the one outside the loop.
+        """
+        start = constant_integer(lower, location)
+        stop = constant_integer(upper, location)
         stride = (
             step if isinstance(step, int) else constant_integer(step, location)
         )
-        around = False
+
+        # The bounds of a loop such as `do ii = i - 1, i + 1` are not constants,
+        # but the number of its iterations is, because `i` is in both bounds.
+        # Then `start` and `stop` are the distances from `i`: -1 and 1.
+        is_relative = False
         if (start is None or stop is None) and stride:
-            # A loop around a point of the loops it stands in, such as ``do ii = i-3, i+3``, has as
-            # many iterations wherever the point is: its variable is the lower bound and a constant.
-            point, first = self.integer_affine(lower, location)
-            other, last = self.integer_affine(upper, location)
+            lower_terms, lower_offset = self.integer_affine(lower, location)
+            upper_terms, upper_offset = self.integer_affine(upper, location)
             if (
-                point
-                and point == other
+                lower_terms
+                and lower_terms == upper_terms
                 and all(
                     isinstance(term, Reference)
                     and term.symbol in frame.active_iterators
-                    for term in point
+                    for term in lower_terms
                 )
             ):
-                around, start, stop = True, first, last
+                is_relative = True
+                start, stop = lower_offset, upper_offset
+
         if start is None or stop is None or stride is None:
             raise CompilationError(
                 "private array indexing loops require bounded constant ranges",
                 location,
             )
+
         trip_count = max(0, (stop - start) // stride + 1)
         if self.unrolled_iterations + trip_count > SCALARIZED_ELEMENTS:
             raise CompilationError(
                 f"private array indexing loop exceeds the {SCALARIZED_ELEMENTS}-iteration unrolling budget",
                 location,
             )
+
         self.unrolled_iterations += trip_count
+
+        # Raises an error when the value after the loop does not fit an INTEGER.
+        # For `do ii = i - 1, i + 1`, it checks only the distance from `i`.
         integer_literal(str(start + trip_count * stride), location)
 
-        def reached(
-            ordinal: int, start: int = start, stride: int = stride
-        ) -> int | Expr:
-            if not around:
-                return start + ordinal * stride
-            return (
-                Binary("+", lower, integer_of(ordinal * stride))
-                if ordinal
-                else lower
-            )
+        values: list[int | Expr] = []
+        for ordinal in range(trip_count + 1):
+            distance = ordinal * stride
+            if not is_relative:
+                values.append(start + distance)
+            elif ordinal == 0:
+                values.append(lower)
+            else:
+                values.append(Binary("+", lower, integer_of(distance)))
+        return _IteratorValues(iterations=values[:-1], after_loop=values[-1])
 
+    def lower_unrolled_loop(
+        self,
+        iterator: Symbol,
+        values: _IteratorValues,
+        body_nodes: Sequence[Base],
+        body_frame: _Frame,
+        location: SourceLocation,
+    ) -> list[Statement]:
+        """
+        Write out a loop that indexes a private or constant array.
+
+        The body is written once per iteration.
+
+        For a private array `w`, whose element `w(1)` is the scalar `w_0`:
+
+            do k = 1, 2
+                w(k) = a(k)
+            end do
+
+        becomes:
+
+            k = 1
+            w_0 = a(1)
+            k = 2
+            w_1 = a(2)
+            k = 3
+        """
         statements: list[Statement] = []
-        old_values = dict(self.unrolled_values)
+        previous_values = dict(self.unrolled_values)
         try:
-            for ordinal in range(trip_count):
-                value = reached(ordinal)
+            for value in values.iterations:
                 statements.append(
                     Assignment(Reference(iterator), _written(value), location)
                 )
+
+                # While the body is lowered, the iterator stands for `value`.
                 self.unrolled_values[iterator] = value
-                statements.extend(
-                    self.block(body_nodes, frame.within(iterator)).statements
-                )
+                statements.extend(self.block(body_nodes, body_frame).statements)
         finally:
-            self.unrolled_values = old_values
+            self.unrolled_values = previous_values
+
         statements.append(
             Assignment(
-                Reference(iterator), _written(reached(trip_count)), location
+                Reference(iterator), _written(values.after_loop), location
             )
         )
         return statements
