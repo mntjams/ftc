@@ -567,6 +567,12 @@ class _Lowerer:
     def get_routine(
         self, key: tuple[str, str], inlined_through_chain: tuple[str, ...] = ()
     ) -> _Routine:
+        """
+        Get the routine with a routine key, such as `(flow, scale)`.
+
+        Its declarations are read the first time.
+        An error in them names the calls in `inlined_through_chain`.
+        """
         if key not in self.routines:
             module, node = self.routine_nodes[key]
             try:
@@ -1834,6 +1840,16 @@ class _Lowerer:
     def find_callee_key(
         self, name: str, routine: _Routine
     ) -> tuple[str, str] | None:
+        """
+        Find the routine key of the routine that `routine` calls by `name`.
+
+        For `call scale(x)` in the routine `outer` of the module `flow`, it is
+        `(flow, outer::scale)` if `scale` is written inside `outer`, and
+        `(flow, scale)` if it is written directly in the module.
+
+        It is `None` if `routine` can call no routine of the module by that
+        name.
+        """
         scope: tuple[str, str] | None = routine.key
         while scope is not None:
             key = (routine.module.lower(), scope[1] + "::" + name.lower())
@@ -1846,6 +1862,11 @@ class _Lowerer:
     def find_callee(
         self, name: str, routine: _Routine, location: SourceLocation
     ) -> _Routine:
+        """
+        Find the routine that `routine` calls by `name` at `location`.
+
+        Raises an error if it can call no routine of the module by that name.
+        """
         inlined_through_chain = (
             *location.call_stack,
             f"{routine.name} at {self.path}:{location.line} -> {name}",
@@ -1864,7 +1885,21 @@ class _Lowerer:
         frame: _Frame,
         location: SourceLocation,
     ) -> tuple[Block, _Storage | None]:
-        """Inline a source-backed call after binding its actual storage."""
+        """
+        Replace one call with the statements of the helper `callee`.
+
+        The block holds the statements that prepare the arguments, then the
+        helper's statements, then the Copy-back assignments.
+        For `call bump(a(i))`, where `bump` has the INTENT(INOUT) dummy
+        argument `x`:
+
+            x = a(i)
+            x = x + 1
+            a(i) = x
+
+        Also returns the storage of the result, which is `None` for a
+        subroutine.
+        """
         # Inlining a routine into itself would never end.
         if "::".join(callee.key) in frame.ancestors:
             raise CompilationError(
@@ -3385,7 +3420,15 @@ class _Lowerer:
     def lower_function_reference(
         self, node: Base, location: SourceLocation
     ) -> _Value:
-        """The result of a function of the source, whose statements run before the expression's."""
+        """
+        Lower a function reference, such as `f(x)` in `y = f(x) + 1`.
+
+        The statements of `f` go to `pending`, so they come before the statement
+        that contains the reference.
+
+        The value is the result variable of `f`, or a fixed vector of its
+        elements if it is an array.
+        """
         # The active iterators of this frame do not include the loops opened
         # since its routine was inlined.
         # A CALL statement in the same place sees those too.
