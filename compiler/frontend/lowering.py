@@ -363,27 +363,57 @@ class _Declared:
 
 @dataclass
 class _Call:
-    """A call being inlined, and what its actual arguments are associated with so far."""
+    """
+    A call to a helper being inlined, and what binding its arguments produces.
+
+    The examples are for `call scale(w, a(i))`, where `w` is a private array
+    and the helper is:
+
+        pure subroutine scale(v, x)
+            real(8), intent(inout) :: v(2)
+            real(8), intent(inout) :: x
+            x = x * v(1)
+        end subroutine scale
+    """
 
     callee: _Routine
+
     # The caller's frame at the call, and where the call stands.
     frame: _Frame
     location: SourceLocation
+
     # The calls that lead into the callee, this call last.
     inlined_through_chain: tuple[str, ...]
-    # The declarations of the callee's names.
+
+    # The declarations of the callee's names, its dummy arguments among them.
     dummy_declarations: dict[str, _Declaration]
-    # What each dummy stands for in the callee, and the statements that run before the callee's.
+
+    # The storage that each dummy argument stands for, by its name.
+    # Here `v` is `w` itself, and `x` is a new scalar copy of `a(i)`.
+    # The result variable of a function helper is added too.
     actuals: dict[str, _Storage] = field(default_factory=lambda: {})
+
+    # Statements that go before the helper's statements.
+    # Here `x = a(i)`, which gives the copy its value.
     prelude: list[Statement] = field(default_factory=lambda: [])
-    # The symbols behind each argument, in the order of the arguments, and those the callee may define.
+
+    # The scalar storage of each argument, one set per argument, in order.
+    # Here the elements of `w`, then the copy `x`.
     storage: list[set[Symbol]] = field(default_factory=lambda: [])
+
+    # The storage the helper may change.
+    # Here the elements of `w` and the copy `x`.
     writable: set[Symbol] = field(default_factory=lambda: set())
-    # The array elements passed for dummies the callee may change, each with the copy the callee works on.
+
+    # Each element passed by Copy-back, with its copy.
+    # Here `a(i)` with `x`: after the helper's statements, `a(i) = x`.
     copy_backs: list[tuple[ArrayAccess, Symbol]] = field(
         default_factory=lambda: []
     )
-    # Elements of private arrays that the callee may not change.
+
+    # Elements of private arrays that the helper may not change.
+    # They are passed to a dummy argument without INTENT from a variable that
+    # the caller may not change.
     read_only: set[Symbol] = field(default_factory=lambda: set())
 
     def mismatch(
@@ -2014,7 +2044,16 @@ class _Lowerer:
     def order_actual_arguments(
         callee: _Routine, argument_list: Base | None, location: SourceLocation
     ) -> tuple[Base, ...]:
-        """The actual arguments of a call in the order of the callee's dummies, each of which has one."""
+        """
+        Order the actual arguments of a call by the helper's header.
+
+        Each takes the place of its dummy argument.
+        For the helper `subroutine scale(v, x)`, both `call scale(w, x=a(i))`
+        and `call scale(x=a(i), v=w)` give `w` and `a(i)`.
+
+        Keyword arguments must come after the positional ones, and every dummy
+        argument must get exactly one actual argument.
+        """
         actual_nodes = getattr(argument_list, "items", ())
         keywords = [
             keyword
@@ -2058,7 +2097,21 @@ class _Lowerer:
     def bind_argument(
         self, call: _Call, dummy_name: str, actual_node: Base
     ) -> None:
-        """Give one dummy of a call what it stands for in the callee: the actual's storage, or a copy of its value."""
+        """
+        Bind one dummy argument of the helper to its actual argument.
+
+        `actual_node` is the actual argument as written.
+        The kind of the actual argument decides which method binds it:
+        - `bind_private_array_copy`: an array expression, such as
+          `(/ x, y /)`, for an INTENT(IN) dummy array of constant bounds, or
+          an array section for one that a PURE helper may change
+        - `fit_array_to_dummy`: an array passed whole, such as `w`
+        - `bind_copy_back`: an array element, such as `a(i)`, for a scalar
+          dummy argument that a PURE helper may change
+        - `bind_value`: any other expression, such as `a(i) + 1`, for a scalar
+          dummy argument
+        A scalar variable passed whole is bound to itself.
+        """
         callee, location, bindings = (
             call.callee,
             call.location,
@@ -2162,11 +2215,22 @@ class _Lowerer:
     def bind_private_array_copy(
         self, call: _Call, dummy_name: str, actual_node: Base, section: bool
     ) -> _PrivateArray:
-        """An array of a fixed dummy's shape that holds the values of an expression, such as an array constructor.
+        """
+        Bind an array expression to a new private array.
 
-        With ``section`` the expression is a section of an array for a dummy the
-        helper may change: the helper works on a copy of its elements, each of
-        which goes back to its element after the call, like one element does.
+        The dummy argument is an array of constant bounds.
+        The values go into a new private array of the dummy's shape before the
+        helper's statements.
+        For `call show((/ x, 2 * x /))`, where `show` has the dummy argument
+        `v(2)`:
+
+            v_0 = x
+            v_1 = 2 * x
+
+        With `section`, the expression is an array section, such as `a(1:2)`,
+        for a dummy argument that the helper may change.
+        Then each element of the copy also goes back by Copy-back, as in
+        `bind_copy_back`.
         """
         location, dummy = call.location, call.dummy_declarations[dummy_name]
         value, prefix = self.evaluated(
@@ -2202,7 +2266,21 @@ class _Lowerer:
     def fit_array_to_dummy(
         call: _Call, dummy_name: str, actual: _Storage | None
     ) -> _Storage:
-        """The array an array dummy stands for, with the bounds the dummy gives it where it is a fixed one."""
+        """
+        Give a whole array the bounds of the dummy array it is passed to.
+
+        For a dummy array of constant bounds, such as `v(2)`, the actual
+        argument must be a private or constant array of the same extents.
+        It keeps its elements and takes the dummy's bounds: for `w(0:1)`, the
+        helper's `v(1)` is `w(0)`.
+
+        For an assumed-shape dummy array, such as `v(:)`, a private or constant
+        array takes the lower bound 1 on each axis, as Fortran gives it.
+        An assumed-shape array of the caller keeps its storage.
+
+        `actual` is `None` when the actual argument is not a variable, which
+        is an error.
+        """
         location, dummy = call.location, call.dummy_declarations[dummy_name]
         if actual is None or not actual.rank:
             if actual is not None:
@@ -2232,10 +2310,24 @@ class _Lowerer:
     def bind_copy_back(
         self, call: _Call, dummy_name: str, actual_node: Base
     ) -> Symbol:
-        """The copy of the array element passed for a scalar dummy that the helper may change.
+        """
+        Bind an array element by Copy-back.
 
-        The copy goes back to the element after the call. A conforming call
-        cannot reach the element by another way while the copy is changed.
+        The dummy argument is a scalar that a PURE helper may change.
+        The helper works on a new scalar copy.
+        After the helper's statements, the copy goes back to the element it
+        came from.
+        For `call bump(a(i))`, where `bump` has the INTENT(INOUT) dummy
+        argument `x`:
+
+            x = a(i)
+            x = x + 1
+            a(i) = x
+
+        The first line is only there for INTENT(INOUT), and the second is the
+        helper's statement.
+        A conforming call cannot reach the element by another way while the
+        copy is changed.
         """
         location, dummy = call.location, call.dummy_declarations[dummy_name]
         element, element_prelude = self.evaluated(
@@ -2259,7 +2351,14 @@ class _Lowerer:
     def bind_value(
         self, call: _Call, dummy_name: str, actual_node: Base
     ) -> Symbol:
-        """A scalar that holds the value of an expression passed for a scalar dummy."""
+        """
+        Bind the value of an expression to a scalar INTENT(IN) dummy argument.
+
+        The value goes into a new scalar before the helper's statements.
+        For `twice(a(i) + 1)`, where `twice` has the dummy argument `y`:
+
+            y = a(i) + 1
+        """
         location, dummy = call.location, call.dummy_declarations[dummy_name]
         if dummy.intent != "in":
             raise CompilationError(
@@ -2281,7 +2380,17 @@ class _Lowerer:
         return actual
 
     def create_function_result(self, call: _Call) -> _Storage:
-        """The scalar, or the fixed array, that holds the result of a function being inlined."""
+        """
+        Create the result variable of a function helper.
+
+        It is a new scalar, or a new private array for a result of constant
+        bounds.
+        For `y = twice(x)`, the helper's statements assign the new variable
+        `twice`, and `y = twice` comes after them.
+
+        A function helper must be PURE, and each of its dummy arguments
+        INTENT(IN).
+        """
         callee, location = call.callee, call.location
         if not callee.pure:
             raise CompilationError(
@@ -2308,7 +2417,33 @@ class _Lowerer:
         )
 
     def save_copy_back_subscripts(self, call: _Call) -> None:
-        """See that each copy of an array element goes back to the element the call was given."""
+        """
+        Save the subscripts that the call could change.
+
+        These are the subscripts of the elements passed by Copy-back.
+        Fortran passes the element itself, chosen once when the call starts.
+        So its copy must go back to that element, even if the helper changes
+        a variable in its subscripts.
+        A copy that goes back earlier can change such a variable too.
+        Such subscripts are saved before the helper's statements, and the copy
+        goes back to the element at the saved subscripts.
+        For `call swap(k(1), k(k(1)))`, where `swap` exchanges its INTENT(INOUT)
+        dummy arguments `p` and `q`:
+
+            p = k(1)
+            q = k(k(1))
+            idx = k(1)
+            t = p
+            p = q
+            q = t
+            k(1) = p
+            k(idx) = q
+
+        Without `idx`, `q` would go to `k(k(1))` after `k(1)` has changed.
+
+        Also rejects a call that passes the array of a Copy-back element in
+        another argument too, such as `call f(a(i), a)`.
+        """
         changing = call.writable | {
             element.symbol for element, _copy in call.copy_backs
         }
@@ -2345,11 +2480,22 @@ class _Lowerer:
                 )
 
     def check_outputs_defined(self, call: _Call, body: Block) -> None:
-        """Require that the inlined body defines every element of what the callee gives back.
+        """
+        Check that the helper's statements `body` define all of its outputs.
 
-        INTENT(OUT) kills prior definitions, including values from a previous
-        invocation/iteration. Complete private outputs see that scalarized
-        storage cannot accidentally keep an old element alive.
+        The outputs are the scalars and private arrays bound to INTENT(OUT)
+        dummy arguments, and the result of a function helper.
+        Each must be assigned on every path through `body`, before it is read.
+        Fortran makes an INTENT(OUT) dummy argument undefined when the call
+        starts, so its storage must not keep a value from before the call,
+        such as from an earlier iteration of a loop around it.
+        This rejects:
+
+            pure subroutine half(x, y)
+                real(8), intent(in) :: x
+                real(8), intent(out) :: y
+                if (x > 0) y = x / 2
+            end subroutine half
         """
         output_symbols: set[Symbol] = set()
         for dummy_name, actual in call.actuals.items():
