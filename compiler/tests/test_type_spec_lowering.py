@@ -91,12 +91,7 @@ TYPES = [
         NOT_A_CONSTRUCTOR_TYPE,
     ),
     Row("logical", LOGICAL, LOGICAL, NOT_A_CONSTRUCTOR_TYPE),
-    Row(
-        "logical(4)",
-        NOT_A_DECLARATION_TYPE,
-        NOT_A_RESULT_TYPE,
-        NOT_A_CONSTRUCTOR_TYPE,
-    ),
+    Row("logical(4)", LOGICAL, LOGICAL, NOT_A_CONSTRUCTOR_TYPE),
     Row("real", REAL32, REAL32, REAL32),
     Row("real(4)", REAL32, REAL32, REAL32),
     Row("real(8)", REAL, REAL, REAL),
