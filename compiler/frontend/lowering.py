@@ -563,6 +563,16 @@ def _assignable(
     )
 
 
+def _read_target_name(target_node: Base) -> str:
+    """
+    Read the name that an assignment's left side writes, such as `a` for
+    `a(i) = 0`.
+    """
+    return str(
+        target_node if kind_of(target_node) == "Name" else target_node.items[0]
+    ).lower()
+
+
 @dataclass(frozen=True)
 class ProcedureCandidate:
     """A module procedure and its frontend result, before dependence checks."""
@@ -1662,11 +1672,7 @@ class _Lowerer:
         `target_node` is the left side as written, such as `w(1:2)`, and
         `targets` are the variables and array elements it stands for.
         """
-        name = str(
-            target_node
-            if kind_of(target_node) == "Name"
-            else target_node.items[0]
-        ).lower()
+        name = _read_target_name(target_node)
         if frame.declarations[name].read_only or any(
             item.symbol.intent == "in" or item.symbol in self.read_only
             for item in targets
