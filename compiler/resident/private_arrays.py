@@ -50,6 +50,18 @@ stays the same while the loops run takes the condition outside them:
       end if                              end do
     end do                              end if
 
+The loops' dimensions stand after the array's own, as above, unless the loop
+fills the array from a section of another array, one element for one. A loop
+over the lines of the second dimension is such a one:
+
+    do j = 1, m                           allocate(line(1:m, 0:ubound(u,2)))
+      line = u(j, :)              ->      ...
+                                              line(j, fort_prv1_1) = u(j, fort_prv1_1 - ...)
+
+The array is then laid out as the array it copies: an entry walks both in
+one order, where it would otherwise have to walk one of them across its
+lines. Sections that do not agree on a layout leave it as above.
+
 The array is left as it is, with the reason in the record, where it is used
 outside the loops that make it private, where the loops do not count by one
 between bounds that stay as they are, or where a LOGICAL array is used other
@@ -462,26 +474,128 @@ def _redeclared(
     return edits
 
 
+class _Layout(Exception):
+    """A use of an array cannot be written with the loops' dimensions among its own."""
+
+
+# The number of a dimension, as the last argument of an inquiry.
+_DIMENSION = re.compile(r",\s*(\d+)\s*\)")
+
+
+def _layouts(
+    loop: Base, ranks: Mapping[str, int], controls: Sequence[str]
+) -> dict[str, list[str | None]]:
+    """Where the dimensions of each private array of a loop stand: a loop's variable, or None for one of its own.
+
+    The loops' dimensions follow the array's own, unless the statements that
+    use an array whole name sections of other arrays that all hold one
+    element for each of its own, at one place among the variables of the
+    loops: the array is then laid out like those.
+    """
+    found: dict[int, set[tuple[str | None, ...]]] = {}
+    for statement in walk(loop):
+        if kind_of(statement) != "Assignment_Stmt":
+            continue
+        whole = {
+            ranks[str(item).lower()]
+            for item in walk(statement)
+            if kind_of(item) == "Name"
+            and str(item).lower() in ranks
+            and not (
+                kind_of(item.parent) == "Part_Ref"
+                and item.parent.items[0] is item
+            )
+        }
+        for part in walk(statement) if whole else ():
+            if (
+                kind_of(part) != "Part_Ref"
+                or str(part.items[0]).lower() in ranks
+            ):
+                continue
+            subscripts = subscripts_of(part)
+            if not any(
+                kind_of(item) == "Subscript_Triplet" for item in subscripts
+            ):
+                continue
+            layout = tuple(
+                None
+                if kind_of(item) == "Subscript_Triplet"
+                and normalized(item) == ":"
+                else normalized(item)
+                for item in subscripts
+            )
+            named = [entry for entry in layout if entry is not None]
+            if (
+                sorted(named) == sorted(controls)
+                and layout.count(None) in whole
+            ):
+                found.setdefault(layout.count(None), set()).add(layout)
+    return {
+        name: list(next(iter(found[rank])))
+        if len(found.get(rank, ())) == 1
+        else [None] * rank + list(controls)
+        for name, rank in ranks.items()
+    }
+
+
 def _subscripted(
-    code: Code, name: str, rank: int, suffix: str, procedure: str
+    code: Code, name: str, layout: Sequence[str | None], procedure: str
 ) -> None:
-    """Give every use of an array in ``code`` the subscripts ``suffix`` of the loops that carry it."""
+    """Give every use of an array in ``code`` the subscripts of the loops that carry it, where ``layout`` has them.
+
+    Raises ``_Layout`` where a use cannot be written with them among the array's own.
+    """
+    own = [place for place, entry in enumerate(layout) if entry is None]
+    # The loops' dimensions after the array's own are added to what is there.
+    appended = own == list(range(len(own)))
+    suffix = ", ".join(entry for entry in layout if entry is not None)
     for match in name_pattern(name).finditer(code.masked):
         following = code.after(match.end())
         inquiry = called_before(code.masked, match.start())
         if code.masked[following : following + 1] == "(":
-            code.change(place := code.closing(following), place, ", " + suffix)
+            closing = code.closing(following)
+            if appended:
+                code.change(closing, closing, ", " + suffix)
+                continue
+            inside = code.text[following + 1 : closing]
+            parts = [
+                inside[first:last].strip()
+                for first, last in top_level_parts(
+                    code.masked[following + 1 : closing], ","
+                )
+            ]
+            if "\n" in inside or len(parts) != len(own):
+                raise _Layout
+            given = iter(parts)
+            code.change(
+                following + 1,
+                closing,
+                ", ".join(
+                    next(given) if entry is None else entry for entry in layout
+                ),
+            )
         elif (
             inquiry in _INQUIRIES
             and code.masked[following : following + 1] == ","
         ):
-            continue  # The bounds of its own dimensions are what they were.
+            if appended:
+                continue  # The bounds of its own dimensions are what they were.
+            dimension = _DIMENSION.match(code.masked, following)
+            if dimension is None or not 1 <= int(dimension.group(1)) <= len(
+                own
+            ):
+                raise _Layout
+            code.change(
+                dimension.start(1),
+                dimension.end(1),
+                str(own[int(dimension.group(1)) - 1] + 1),
+            )
         elif (
             inquiry == "size"
-            and rank == 1
+            and len(own) == 1
             and code.masked[following : following + 1] == ")"
         ):
-            code.change(match.end(), match.end(), ", 1")
+            code.change(match.end(), match.end(), f", {own[0] + 1}")
         elif code.masked[following : following + 1] == "&":
             raise _Refused(
                 procedure,
@@ -492,7 +606,9 @@ def _subscripted(
             code.change(
                 match.end(),
                 match.end(),
-                "(" + ", ".join([":"] * rank) + ", " + suffix + ")",
+                "("
+                + ", ".join(":" if entry is None else entry for entry in layout)
+                + ")",
             )
 
 
@@ -571,16 +687,27 @@ def _extend(
             plan.depths.append(len(chain))
             first, last = line_span(loop)
             indent = indent_of(lines[first - 1])
-            carried = [
-                f"{spaced(level.limits[0])}:{spaced(level.limits[1])}"
+            carried = {
+                str(
+                    level.variable
+                ): f"{spaced(level.limits[0])}:{spaced(level.limits[1])}"
                 for level in controls
-            ]
-            code = Code(lines[first - 1 : last])
-            suffix = ", ".join(str(level.variable) for level in controls)
-            for name in mine:
-                _subscripted(
-                    code, name, len(chosen[name]), suffix, scope.qualified
-                )
+            }
+            ranks = {name: len(chosen[name]) for name in mine}
+            layouts = _layouts(loop, ranks, list(carried))
+            try:
+                code = Code(lines[first - 1 : last])
+                for name in mine:
+                    _subscripted(code, name, layouts[name], scope.qualified)
+            except _Layout:
+                # The loops' dimensions go after the arrays' own, where every use can take them.
+                layouts = {
+                    name: [None] * rank + list(carried)
+                    for name, rank in ranks.items()
+                }
+                code = Code(lines[first - 1 : last])
+                for name in mine:
+                    _subscripted(code, name, layouts[name], scope.qualified)
             rewritten = code.lines()
             kept = sorted(
                 (private.named[id(loop)] - set(mine))
@@ -589,14 +716,19 @@ def _extend(
             rewritten[0] = PRIVATE_MARKER.sub(
                 lambda _match, kept=kept: private_marker(kept), rewritten[0]
             )
-            allocations = [
-                line
-                for name in mine
-                for line in wrapped(
-                    f"allocate({name}({', '.join([*declared_bounds[name], *carried])}))",
+            allocations: list[str] = []
+            for name in mine:
+                bounds = iter(declared_bounds[name])
+                allocations += wrapped(
+                    "allocate({}({}))".format(
+                        name,
+                        ", ".join(
+                            next(bounds) if entry is None else carried[entry]
+                            for entry in layouts[name]
+                        ),
+                    ),
                     indent,
                 )
-            ]
             edits.append(
                 Edit(
                     first,

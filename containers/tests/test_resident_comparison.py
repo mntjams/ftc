@@ -61,10 +61,11 @@ def test_prepare_dependencies_uses_exact_pins_without_replacing_existing_paths(
             for name in ("elmm", "PoisFFT", "VkFFT", "solver")
         )
     )
-    monkeypatch.setattr(runner, "DESCRIPTION", description)
     destination = tmp_path / "dependencies"
     cache = tmp_path / "cache" if cached else None
-    runner.prepare_dependencies(destination, application=application, vkfft=vkfft, solver=solver, cache=cache)
+    runner.prepare_dependencies(
+        destination, description=description, application=application, vkfft=vkfft, solver=solver, cache=cache
+    )
     assert {path.name for path in destination.iterdir()} == set(names)
     for name in names:
         assert (destination / name / "content").read_text() == "pinned\n"
@@ -73,7 +74,9 @@ def test_prepare_dependencies_uses_exact_pins_without_replacing_existing_paths(
             == revision
         )
     with pytest.raises(FileExistsError):
-        runner.prepare_dependencies(destination, application=application, vkfft=vkfft, solver=solver, cache=cache)
+        runner.prepare_dependencies(
+            destination, description=description, application=application, vkfft=vkfft, solver=solver, cache=cache
+        )
 
 
 def test_application_environment_strips_external_controls(monkeypatch, tmp_path):
@@ -536,14 +539,16 @@ def test_fresh_comparison_excludes_diagnostics_and_rotates_samples(
             "toolchain": {"cuda_host_cxx": sys.executable, "nvcc": sys.executable},
         },
     )
-    monkeypatch.setattr(runner, "prepare_application_basis", lambda *_args: tmp_path)
+    monkeypatch.setattr(runner, "prepare_application_basis", lambda *_args, **_kwargs: tmp_path)
     monkeypatch.setattr(runner, "application_paths", lambda _root: {"elmm": tmp_path, "PoisFFT": tmp_path})
     monkeypatch.setattr(runner, "select_configuration", lambda *_args: tmp_path)
     monkeypatch.setattr(runner, "source_identity", lambda _root: {"files": {}})
     monkeypatch.setattr(runner, "solver_identity", lambda _root: {"revision": "test"})
     provisioned = []
 
-    def dependencies(directory, *, application, vkfft, solver=False, cache=None):
+    def dependencies(directory, *, description, application, vkfft, solver=False, cache=None):
+        # Without a word on which ELMM, the pins are those of its master branch.
+        assert description == runner.DESCRIPTIONS["master"]
         provisioned.append((directory, application, vkfft, solver))
         directory.mkdir()
         return directory
@@ -736,6 +741,7 @@ def test_fast_fp_is_opt_in_across_cli_cmake_and_resident_build(tmp_path, monkeyp
             cuda_host=None,
             nvcc=None,
             fast_fp=fast_fp,
+            **({"elmm": "dev"} if fast_fp else {}),
         )
         monkeypatch.setattr(
             runner,
@@ -745,7 +751,7 @@ def test_fast_fp_is_opt_in_across_cli_cmake_and_resident_build(tmp_path, monkeyp
                 "toolchain": {"cuda_host_cxx": sys.executable, "nvcc": sys.executable},
             },
         )
-        monkeypatch.setattr(runner, "prepare_application_basis", lambda *_args: tmp_path)
+        monkeypatch.setattr(runner, "prepare_application_basis", lambda *_args, **_kwargs: tmp_path)
         monkeypatch.setattr(runner, "application_paths", lambda _root: {"elmm": tmp_path, "PoisFFT": tmp_path})
         monkeypatch.setattr(runner, "select_configuration", lambda *_args: tmp_path)
         monkeypatch.setattr(runner, "source_identity", lambda _root: {"files": {}})
@@ -803,9 +809,14 @@ def test_fast_fp_is_opt_in_across_cli_cmake_and_resident_build(tmp_path, monkeyp
         assert ("--fast-fp" in build_argvs[0]) is fast_fp
         # The build is given every source tree ELMM's description names.
         given = {value.split("=", 1)[0] for flag, value in zip(build_argvs[0], build_argvs[0][1:]) if flag == "--input"}
-        assert given == set(tomllib.loads(runner.DESCRIPTION.read_text())["inputs"])
+        # The description is that of ELMM's master branch unless the run asks for the development branch.
+        elmm = "dev" if fast_fp else "master"
+        description = Path(build_argvs[0][build_argvs[0].index("compiler.resident") + 1])
+        assert description == runner.DESCRIPTIONS[elmm] == runner.APPLICATION / (elmm + ".toml")
+        assert given == set(tomllib.loads(description.read_text())["inputs"])
         report = json.loads((out / "resident/report.json").read_text())
         assert report["strict_fp"] is (not fast_fp)
+        assert report["elmm"] == elmm
 
 
 def test_nsys_options_and_isolated_profile_run(tmp_path, monkeypatch):
@@ -890,7 +901,7 @@ def test_nsys_options_and_isolated_profile_run(tmp_path, monkeypatch):
             "toolchain": {"cuda_host_cxx": sys.executable, "nvcc": sys.executable},
         },
     )
-    monkeypatch.setattr(runner, "prepare_application_basis", lambda *_args: tmp_path)
+    monkeypatch.setattr(runner, "prepare_application_basis", lambda *_args, **_kwargs: tmp_path)
     monkeypatch.setattr(runner, "application_paths", lambda _root: {"elmm": tmp_path, "PoisFFT": tmp_path})
     monkeypatch.setattr(runner, "select_configuration", lambda *_args: tmp_path)
     monkeypatch.setattr(runner, "source_identity", lambda _root: {"files": {}})

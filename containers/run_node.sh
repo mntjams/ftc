@@ -8,7 +8,7 @@ node="" partition="" account="" config="" steps=""
 precision="" grid="" domain_size="" end_time="" cfl="" advection="" re_number="" timeout="" build_timeout=""
 deps="${DEPS_ROOT:-}" solver="${SOLVER_ROOT:-}" cache="${CACHE_ROOT:-}"
 output="${OUTPUT_DIR:-}" work="${WORK_DIR:-}"
-case_name=channel-simple threads=4 gpu_threads=1 gpu_budget="" jobs="" repeats=7 warmups=1 arch=auto
+elmm=master case_name=channel-simple threads=4 gpu_threads=1 gpu_budget="" jobs="" repeats=7 warmups=1 arch=auto
 cpus=8 memory=32G time_limit="" gpus=1 runtime=auto
 sif="${SIF_FILE:-${workspace}/fortran-abomination.sif}"
 wait_job=1 dry_run=0 interactive=0 jobs_explicit=0 fast_fp=0 nsys=0
@@ -23,6 +23,7 @@ Submit a fresh resident comparison; no local fallback or headnode setup.
   --experiment resident           Optional; resident is the only experiment
   --deps DIR --solver DIR         Optional dependency and solver checkouts in place of the pinned revisions
   --cache DIR                     Or CACHE_ROOT: downloads kept between runs (default: WORKSPACE/.cache)
+  --elmm master|dev               ELMM of its master branch (default) or the head of its development branch
   --case NAME                     channel-simple (default) or channel
   --config DIR                    Explicit application configuration
   --precision dp|sp               Floating-point precision (default: dp)
@@ -46,7 +47,7 @@ Submit a fresh resident comparison; no local fallback or headnode setup.
   --repeats N --warmups N          Defaults: 7 measured, 1 warmup
   --arch ARCH                     Default: auto, detected on the worker GPU
   -o, --output-dir DIR             Logs/results (default: results/runs/NODE-TIME-PRECISION[-GRID][-sSTEPS][-fast],
-                                   with the case before the precision unless it is channel)
+                                   with dev and the case before the precision unless they are master and channel)
   --work-dir DIR                   Writable work (default: OUTPUT/work)
   --runtime auto|apptainer|native  Default: auto
   --sif FILE                      Or SIF_FILE; auto uses it when available
@@ -67,6 +68,7 @@ positive() { [[ "$2" =~ ^[1-9][0-9]*$ ]] || fail "$1 must be a positive integer"
 while [[ $# -gt 0 ]]; do
     case "$1" in
         -h|--help) usage; exit 0 ;;
+        --elmm) value "$@"; elmm="$2"; shift 2 ;;
         --case) value "$@"; case_name="$2"; shift 2 ;;
         --experiment) value "$@"; [[ "$2" == resident ]] || fail "experiment must be resident"; shift 2 ;;
         --deps) value "$@"; deps="$2"; shift 2 ;;
@@ -114,7 +116,7 @@ while [[ $# -gt 0 ]]; do
 done
 for argument in "${extra[@]}"; do
     case "${argument%%=*}" in
-        --case|--config|--precision|--fast-fp|--nsys|--nsys-steps|--grid|--domain-size|--steps|--end-time|--cfl|--advection|--re|--timeout|--build-timeout|--threads|--gpu-threads|--gpu-budget|--jobs|--repeats|--warmups|--arch|--output-dir|--output|-o|--work-dir|--app-root|--vkfft|--solver|--cache)
+        --elmm|--case|--config|--precision|--fast-fp|--nsys|--nsys-steps|--grid|--domain-size|--steps|--end-time|--cfl|--advection|--re|--timeout|--build-timeout|--threads|--gpu-threads|--gpu-budget|--jobs|--repeats|--warmups|--arch|--output-dir|--output|-o|--work-dir|--app-root|--vkfft|--solver|--cache)
             fail "use ${argument%%=*} before -- so resource and container paths can be checked" ;;
     esac
 done
@@ -132,6 +134,7 @@ fi
     fail "--advection must be 2, 4, 5 or 6"
 [[ -z "$timeout" ]] || positive timeout "$timeout"
 [[ -z "$build_timeout" ]] || positive build-timeout "$build_timeout"
+[[ "$elmm" == master || "$elmm" == dev ]] || fail "elmm must be master or dev"
 [[ "$case_name" == channel-simple || "$case_name" == channel ]] || fail "case must be channel-simple or channel"
 [[ -z "$deps" ]] || deps="$(cd -- "$deps" && pwd -P)"
 if [[ -n "$solver" ]]; then
@@ -190,6 +193,7 @@ done
 if [[ -z "$output" ]]; then
     # What the run is, in its name: bw01-20261210T174821Z-sp-256x256x64-s300-fast
     run_name="$node-$(date -u +%Y%m%dT%H%M%SZ)"
+    [[ "$elmm" == master ]] || run_name+="-$elmm"
     [[ "$case_name" == channel ]] || run_name+="-$case_name"
     run_name+="-${precision:-dp}${grid:+-${grid//,/x}}${steps:+-s$steps}"
     (( ! fast_fp )) || run_name+="-fast"
@@ -202,7 +206,7 @@ sif="$(realpath -m -- "$sif")"
 cache="$(realpath -m -- "${cache:-$workspace/.cache}")"
 job_script="$output/submit-$node.sh"
 [[ ! -e "$job_script" ]] || fail "existing job script must remain immutable: $job_script"
-workflow=(resident --case "$case_name" --threads "$threads")
+workflow=(resident --elmm "$elmm" --case "$case_name" --threads "$threads")
 jobs_index=$((${#workflow[@]} + 1))
 workflow+=(--jobs "$jobs" --repeats "$repeats" --warmups "$warmups" --arch "$arch" --gpu-threads "$gpu_threads")
 [[ -z "$gpu_budget" ]] || workflow+=(--gpu-budget "$gpu_budget")
@@ -406,7 +410,7 @@ if (( ${#pinned[@]} )); then
     if [[ -z "$cacher" ]] || ! command -v git >/dev/null; then
         echo 'Source cache not filled before submission (that needs git and Python 3.11+); the job fetches what it lacks.'
     elif ! "$cacher" "$workspace/containers/source_cache.py" --cache "$cache" \
-            "$workspace/benchmarks/elmm/elmm.toml" "${pinned[@]}"; then
+            "$workspace/benchmarks/elmm/$elmm.toml" "${pinned[@]}"; then
         echo 'WARNING: filling the source cache failed here; the job fetches what it lacks.' >&2
     fi
 fi

@@ -1,7 +1,10 @@
 # GPU node experiments
 
-A run checks out the sources it builds at the revisions that the `[inputs]`
-of `benchmarks/elmm/elmm.toml` pin: ELMM, PoisFFT, VkFFT and the device Poisson
+ELMM has two descriptions in `benchmarks/elmm`: `master.toml` describes ELMM
+as its master branch has it, and `dev.toml` as the head of its development
+branch (`compact-filters`) has it. A run takes the master branch; `--elmm dev`
+takes the other. It checks out the sources it builds at the revisions that the
+`[inputs]` of that description pin: ELMM, PoisFFT, VkFFT and the device Poisson
 solver (see the source cache below). Run source preparation on a worker with
 network access.
 
@@ -9,7 +12,8 @@ network access.
 
 `./run_on_node.sh` and `containers/entrypoint.sh resident` run the `resident`
 comparison. It builds ELMM with the current compiler from ELMM's description,
-`benchmarks/elmm/elmm.toml` (`python -m compiler.resident`), builds the local
+`benchmarks/elmm/master.toml` or with `--elmm dev` `benchmarks/elmm/dev.toml`
+(`python -m compiler.resident`), builds the local
 CUDA Poisson solver with it, and compares fresh ELMM executables:
 
 - `ELMM-native` uses native Fortran/OpenMP and CPU PoisFFT/FFTW.
@@ -41,8 +45,11 @@ internet slowly and unreliably; the job fetches whatever is still missing. The
 cache can be filled by hand on any host that sees it:
 
 ```bash
-python3 containers/source_cache.py --cache .cache benchmarks/elmm/elmm.toml elmm PoisFFT VkFFT solver
+python3 containers/source_cache.py --cache .cache benchmarks/elmm/master.toml elmm PoisFFT VkFFT solver
 ```
+
+(`benchmarks/elmm/dev.toml` for a run with `--elmm dev`: the two pin different
+revisions of ELMM.)
 
 A native run that has to install its Python packages keeps that environment in
 the cache too (`CACHE_ROOT/python`, one for each interpreter and package list,
@@ -60,7 +67,7 @@ USER=$(id -un)
 export DEPS_ROOT=/work/$USER/elmm-deps
 mkdir -p "$DEPS_ROOT"
 git clone https://bitbucket.org/LadaF/elmm.git "$DEPS_ROOT/elmm"
-git -C "$DEPS_ROOT/elmm" checkout --detach fb4342db601dd8c7fe56718aeacf29e651149a14
+git -C "$DEPS_ROOT/elmm" checkout --detach ddb426fca5b020216083f02a218292fea70c1df2
 git clone https://github.com/LadaF/PoisFFT.git "$DEPS_ROOT/PoisFFT"
 git -C "$DEPS_ROOT/PoisFFT" checkout --detach 7e7ebcd75130553ef2cf58548ec519933a3d3426
 git clone https://github.com/DTolm/VkFFT.git "$DEPS_ROOT/VkFFT"
@@ -70,7 +77,9 @@ git -C "$DEPS_ROOT/VkFFT" checkout --detach 066a17c17068c0f11c9298d848c2976c71fa
 The runner checks the pinned application sources out into its own work
 directory. It rejects unclean or mismatched application/VkFFT checkouts; local
 solver edits are snapshotted and hashed. The pinned revisions are the `[inputs]`
-of `benchmarks/elmm/elmm.toml`. The compiler and the description are the
+of the run's description (`benchmarks/elmm/master.toml`, or `dev.toml` with
+`--elmm dev`, whose ELMM is `fb4342db601dd8c7fe56718aeacf29e651149a14`); the
+report says which under `elmm`. The compiler and the description are the
 current workspace sources. Keep the same revisions and source receipts to
 repeat a particular comparison.
 
@@ -224,8 +233,10 @@ A capped smoke run is not evidence of full-workload performance.
 ### Source basis
 
 Both executables are built from the same upstream ELMM and PoisFFT sources:
-by default the revisions the description names (ELMM
-`fb4342db601dd8c7fe56718aeacf29e651149a14`, of its branch `compact-filters`). ELMM's
+by default the revisions the run's description names (ELMM
+`ddb426fca5b020216083f02a218292fea70c1df2`, the head of its branch `master`, or
+with `--elmm dev` `fb4342db601dd8c7fe56718aeacf29e651149a14`, of its branch
+`compact-filters`). ELMM's
 description changes the loops of one procedure (its edit of both builds) in the copy it builds from: the sums
 of the pressure's reference, which ELMM does with OpenMP reductions whose result differs
 in rounding from run to run, are done by one thread, so that a native run
@@ -258,7 +269,7 @@ that goes with a comparison of values:
 What remains of this project in the native executable: the revision of ELMM
 named above, the sum of the pressure's reference by one thread, and the clocks
 of the three phases.
-ELMM's description (`benchmarks/elmm/elmm.toml`) names the revision of each
+ELMM's description (`benchmarks/elmm/master.toml` or `dev.toml`) names the revision of each
 source tree it is written for, and a checkout of that revision or of a
 descendant is accepted as it is. The comparison builds from a clean clone of
 the commit the checkout stands at, and its receipt records that commit and

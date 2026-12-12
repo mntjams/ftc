@@ -26,6 +26,7 @@ from compiler.resident.array_statements import (
 from compiler.resident.associations import expand_associations
 from compiler.resident.cache_forms import forward_scratch_arrays, join_strips
 from compiler.resident.configure import configure_sources
+from compiler.resident.constant_arrays import fold_constant_arrays
 from compiler.resident.copies import CopyWriter
 from compiler.resident.directives import expand_directives, stay_holders
 from compiler.resident.files import distinct_name, write_record
@@ -151,6 +152,7 @@ class PreparedProject(TypedDict):
     iteration_sums: list[dict[str, Any]]
     element_accumulators: list[dict[str, Any]]
     private_arrays: list[dict[str, Any]]
+    constant_arrays: list[dict[str, Any]]
     strips: list[dict[str, Any]]
     automatic: list[dict[str, Any]]
     followed: list[str]
@@ -904,6 +906,7 @@ class PassRecords:
     private_arrays: list[dict[str, Any]]
     strips: list[dict[str, Any]]
     helpers: list[dict[str, Any]]
+    constant_arrays: list[dict[str, Any]]
     section_operations: list[dict[str, Any]]
     array_statements: list[dict[str, Any]]
     element_accumulators: list[dict[str, Any]]
@@ -995,6 +998,13 @@ def rewrite_sources(
         ),
     )
     selected = selection.selected
+    # An array that every assignment gives one constant is read as the constant: a version without an optional
+    # argument is left with such an array where the argument would have refined a default.
+    constant_arrays = sources.each(
+        lambda original, text: fold_constant_arrays(
+            text, selected, sources.others(original)
+        )
+    )
     # In a nest, the array operations of run-time extent become the loops they stand for.
     section_operations = sources.each(
         lambda original, text: lower_section_operations(
@@ -1054,6 +1064,7 @@ def rewrite_sources(
         private_arrays,
         strips,
         helpers,
+        constant_arrays,
         section_operations,
         array_statements,
         element_accumulators,
@@ -1113,8 +1124,11 @@ def prepare(
     ``expanded`` over the loops of a nest (see
     ``compiler.resident.private_arrays``), ``forwarded`` to where it is read
     (see ``compiler.resident.cache_forms``) or with the ``reason`` it stays as
-    it is; ``strips``, the nests whose loops over strips were joined with the
-    loops over a strip's points (ibid.); ``automatic``, the automatic arrays
+    it is; ``constant_arrays``, the arrays that every assignment gives one
+    constant, each read as that ``constant`` or with the ``reason`` it stays
+    (see ``compiler.resident.constant_arrays``); ``strips``, the nests whose
+    loops over strips were joined with the loops over a strip's points (see
+    ``compiler.resident.cache_forms``); ``automatic``, the automatic arrays
     that now live from call to call (see ``storage.keep_automatic_arrays``);
     ``temporaries``, the
     arrays a selected procedure allocates and deallocates in each call, whose
@@ -1233,6 +1247,7 @@ def prepare(
         "iteration_sums": _without(passes.iteration_sums, ()),
         "element_accumulators": _without(passes.element_accumulators, ()),
         "private_arrays": _without(passes.private_arrays, ()),
+        "constant_arrays": _without(passes.constant_arrays, ()),
         "strips": _without(passes.strips, ()),
         "automatic": _without(passes.automatic, ()),
         "followed": followed,

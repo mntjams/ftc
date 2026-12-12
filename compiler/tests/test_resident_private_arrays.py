@@ -301,6 +301,80 @@ do j = 1, m  !$fort private(i, j)
     )
 
 
+ROWS = """module lines
+implicit none
+contains
+subroutine rows(u, v, w, n, m, l)
+integer, intent(in) :: n, m, l
+real, intent(inout) :: u(m, 0:n, l)
+real, intent(in) :: v(0:n, m), w(l, 0:n, m)
+real :: line(0:ubound(u,2))
+logical :: on(0:ubound(u,2))
+integer :: i, j, k
+do k = 1, l  !$fort private(i, j, k, line, on)
+  do j = 1, m
+    line = u(j, :, k)
+    on = {mask} > 0
+    do i = lbound(line, 1) + 1, {last} - 2
+      if (on(i)) u(j, i, k) = 0.5 * (line(i-1) + line(i+1))
+    end do
+  end do
+end do
+end subroutine
+end module
+"""
+
+
+def rows(mask="u(j, :, k)", last="size(line)"):
+    return expand_private_arrays(
+        ROWS.format(mask=mask, last=last), ["lines::rows"]
+    )[0]
+
+
+def test_an_array_filled_from_a_section_of_another_is_laid_out_like_that_one():
+    text = rows()
+    # The loops' dimensions stand where the section has their variables, around the array's own.
+    assert (
+        "allocate(line(1:m, 0:ubound(u,2), 1:l))\nallocate(on(1:m, 0:ubound(u,2), 1:l))\n"
+        in text
+    )
+    assert (
+        """    do fort_prv1_1 = lbound(line,2), ubound(line,2)
+      line(j, fort_prv1_1, k) = u(j, fort_prv1_1 - (lbound(line,2)) + (lbound(u,2)), k)
+    end do
+"""
+        in text
+    )
+    # An inquiry about the array's own dimension asks about the place it has now.
+    assert (
+        """    do i = lbound(line, 2) + 1, size(line, 2) - 2
+      if ((on(j, i, k) /= 0)) u(j, i, k) = 0.5 * (line(j, i-1, k) + line(j, i+1, k))
+    end do
+"""
+        in text
+    )
+    # A section that does not name every loop's variable says nothing of a layout: the other one decides.
+    assert "allocate(on(1:m, 0:ubound(u,2), 1:l))\n" in rows(mask="v(:, j)")
+    assert (
+        "on(j, fort_prv2_1, k) = merge(1, 0, v(fort_prv2_1 - (lbound(on,2)) + (lbound(v,1)), j) > 0)"
+        in rows(mask="v(:, j)")
+    )
+
+
+def test_the_loops_dimensions_follow_the_arrays_own_where_no_one_layout_is_named():
+    # Two sections that disagree, and an inquiry whose dimension is no number.
+    for text in (rows(mask="w(k, :, j)"), rows(last="ubound(line, dim=1)")):
+        assert (
+            "allocate(line(0:ubound(u,2), 1:l, 1:m))\nallocate(on(0:ubound(u,2), 1:l, 1:m))\n"
+            in text
+        )
+        assert (
+            "line(fort_prv1_1, k, j) = u(j, fort_prv1_1 - (lbound(line,1)) + (lbound(u,2)), k)"
+            in text
+        )
+        assert "u(j, i, k) = 0.5 * (line(i-1, k, j) + line(i+1, k, j))" in text
+
+
 FILTER = """module filters
 implicit none
 integer, parameter :: knd = 8

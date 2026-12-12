@@ -31,9 +31,11 @@ from fields import Field, compare_fields, fields
 from validation import VTK, compare_vtk, read_vtk, validate_log
 from workflow import COMPILER, doctor, plot_experiment, source_identity
 
-# ELMM's resident build: its description, read by python -m compiler.resident, pins the source trees too.
+# ELMM's resident build: a description, read by python -m compiler.resident, pins the source trees too. There
+# is one of ELMM's master branch, which a comparison takes unless it is told otherwise, and one of the head of
+# its development branch.
 APPLICATION = COMPILER / "benchmarks/elmm"
-DESCRIPTION = APPLICATION / "elmm.toml"
+DESCRIPTIONS = {name: APPLICATION / (name + ".toml") for name in ("master", "dev")}
 REQUIRED_FIELDS = {
     "fields-" + name + ".bin"
     for name in ["U", "V", "W", "Pr", "Viscosity", "U2", "V2", "W2", "Ustar", "Vstar", "Wstar"]
@@ -259,14 +261,21 @@ def solver_identity(root: Path) -> dict[str, str | list[str]]:
 
 
 def prepare_dependencies(
-    directory: Path, *, application: bool, vkfft: bool, solver: bool = False, cache: Path | None = None
+    directory: Path,
+    *,
+    description: Path,
+    application: bool,
+    vkfft: bool,
+    solver: bool = False,
+    cache: Path | None = None,
 ) -> Path:
-    """Check the pinned inputs out under ``directory``, from the source cache ``cache`` if one is given.
+    """Check the inputs that ``description`` pins out under ``directory``, from the source cache ``cache`` if one
+    is given.
 
     ``application`` asks for ELMM and PoisFFT, ``vkfft`` for VkFFT and ``solver`` for the device Poisson solver.
     """
     directory.mkdir(parents=True, exist_ok=False)
-    pins = tomllib.loads(DESCRIPTION.read_text())["inputs"]
+    pins = tomllib.loads(description.read_text())["inputs"]
     names = (["elmm", "PoisFFT"] if application else []) + (["VkFFT"] if vkfft else []) + (["solver"] if solver else [])
     for name in names:
         spec = pins[name]
@@ -751,10 +760,13 @@ def run(args: argparse.Namespace) -> None:
         nsys_bin = nsys_version = None
         if nsys_enabled:
             nsys_bin, nsys_version = find_nsys(nvcc)
+        elmm = getattr(args, "elmm", "master")
+        description = DESCRIPTIONS[elmm]
         dependencies = None
         if args.app_root is None or args.vkfft is None or args.solver is None:
             dependencies = prepare_dependencies(
                 work / "dependencies",
+                description=description,
                 application=args.app_root is None,
                 vkfft=args.vkfft is None,
                 solver=args.solver is None,
@@ -763,7 +775,7 @@ def run(args: argparse.Namespace) -> None:
         app_root = args.app_root if args.app_root is not None else dependencies
         vkfft = args.vkfft if args.vkfft is not None else dependencies / "VkFFT"
         solver = args.solver if args.solver is not None else dependencies / "solver"
-        basis = prepare_application_basis(app_root, work / "application-basis")
+        basis = prepare_application_basis(app_root, work / "application-basis", description=description)
         application = application_paths(basis)
         source = select_configuration(application, args.case, args.config)
         advection = getattr(args, "advection", None)
@@ -792,6 +804,7 @@ def run(args: argparse.Namespace) -> None:
         report.update(
             hardware=hardware,
             configuration=configuration,
+            elmm=elmm,
             case=args.case,
             precision=precision,
             strict_fp=not fast_fp,
@@ -833,7 +846,7 @@ def run(args: argparse.Namespace) -> None:
             sys.executable,
             "-m",
             "compiler.resident",
-            DESCRIPTION,
+            description,
             "--input",
             f"elmm={application['elmm']}",
             "--input",
@@ -1137,6 +1150,13 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser.add_argument("--output-dir", type=Path, default=Path(os.environ.get("OUTPUT_DIR", "out")))
     work = Path(os.environ["WORK_DIR"]) if "WORK_DIR" in os.environ else None
     parser.add_argument("--work-dir", type=Path, default=work)
+    parser.add_argument(
+        "--elmm",
+        choices=tuple(DESCRIPTIONS),
+        default="master",
+        help="Which ELMM is built and run: that of its master branch (the default) or the head of "
+        "its development branch; each has its description in benchmarks/elmm",
+    )
     parser.add_argument("--case", choices=("channel-simple", "channel"), default="channel-simple")
     parser.add_argument("--config", type=Path)
     parser.add_argument("--steps", type=int)

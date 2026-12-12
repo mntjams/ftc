@@ -52,12 +52,21 @@ which is the same for both.
 
 ## ELMM
 
-`elmm/elmm.toml` pins the revisions of ELMM, PoisFFT, VkFFT and the device
+ELMM has two descriptions, which share the files of `elmm/`: `elmm/master.toml`
+describes ELMM as its master branch has it, and `elmm/dev.toml` as the head of
+its development branch (`compact-filters`, 515 commits later) has it. They
+differ in the revision of ELMM and in a few lines that follow from it: only
+the later ELMM has a module that its build generates and a procedure of the
+filter to inline, and only the earlier one compiles its wall models without
+link-time optimization. The containers build the master branch unless they
+are asked for the other (`--elmm dev`).
+
+Each pins the revisions of ELMM, PoisFFT, VkFFT and the device
 Poisson solver (`solver`, github.com/jiriklepl/poisson-solver) in its
 `[inputs]`. The build is given a checkout of each:
 
 ```bash
-python -m compiler.resident benchmarks/elmm/elmm.toml \
+python -m compiler.resident benchmarks/elmm/master.toml \
     --input elmm=PATH/elmm --input PoisFFT=PATH/PoisFFT \
     --input VkFFT=PATH/VkFFT --input solver=PATH/poisson-solver \
     --output out/elmm --variant dp --jobs 6 \

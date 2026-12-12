@@ -21,7 +21,8 @@ From: nvidia/cuda:12.8.1-devel-ubuntu24.04
 
 %help
     doctor: inspect tools, selected GPU and effective memory/CPU budget.
-    resident --case channel-simple|channel: fresh native versus current
-        resident CUDA/Poisson comparison.
+    resident [--elmm master|dev] --case channel-simple|channel: fresh native
+        versus current resident CUDA/Poisson comparison, of ELMM's master branch
+        or of the head of its development branch.
     reproduce-plots --experiment FILE: redraw a saved comparison report.
     Bind persistent output/work directories; see containers/README.md.

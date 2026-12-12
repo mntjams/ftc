@@ -20,8 +20,9 @@ from pathlib import Path
 from typing import Any
 
 HERE = Path(__file__).resolve().parent
-# ELMM's description: the one place that says which revisions it is written for.
-DESCRIPTION = HERE.parent / "benchmarks/elmm/elmm.toml"
+# The description of ELMM's master branch: a description is the one place that says which revisions it is
+# written for. That of the head of ELMM's development branch stands beside it, as dev.toml.
+DESCRIPTION = HERE.parent / "benchmarks/elmm/master.toml"
 
 
 def digest(path: str | Path) -> str:
@@ -205,8 +206,14 @@ def main() -> None:
     parser.add_argument(
         "--output", type=Path, required=True, help="New clean comparison checkouts, or an existing basis to validate"
     )
+    parser.add_argument(
+        "--description",
+        type=Path,
+        default=DESCRIPTION,
+        help="The description whose revisions the checkouts are based on (default: that of ELMM's master branch)",
+    )
     args = parser.parse_args()
-    print(prepare_application_basis(args.upstream_root, args.output))
+    print(prepare_application_basis(args.upstream_root, args.output, description=args.description))
 
 
 if __name__ == "__main__":

@@ -1,0 +1,293 @@
+# ELMM, the large-eddy simulation of the atmospheric boundary layer, with its time step on the GPU: ELMM as its
+# master branch has it. dev.toml beside this file describes the head of ELMM's development branch; the two
+# share the files of this directory.
+#
+# The time step runs as compiled entries of ELMM's own loops: the subgrid model, the momentum terms, the
+# boundaries, advection, the filter, the pressure step around the device Poisson solver of poisson-solver, the
+# diagnostics, the outputs, the forces and the wall model. The selections name what the step runs in the
+# configurations it was measured in (a channel with periodic sides, with and without the explicit filter, the
+# Coriolis force and the fourth-order advection). Whatever else a configuration brings is host code that the
+# compiler finds from the time step's procedure and gives its arrays where it stands: such a run is as right
+# as any other and pays for what it moves, which the audit of its preparation lists.
+#
+# How to read this file (the format is documented in compiler/resident/application.py):
+# - [table] is one table, and [inputs.elmm] the table of the input called elmm. [[table]] is one entry of a
+#   list: each [[edit]] adds an edit, each [[executable]] an executable.
+# - The application has two builds, and an executable is of one kind or the other: "native" is ELMM as its
+#   sources are, compiled for the CPU, the control; "gpu" is ELMM with the selected loops running on the GPU.
+# - An [[edit]] changes a source at the place it names. It changes the GPU build alone unless it says who else
+#   gets it: builds = ["native", "gpu"] changes the sources both builds are compiled from, and
+#   option = "timing" the main program of the executables that list that option. There is no edit of the
+#   native build alone (builds = ["native"] is an error): the GPU build is compiled from the same sources.
+# - [build] says how both builds are compiled and linked; [build.gpu] what the GPU build alone compiles and
+#   links besides; [build.native] the options of ELMM's own release build, which the native build gets where
+#   the build is not strict (--fast-fp).
+name = "ELMMResident"
+
+# The sources of ELMM's serial build and PoisFFT's. ELMM's are the Fortran files of its source directory but for
+# those of its other builds: ELMM adds, splits and moves modules, and its SConstruct follows.
+sources = [
+    "elmm:src/*.f90",
+    "PoisFFT:src/customfftw3.f90",
+    "PoisFFT:src/precisions.f90",
+    "PoisFFT:src/parameters.f90",
+    "PoisFFT:src/fft.f90",
+    "PoisFFT:src/poisfft.f90",
+    "PoisFFT:src/main.f90",
+]
+exclude = [
+    "elmm:src/*-inc*.f90",                 # included by other sources
+    "elmm:src/*mpi*.f90",                  # the MPI build
+    "elmm:src/frames_parallelIO.f90",
+    "elmm:src/cgal_polyhedra.f90",         # the build with CGAL, in place of dummy_cgal_polyhedra.f90
+    "elmm:src/custom_ieee_isnan.f90",      # in place of alternate_ieee_isnan.f90
+    "elmm:src/customvolscalsource.f90",    # a custom source, compiled on request
+]
+program = "elmm:src/main.f90"
+
+# The head of ELMM's branch master (2026-10-02), and the PoisFFT master that the development branch needs,
+# which this one builds with as well.
+[inputs.elmm]
+url = "https://bitbucket.org/LadaF/elmm.git"
+revision = "ddb426fca5b020216083f02a218292fea70c1df2"
+copy = ["src"]
+suffixes = [".f90", ".f", ".c", ".h", ".cc", ".cpp"]
+names = ["SConstruct"]
+
+[inputs.PoisFFT]
+url = "https://github.com/LadaF/PoisFFT.git"
+revision = "7e7ebcd75130553ef2cf58548ec519933a3d3426"
+copy = ["src"]
+suffixes = [".f90", ".f", ".c", ".h", ".cc", ".cpp"]
+names = ["SConstruct"]
+
+# The device Poisson solver, built with the application: a checkout of the revision below or of a descendant.
+# The revision is the first that brings the solver's binding for the runtime (src/resident_binding.f90).
+[inputs.solver]
+url = "https://github.com/jiriklepl/poisson-solver.git"
+revision = "110b0c6703337dafa3dfa49d1f9190adc602d64c"
+copy = ["CMakeLists.txt", "dependencies.lock.json", "src", "include", "cmake", "docs"]
+
+# The solver's FFT library, used in place.
+[inputs.VkFFT]
+url = "https://github.com/DTolm/VkFFT.git"
+revision = "066a17c17068c0f11c9298d848c2976c71fad1c1"
+
+[variants.dp]
+defines = ["DPREC"]
+
+[variants.sp]
+defines = []
+
+# The procedures whose loop nests become entries: the time step and the outputs, each by its name, with what
+# they call where their entries run. ELMM moves, splits and adds procedures; the selection follows its calls, so
+# no list of them has to. What the threads of a construct the selection leaves to the host call stays host code,
+# and so does what asks which thread runs it; host statements in what is selected take the arrays they use.
+[selection]
+reach = ["TMarchRK3", "OutTStep"]
+# A procedure whose statements take the place of its calls: the corner and edge copies of a boundary
+# application then stand next to its faces.
+inline = ["periodic_corners_edges"]
+# Sums of reals are summed in parts where the fields are on the device, such as the profiles of the planes and
+# the fluxes through the boundaries: their last bits differ from those of the host's sums.
+reorder_sums = ["*"]
+
+# Assumptions. Each [[assume]] lists procedures and conditions that are expected to hold when they run: here,
+# the settings of a channel with periodic sides. The listed procedures are selected, like those of [selection].
+# - What the compiler does: it gives each listed procedure a second version of its body, in which every IF that
+#   the conditions decide is replaced by the branch they choose. The procedure then reads
+#       if (<all the conditions>) then
+#           <the second version>
+#       else
+#           <the body as ELMM wrote it>
+#       end if
+# - Why: an IF on the configuration separates loop nests, and each of them becomes a GPU entry of its own.
+#   With the IFs gone the nests follow each other directly, and the compiler makes one entry of them.
+# - Checked when the program runs: the conditions themselves, once in every call of the procedure, before
+#   either version runs. A run in which one does not hold (another boundary type, say) is still right: it
+#   runs the body as ELMM wrote it, and is slower for it.
+# - Checked when the description is prepared (each is an error): a listed procedure that assigns to a variable
+#   the conditions test, or passes one to a call; conditions that decide no IF of a listed procedure;
+#   conditions that contradict each other; a condition of another form than the three below.
+# - Not checked: that the tested variables keep their values from the test to the end of the call. A procedure
+#   that a listed one calls could change one as a module variable, and the second version would run on. The
+#   sources of this build assign the variables tested here only in initial.f90, which reads ELMM's
+#   configuration.
+# - A condition is `<expression> <relation> <integer constant>` (the constant by its value or its name), a
+#   LOGICAL variable, or `.not.` a LOGICAL variable.
+
+# The boundaries of the velocity components, and of the mass sources of the pressure equation, with the
+# boundary types of a channel with periodic sides: the six faces of a boundary application are then one entry.
+[[assume]]
+procedures = ["BoundUVW_do_BC", "Bound_Q"]
+conditions = ["Btype(We) == BC_PERIODIC", "Btype(Ea) == BC_PERIODIC", "Btype(So) == BC_PERIODIC", "Btype(No) == BC_PERIODIC", "Btype(Bo) == BC_NOSLIP", "Btype(To) == BC_NOSLIP"]
+
+# The halos of the solution and the pressure, with a channel's pressure boundary types.
+[[assume]]
+procedures = ["Bound_Phi", "Bound_Pr"]
+conditions = ["PrBtype(We) == BC_PERIODIC", "PrBtype(Ea) == BC_PERIODIC", "PrBtype(So) == BC_PERIODIC", "PrBtype(No) == BC_PERIODIC", "PrBtype(Bo) == BC_NEUMANN", "PrBtype(To) == BC_NEUMANN"]
+
+# The wall model: the eddy viscosity and friction velocity at the wall points, and the wall fluxes of each
+# list of velocity points. It stops the run where the viscosity is not positive, and its default is the one
+# the step's configuration selects.
+[[assume]]
+procedures = ["ComputeViscsWM", "ComputeUVWFluxesWM::fluxes"]
+conditions = ["molecular_viscosity > 0", "wallmodeltype == 1", ".not. enable_buoyancy", ".not. enable_moisture"]
+
+# ELMM sums the reference of its pressure with OpenMP reductions, whose partial sums combine in the order the
+# threads finish: two runs of one executable differ in rounding, and over thousands of steps in their step
+# count. One thread sums them instead, in both builds; where the fields are on the device the order is free.
+# An edit applies to the one source in which its place is: each names a procedure, a module or a call that ELMM
+# has once.
+[[edit]]
+builds = ["native", "gpu"]
+procedure = "FixPressureToReference"
+serial_reductions = ["Phi_ref"]
+
+# The pressure step: the device solver in place of PoisFFT where it can stand in for it. A pressure correction
+# outside the time step's stay on the device is a stay of its own, from the right-hand side to the end of the
+# procedure.
+[[edit]]
+procedure = "PressureCorrection"
+call = "PrePoisson"
+directive = "stay if(DevicePoissonSupported())"
+
+[[edit]]
+procedure = "PressureCorrection"
+call = "Poiss_PoisFFT"
+action = "replace"
+template = "templates/device-poisson-call.f90"
+
+[[edit]]
+module_end = "Pressure"
+template = "templates/device-poisson-supported.f90"
+
+# Every value comes back while all fields still exist.
+[[edit]]
+call = "Dynamics_Deallocate"
+directive = "close"
+
+# The time step's stages stay on the device.
+[[edit]]
+procedure = "TMarchRK3"
+call = "SubgridStresses"
+directive = "enter"
+
+# How both builds are compiled and linked.
+[build]
+fortran_options = ["-O3", "-fopenmp", "-ffree-line-length-none", "-fbacktrace", "-g"]
+# Where included files are found.
+include = ["elmm:src", "PoisFFT:src"]
+# Sources that are compiled as they are: the compiler does not read them.
+extra_sources = ["elmm:src/lapack.f", "elmm:src/rng_par_zig_c.c", "elmm:src/pthreads.c"]
+# System libraries, found by these names.
+libraries = ["fftw3_omp", "fftw3f_omp", "fftw3", "fftw3f", "blas", "lapack"]
+# What else is linked, as CMake names it.
+link = ["OpenMP::OpenMP_Fortran", "pthread"]
+# A file of CMake lines: it adds the device Poisson solver to the build, as the target poisson-solver.
+cmake = "solver.cmake"
+
+# Compiler options of single sources, after those above. ELMM's SConstruct compiles its test for NaN without
+# optimization, -ffast-math and link-time optimization, under which the test would always say no, and at this
+# revision the wall models without link-time optimization.
+[build.source_options]
+"elmm:src/alternate_ieee_isnan.f90" = ["-O0", "-fno-fast-math", "-fno-finite-math-only", "-fno-lto"]
+"elmm:src/wallmodels.f90" = ["-fno-lto"]
+
+# What the GPU build alone compiles and links besides: the solver's binding for the runtime, the solver and
+# the CUDA runtime.
+[build.gpu]
+extra_sources = ["solver:src/resident_binding.f90"]
+link = ["poisson-solver", "CUDA::cudart"]
+
+# How the native build is compiled and linked where the build is not strict (--fast-fp): as ELMM's own release
+# build is, src/make_release (scons lto=yes fast=yes openmp=yes). The options are those of the command lines
+# that `scons -n` prints for ELMM's SConstruct with gfortran, for Fortran, for C and for linking, but for three:
+# -flto=auto stands for -flto=<the machine's CPUs>; -ffree-line-length-none lets the lines of this
+# description's edits be as long as they are; and the two C sources (the seeds of the random numbers and a
+# thread helper, neither in the time step) are compiled without -flto, because this build takes the C compiler
+# the machine calls cc, and a gfortran of another version cannot read its link-time format. -O5 is the
+# SConstruct's spelling of GCC's highest level. The time a measurement compares with is then that of ELMM as
+# its authors build it. A strict build does not read this table: it compiles the native build with the options
+# of [build], like the GPU build, so that the two can be compared value by value.
+[build.native]
+fortran_options = [
+    "-O5", "-ffast-math", "-fno-protect-parens", "-funroll-loops", "-march=native", "-mtune=native", "-fopenmp",
+    "-flto=auto", "-ffree-line-length-none", "-fbacktrace", "-g",
+]
+c_options = ["-O3", "-fopenmp"]
+link_options = [
+    "-O5", "-ffast-math", "-fno-protect-parens", "-funroll-loops", "-march=native", "-mtune=native", "-fopenmp",
+    "-flto=auto",
+]
+
+# The GPU executable and its native control, each also in a form that dumps all fields at the end. The options
+# are the two sets of edits below, "timing" and "fields". The compiler knows neither name: an option is a
+# name this description gives to some edits (option = "timing"), and an executable gets those edits by
+# listing the name.
+[[executable]]
+name = "ELMM"
+kind = "gpu"
+options = ["timing"]
+
+[[executable]]
+name = "ELMM-full20"
+kind = "gpu"
+options = ["timing", "fields"]
+
+[[executable]]
+name = "ELMM-native"
+kind = "native"
+options = ["timing"]
+
+[[executable]]
+name = "ELMM-native-full20"
+kind = "native"
+options = ["timing", "fields"]
+
+# The option "timing": the wall clock time of initialization, the time-stepping loop and finalization. ELMM
+# prints that of its time steps alone, to two decimals.
+# `phase` starts a clock under the name it gives, at the place the edit names; the clock runs until the next
+# `phase` or until `report`, which stops the last one and prints `Wall clock time for <name>: <seconds>` for
+# each. So "initialization" runs from before the call of par_init to the test before the time-stepping loop,
+# "loop" from there to the test after it, and "finalization" from there to after the call of
+# DeallocateGlobals. Any name will do for a phase; the comparison in containers/ reads these three.
+[[edit]]
+option = "timing"
+call = "par_init"
+action = "before"
+phase = "initialization"
+
+[[edit]]
+option = "timing"
+at = "if (time_stepping%end_time > time_stepping%start_time) then"
+action = "before"
+phase = "loop"
+
+[[edit]]
+option = "timing"
+at = "if (master .and. time_steps_time>0) &"
+action = "before"
+phase = "finalization"
+
+[[edit]]
+option = "timing"
+call = "DeallocateGlobals"
+action = "after"
+report = "phases"
+
+# The option "fields": every field and running average dumped in full, at its last observable point.
+[[edit]]
+option = "fields"
+call = "Dynamics_Deallocate"
+action = "before"
+dump = [
+    "U", "V", "W", "Pr", "Viscosity", "Dynamics::U2", "Dynamics::V2", "Dynamics::W2", "Dynamics::Ustar",
+    "Dynamics::Vstar", "Dynamics::Wstar", "Temperature", "Moisture", "Scalar", "TDiff",
+]
+
+[[edit]]
+option = "fields"
+call = "DeallocateGlobals"
+action = "before"
+dump = ["OutputData::U_avg", "OutputData::V_avg", "OutputData::W_avg", "OutputData::Pr_avg", "OutputData::Scalar_avg"]

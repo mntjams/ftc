@@ -1,6 +1,6 @@
 """Build an application described in TOML for the resident GPU path, with its native control.
 
-    python -m compiler.resident benchmarks/elmm/elmm.toml --input elmm=PATH ... --output DIR \\
+    python -m compiler.resident benchmarks/elmm/master.toml --input elmm=PATH ... --output DIR \\
         --fortran gfortran [--variant sp] [--prepare-only] --cxx g++ --nvcc nvcc --architecture 86
 
 See ``compiler.resident.application`` for the description.

@@ -140,6 +140,7 @@ def test_node_default_submission_and_full_case(sandbox):
     assert execute_payload(sandbox).returncode == 0
     argv = json.loads(capture.read_text())["argv"]
     assert argv[0] == "resident"
+    assert values(argv, "--elmm") == ["master"]  # unstated: ELMM of its master branch
     assert values(argv, "--case") == ["channel-simple"]
     assert values(argv, "--threads") == ["4"]
     assert values(argv, "--gpu-threads") == ["1"]
@@ -158,6 +159,9 @@ def test_node_default_submission_and_full_case(sandbox):
         ((), "-channel-simple-dp"),
         (("--case", "channel", "--precision", "sp", "--steps", "300", "--fast-fp"), "-sp-s300-fast"),
         (("--case", "channel", "--grid", "256,256,64", "--steps", "300"), "-dp-256x256x64-s300"),
+        # ELMM's development branch is in the name; its master branch, which a run takes unasked, is not.
+        (("--elmm", "dev", "--case", "channel", "--precision", "sp"), "-dev-sp"),
+        (("--elmm", "master", "--case", "channel", "--precision", "sp"), "-sp"),
     ],
 )
 def test_node_names_a_result_directory_after_what_the_run_is(sandbox, options, name):
@@ -175,6 +179,22 @@ def test_node_names_a_result_directory_after_what_the_run_is(sandbox, options, n
         and stamp.replace("T", "").removesuffix("Z").isdigit()
     )
     assert f"Output directory: {directory}" in result.stdout
+
+
+def test_node_runs_the_development_branch_of_elmm_where_asked_and_no_third(sandbox):
+    _, _, capture, stub, invoke = sandbox
+    fake_workspace(sandbox)
+    stub("sbatch")
+    result = invoke("run_node.sh", "hopper01", "--elmm", "dev")
+    assert result.returncode == 0, result.stderr
+    assert execute_payload(sandbox).returncode == 0
+    assert values(json.loads(capture.read_text())["argv"], "--elmm") == ["dev"]
+    result = invoke("run_node.sh", "hopper01", "--elmm", "compact-filters")
+    assert result.returncode == 2
+    assert "elmm must be master or dev" in result.stderr
+    result = invoke("run_node.sh", "hopper01", "--", "--elmm", "dev")
+    assert result.returncode == 2
+    assert "use --elmm before --" in result.stderr
 
 
 @pytest.mark.parametrize(

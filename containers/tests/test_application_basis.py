@@ -120,12 +120,16 @@ def test_existing_unrelated_directory_is_not_reset_or_overwritten(sources):
     assert not basis.preparation_receipt(output).exists()
 
 
-def test_the_revisions_are_those_of_the_description_of_elmm():
-    described = basis.revisions()
-    inputs = tomllib.loads((CONTAINERS.parent / "benchmarks/elmm/elmm.toml").read_text())["inputs"]
-    assert described == {
-        name: {"url": inputs[name]["url"], "revision": inputs[name]["revision"]} for name in ("elmm", "PoisFFT")
-    }
+def test_the_revisions_are_those_of_a_description_of_elmm_and_of_its_master_unless_another_is_named():
+    for name, described in (
+        ("master", basis.revisions()),
+        ("dev", basis.revisions(CONTAINERS.parent / "benchmarks/elmm/dev.toml")),
+    ):
+        inputs = tomllib.loads((CONTAINERS.parent / "benchmarks/elmm" / (name + ".toml")).read_text())["inputs"]
+        assert described == {
+            name: {"url": inputs[name]["url"], "revision": inputs[name]["revision"]} for name in ("elmm", "PoisFFT")
+        }
+    assert basis.revisions()["elmm"] != basis.revisions(CONTAINERS.parent / "benchmarks/elmm/dev.toml")["elmm"]
 
 
 def test_a_source_name_cannot_escape_its_checkout(tmp_path):

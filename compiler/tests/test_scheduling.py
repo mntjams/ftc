@@ -178,6 +178,94 @@ def test_unknown_accesses_and_runtime_strides_receive_no_locality_credit() -> (
     assert scheduled.regions[0].schedule.axis_order == (1, 0)
 
 
+def test_the_loop_along_which_an_iteration_reaches_furthest_follows_the_fastest_one() -> (
+    None
+):
+    _, plan = _example(3)
+    region = plan.regions[0]
+    array = region.assignments[0].target.symbol
+    first, second, third = (Reference(loop.iterator) for loop in region.loops)
+    other = Symbol(50, "b", ScalarType.INTEGER, 3, "in", True)
+    lower = Symbol(51, "lb", ScalarType.INTEGER)
+
+    def body(*values: ArrayAccess) -> ParallelRegion:
+        value = values[0]
+        for more in values[1:]:
+            value = Binary("+", value, more)
+        assignment = replace(region.assignments[0], value=value)
+        return replace(
+            region, assignments=(assignment,), body=Block((assignment,))
+        )
+
+    def order(changed: ParallelRegion) -> tuple[int, ...]:
+        return (
+            schedule_plan(ExecutionPlan((changed,)), options=CompilerOptions())
+            .regions[0]
+            .schedule.axis_order
+        )
+
+    def shifted(index: Reference, by: int) -> Binary:
+        # A subscript as an entry has it: counted from the lower bound that the array was bound with.
+        return Binary(
+            "+",
+            Binary("-", Binary("+", index, _integer(by)), Reference(lower)),
+            _integer(1),
+        )
+
+    # Elements three to either side along the last loop: that loop comes right after the fastest one.
+    reaching = body(
+        ArrayAccess(other, (first, second, shifted(third, -3))),
+        ArrayAccess(other, (first, second, shifted(third, 3))),
+    )
+    assert order(region) == (0, 1, 2)
+    assert order(reaching) == (0, 2, 1)
+    assert (
+        "reaches=(0, 0, 6)"
+        in schedule_plan(
+            ExecutionPlan((reaching,)), options=CompilerOptions()
+        ).reports[0]
+    )
+    # A loop inside the iteration that reads them one after another reaches as far.
+    counter = Symbol(52, "kk", ScalarType.INTEGER)
+    summed = Assignment(
+        region.assignments[0].target,
+        ArrayAccess(other, (first, second, Reference(counter))),
+        LOCATION,
+    )
+    inner = Loop(
+        counter,
+        Binary("-", third, _integer(3)),
+        Binary("+", third, _integer(3)),
+        Block((summed,)),
+        LOCATION,
+    )
+    looped = replace(region, body=Block((inner,)))
+    assert order(looped) == (0, 2, 1)
+    # A loop along which an iteration reaches no further than a compact stencil keeps the order of the
+    # dimensions, and so do loops that reach equally far.
+    assert order(
+        body(
+            ArrayAccess(other, (first, second, shifted(third, -2))),
+            ArrayAccess(other, (first, second, shifted(third, 2))),
+        )
+    ) == (0, 1, 2)
+    assert order(
+        body(
+            ArrayAccess(
+                other, (first, shifted(second, -3), shifted(third, -3))
+            ),
+            ArrayAccess(other, (first, shifted(second, 3), shifted(third, 3))),
+        )
+    ) == (0, 1, 2)
+    assert order(
+        body(
+            ArrayAccess(other, (shifted(first, -4), second, third)),
+            ArrayAccess(other, (shifted(first, 4), second, third)),
+        )
+    ) == (0, 1, 2)
+    assert order(body(ArrayAccess(array, (first, second, third)))) == (0, 1, 2)
+
+
 def test_schedule_handles_conditional_branches_and_mixed_ranks() -> None:
     _, plan = _example(3)
     _, branch = _example(1)

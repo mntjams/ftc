@@ -542,7 +542,11 @@ Forms beyond plain array loops that are supported in selected procedures:
   become nests of their own, whose loops all run in parallel. A statement
   that then stands alone under a condition which the loops do not change (a
   scalar they give no value, or whether an optional argument is there) takes
-  the condition outside them. The array stays
+  the condition outside them. The loops' dimensions stand after the array's
+  own, unless the loop fills the array from a section of another array, one
+  element for one (`tmp = u(i,:,k)`): the array is then laid out like that
+  one (`tmp(i, :, k)`), so that an entry walks both in one order where it
+  would otherwise walk one of them across its lines. The array stays
   as it is where it is used outside those loops, where a loop does not count
   by one or its bounds change, or where a LOGICAL array is used other than by
   its elements; `prepared.json` lists each array under `private_arrays`,
@@ -581,6 +585,20 @@ Forms beyond plain array loops that are supported in selected procedures:
   no strip runs with a step below one. `prepared.json` lists the arrays under
   `private_arrays` as `forwarded`, or with the `reason` they stay, and the
   joined nests under `strips`.
+
+- **Arrays that hold one constant.** A procedure may fill an array of its own
+  with one value. The version of a procedure for calls that leave an optional
+  argument out, for instance, keeps the default of a mask that the argument
+  would have refined. On a device such an array is a field that one nest
+  writes and another reads back. Where every statement that gives an
+  allocatable INTEGER or LOGICAL array of the procedure a value gives it the
+  same constant, each read of an element becomes the constant, and the array
+  goes with the statements that fill, allocate and deallocate it
+  (`compiler.resident.constant_arrays`). An element that was given no value
+  has none to read, so nothing a program may rely on changes. The array stays
+  where anything else could give it a value or uses it whole. `prepared.json`
+  lists the arrays under `constant_arrays`, each with its `constant` or with
+  the `reason` it stays.
 
 - **Arrays of any declared shape but one.** The arrays of a nest may be
   assumed-shape or explicit-shape dummies (with constant or run-time lower
@@ -1446,7 +1464,13 @@ Scheduling follows legality analysis and fusion. `RegionSchedule` records axis
 order and CUDA thread count; emitters render those choices.
 Automatic ordering scores unit-stride accesses in Fortran storage order, weighting
 writes twice as heavily as reads. Unknown accesses receive no locality credit,
-and ties keep original innermost-first order. `--schedule source` preserves that
+and ties keep original innermost-first order. The loop that walks the first
+dimension most runs fastest; the others follow in the order of the dimensions
+they walk, unless one iteration reaches further along one of them than a
+compact stencil does (more than four elements of one array apart, read
+directly or by a loop inside the iteration): that loop then comes right after
+the fastest, so that what an iteration shares with its neighbours along it is
+still at hand. `--schedule source` preserves the source's
 order; either explicit schedule choice overrides the optimization-level default.
 
 Bounds are captured in source order, with inner bounds suppressed when an outer
