@@ -46,7 +46,7 @@ It checks the modules under `compiler/` that differ from the base, and the modul
 It reports each error that the base does not have in the same module; errors the base already has pass, wherever they moved.
 It exits with 1 when it finds a new error, and with 2 when it cannot compare, such as when the base is not fetched or pyright is missing.
 The base may be older than the script.
-GitHub runs it on every pull request, against the pull request's merge base with its base branch.
+GitHub runs it on every pull request.
 
 Run all tests with
 ```bash
