@@ -20,3 +20,7 @@ Default five labels: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for
 ### Domain docs
 
 Single-context: root `GLOSSARY.md` + `docs/adr/`. See `docs/agents/domain.md`.
+
+### Reviews
+
+A review of a change that adds or narrows a refusal probes it with gfortran. See `docs/agents/review.md`.
