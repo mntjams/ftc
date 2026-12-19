@@ -47,7 +47,18 @@ PARENTS = "fparser parent reads"
 DEDENT = "Fortran built without dedent"
 GLOSSARY = "glossary terms"
 ARTICLES = "articles in test names"
-RULES = (LENGTH, READS, PARENTS, DEDENT, GLOSSARY, ARTICLES)
+REPLACES = "replace on a test constant"
+RULES = (LENGTH, READS, PARENTS, DEDENT, GLOSSARY, ARTICLES, REPLACES)
+
+# The tests whose constants hold the texts they change.
+COMPILER_TESTS = "compiler/tests/"
+
+REPLACE_CORRECTION = (
+    "use replace_once or replace_all of compiler/tests/text_support.py"
+)
+
+# A name of all capitals: a module's constant.
+CONSTANT = re.compile(r"[A-Z][A-Z0-9_]*")
 
 # The module whose parent readers are the only allowed fparser `.parent` reads.
 SYNTAX_MODULE = "compiler/frontend/syntax.py"
@@ -991,6 +1002,27 @@ def find_articles(tree: ast.Module) -> Iterator[Finding]:
             )
 
 
+def find_constant_replaces(tree: ast.Module) -> Iterator[Finding]:
+    """
+    Report each ``str.replace`` called on a constant, such as
+    ``WALLS.replace(old, new)``: it changes nothing where ``old`` does not
+    occur.
+
+    A chain of replaces is reported once, at its first.
+    """
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "replace"
+            and isinstance(node.func.value, ast.Name)
+            and CONSTANT.fullmatch(node.func.value.id)
+        ):
+            yield Finding(
+                node.lineno, REPLACE_CORRECTION, ast.dump(node), REPLACES
+            )
+
+
 def check_source(
     source: str,
     filename: str,
@@ -1002,6 +1034,8 @@ def check_source(
     module = Path(path or filename).as_posix()
     if module.startswith(TEST_DIRS):
         yield from find_articles(tree)
+    if module.startswith(COMPILER_TESTS):
+        yield from find_constant_replaces(tree)
     if not module.startswith("compiler/"):
         return
 

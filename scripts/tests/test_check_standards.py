@@ -181,6 +181,7 @@ def test_summary_counts_violations_and_files(
         "Fortran built without dedent           1      1\n"
         "glossary terms                         0      0\n"
         "articles in test names                 0      0\n"
+        "replace on a test constant             0      0\n"
         "total                                  6      4\n"
         "files scanned: 5\n"
     )
@@ -208,6 +209,7 @@ def test_clean_scan_passes(
             "Fortran built without dedent           0      0\n"
             "glossary terms                         0      0\n"
             "articles in test names                 0      0\n"
+            "replace on a test constant             0      0\n"
             "total                                  0      0\n"
             f"files scanned: {modules}\n"
         )
@@ -871,6 +873,7 @@ def test_commit_summarizes_and_skips_links(repository: Repository):
         "Fortran built without dedent           0      0\n"
         "glossary terms                         0      0\n"
         "articles in test names                 0      0\n"
+        "replace on a test constant             0      0\n"
         "total                                  1      1\n"
         "files scanned: 1\n"
     )
@@ -1162,3 +1165,41 @@ def test_moving_module_into_tests_exposes_articles(repository: Repository):
 
     assert result.returncode == 1, result.stderr
     assert "compiler/tests/test_loops.py:1: drop articles" in result.stdout
+
+
+@pytest.mark.parametrize("arguments", [[], ["--all"]])
+def test_reports_replace_on_constant_of_compiler_tests(
+    repository: Repository, arguments: list[str]
+):
+    replaced = (
+        'WALLS = "do i = 1, n"\n'
+        'text = "end do"\n'
+        'serial = WALLS.replace("do", "do concurrent").replace("n", "m")\n'
+        'kept = text.replace("end", "end ")\n'
+        'joined = ", ".join(WALLS.split()).replace(" ", "")\n'
+    )
+    repository.stage("compiler/tests/test_walls.py", replaced)
+    repository.stage("compiler/walls.py", replaced)
+    repository.stage("scripts/tests/test_walls.py", replaced)
+
+    result = repository.run_check(*arguments)
+
+    assert result.returncode == 1, result.stderr
+    assert result.stdout.splitlines() == [
+        "compiler/tests/test_walls.py:3: use replace_once or replace_all "
+        "of compiler/tests/text_support.py",
+    ]
+
+
+def test_existing_replace_on_constant_moves_without_report(
+    repository: Repository,
+):
+    path = "compiler/tests/test_walls.py"
+    previous = 'WALLS = "do"\nserial = WALLS.replace("do", "do concurrent")\n'
+    repository.stage(path, previous)
+    repository.commit()
+    repository.stage(path, "# Walls.\n" + previous)
+
+    result = repository.run_check()
+
+    assert result.returncode == 0, result.stdout + result.stderr
