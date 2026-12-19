@@ -139,8 +139,8 @@ def test_all_reads_working_folder(
     (repository.folder / "compiler/deleted.py").unlink()
     repository.write("compiler/new/untracked.py", LONG_COMMENT)
     repository.write("compiler/ignored.py", LONG_COMMENT)
-    repository.write("scripts/outside.py", LONG_COMMENT)
-    (repository.folder / "compiler/link.py").symlink_to("../scripts/outside.py")
+    repository.write("other/outside.py", LONG_COMMENT)
+    (repository.folder / "compiler/link.py").symlink_to("../other/outside.py")
 
     # The incremental check reads what is staged, not the working folder.
     result = repository.run_check()
@@ -300,9 +300,9 @@ def test_module_not_utf8_exits_2(repository: Repository, arguments: list[str]):
 
 @pytest.mark.parametrize("arguments", [[], ["--all"]])
 def test_links_are_not_modules(repository: Repository, arguments: list[str]):
-    repository.write("scripts/outside.py", LONG_COMMENT)
+    repository.write("other/outside.py", LONG_COMMENT)
     (repository.folder / "compiler").mkdir()
-    (repository.folder / "compiler/link.py").symlink_to("../scripts/outside.py")
+    (repository.folder / "compiler/link.py").symlink_to("../other/outside.py")
     repository.run_git("add", "compiler/link.py")
     repository.stage("compiler/long.py", LONG_COMMENT)
 
@@ -854,9 +854,9 @@ def test_commit_ignores_moved_and_renamed_existing_findings(
 def test_commit_summarizes_and_skips_links(repository: Repository):
     repository.stage("compiler/base.py", "answer = 1\n")
     base = repository.commit()
-    repository.write("scripts/outside.py", LONG_COMMENT)
-    repository.run_git("add", "scripts/outside.py")
-    (repository.folder / "compiler/link.py").symlink_to("../scripts/outside.py")
+    repository.write("other/outside.py", LONG_COMMENT)
+    repository.run_git("add", "other/outside.py")
+    (repository.folder / "compiler/link.py").symlink_to("../other/outside.py")
     repository.run_git("add", "compiler/link.py")
     repository.stage("compiler/long.py", LONG_COMMENT)
     topic = repository.commit()
@@ -1119,7 +1119,7 @@ def test_reports_articles_in_test_names(
     )
     repository.stage(
         "containers/tests/test_last.py",
-        "class TestNames:\n"
+        LONG_COMMENT + "class TestNames:\n"
         "    def test_ends_in_the(self): pass\n"
         "    def test_another_then(self): pass\n"
         "    def read_the_file(self): pass\n",
@@ -1131,9 +1131,27 @@ def test_reports_articles_in_test_names(
     assert result.returncode == 1, result.stderr
     assert result.stdout.splitlines() == [
         "compiler/tests/test_first.py:1: drop articles from test name",
-        "containers/tests/test_last.py:2: drop articles from test name",
+        "containers/tests/test_last.py:3: drop articles from test name",
+        "scripts/tests/test_middle.py:1: wrap at 80 columns",
         "scripts/tests/test_middle.py:2: drop articles from test name",
     ]
+
+
+def test_script_width_checks_only_new_prose(repository: Repository):
+    path = "scripts/tools/run.py"
+    repository.stage(path, LONG_COMMENT)
+    base = repository.commit()
+
+    docstring = '"""' + "x" * 75 + '"""\n'
+    repository.stage(path, docstring + LONG_COMMENT + POSITIONAL_READ + FORTRAN)
+    staged = repository.run_check()
+    topic = repository.commit()
+    repository.write(path, "answer = 42\n")
+    committed = repository.run_check("--base", base, "--commit", topic)
+
+    for result in (staged, committed):
+        assert result.returncode == 1, result.stderr
+        assert result.stdout == f"{path}:1: wrap at 80 columns\n"
 
 
 def test_summary_counts_only_new_test_names_with_articles(

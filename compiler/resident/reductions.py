@@ -90,7 +90,7 @@ from collections.abc import (
     Sequence,
 )
 from dataclasses import dataclass, field
-from itertools import pairwise, product
+from itertools import product
 from textwrap import dedent
 from typing import NamedTuple, NotRequired, TypedDict
 
@@ -115,6 +115,7 @@ from compiler.frontend.syntax import (
     parse_fortran_once,
     require_part,
     walk_ancestors,
+    walk_parent_pairs,
     widen_to_one_line_if,
 )
 from compiler.resident.editing import (
@@ -843,7 +844,7 @@ def _list_following_statements(
         return None
 
     found: list[Base] = []
-    for node, parent in pairwise((nest, *walk_ancestors(nest))):
+    for node, parent in walk_parent_pairs(nest):
         if Loop.match(parent) is not None or not hasattr(parent, "content"):
             return None
 

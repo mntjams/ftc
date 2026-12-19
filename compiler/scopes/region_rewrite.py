@@ -31,6 +31,7 @@ from compiler.frontend.syntax import (
     get_argument_list,
     get_designator,
     get_header_prefix,
+    get_parent,
     get_reference_name,
     get_routine_name,
     has_result_clause,
@@ -39,7 +40,6 @@ from compiler.frontend.syntax import (
     list_children,
     parse_alone,
     require_part,
-    walk_ancestors,
 )
 from compiler.ir import CompilationError
 from compiler.ir.integers import fits_integer
@@ -153,24 +153,19 @@ def is_element_count(binding: Binding, reference: Base) -> bool:
     That is as the first argument of SIZE without DIM, or of SIZE, LBOUND or
     UBOUND along one of its dimensions: ``size(cells)`` or ``ubound(cells, 1)``.
     """
-    above = next(walk_ancestors(reference), None)
-    parent = (
-        find_parent_of_kind(above, "Intrinsic_Function_Reference")
-        if above is not None
-        else None
+    inquiry = find_parent_of_kind(
+        get_parent(reference), "Intrinsic_Function_Reference"
     )
     if not (
         binding.rank >= 1
         and str(binding.dtype).lower().startswith("type")
         and (kind_of(reference) == "Name" or "list" in binding.attributes)
-        and parent is not None
+        and inquiry is not None
     ):
         return False
 
-    intrinsic, arguments = (
-        str(parent.items[0]).lower(),
-        list_children(parent.items[1]),
-    )
+    intrinsic = get_reference_name(inquiry)
+    arguments = list_children(get_argument_list(inquiry))
     if not arguments or arguments[0] is not reference:
         return False
 

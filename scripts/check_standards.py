@@ -1,5 +1,5 @@
 """
-Report violations of CODING_STANDARDS.md in compiler modules and test names.
+Report violations of CODING_STANDARDS.md in compiler modules, scripts and tests.
 
 Without flags, report the new findings of staged modules.
 """
@@ -29,11 +29,11 @@ else:
 
 # The tests where a source changed by str.replace on a constant is flagged.
 COMPILER_TESTS = "compiler/tests/"
-OTHER_TEST_DIRS = ("scripts/tests/", "containers/tests/")
-TEST_DIRS = (COMPILER_TESTS, *OTHER_TEST_DIRS)
+TEST_DIRS = (COMPILER_TESTS, "scripts/tests/", "containers/tests/")
+PROSE_DIRS = ("compiler/", "scripts/")
 
-# Git's `*` also matches `/`, so compiler/*.py covers compiler/tests/.
-MODULES = ("compiler/*.py", *(path + "*.py" for path in OTHER_TEST_DIRS))
+# Git's `*` also matches `/`, so scripts/*.py covers scripts/tests/.
+MODULES = tuple(path + "*.py" for path in (*PROSE_DIRS, "containers/tests/"))
 
 # Git's mode of a symbolic link.
 # A link is not a module, as Git stores only its target's path.
@@ -1032,6 +1032,14 @@ def check_source(
     module = Path(path or filename).as_posix()
     if module.startswith(TEST_DIRS):
         yield from find_articles(tree)
+
+    if module.startswith(PROSE_DIRS):
+        lines = source.split("\n")
+        for line in sorted(find_long_lines(source, tree)):
+            yield Finding(
+                line, f"wrap at {read_limit()} columns", lines[line - 1], LENGTH
+            )
+
     if not module.startswith("compiler/"):
         return
 
@@ -1053,12 +1061,6 @@ def check_source(
     yield from find_fortran(tree)
     if vocabulary:
         yield from check_vocabulary(source, tree, vocabulary)
-
-    lines = source.split("\n")
-    for line in sorted(find_long_lines(source, tree)):
-        yield Finding(
-            line, f"wrap at {read_limit()} columns", lines[line - 1], LENGTH
-        )
 
 
 def run_git(*args: str) -> str:

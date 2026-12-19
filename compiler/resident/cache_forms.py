@@ -53,7 +53,6 @@ import re
 from collections.abc import Collection, Iterable, Iterator, Sequence
 from contextlib import suppress
 from dataclasses import dataclass
-from itertools import pairwise
 from typing import NamedTuple, NotRequired, TypedDict
 
 from fparser.two import Fortran2003
@@ -67,6 +66,7 @@ from compiler.frontend.syntax import (
     get_parent,
     kind_of,
     walk_ancestors,
+    walk_parent_pairs,
 )
 from compiler.resident.editing import (
     Edit,
@@ -205,10 +205,7 @@ def _list_statements_before(node: Base, top: Base) -> Iterator[Base]:
     The pass is the one through the loops and branches that ``node`` stands
     in, up to ``top``. The nearest statement comes first.
     """
-    for below, above in pairwise((node, *walk_ancestors(node))):
-        if below is top:
-            break
-
+    for below, above in walk_parent_pairs(node, top):
         siblings = above.content if hasattr(above, "content") else ()
         place = next(
             (index for index, item in enumerate(siblings) if item is below), 0
@@ -243,10 +240,7 @@ def _has_value(reference: Base, top: Base) -> bool:
     ):
         return True
 
-    for below, above in pairwise((statement, *walk_ancestors(statement))):
-        if below is top:
-            break
-
+    for _, above in walk_parent_pairs(statement, top):
         if kind_of(above) == LOOP and _read_counting(above).variable == name:
             return True
 

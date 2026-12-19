@@ -19,8 +19,11 @@ from compiler.frontend.syntax import (
     kind_of,
     parse_fortran_once,
     walk_ancestors,
+    walk_parent_pairs,
     widen_to_one_line_if,
 )
+from compiler.resident.array_statements import _allocates
+from compiler.resident.cache_forms import _has_value
 from compiler.resident.editing import (
     Code,
     Edit,
@@ -259,6 +262,60 @@ def test_name_finds_reference_it_begins():
     assert find_parent_begun_by(array, "Part_Ref") is target
     assert find_parent_begun_by(array, "Data_Ref") is None
     assert find_parent_begun_by(subscripts.items[0], "Part_Ref") is None
+
+
+def test_parent_pairs_reach_top_in_order():
+    tree = parse_fortran_once(SOURCE)
+    outer, inner, _ = (node for node in walk(tree) if kind_of(node) == LOOP)
+    guard = next(node for node in walk(tree) if kind_of(node) == "If_Stmt")
+    assignment = next(
+        node for node in walk(tree) if kind_of(node) == "Assignment_Stmt"
+    )
+
+    assert list(walk_parent_pairs(assignment, inner)) == [
+        (assignment, guard),
+        (guard, inner),
+    ]
+    assert list(walk_parent_pairs(inner, inner)) == []
+    assert list(walk_parent_pairs(tree)) == []
+
+    other = parse_fortran_once(SOURCE)
+    equal = next(node for node in walk(other) if kind_of(node) == LOOP)
+    assert equal == outer
+    assert equal is not outer
+    pairs = list(walk_parent_pairs(inner))
+    assert pairs[0] == (inner, outer)
+    assert pairs[-1].parent is tree
+    assert list(walk_parent_pairs(inner, equal)) == pairs
+
+
+def test_loop_at_top_supplies_iterator_but_if_at_top_does_not_guard():
+    source = dedent("""\
+        subroutine fill(a)
+          integer, allocatable :: a(:)
+          integer :: i
+          do i = 1, 4
+            if (.not. allocated(a)) then
+              a = [i]
+            end if
+          end do
+        end subroutine
+        """)
+    tree = parse_fortran_once(source)
+    loop, guard, assignment = (
+        node
+        for node in walk(tree)
+        if kind_of(node) in {LOOP, "If_Construct", "Assignment_Stmt"}
+    )
+    iterator = next(node for node in walk(assignment) if str(node) == "i")
+
+    assert _has_value(iterator, loop)
+    assert not _has_value(iterator, guard)
+    assert _allocates(assignment, "a", loop)
+    assert not _allocates(assignment, "a", guard)
+    assert not is_inside(assignment, {"If_Construct"}, guard)
+    assert is_inside(assignment, {"If_Construct"}, loop)
+    assert is_inside(assignment, {"If_Construct"}, assignment)
 
 
 def test_parent_found_by_kind():

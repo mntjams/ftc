@@ -1406,6 +1406,29 @@ def walk_ancestors(node: Base) -> Iterator[Base]:
         yield node
 
 
+class ParentPair(NamedTuple):
+    """A node and its immediate parent."""
+
+    child: Base
+    parent: Base
+
+
+def walk_parent_pairs(
+    node: Base, top: Base | None = None
+) -> Iterator[ParentPair]:
+    """
+    Yield child and parent pairs from ``node`` out to ``top`` or the whole tree.
+
+    Include the pair reaching ``top``. A walk starting there yields nothing.
+    """
+    while (
+        node is not top
+        and (parent := getattr(node, "parent", None)) is not None
+    ):
+        yield ParentPair(node, parent)
+        node = parent
+
+
 def find_statement_of(node: Base) -> Base:
     """
     Find the statement a node stands in, or is.
@@ -1468,12 +1491,12 @@ def is_inside(node: Base, kinds: Collection[str], top: Base) -> bool:
     Tell whether ``node`` stands in a construct of one of ``kinds`` below
     ``top``.
     """
-    above = node.parent
-    while above is not None and above is not top:
+    for _, above in walk_parent_pairs(node):
+        if above is top:
+            break
+
         if kind_of(above) in kinds:
             return True
-
-        above = above.parent
     return False
 
 

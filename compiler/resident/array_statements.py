@@ -62,6 +62,7 @@ from compiler.frontend.syntax import (
     list_children,
     parse_alone,
     walk_ancestors,
+    walk_parent_pairs,
 )
 from compiler.resident.editing import (
     INDENT,
@@ -654,9 +655,7 @@ def _allocates(node: Base, name: str, top: Base) -> bool:
     if kind_of(node) == "If_Stmt" and decider.decide(node.items[0]) is False:
         return True
 
-    for child, construct in zip(
-        (node, *walk_ancestors(node)), walk_ancestors(node), strict=False
-    ):
+    for child, construct in walk_parent_pairs(node):
         if construct is top:
             break
 

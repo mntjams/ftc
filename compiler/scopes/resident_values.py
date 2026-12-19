@@ -11,7 +11,6 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Collection, Iterable, Mapping, Sequence
-from itertools import pairwise
 from typing import NamedTuple
 
 from fparser.two.Fortran2003 import Call_Stmt, Name, Part_Ref
@@ -23,6 +22,7 @@ from compiler.frontend.syntax import (
     get_parent,
     kind_of,
     walk_ancestors,
+    walk_parent_pairs,
 )
 from compiler.ir import CompilationError
 from compiler.scopes.numerical import (
@@ -126,23 +126,23 @@ def find_fixed_elements(
 
             # Whether the reference stands under a condition inside its nest.
             conditional = False
+            reaches_nest = False
             for above in walk_ancestors(reference):
                 if id(above) in tops:
+                    reaches_nest = True
                     break
 
                 conditional = conditional or kind_of(above) in CONDITIONAL
-            else:
-                above = None
 
-            if fixed and above is not None and conditional:
+            if not fixed or not reaches_nest:
+                refused.add(root)
+            elif conditional:
                 guarded.setdefault(root, []).append(reference)
-            elif fixed and above is not None:
+            else:
                 found.setdefault(root, []).append(reference)
                 reached.setdefault(root, set()).add(
                     normalize_text_of(reference)
                 )
-            else:
-                refused.add(root)
 
     for root, references in guarded.items():
         if all(
@@ -380,10 +380,7 @@ class DecidedBranches:
         one which fixed scalars decide. The branches inside ``top`` are looked
         at. None where the statement stands in no such branch.
         """
-        for below, above in pairwise((statement, *walk_ancestors(statement))):
-            if below is top:
-                break
-
+        for below, above in walk_parent_pairs(statement, top):
             header = None
             if kind_of(above) == "If_Stmt" and below is above.items[1]:
                 header = above
@@ -515,10 +512,7 @@ def find_arrays_under_conditions(
                 continue
 
             under = False
-            for below, above in pairwise((name, *walk_ancestors(name))):
-                if below is node:
-                    break
-
+            for below, above in walk_parent_pairs(name, node):
                 kind = kind_of(above)
                 if kind == "If_Stmt":
                     under = under or below is not above.items[0]

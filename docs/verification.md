@@ -51,7 +51,8 @@ The README's [Development setup](../README.md#development-setup) says more, and 
 ## Coding standards
 
 [`CODING_STANDARDS.md`](../CODING_STANDARDS.md) holds the rules.
-`scripts/check_standards.py` checks five of them on the modules under `compiler/`, tests included: the length of comments and docstrings, positional reads of fparser fields, `.parent` and `getattr(..., "parent", ...)` reads on fparser nodes outside `compiler/frontend/syntax.py`, Fortran built without `dedent` and [glossary terms](../CODING_STANDARDS.md#glossary-terms).
+`scripts/check_standards.py` checks the length of comments and docstrings in Python modules under `compiler/` and `scripts/`, including their tests.
+Under `compiler/` it also checks positional reads of fparser fields, `.parent` and `getattr(..., "parent", ...)` reads on fparser nodes outside `compiler/frontend/syntax.py`, Fortran built without `dedent` and [glossary terms](../CODING_STANDARDS.md#glossary-terms).
 It also checks test names under `compiler/tests/`, `scripts/tests/` and `containers/tests/`.
 Each `test_` function or method with `a`, `an` or `the` as a whole word between underscores or at the end counts once.
 Under `compiler/tests/` it also counts each [`.replace` on a constant](../CODING_STANDARDS.md#changes-to-test-sources-fail-where-they-match-nothing), once for a chain of them.
@@ -104,7 +105,7 @@ The archive must match its pinned sha256, see [`benchmarks/README.md`](../benchm
 Without the archive and without network, its tests skip.
 
 ELMM's inputs are source trees, one `--input NAME=PATH` for each that the description names.
-`benchmarks/elmm/master.toml` names `elmm`, `PoisFFT`, `VkFFT` and `solver`, and each must be a checkout of the revision that the description pins.
+`benchmarks/elmm/master.toml` names `elmm`, `PoisFFT`, `VkFFT` and `solver`, and each must be a checkout of its pinned revision or a descendant.
 [`containers/README.md`](../containers/README.md) shows how to check them out.
 
 ### Optional ELMM test
@@ -138,8 +139,35 @@ python scripts/check_elmm.py --base main \
     --input VkFFT=/path/to/VkFFT --input solver=/path/to/solver
 ```
 
-It compares the committed `HEAD` with the base and prepares `benchmarks/elmm/master.toml` unless `--description` and `--variant` name others.
-It exits with 0 when nothing changed, 1 when `HEAD` yields something worse, 2 when **Entries** were only added or removed, and 3 when it could not compare; its docstring, at the top of [`scripts/check_elmm.py`](../scripts/check_elmm.py), says more.
+The head defaults to the committed `HEAD`. Use `--head REV` to compare another commit.
+Each side uses its own committed compiler and description. The defaults are `benchmarks/elmm/master.toml` and variant `dp`.
+The head's compiler checks the inputs before either side runs, even on a cache hit, and compares the results.
+The gate exits with 0 for the same **Entries** and no regression, 1 for a worse yield, 2 for changed **Entries** with no regression, and 3 if it could not compare.
+
+When queuing behind a shared lock, resolve the head **before waiting**.
+The shell expands `$(git rev-parse HEAD)` before it starts `flock`. A branch name passed to the gate can still move while it waits.
+To pin the base as well, pass `--base "$(git rev-parse main)"`.
+
+```bash
+flock "$lock" python scripts/check_elmm.py --base main --head "$(git rev-parse HEAD)" \
+    --input elmm=/path/to/elmm --input PoisFFT=/path/to/PoisFFT \
+    --input VkFFT=/path/to/VkFFT --input solver=/path/to/solver
+```
+
+The gate prints `Preparing` or `Reusing` for each side.
+Under the printed report folder (or a new folder given by `--report`), `base/` and `head/` each contain an `export/`, a `preparation/` and a `preparation.log`.
+Links in the report point to the original files in the cache. Keep them in place and treat them as read-only.
+Two ELMM sources use `__FILE__`, so changing the output path can change entry hashes.
+
+Preparations live in `$XDG_CACHE_HOME/ftc/check-elmm` (default `~/.cache/ftc/check-elmm`), shared across worktrees.
+Reuse requires the same compiler commit, description path, variant, preprocessor and input checkouts.
+The gate checks each checkout's actual commit and file contents, including local edits.
+Each side rechecks the inputs it needs, including any requirement for a clean checkout.
+The gate prepares in the report when it cannot identify an input or create a cache entry.
+It also skips reuse when `CPATH`, `GCC_EXEC_PREFIX` or `COMPILER_PATH` can supply extra headers or tools.
+Only successful, readable preparations qualify, and the gate checks their contents again before reuse.
+Deleting a report leaves cached files in place. Clearing the cache breaks links from existing reports.
+To run with an empty cache, prefix the command with `XDG_CACHE_HOME="$(mktemp -d)"`.
 
 Building ELMM compiles both executables and needs the CUDA tools.
 `python -m compiler.resident` prepares and builds from a description, as the README's [Adapting an application](../README.md#adapting-an-application) shows; `--prepare-only` stops after the preparation.

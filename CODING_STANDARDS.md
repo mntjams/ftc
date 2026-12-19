@@ -16,9 +16,9 @@ The rules ruff checks are not repeated here.
 
 Comments and docstrings wrap at 80 columns.
 
-The pre-commit hook runs `scripts/check_standards.py` on staged Python changes under `compiler/`, including tests.
+The pre-commit hook runs `scripts/check_standards.py` on staged Python changes under `compiler/` and `scripts/`, including tests.
 It checks the 80-column limit with Ruff's W505 and covers exceptions such as trailing comments.
-It also flags some positional reads of known fparser fields, `.parent` and `getattr(..., "parent", ...)` reads on
+Under `compiler/` it also flags some positional reads of known fparser fields, `.parent` and `getattr(..., "parent", ...)` reads on
 fparser nodes outside `compiler/frontend/syntax.py`, multiline Fortran built without `dedent` and the glossary words described below.
 In `compiler/tests/` it flags `.replace` on a constant (see
 [Changes to test sources fail where they match nothing](#changes-to-test-sources-fail-where-they-match-nothing)).
@@ -36,8 +36,8 @@ Give a value a name where the reader would have to know what its position means:
   meaning depends on their position.
 - Read a part of an fparser node through a getter instead of indexing into its `items`.
 - Read an fparser node's parent through a syntax parent reader (`get_parent`, `find_parent_of_kind`, `find_parent_past`,
-  `find_parent_begun_by`, `walk_ancestors`) instead of `.parent` or `getattr(..., "parent", ...)` outside
-  `compiler/frontend/syntax.py`.
+  `find_parent_begun_by`, `walk_ancestors`, `walk_parent_pairs`) instead of `.parent` or `getattr(..., "parent", ...)`
+  outside `compiler/frontend/syntax.py`.
 
 Why: a name says what a value is, while a position has to be looked up every time the value is read.
 
