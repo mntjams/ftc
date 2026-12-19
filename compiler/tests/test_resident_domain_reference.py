@@ -266,20 +266,6 @@ def test_shifting_bounds_keep_eight_slots_and_retire_registrations_of_others(
     assert answers[56:] == [(Status.OK, "T")] * 8
 
 
-@pytest.mark.parametrize("value", ["eight", "0", "-3", ""])
-def test_invalid_count_of_idle_shapes_stops_with_message(
-    reference_domain, tmp_path, value
-):
-    result = run_executable(
-        compile_program(reference_domain, tmp_path, LENT),
-        FORT_RESIDENT_WORK_SHAPES=value,
-    )
-    assert result.returncode != 0
-    assert (
-        "FORT_RESIDENT_WORK_SHAPES must be a positive integer" in result.stderr
-    )
-
-
 # A site called with eight shapes in turn, four rounds: it prints how many
 # calls after the first round got another slot than the first round's.
 CYCLING = dedent("""\

@@ -7,7 +7,6 @@ a simulated CUDA backend.
 from __future__ import annotations
 
 import ctypes as c
-import os
 import shutil
 import subprocess
 
@@ -374,8 +373,9 @@ struct Arguments {
 };
 void check(cudaError_t status) { assert(status==cudaSuccess); }
 int main(int argc,char **argv) {
-    assert(argc==2); const std::string mode=argv[1];
-    Cache cache; fort_scope_graph_stats_v1 stats{}; stats.version=1;
+    assert(argc==2 || argc==3); const std::string mode=argv[1];
+    Cache cache(argc==3 ? std::stoul(argv[2]) : fort_scoped::graphs::default_capacity);
+    fort_scope_graph_stats_v1 stats{}; stats.version=1;
     int first=0,second=1; Arguments a(&add_identity,&first,2), b(&multiply_identity,&first,3);
     fort_scope_kernel_v1 group[2]={a.descriptor,b.descriptor}; bool attempted=false;
     // Reach a sequence as the runtime does: a first reach runs directly, which this stand-in does not do.
@@ -476,7 +476,7 @@ int main(int argc,char **argv) {
         assert(stats.creations==2 && stats.live_graphs==2);
         drain(); assert(first==24);
     } else if(mode=="bounded") {
-        // FORT_SCOPE_GRAPH_CACHE=32: 128 cold sequences, each reached twice, with a hot one reached between.
+        // In a cache of 32: 128 cold sequences, each reached twice, with a hot one reached between.
         const uint64_t hot=1000;
         reach(hot); reach(hot);
         for(uint64_t key=1;key<=128;++key) {
@@ -493,7 +493,7 @@ int main(int argc,char **argv) {
         for(uint64_t key=1;key<=1025;++key) { reach(key); reach(key); }
         assert(cache.size()==1024 && stats.live_graphs==1024 && stats.destructions==1);
     } else if(mode=="eviction_failure") {
-        // FORT_SCOPE_GRAPH_CACHE=1: a failed eviction is reported, and the evicted sequence is gone.
+        // In a cache of one: a failed eviction is reported, and the evicted sequence is gone.
         // Its graph counts as live until the cache is cleared, as that of a failed replacement does.
         reach(1); reach(1);
         failure="destroy_exec"; bool warmup=false;
@@ -602,33 +602,8 @@ def test_simulated_cuda_graph_cache(simulated_cuda, mode):
 def test_graph_cache_keeps_sequences_reached_last(
     simulated_cuda, mode, capacity
 ):
-    environment = {
-        name: value
-        for name, value in os.environ.items()
-        if name != "FORT_SCOPE_GRAPH_CACHE"
-    }
+    command = [str(simulated_cuda), mode]
     if capacity is not None:
-        environment["FORT_SCOPE_GRAPH_CACHE"] = capacity
-    result = subprocess.run(
-        [str(simulated_cuda), mode],
-        capture_output=True,
-        text=True,
-        env=environment,
-        timeout=10,
-    )
-    assert result.returncode == 0, result.stdout + result.stderr
-
-
-@pytest.mark.native
-@pytest.mark.parametrize("capacity", ["-5", "0", "eight", "32 sequences"])
-def test_graph_cache_keeps_default_count_for_invalid_count(
-    simulated_cuda, capacity
-):
-    result = subprocess.run(
-        [str(simulated_cuda), "default"],
-        capture_output=True,
-        text=True,
-        env={**os.environ, "FORT_SCOPE_GRAPH_CACHE": capacity},
-        timeout=10,
-    )
+        command.append(capacity)
+    result = subprocess.run(command, capture_output=True, text=True, timeout=10)
     assert result.returncode == 0, result.stdout + result.stderr

@@ -48,6 +48,36 @@ size_t multiply(size_t a, size_t b) {
     require(!b || a <= std::numeric_limits<size_t>::max() / b, FORT_SCOPE_ARGUMENT, "array byte extent overflow");
     return a * b;
 }
+// The number in digits at the start of the text, with `end` after its last digit.
+// None where the text starts with anything else, such as a sign or a blank, or where the number is out of range.
+std::optional<uint64_t> read_digits(const char *text, char *&end) {
+    if (*text < '0' || *text > '9') return std::nullopt;
+    errno = 0;
+    const uint64_t number = std::strtoull(text,&end,10);
+    if (errno) return std::nullopt;
+    return number;
+}
+// The value of an environment variable that takes an integer from `minimum`, and `fallback` where it is not set.
+uint64_t read_count(const char *name, uint64_t minimum, uint64_t fallback) {
+    const char *text = std::getenv(name);
+    if (!text) return fallback;
+    char *end = nullptr;
+    const auto count = read_digits(text,end);
+    if (!count || *end || *count < minimum) {
+        const auto message = std::string(name)+" must be an integer from "+std::to_string(minimum)+" to "+
+                             std::to_string(std::numeric_limits<uint64_t>::max());
+        throw Error(FORT_SCOPE_ARGUMENT,message.c_str());
+    }
+    return *count;
+}
+// The value of an environment variable that takes 0 for off and 1 for on, and `fallback` where it is not set.
+bool read_switch(const char *name, bool fallback) {
+    const char *text = std::getenv(name);
+    if (!text) return fallback;
+    if (std::strcmp(text,"0") && std::strcmp(text,"1"))
+        throw Error(FORT_SCOPE_ARGUMENT,(std::string(name)+" must be 0 or 1").c_str());
+    return *text == '1';
+}
 struct Completion {
     bool complete = false;
 #ifndef FORT_SCOPE_CPU_TEST
@@ -176,14 +206,11 @@ struct Context {
         residency_stats.version = FORT_SCOPE_RESIDENCY_ABI_VERSION;
         graph_stats.version = FORT_SCOPE_GRAPH_ABI_VERSION;
         queue_stats.version = FORT_SCOPE_GRAPH_ABI_VERSION;
-        const auto *queue = std::getenv("FORT_SCOPE_GRAPH_QUEUE"), *graphs = std::getenv("FORT_SCOPE_CUDA_GRAPHS");
-        queue_stats.queue_enabled = !queue || std::strcmp(queue,"0");
-        queue_stats.graphs_enabled = !graphs || std::strcmp(graphs,"0");
-        if (const auto *work = std::getenv("FORT_SCOPE_GRAPH_QUEUE_WORK")) {
-            char *end = nullptr;
-            const auto value = std::strtoull(work,&end,10);
-            if (end != work && !*end) queue_work_limit = value;
-        }
+        queue_stats.queue_enabled = read_switch("FORT_SCOPE_GRAPH_QUEUE",true);
+        queue_stats.graphs_enabled = read_switch("FORT_SCOPE_CUDA_GRAPHS",true);
+        queue_work_limit = read_count("FORT_SCOPE_GRAPH_QUEUE_WORK",0,queue_work_limit);
+        // Only checked here: trace_enabled() reads the switch whenever something may be traced.
+        (void)read_switch("FORT_RUNTIME_TRACE",false);
     }
     int device;
     fort_scope_t handle = 0;
@@ -222,8 +249,11 @@ struct Context {
     std::vector<Buffer *> unfenced_upload_buffers;
     std::deque<std::shared_ptr<Completion>> completions;
     std::weak_ptr<Completion> tail_completion;
+    // How many launch sequences the graph cache keeps.
+    // The reference backend has no such cache, but checks the variable too.
+    size_t graph_capacity = read_count("FORT_SCOPE_GRAPH_CACHE",1,fort_scoped::graphs::default_capacity);
 #ifndef FORT_SCOPE_CPU_TEST
-    fort_scoped::graphs::Cache graphs;
+    fort_scoped::graphs::Cache graphs{graph_capacity};
     std::vector<cudaEvent_t> completion_events, available_completion_events;
     cudaStream_t stream = nullptr;
     cudaMemPool_t pool = nullptr;
@@ -1549,19 +1579,17 @@ extern "C" int fort_scope_device_budget_default_v1(int device, size_t *out) {
     return protect([&]() {
         require(out && device>=0,FORT_SCOPE_ARGUMENT,"invalid device or missing budget output");
         const char *stated=std::getenv("FORT_RESIDENT_DEVICE_BUDGET");
-        if(stated && stated[0]) {
+        if(stated) {
             // A count of bytes, or a count followed by K, M or G (powers of 1024).
-            char *end=nullptr; errno=0;
-            const unsigned long long count=std::strtoull(stated,&end,10);
+            char *end=nullptr;
+            const auto count=read_digits(stated,end);
             unsigned shift=0;
             if(end && (*end=='K' || *end=='k')) { shift=10; ++end; }
             else if(end && (*end=='M' || *end=='m')) { shift=20; ++end; }
             else if(end && (*end=='G' || *end=='g')) { shift=30; ++end; }
-            require(end!=stated && !*end && !errno && count &&
-                    stated[0]>='0' && stated[0]<='9' &&
-                    count<=(std::numeric_limits<size_t>::max()>>shift),FORT_SCOPE_ARGUMENT,
+            require(count && !*end && *count && *count<=(std::numeric_limits<size_t>::max()>>shift),FORT_SCOPE_ARGUMENT,
                     "FORT_RESIDENT_DEVICE_BUDGET must be a positive count of bytes, optionally with K, M or G");
-            *out=size_t(count)<<shift;
+            *out=size_t(*count)<<shift;
             return;
         }
 #ifdef FORT_SCOPE_CPU_TEST

@@ -10,6 +10,8 @@
 #include <limits>
 #include <vector>
 namespace fort_scoped::graphs {
+// How many launch sequences a cache keeps where FORT_SCOPE_GRAPH_CACHE sets no other count.
+constexpr size_t default_capacity = 1024;
 class ArgumentValues {
     struct alignas(std::max_align_t) Word { unsigned char bytes[alignof(std::max_align_t)]; };
     std::vector<size_t> sizes_,offsets_;
@@ -146,7 +148,7 @@ class Cache {
     std::unordered_map<uint64_t, Entry> entries_;
     // The keys of the entries, from the sequence reached longest ago to the one reached last.
     std::list<uint64_t> order_;
-    size_t capacity_ = 1024;
+    size_t capacity_;
     // Count the entry's sequence as the one reached last.
     void reach(Entry &entry) noexcept { order_.splice(order_.end(),order_,entry.place); }
     // A replacement takes the place of the entry in the order of reaches too.
@@ -176,15 +178,8 @@ class Cache {
         return cudaSuccess;
     }
 public:
-    // FORT_SCOPE_GRAPH_CACHE sets another count of sequences to keep.
-    // A value that is not a positive integer leaves the default: strtoull would also take a sign or spaces.
-    Cache() {
-        const auto *text = std::getenv("FORT_SCOPE_GRAPH_CACHE");
-        if (!text || *text < '0' || *text > '9') return;
-        char *end = nullptr;
-        const auto value = std::strtoull(text,&end,10);
-        if (!*end && value) capacity_ = value;
-    }
+    // A cache that keeps `capacity` sequences, at least one.
+    explicit Cache(size_t capacity) : capacity_(capacity) {}
     // How many sequences the cache keeps, with or without a graph: for the tests.
     size_t size() const noexcept { return entries_.size(); }
     // One-shot groups execute directly. Retain only ordered function/argument

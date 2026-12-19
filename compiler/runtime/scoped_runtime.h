@@ -115,7 +115,8 @@ int fort_scope_set_device_budget(fort_scope_t context, size_t bytes);
  * (bytes, or a count with K, M or G) when set, otherwise the memory free on the
  * device now less a reserve of one sixteenth of the device, at least 512 MiB,
  * for what the driver and libraries allocate outside the budget. Selects the
- * device to ask it and restores the caller's selection. */
+ * device to ask it and restores the caller's selection. Returns ARGUMENT when
+ * the variable has any other value. */
 int fort_scope_device_budget_default_v1(int device, size_t *bytes);
 /* The context's budget and the part of it that no field copy or external
  * workspace claims at this moment. Fields that are not on the device
@@ -319,8 +320,10 @@ typedef struct fort_scope_graph_queue_stats_v1 {
  * FORT_SCOPE_GRAPH_CACHE sets another positive count.
  * Context policies are captured at create: FORT_SCOPE_GRAPH_QUEUE=0 submits
  * each accepted task immediately; FORT_SCOPE_CUDA_GRAPHS=0 uses ordered direct
- * launches. Recoverable prelaunch graph resource failures also use direct
- * launches. Numerical launch/execution failure poisons the context. */
+ * launches. Create returns ARGUMENT when one of these four variables or
+ * FORT_RUNTIME_TRACE has a value that it does not take. Recoverable
+ * prelaunch graph resource failures also use direct launches. Numerical
+ * launch/execution failure poisons the context. */
 int fort_scope_graph_enqueue_v1(fort_scope_t context, uint64_t code_key,
                                 const fort_scope_graph_task_v1 *task, const size_t *argument_sizes);
 /* Defer one launch whose kernel runs several members concurrently. Each member

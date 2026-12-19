@@ -208,7 +208,8 @@ contains
       call resident_require(fort_scope_set_device_budget(self%context,bytes))
       allocate(self%storage(0))
       call indexed(self)
-      self%idle_shape_limit=read_idle_shape_limit()
+      ! How many idle slots a site keeps at most.
+      self%idle_shape_limit=read_positive_integer('FORT_RESIDENT_WORK_SHAPES',8)
     endif
     if (self%generation == huge(self%generation)) error stop 'storage generation overflow'
     self%generation = self%generation + 1
@@ -279,17 +280,38 @@ contains
   ! as a parallel random initialization does.
   subroutine narrow_team(self)
     class(resident_domain), intent(inout) :: self
-    character(len=16) :: text
-    integer :: wanted, status
-    call get_environment_variable('FORT_RESIDENT_HOST_THREADS', text, status=status)
-    if (status /= 0) return
-    read(text, *, iostat=status) wanted
-    if (status /= 0 .or. wanted < 1) error stop 'FORT_RESIDENT_HOST_THREADS must be a positive integer'
+    integer :: wanted
+    wanted=read_positive_integer('FORT_RESIDENT_HOST_THREADS',huge(wanted))
     !$ if (wanted < omp_get_max_threads()) then
     !$   self%outer_threads = omp_get_max_threads()
     !$   call omp_set_num_threads(wanted)
     !$ endif
   end subroutine
+
+  ! The value of an environment variable that takes a positive integer, and default where it is not set.
+  ! The run stops on any other value, such as an empty one, '+8', ' 8' or '8 threads'.
+  function read_positive_integer(name, default) result(value)
+    character(*), intent(in) :: name
+    integer, intent(in) :: default
+    integer :: value
+    character(len=16) :: text
+    integer(c_int64_t) :: number
+    integer :: length, status
+    value=default
+    call get_environment_variable(name, text, length, status)
+    ! A value longer than text has a negative status.
+    if (status > 0) return
+    number=0
+    if (length >= 1 .and. length <= len(text)) then
+      ! 16 digits always fit in number, so a value past the default integer is seen below.
+      if (verify(text(:length),'0123456789') == 0) read(text(:length), *) number
+    endif
+    if (number < 1 .or. number > huge(value)) then
+      write(error_unit,'(a,a,i0)') name,' must be a positive integer up to ',huge(value)
+      error stop 'invalid environment variable'
+    endif
+    value=int(number)
+  end function
 
   function storage_type_name(element_type) result(name)
     integer(c_int), intent(in) :: element_type
@@ -1269,18 +1291,6 @@ contains
       self%work_slots=[self%work_slots(:oldest-1),self%work_slots(oldest+1:)]
     enddo
   end subroutine
-
-  ! How many idle slots a site keeps at most: FORT_RESIDENT_WORK_SHAPES, 8 where it is not set.
-  function read_idle_shape_limit() result(limit)
-    integer :: limit
-    character(len=16) :: text
-    integer :: status
-    limit=8
-    call get_environment_variable('FORT_RESIDENT_WORK_SHAPES', text, status=status)
-    if (status /= 0) return
-    read(text, *, iostat=status) limit
-    if (status /= 0 .or. limit < 1) error stop 'FORT_RESIDENT_WORK_SHAPES must be a positive integer'
-  end function
 
   ! The bytes of the storage that the domain keeps to lend: for the tests.
   function lent_bytes(self) result(bytes)

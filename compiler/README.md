@@ -188,7 +188,8 @@ launch over a whole field goes out at once. `FORT_SCOPE_GRAPH_QUEUE_WORK` sets
 another thread count (0: no limit); the fields do not depend on it. A context
 keeps the 1,024 launch sequences it reached last, with their graphs, and builds
 again one that comes back after that; `FORT_SCOPE_GRAPH_CACHE` sets another
-count.
+count. [Environment variables of the runtime](#environment-variables-of-the-runtime)
+lists these two and the others.
 
 Sections travel directly between a host array and its device copy, as the
 exact rectangles an access names.
@@ -227,6 +228,27 @@ from one serial caller. A library that works on the context's stream, as a
 device solver does, claims its own device memory in the context's budget
 (`fort_scope_domain_workspace_reserve_v1`, `_resize_v1`, `_release_v1`) and runs
 through `fort_scope_external_execute_v1`, which checks the effects it declares.
+
+### Environment variables of the runtime
+
+| Variable | Takes | Not set | Effect | Read |
+|---|---|---|---|---|
+| `FORT_SCOPE_GRAPH_QUEUE` | `0` or `1` | `1` | `0` submits each launch at once instead of queueing it | when a context is created |
+| `FORT_SCOPE_GRAPH_QUEUE_WORK` | an integer from 0 to 2^64-1 | 2^18 | The queue submits itself once its launches start this many device threads; `0` sets no limit | when a context is created |
+| `FORT_SCOPE_CUDA_GRAPHS` | `0` or `1` | `1` | `0` launches queued kernels one by one instead of as CUDA graphs | when a context is created |
+| `FORT_SCOPE_GRAPH_CACHE` | an integer from 1 to 2^64-1 | 1024 | How many launch sequences a context keeps, with their graphs | when a context is created |
+| `FORT_RUNTIME_TRACE` | `0` or `1` | `0` | `1` writes what the runtime does to standard error | checked when a context is created |
+| `FORT_RESIDENT_DEVICE_BUDGET` | a positive count of bytes, or one followed by `K`, `M` or `G` in either case (powers of 1024), below 2^64 bytes | from the free device memory | The device memory that a resident domain may hold | when a domain is created without a `budget` |
+| `FORT_RESIDENT_HOST_THREADS` | an integer from 1 to 2147483647 | the application's count | The most OpenMP threads the host uses during an epoch | when an epoch begins without `keep_team` |
+| `FORT_RESIDENT_WORK_SHAPES` | an integer from 1 to 2147483647 | 8 | How many idle slots a site of lent storage keeps | when a domain is created |
+
+Any other value stops the run with a message that names the variable and what it
+takes: an empty value, blanks or text before or after the number, a sign, or a
+number out of range. The domain also refuses a value of
+`FORT_RESIDENT_HOST_THREADS` or `FORT_RESIDENT_WORK_SHAPES` longer than 16
+characters. For a caller of the C API, `fort_scope_create` returns
+`FORT_SCOPE_ARGUMENT`, as `fort_scope_device_budget_default_v1` does for the
+budget, and `fort_scope_error` gives the message.
 
 ### Resident build of an application
 
@@ -1026,8 +1048,7 @@ which the host still does its parallel work is begun with `keep_team=.true.`.
 
 With `FORT_RESIDENT_WORK_SHAPES=<n>` in the environment each site of lent
 storage keeps at most `n` idle slots, in place of eight (see the temporary
-arrays below). A value that is not a positive integer stops the run when the
-domain is created.
+arrays below).
 
 `prepare` also emits the host access for the host statements of the selected
 routines. A statement there that stays host code and
