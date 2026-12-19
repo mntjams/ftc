@@ -1,21 +1,26 @@
 """
-Change the texts of tests, failing where a change would change nothing.
-
-``str.replace`` returns its text unchanged where the old text does not occur,
-so a test of a changed source would test the source as it was.
+Change the sources that tests keep in constants, failing where a change
+matches nothing (see "Changes to test sources fail where they match nothing" in
+CODING_STANDARDS.md).
 """
 
 
-def replace_once(text: str, *changes: tuple[str, str]) -> str:
+def replace_once(
+    text: str, change: tuple[str, str], *changes: tuple[str, str]
+) -> str:
     """
-    Apply ``changes``, pairs of an old and a new text, in order; each old text
-    occurs exactly once in the text as the changes before it leave it.
+    Apply changes of an old text to a new one, in order.
 
-        replace_once(WALLS, ("do i", "do concurrent (i"), ("1, n", "1:n)"))
+    Each old text occurs exactly once in the text as the changes before it
+    leave it; a change is a pair as ``str.replace`` takes it:
+
+        replace_once(
+            "do i = 1, n", ("do i", "do concurrent (i"), ("1, n", "1, n)")
+        ) == "do concurrent (i = 1, n)"
 
     Raises ``ValueError`` for an old text that occurs no times or several.
     """
-    for old, new in changes:
+    for old, new in (change, *changes):
         text = replace_all(text, old, new, count=1)
     return text
 

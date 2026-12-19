@@ -20,7 +20,8 @@ The pre-commit hook runs `scripts/check_standards.py` on staged Python changes u
 It checks the 80-column limit with Ruff's W505 and covers exceptions such as trailing comments.
 It also flags some positional reads of known fparser fields, `.parent` and `getattr(..., "parent", ...)` reads on
 fparser nodes outside `compiler/frontend/syntax.py`, multiline Fortran built without `dedent` and the glossary words described below.
-In `compiler/tests/` it flags `str.replace` on a constant (see [Test texts change where they say](#test-texts-change-where-they-say)).
+In `compiler/tests/` it flags `.replace` on a constant (see
+[Changes to test sources fail where they match nothing](#changes-to-test-sources-fail-where-they-match-nothing)).
 Existing findings in the same file can move to other lines without blocking a commit.
 GitHub runs the same check on the whole change.
 The pre-push hook runs it on each pushed commit against the remote's `main`.
@@ -206,21 +207,21 @@ routines = dedent(f"""\
     """)
 ```
 
-## Test texts change where they say
+## Changes to test sources fail where they match nothing
 
-A test that changes a source it keeps in a constant changes it with `replace_once` or `replace_all` of
-`compiler/tests/text_support.py`, not with `str.replace`:
+A test changes a source it keeps in a constant with `replace_once` or `replace_all` of
+`compiler/tests/text_support.py`, which fail where the old text does not occur as often as they say.
+
+Why: `str.replace` returns the source unchanged where the old text does not occur, so the test runs on the source as
+it was.
 
 ```python
-# Not this:
+# Not this: the constant's dedent left two spaces, so the six match nothing.
 serial = IB_DYNAMICS.replace("      !$omp parallel do\n", "")
 
 # This:
 serial = replace_once(IB_DYNAMICS, ("  !$omp parallel do\n", ""))
 ```
-
-Why: `str.replace` returns the text unchanged where the old text does not occur, so the test runs on the source it
-meant to change. The example's six spaces matched nothing after `dedent`, and the test failed for another reason.
 
 ## Glossary terms
 

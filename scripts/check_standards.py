@@ -27,8 +27,10 @@ if __package__:
 else:
     import check_glossary
 
+# The tests where a source changed by str.replace on a constant is flagged.
+COMPILER_TESTS = "compiler/tests/"
 OTHER_TEST_DIRS = ("scripts/tests/", "containers/tests/")
-TEST_DIRS = ("compiler/tests/", *OTHER_TEST_DIRS)
+TEST_DIRS = (COMPILER_TESTS, *OTHER_TEST_DIRS)
 
 # Git's `*` also matches `/`, so compiler/*.py covers compiler/tests/.
 MODULES = ("compiler/*.py", *(path + "*.py" for path in OTHER_TEST_DIRS))
@@ -49,9 +51,6 @@ GLOSSARY = "glossary terms"
 ARTICLES = "articles in test names"
 REPLACES = "replace on a test constant"
 RULES = (LENGTH, READS, PARENTS, DEDENT, GLOSSARY, ARTICLES, REPLACES)
-
-# The tests whose constants hold the texts they change.
-COMPILER_TESTS = "compiler/tests/"
 
 REPLACE_CORRECTION = (
     "use replace_once or replace_all of compiler/tests/text_support.py"
@@ -1004,11 +1003,10 @@ def find_articles(tree: ast.Module) -> Iterator[Finding]:
 
 def find_constant_replaces(tree: ast.Module) -> Iterator[Finding]:
     """
-    Report each ``str.replace`` called on a constant, such as
-    ``WALLS.replace(old, new)``: it changes nothing where ``old`` does not
-    occur.
+    Report each `.replace` called on a constant, such as
+    `WALLS.replace(old, new)`.
 
-    A chain of replaces is reported once, at its first.
+    A chain of replaces is reported once, at its first replace.
     """
     for node in ast.walk(tree):
         if (
@@ -1034,10 +1032,11 @@ def check_source(
     module = Path(path or filename).as_posix()
     if module.startswith(TEST_DIRS):
         yield from find_articles(tree)
-    if module.startswith(COMPILER_TESTS):
-        yield from find_constant_replaces(tree)
     if not module.startswith("compiler/"):
         return
+
+    if module.startswith(COMPILER_TESTS):
+        yield from find_constant_replaces(tree)
 
     base_names = {
         alias.asname or alias.name
