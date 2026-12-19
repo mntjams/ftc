@@ -7,7 +7,7 @@
 /venv
 /out
 **/pure_fortran_app
-.venv/
+.venv
 .pytest_cache/
 .ruff_cache/
 /benchmarks/results/

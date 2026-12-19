@@ -77,6 +77,22 @@ Run all tests with
 python -m pytest -n auto
 ```
 
+### Additional worktrees
+
+With the development environment and hooks set up, create a worktree and a new branch from the current commit with
+
+```bash
+python scripts/add_worktree.py ../ftc-topic topic
+cd ../ftc-topic
+source .venv/bin/activate
+```
+
+Pass `--base <revision>` to start at a different commit, such as a freshly fetched `mntjams/main`.
+The helper checks that Git uses the executable `scripts/pre-commit` and `scripts/pre-push` in each worktree.
+It links the new `.venv` to the existing environment. Installing or upgrading packages affects every worktree
+sharing it. For a branch that needs different dependencies, use `git worktree add` directly and create a fresh
+virtual environment there.
+
 Below follows the old top-level README.
 
 # Fortran applications on the GPU, from their own source
