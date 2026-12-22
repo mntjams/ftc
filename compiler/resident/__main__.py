@@ -22,6 +22,7 @@ from compiler.ir import CompilationError
 from compiler.resident.application import (
     build,
     check_buildable_in,
+    check_cxx_headers,
     load,
     prepare,
 )
@@ -136,9 +137,10 @@ def main(argv: Sequence[str] | None = None) -> None:
             given[name] = Path(path)
 
         application = load(args.application)
-        if not args.prepare_only:
+        if toolchain is not None:
             # Before preparing, like the compilers.
             check_buildable_in(application, args.output)
+            check_cxx_headers(application, toolchain)
 
         if args.build_prepared:
             prepared = json.loads((args.output / PREPARED).read_text())

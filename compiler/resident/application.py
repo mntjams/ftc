@@ -224,7 +224,7 @@ The build::
     include = ["elmm:src"]
 
     # Sources that are compiled as they are: the compiler does not read
-    # them (C, fixed-form Fortran).
+    # them (C, C++, fixed-form Fortran).
     extra_sources = ["elmm:src/lapack.f"]
 
     # System libraries, found by name and linked.
@@ -237,9 +237,15 @@ The build::
     # {input:NAME} is the path of an input.
     cmake = "solver.cmake"
 
-    # The compile options of single sources.
+    # The compile options of single sources, after those of their language.
     [build.source_options]
     "elmm:src/x.f90" = ["-O0"]
+    "elmm:src/y.cc" = ["-std=c++17"]
+
+    # Where to get each C++ header that the build needs.
+    # A build stops before preparation if the C++ compiler does not find one.
+    [build.cxx_headers]
+    "CGAL/version.h" = "install CGAL (libcgal-dev on Ubuntu)"
 
     # What the GPU build alone compiles and links besides.
     [build.gpu]
@@ -519,6 +525,10 @@ class Build:
     source_options: Mapping[str, Sequence[str]] = field(
         default_factory=lambda: {}
     )
+
+    # Where to get each C++ header that the build needs, by the name that
+    # ``#include`` gives it, such as ``CGAL/version.h``.
+    cxx_headers: Mapping[str, str] = field(default_factory=lambda: {})
 
 
 @dataclass(frozen=True)
@@ -1069,6 +1079,7 @@ def load(path: Path) -> Application:
             "link",
             "cmake",
             "source_options",
+            "cxx_headers",
             GPU,
             NATIVE,
         },
@@ -1077,7 +1088,7 @@ def load(path: Path) -> Application:
     fields: dict[str, Any] = {
         key: _read_strings(build, key, "build")
         for key in build
-        if key not in {"cmake", "source_options", GPU, NATIVE}
+        if key not in {"cmake", "source_options", "cxx_headers", GPU, NATIVE}
     }
     if NATIVE in build:
         release = build[NATIVE]
@@ -1124,6 +1135,19 @@ def load(path: Path) -> Application:
             )
             for name in build["source_options"]
         }
+
+    if "cxx_headers" in build:
+        headers = build["cxx_headers"]
+        if not isinstance(headers, dict):
+            raise ValueError(
+                "build.cxx_headers is a table: the C++ headers that the build needs, each with where to get it"
+            )
+
+        fields["cxx_headers"] = {
+            name: _read_string(headers, name, "build.cxx_headers")
+            for name in headers
+        }
+
     build = Build(**fields)
 
     executables: list[Executable] = []
@@ -2345,6 +2369,26 @@ def check_buildable_in(application: Application, directory: Path) -> None:
         )
 
 
+def check_cxx_headers(application: Application, toolchain: Toolchain) -> None:
+    """
+    Refuse a build whose C++ compiler does not find a header it needs.
+
+    The error names each missing header and where to get it.
+    """
+    headers = application.build.cxx_headers
+    if not headers:
+        return
+
+    missing = toolchain.list_missing_cxx_headers(headers)
+    if missing:
+        raise ValueError(
+            "\n".join(
+                f"{toolchain.cxx} finds no header {name}: {headers[name]}"
+                for name in missing
+            )
+        )
+
+
 def build(
     application: Application,
     prepared: PreparedApplication,
@@ -2380,6 +2424,7 @@ def build(
         raise ValueError("An explicit CUDA architecture is required")
 
     check_buildable_in(application, directory)
+    check_cxx_headers(application, toolchain)
     directory = directory.resolve()
     for row in prepared["sources"]:
         if read_identity(row["resident"])["sha256"] != row["sha256"]:

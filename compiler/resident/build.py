@@ -23,6 +23,7 @@ from dataclasses import dataclass, replace
 from fnmatch import fnmatchcase
 from hashlib import sha256
 from pathlib import Path
+from textwrap import dedent
 from types import MappingProxyType
 from typing import TYPE_CHECKING, NotRequired, TypedDict
 
@@ -94,8 +95,9 @@ RUNTIME_LANGUAGES = "CXX;CUDA;Fortran"
 # whose compiler checks the runtime library's configure starts from.
 TOOLCHAIN_PROJECT = "toolchain"
 
-# Seconds a compiler may take to print its version, for a **Build cache** key.
-VERSION_TIMEOUT = 60
+# Seconds a compiler may take to print its version, for a **Build cache** key,
+# or to look for headers.
+PROBE_TIMEOUT = 60
 
 # What of a directory is no source of a build.
 _NOT_SOURCES = ("__pycache__", "*.o", "*.mod", "*.py")
@@ -136,6 +138,43 @@ class Toolchain:
             nvcc=find_compiler_path(nvcc),
             architecture=architecture,
         )
+
+    def list_missing_cxx_headers(self, headers: Iterable[str]) -> list[str]:
+        """
+        List the headers that the C++ compiler does not find.
+
+        It searches the system's directories and ``CPATH``, as in a build.
+
+        For ``CGAL/version.h`` it preprocesses:
+
+            #if !__has_include(<CGAL/version.h>)
+            "CGAL/version.h"
+            #endif
+        """
+        names = list(headers)
+        source = "".join(
+            dedent(f"""\
+                #if !__has_include(<{name}>)
+                "{name}"
+                #endif
+                """)
+            for name in names
+        )
+        result = subprocess.run(
+            [str(self.cxx), "-E", "-P", "-x", "c++", "-"],
+            input=source,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=PROBE_TIMEOUT,
+        )
+        if result.returncode:
+            raise RuntimeError(
+                f"{self.cxx} could not look for headers: {result.stderr.strip()}"
+            )
+
+        missing = result.stdout.splitlines()
+        return [name for name in names if f'"{name}"' in missing]
 
 
 @dataclass(frozen=True)
@@ -553,7 +592,7 @@ def identify_tool(path: Path) -> str:
         capture_output=True,
         text=True,
         check=False,
-        timeout=VERSION_TIMEOUT,
+        timeout=PROBE_TIMEOUT,
     ).stdout
     return f"{path}:{status.st_size}:{status.st_mtime_ns}:{version}"
 

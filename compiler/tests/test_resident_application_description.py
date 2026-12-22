@@ -42,6 +42,7 @@ from compiler.resident.build import (
     write_cmake_lists,
 )
 from compiler.resident.project import Assumption, Selection, _qualify
+from compiler.tests.native_support import require_cxx
 from compiler.tests.resident_application_support import (
     require_fortran,
 )
@@ -2156,6 +2157,66 @@ def test_cxx_extra_source_gets_its_options_in_generated_project(
     assert (
         "target_link_libraries(native_libraries INTERFACE stdc++)\n" in project
     )
+
+
+def test_missing_header_stops_build_before_preparation(
+    tmp_path, monkeypatch, capsys
+):
+    # `CPATH` leads to one of the two headers.
+    (tmp_path / "include/shapes").mkdir(parents=True)
+    (tmp_path / "include/shapes/box.hpp").write_text("")
+    monkeypatch.setenv("CPATH", str(tmp_path / "include"))
+
+    (tmp_path / "app").mkdir()
+    (tmp_path / "app/main.f90").write_text(
+        dedent("""\
+            program p
+            end program p
+            """)
+    )
+    description = write_description(
+        tmp_path / "app",
+        dedent("""\
+            [build.cxx_headers]
+            "shapes/box.hpp" = "install Shapes"
+            "meshes/no_such_mesh.hpp" = "install Meshes, or use the image"
+            """),
+        sources=("main.f90",),
+    )
+    output = tmp_path / "out"
+    preparation = [
+        str(description),
+        "--output",
+        str(output),
+        "--fortran",
+        require_fortran(),
+    ]
+    build = [
+        *preparation,
+        "--cxx",
+        require_cxx(),
+        "--nvcc",
+        "sh",
+        "--architecture",
+        "86",
+    ]
+    message = (
+        f"error: {require_cxx()} finds no header meshes/no_such_mesh.hpp: "
+        "install Meshes, or use the image\n"
+    )
+
+    with pytest.raises(SystemExit):
+        main(build)
+    assert capsys.readouterr().err == message
+    assert not output.exists()
+
+    # `--prepare-only` needs no header.
+    # `--build-prepared` does.
+    main([*preparation, "--prepare-only"])
+    capsys.readouterr()
+    with pytest.raises(SystemExit):
+        main([*build, "--build-prepared"])
+    assert capsys.readouterr().err == message
 
 
 def test_input_is_checkout_of_its_revision_or_of_descendant(tmp_path):
