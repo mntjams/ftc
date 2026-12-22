@@ -2071,6 +2071,93 @@ def test_driver_refuses_compiler_it_cannot_find_before_it_prepares(
     assert not (tmp_path / "cdu").exists()
 
 
+def test_cxx_extra_source_gets_its_options_in_generated_project(
+    tmp_path, monkeypatch
+):
+    (tmp_path / "geometry/src").mkdir(parents=True)
+    (tmp_path / "geometry/src/main.f90").write_text(
+        dedent("""\
+            program p
+            end program p
+            """)
+    )
+    (tmp_path / "geometry/src/shape.cc").write_text("")
+    (tmp_path / "app").mkdir()
+    description = write_description(
+        tmp_path / "app",
+        dedent("""\
+            [inputs.geometry]
+            copy = ["src"]
+            [build]
+            extra_sources = ["geometry:src/shape.cc"]
+            link = ["stdc++"]
+            [build.source_options]
+            "geometry:src/shape.cc" = ["-std=c++17", "-frounding-math"]
+            [[executable]]
+            name = "app"
+            kind = "gpu"
+            [[executable]]
+            name = "app-native"
+            kind = "native"
+            """),
+        sources=("geometry:src/main.f90",),
+    )
+
+    # Stands in for CMake: leaves the files that the build reads afterwards.
+    (tmp_path / "tools").mkdir()
+    cmake = tmp_path / "tools/cmake"
+    cmake.write_text(
+        dedent("""\
+            #!/bin/sh
+            mkdir -p build
+            touch build/CMakeCache.txt build/app build/app-native
+            """)
+    )
+    cmake.chmod(0o755)
+    monkeypatch.setenv(
+        "PATH", f"{tmp_path / 'tools'}{os.pathsep}{os.environ['PATH']}"
+    )
+
+    output = tmp_path / "out"
+    main(
+        [
+            str(description),
+            "--input",
+            f"geometry={tmp_path / 'geometry'}",
+            "--output",
+            str(output),
+            "--fortran",
+            require_fortran(),
+            "--cxx",
+            "sh",
+            "--nvcc",
+            "sh",
+            "--architecture",
+            "86",
+        ]
+    )
+    project = (output / "CMakeLists.txt").read_text()
+    source = output / "application/geometry/src/shape.cc"
+    assert (
+        f'set_source_files_properties("{source}" PROPERTIES '
+        'COMPILE_OPTIONS "-std=c++17;-frounding-math")\n'
+    ) in project
+
+    # Both programs compile it and link the C++ library.
+    for name in ("native", "resident"):
+        library = project[project.index(f"add_library({name}_objects OBJECT") :]
+        assert f'"{source}"' in library[: library.index("\n)")]
+        [link] = [
+            line
+            for line in project.splitlines()
+            if line.startswith(f"target_link_libraries({name}_objects ")
+        ]
+        assert "native_libraries" in link
+    assert (
+        "target_link_libraries(native_libraries INTERFACE stdc++)\n" in project
+    )
+
+
 def test_input_is_checkout_of_its_revision_or_of_descendant(tmp_path):
     checkout = tmp_path / "checkout"
     checkout.mkdir()
