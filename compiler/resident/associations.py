@@ -53,10 +53,10 @@ A construct is written out by whole lines. It stays as it is where another
 statement shares a line with its ASSOCIATE or END ASSOCIATE statement, or
 with those of an ASSOCIATE construct inside it.
 
-What a statement may change, by name and by reference, is read here for the
-change summaries too (``list_changes``, ``list_changed_references``), and
-which names a statement gives anew and which nodes may call a function for
-**Specialization** (``list_given_names``, ``calls_function``).
+The names that a statement may change are read here for the change summaries
+too (``list_changed_names``), and which names a statement gives anew and which
+nodes may call a function for **Specialization** (``list_given_names``,
+``calls_function``).
 """
 
 from __future__ import annotations
@@ -68,56 +68,38 @@ from functools import partial
 from typing import NamedTuple, TypedDict
 
 from fparser.two.Fortran2003 import (
-    Alloc_Opt,
-    Allocate_Stmt,
     Assignment_Stmt,
     Associate_Construct,
     Call_Stmt,
-    Close_Spec,
-    Connect_Spec,
-    Dealloc_Opt,
-    Deallocate_Stmt,
-    Flush_Spec,
     Forall_Triplet_Spec,
-    Inquire_Spec,
-    Inquire_Stmt,
-    Io_Control_Spec,
-    Io_Implied_Do_Control,
-    Label_Do_Stmt,
     Name,
-    Nonlabel_Do_Stmt,
-    Nullify_Stmt,
-    Pointer_Assignment_Stmt,
-    Position_Spec,
     Read_Stmt,
-    Wait_Spec,
-    Write_Stmt,
 )
 from fparser.two.utils import Base, walk
 
+from compiler.frontend.changed_references import (
+    list_changed_references,
+    list_reassociated_objects,
+)
 from compiler.frontend.resolver import Declared, Unknown
 from compiler.frontend.syntax import (
     find_index_of,
     find_parent_of_kind,
     find_part,
     get_actual_value,
-    get_allocation_object,
     get_assignment_target,
-    get_call_receiver,
     get_counted_variable,
-    get_designator,
     get_keyword_argument,
     get_namelist_group,
     get_reference_name,
-    get_specifier,
     is_inside,
     kind_of,
     list_actual_arguments,
     list_children,
     list_reference_parts,
     parse_fortran,
+    read_base_name,
     require_part,
-    unwrap_parentheses,
     unwrap_substring,
     walk_ancestors,
 )
@@ -150,65 +132,6 @@ from compiler.resident.routines import (
     list_names_in,
     read_line_span,
 )
-
-# The statements by which the body of a construct may give a variable other
-# storage.
-_REASSOCIATING = (
-    Pointer_Assignment_Stmt,
-    Allocate_Stmt,
-    Deallocate_Stmt,
-    Nullify_Stmt,
-)
-
-# The specifiers of statements, such as ``stat=k`` or ``iostat=k``, some of
-# which assign a variable.
-_SPECIFIERS = (
-    Alloc_Opt,
-    Dealloc_Opt,
-    Connect_Spec,
-    Close_Spec,
-    Io_Control_Spec,
-    Position_Spec,
-    Flush_Spec,
-    Wait_Spec,
-    Inquire_Spec,
-)
-
-# The statements and specifiers by which the body of a construct may change a
-# name: what it assigns, a loop's variable, what a call may change through its
-# arguments, what an input statement reads into, what gets other storage, and
-# what an INQUIRE statement, a WRITE statement or a specifier assigns.
-# The control of an implied DO in an input or output list changes the
-# routine's variable that it counts with.
-_CHANGING = (
-    Assignment_Stmt,
-    Nonlabel_Do_Stmt,
-    Label_Do_Stmt,
-    Call_Stmt,
-    Read_Stmt,
-    Io_Implied_Do_Control,
-    Inquire_Stmt,
-    Write_Stmt,
-    *_REASSOCIATING,
-    *_SPECIFIERS,
-)
-
-# The specifiers that assign a variable: the status and message of an
-# allocation or of an input or output statement, the unit that an OPEN
-# statement gives, and how many characters a READ statement reads.
-_ASSIGNING = frozenset({"STAT", "ERRMSG", "IOSTAT", "IOMSG", "NEWUNIT", "SIZE"})
-
-# The specifiers of an INQUIRE statement that say what it asks about, and the
-# label it goes to on an error; each other one assigns a variable.
-_ASKING = frozenset({"UNIT", "FILE", "ID", "ERR"})
-
-# The parts of an ALLOCATE, DEALLOCATE or NULLIFY statement that list the
-# variables it gives other storage.
-_OBJECTS = {
-    "Allocate_Stmt": "Allocation_List",
-    "Deallocate_Stmt": "Allocate_Object_List",
-    "Nullify_Stmt": "Pointer_Object_List",
-}
 
 # The statements that may call a routine: a CALL statement, and an input or
 # output statement, which may call one that a derived type gives for its input
@@ -491,7 +414,7 @@ def _find_reason_to_keep(
             if kind_of(subscripts) == "Section_Subscript_List"
             for read in list_names_in(subscripts)
         )
-        bases.add(_read_base(selector))
+        bases.add(read_base_name(selector))
 
     # The statements of an included file are not read here.
     if any(
@@ -505,7 +428,7 @@ def _find_reason_to_keep(
     # for the variables of the loops around the construct.
     counting = _list_loop_variables(construct, scopes.routine.node)
     for statement in _list_body(construct):
-        changes = _list_changes(statement, scopes)
+        changes = list_changed_names(statement, scopes)
         unknown = changes.describe_unknown_groups()
         if unknown is not None:
             return f"the construct {unknown}"
@@ -528,9 +451,8 @@ def _find_reason_to_keep(
             return f"the construct changes {', '.join(sorted(changed & subscripted))}, which a selector's subscripts read"
 
         moved = {
-            name
-            for item in walk(statement, _REASSOCIATING)
-            for name in _collect_changed_names(item)
+            read_base_name(node)
+            for node in list_reassociated_objects(statement)
         } & bases
         if moved:
             return (
@@ -591,18 +513,16 @@ def _may_repoint(construct: Base, scopes: Scopes) -> bool:
     Tell whether a statement in the body of a construct may give a pointer
     another target.
 
-    A statement of ``_REASSOCIATING`` may, whatever it names: ``hp%q => t``
-    gives ``h%q`` another target where ``hp`` points to ``h``.
+    One that gives an object other storage or another target may, whatever it
+    names: ``hp%q => t`` gives ``h%q`` another target where ``hp`` points to
+    ``h``.
     So may an assignment to an object that may hold a pointer, which copies it
     (see ``Scopes.may_hold_pointer``).
     """
-    return any(
-        isinstance(node, _REASSOCIATING)
-        or (
-            isinstance(node, Assignment_Stmt)
-            and scopes.may_hold_pointer(get_assignment_target(node), node)
-        )
-        for node in walk(_list_body(construct))
+    body = _list_body(construct)
+    return bool(list_reassociated_objects(body)) or any(
+        scopes.may_hold_pointer(get_assignment_target(node), node)
+        for node in walk(body, Assignment_Stmt)
     )
 
 
@@ -717,7 +637,10 @@ def _list_loop_variables(construct: Base, routine: Base) -> set[str]:
             outer, "Label_Do_Stmt"
         )
         if kind_of(outer).endswith("Do_Construct") and opening is not None:
-            found |= _collect_changed_names(opening)
+            found.update(
+                read_base_name(change.node)
+                for change in list_changed_references(opening)
+            )
     return found
 
 
@@ -1385,142 +1308,6 @@ def _stands_in(node: Base, construct: Base) -> bool:
     )
 
 
-def _read_base(designator: Base) -> str:
-    """
-    Read the name of the variable a designator starts from, in lower case.
-
-    For ``points(j)%x(2)`` that is ``points``.
-    """
-    if kind_of(designator) == "Data_Pointer_Object":
-        # In arr(i)%p => x the holder is itself a designator.
-        return _read_base(list_reference_parts(designator)[0])
-
-    first = list_path_parts(unwrap_substring(designator))[0]
-    if kind_of(first) == "Name":
-        return str(first).lower()
-    return get_reference_name(first)
-
-
-def _collect_changed_nodes(node: Base) -> list[Base] | None:
-    """
-    Collect the designator nodes that a statement, or a specifier of one, may
-    change.
-
-    An assignment or pointer assignment changes its left side, and a loop that
-    counts its variable, as does the control of an implied DO in an input or
-    output list.
-    An ALLOCATE, DEALLOCATE or NULLIFY statement changes the objects it lists,
-    a WRITE statement the internal file it writes into, and an INQUIRE
-    statement the variable that ``iolength=`` names.
-    A specifier changes the variable it assigns: ``k`` of ``stat=k`` or
-    ``iostat=k``, or of any specifier of an INQUIRE statement but those that
-    say what it asks about. ``id=k`` assigns the transfer that a READ or WRITE
-    statement starts, and names the one that a WAIT statement waits for.
-    An input statement changes the variables it reads into: ``w(k)`` for
-    ``read (buf, *) w(k)``, and none for ``read (k)``, which skips a record.
-    Returns None for a statement that does not name what it changes, such as a
-    CALL statement or a namelist READ.
-    """
-    kind = kind_of(node)
-    if kind in {"Assignment_Stmt", "Pointer_Assignment_Stmt"}:
-        return [get_assignment_target(node)]
-    if kind in {"Nonlabel_Do_Stmt", "Label_Do_Stmt"}:
-        # The variable of a loop that counts, and its bounds: no name for a loop
-        # without control or a DO WHILE.
-        control = node.items[-1]
-        counted = (
-            control.items[1] if kind_of(control) == "Loop_Control" else None
-        )
-        return [counted[0]] if counted else []
-    if kind == "Io_Implied_Do_Control":
-        return [get_counted_variable(node)]
-    if kind in _OBJECTS:
-        return [
-            get_allocation_object(item)
-            if kind_of(item) == "Allocation"
-            else item
-            for item in list_children(require_part(node, _OBJECTS[kind]))
-        ]
-    if kind == "Read_Stmt":
-        # The parser reads the items of ``read *, k`` as an output list.
-        items = find_part(node, "Input_Item_List") or find_part(
-            node, "Output_Item_List"
-        )
-        if items is not None:
-            return _list_read_items(items)
-        return None if get_namelist_group(node) is not None else []
-    if kind in {"Write_Stmt", "Inquire_Stmt"}:
-        assigned = _find_assigned_unit(node)
-        return [assigned] if assigned is not None else []
-    if isinstance(node, _SPECIFIERS):
-        keyword, value = get_specifier(node)
-        assigns = (
-            keyword in _ASSIGNING
-            or (kind == "Inquire_Spec" and keyword not in {None, *_ASKING})
-            or (kind == "Io_Control_Spec" and keyword == "ID")
-        )
-        return [value] if assigns else []
-    return None
-
-
-def _collect_changed_names(node: Base) -> set[str]:
-    """
-    Collect the lower-case base names of what ``_collect_changed_nodes`` says
-    a statement or specifier may change.
-
-    Of every other statement, such as a call, each name counts.
-    A namelist READ changes only the objects of its group, which it does not
-    name (see ``_list_changes``): none of its own names counts.
-    """
-    changed = _collect_changed_nodes(node)
-    if changed is not None:
-        return {_read_base(item) for item in changed}
-    if kind_of(node) == "Read_Stmt" and get_namelist_group(node) is not None:
-        return set()
-    return {str(item).lower() for item in walk(node, Name)}
-
-
-def _list_read_items(items: Base) -> list[Base]:
-    """
-    List the item nodes that an input statement reads into.
-
-    Those in an implied DO count too: ``w(k)`` and ``n`` for ``(w(k), k = 1,
-    m), n``.
-    """
-    item_lists = [items] + [
-        node
-        for node in walk(items)
-        if kind_of(node) == "Io_Implied_Do_Object_List"
-    ]
-    return [
-        item
-        for item_list in item_lists
-        for item in list_children(item_list)
-        if kind_of(item) != "Io_Implied_Do"
-    ]
-
-
-def _find_assigned_unit(statement: Base) -> Base | None:
-    """
-    Find what a WRITE or INQUIRE statement assigns besides its specifiers:
-    ``text`` for ``write(text, '(i1)') j``, ``n`` for
-    ``inquire(iolength=n) a``.
-
-    Returns None for a WRITE statement whose unit is a number or ``*``.
-    """
-    if kind_of(statement) == "Inquire_Stmt":
-        return statement.items[1]
-
-    unit = next(
-        value
-        for keyword, value in map(
-            get_specifier, list_children(statement.items[0])
-        )
-        if keyword in {None, "UNIT"}
-    )
-    return unit if kind_of(unit) in {"Name", "Part_Ref", "Data_Ref"} else None
-
-
 class GivenName(NamedTuple):
     """
     A name that a statement gives anew to the construct it opens, or to
@@ -1553,7 +1340,7 @@ def list_given_names(statement: Base) -> list[GivenName]:
     if kind_of(statement) in _OPENINGS.values():
         for name, selector in _pair_associations(statement):
             base = (
-                _read_base(selector)
+                read_base_name(selector)
                 if kind_of(selector) in {"Name", "Part_Ref", "Data_Ref"}
                 else None
             )
@@ -1562,120 +1349,14 @@ def list_given_names(statement: Base) -> list[GivenName]:
     return given
 
 
-class ChangedReference(NamedTuple):
-    """A variable reference that a statement may change."""
-
-    node: Base
-
-    # Whether a callee receives the object and may write through any pointer
-    # component it holds.
-    whole_object: bool
-
-
-# AST kinds of actual arguments that may pass storage, a pointer, or an object
-# holding a pointer to a callee.
-_PASSED_KINDS = (
-    frozenset(
-        {
-            "Name",
-            "Part_Ref",
-            "Data_Ref",
-            "Substring",
-            "Array_Section",
-            "Array_Constructor",
-        }
-    )
-    | ALWAYS_CALLING
-)
-
-
-def _collect_passed_references(value: Base) -> list[ChangedReference]:
-    """
-    Collect references from a passed argument that may carry storage or a
-    pointer (see ``_PASSED_KINDS``).
-
-    Descends into the actual arguments of an unshadowed intrinsic function
-    such as ``merge(obj, obj2, .true.)`` so pointer-holding operands are
-    checked without flagging ``abs(k)``.
-    """
-    unwrapped = unwrap_parentheses(value)
-    kind = kind_of(unwrapped)
-    if kind in _PASSED_KINDS:
-        return [ChangedReference(unwrapped, True)]
-    if kind == "Intrinsic_Function_Reference":
-        found: list[ChangedReference] = []
-        for argument in list_actual_arguments(unwrapped):
-            item = get_actual_value(argument)
-            if isinstance(item, Base):
-                found.extend(_collect_passed_references(item))
-        return found
-    return []
-
-
-def _list_passed_references(call: Base) -> list[ChangedReference]:
-    """
-    List the expressions passed to a single call-like node that may carry
-    storage or a pointer: any passed-object receiver of its designator, and
-    each qualifying actual argument.
-    """
-    found: list[ChangedReference] = []
-    receiver = get_call_receiver(get_designator(call))
-    if receiver is not None:
-        found.extend(_collect_passed_references(receiver))
-
-    for argument in list_actual_arguments(call):
-        value = get_actual_value(argument)
-        if isinstance(value, Base):
-            found.extend(_collect_passed_references(value))
-    return found
-
-
-def list_changed_references(statement: Base) -> list[ChangedReference]:
-    """
-    List the variable references whose values ``statement`` may change.
-
-    For a CALL statement, lists each variable argument (unwrapping keywords)
-    and any passed-object receiver.
-    For an unstructured statement such as a namelist READ, lists the statement
-    itself so callers treat its target as unknown.
-    A statement of ``_REASSOCIATING`` gives its objects other storage and
-    changes no value they share: ``q`` of ``q => other`` is left out.
-    """
-    found: list[ChangedReference] = []
-    for item in walk(statement, _CHANGING):
-        if isinstance(item, _REASSOCIATING):
-            continue
-
-        changed = _collect_changed_nodes(item)
-        if changed is not None:
-            found.extend(ChangedReference(ref, False) for ref in changed)
-        elif kind_of(item) == "Call_Stmt":
-            found.extend(_list_passed_references(item))
-        else:
-            found.append(ChangedReference(item, True))
-    return found
-
-
-def list_reassociated_objects(statement: Base) -> list[Base]:
-    """
-    List the objects that a statement gives other storage or another target:
-    ``holder%p`` of ``holder%p => x``, and ``a`` of ``allocate (a(n))``.
-    """
-    return [
-        node
-        for item in walk(statement, _REASSOCIATING)
-        for node in _collect_changed_nodes(item) or ()
-    ]
-
-
 class Change(NamedTuple):
-    """A name that a part of a statement may change."""
+    """A name that a statement may change, with its reference."""
 
     # In lower case.
     name: str
 
-    # The part, whose scopes say what the name means: an associate name there
-    # stands for its selector's variable.
+    # The reference, whose scopes say what the name means: an associate name
+    # there stands for its selector's variable.
     at: Base
 
 
@@ -1711,29 +1392,24 @@ class Changes(NamedTuple):
         return f"reads the namelist group {', '.join(self.unknown_groups)}, whose objects the sources do not show"
 
 
-def list_changes(statement: Base, routine: Routine, names: Names) -> Changes:
+def list_changed_names(statement: Base, scopes: Scopes) -> Changes:
     """
-    List what a statement of ``routine``, whose names are ``names``, may
-    change (see ``_list_changes``).
-    """
-    return _list_changes(statement, Scopes(routine, names))
+    List the names that a statement, or a construct, may change.
 
-
-def _list_changes(statement: Base, scopes: Scopes) -> Changes:
-    """
-    List what a statement, or a construct, may change.
-
-    Each of its parts counts by the rule of ``_collect_changed_names``:
-    ``mode`` for ``allocate (w(2), stat=mode)``, ``i`` for ``write (buf, *)
-    (w(i), i = 1, 2)``.
+    Those are the names that its changed references start from (see
+    ``list_changed_references``): ``w`` and ``mode`` for ``allocate (w(2),
+    stat=mode)``. A call may change every name that its CALL statement holds.
     A READ statement of a namelist group changes the group's objects, which
     it does not name: ``k`` for ``read (buf, nml=grp)`` after ``namelist /grp/
     k`` (see ``Scopes.list_namelist_objects``).
     """
     named = [
-        Change(name, item)
-        for item in walk(statement, _CHANGING)
-        for name in _collect_changed_names(item)
+        Change(read_base_name(change.node), change.node)
+        for change in list_changed_references(statement)
+    ] + [
+        Change(str(name).lower(), name)
+        for call in walk(statement, Call_Stmt)
+        for name in walk(call, Name)
     ]
 
     # The READ statements of namelist groups.

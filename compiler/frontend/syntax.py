@@ -797,6 +797,21 @@ def get_reference_name(reference: Base) -> str:
     return str(reference.items[0]).lower()
 
 
+def read_base_name(designator: Base) -> str:
+    """
+    Read the lower-case name of the variable that a designator starts from:
+    ``points`` for ``points(j)%x(2)``.
+    """
+    base = unwrap_substring(designator)
+    while kind_of(base) in {"Data_Ref", "Data_Pointer_Object"}:
+        base = list_reference_parts(base)[0]
+    return (
+        str(base).lower()
+        if kind_of(base) == "Name"
+        else get_reference_name(base)
+    )
+
+
 def get_designator(reference: Base) -> Base:
     """
     Read what a reference with arguments begins with.
