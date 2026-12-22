@@ -51,7 +51,7 @@ exclude = [
     "elmm:src/*-inc*.f90",                 # included by other sources
     "elmm:src/*mpi*.f90",                  # the MPI build
     "elmm:src/frames_parallelIO.f90",
-    "elmm:src/cgal_polyhedra.f90",         # the build with CGAL, in place of dummy_cgal_polyhedra.f90
+    "elmm:src/dummy_cgal_polyhedra.f90",   # the build without CGAL, in place of cgal_polyhedra.f90
     "elmm:src/custom_ieee_isnan.f90",      # in place of alternate_ieee_isnan.f90
     "elmm:src/customvolscalsource.f90",    # a custom source, compiled on request
 ]
@@ -225,18 +225,26 @@ fortran_options = ["-O3", "-fopenmp", "-ffree-line-length-none", "-fbacktrace", 
 # Where included files are found.
 include = ["elmm:src", "PoisFFT:src"]
 # Sources that are compiled as they are: the compiler does not read them.
-extra_sources = ["elmm:src/lapack.f", "elmm:src/rng_par_zig_c.c", "elmm:src/pthreads.c"]
+extra_sources = ["elmm:src/lapack.f", "elmm:src/rng_par_zig_c.c", "elmm:src/pthreads.c", "elmm:src/cgal_polyhedra.cc"]
 # System libraries, found by these names.
 libraries = ["fftw3_omp", "fftw3f_omp", "fftw3", "fftw3f", "blas", "lapack"]
-# What else is linked, as CMake names it.
-link = ["OpenMP::OpenMP_Fortran", "pthread"]
+# What else is linked, as CMake names it: stdc++ is the C++ library, for cgal_polyhedra.cc.
+link = ["OpenMP::OpenMP_Fortran", "pthread", "stdc++"]
 # A file of CMake lines: it adds the device Poisson solver to the build, as the target poisson-solver.
 cmake = "solver.cmake"
 
 # Compiler options of single sources, after those above. ELMM's SConstruct compiles its test for NaN without
 # optimization, -ffast-math and link-time optimization, under which the test would always say no.
+# For cgal_polyhedra.cc, they are those that the SConstruct adds with cgal=yes.
 [build.source_options]
 "elmm:src/alternate_ieee_isnan.f90" = ["-O0", "-fno-fast-math", "-fno-finite-math-only", "-fno-lto"]
+"elmm:src/cgal_polyhedra.cc" = ["-std=c++17", "-frounding-math"]
+
+# Where to get each C++ header that the build needs. A build stops before preparation if one is missing.
+# CGAL includes headers of Boost, and a machine can have one without the other.
+[build.cxx_headers]
+"CGAL/Polyhedron_3.h" = "install CGAL (libcgal-dev on Ubuntu) or use a current container image (containers/README.md)"
+"boost/version.hpp" = "install Boost (libboost-dev on Ubuntu) or use a current container image (containers/README.md)"
 
 # What the GPU build alone compiles and links besides: the solver's binding for the runtime, the solver and
 # the CUDA runtime.
@@ -245,8 +253,9 @@ extra_sources = ["solver:src/resident_binding.f90"]
 link = ["poisson-solver", "CUDA::cudart"]
 
 # How the native build is compiled and linked where the build is not strict (--fast-fp): as ELMM's own release
-# build is, src/make_release (scons lto=yes fast=yes openmp=yes). The options are those of the command lines
-# that `scons -n` prints for ELMM's SConstruct with gfortran, for Fortran, for C and for linking, but for three:
+# build is, src/make_release (scons lto=yes fast=yes openmp=yes), with cgal=yes. The options are those of the
+# command lines that `scons -n` prints for ELMM's SConstruct with gfortran, for Fortran, for C and C++, and for
+# linking, but for three:
 # -flto=auto stands for -flto=<the machine's CPUs>; -ffree-line-length-none lets the lines of this
 # description's edits be as long as they are; and the two C sources (the seeds of the random numbers and a
 # thread helper, neither in the time step) are compiled without -flto, because this build takes the C compiler
