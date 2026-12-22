@@ -110,6 +110,69 @@ SPECIFIERS = {
     "number=": write_single("inquire(6, number=points(5)%left)"),
 }
 
+# A group of the program that holds what the entries read.
+WALL_GROUP = "namelist /grp/ k, xis, points"
+
+# Host statements that set ``points(5)%left`` or ``xis(5)`` by a READ of a
+# namelist group, which names neither.
+NAMELIST_READS = {
+    "field": HostStatement(
+        "read(text, nml=grp)",
+        "read(text, nml=grp)",
+        declarations="character(24) :: text = '&grp points(5)%left=8 /'\n"
+        + WALL_GROUP,
+    ),
+    "index array": HostStatement(
+        "read(text, grp)",
+        "read(text, grp)",
+        "add_a",
+        "character(24) :: text = '&grp xis(5)=8 /'\n" + WALL_GROUP,
+    ),
+}
+
+# The READ stands where ``xis`` names another variable.
+HIDDEN_VARIABLE = HostStatement(
+    dedent("""\
+        block
+        character :: xis
+        read(text, nml=grp)
+        end block"""),
+    "read(text, nml=grp)",
+    "add_a",
+    NAMELIST_READS["index array"].declarations,
+)
+
+# Reads of namelist groups with variables that the program cannot name, or that
+# the sources do not show.
+UNNAMED_VARIABLES = {
+    "hidden by BLOCK": HIDDEN_VARIABLE,
+    "private to module": HostStatement(
+        dedent("""\
+            block
+            use groups, only: grp
+            read(10, nml=grp)
+            end block"""),
+        "read(10, nml=grp)",
+        "add_a",
+        module=WALLS
+        + dedent("""\
+            module groups
+            integer, private :: hidden(3)
+            namelist /grp/ hidden
+            end module
+            """),
+    ),
+    "of module without source": HostStatement(
+        dedent("""\
+            block
+            use unseen, only: grp
+            read(10, nml=grp)
+            end block"""),
+        "read(10, nml=grp)",
+        "add_a",
+    ),
+}
+
 # Host statements that set ``points(5)%left`` through an associate name.
 ASSOCIATED_FIELDS = {
     "element": HostStatement(
@@ -291,6 +354,18 @@ POINTERS = {
         "integer, pointer :: fp(:) => null()",
         TARGETS,
     ),
+    "pointer of a namelist group": HostStatement(
+        dedent("""\
+            fp => points%left
+            read(text, nml=grp)"""),
+        "read(text, nml=grp)",
+        "read_f",
+        dedent("""\
+            integer, pointer :: fp(:) => null()
+            character(24) :: text = '&grp fp(5)=8 /'
+            namelist /grp/ fp"""),
+        TARGETS,
+    ),
 }
 
 # ``tweak`` sets ``xis(5)`` to ``xis(4)`` through a pointer of its own, and
@@ -402,6 +477,12 @@ READS = {
     "transfer waited for": write_single("wait(6, id=xis(5))", "add_a"),
     "argument passed by value": HostStatement(
         "call look(va(2))", "call look(va(2))", "add_a", module=POINTING
+    ),
+    "namelist group written": HostStatement(
+        "write(*, nml=grp)",
+        "write(*, nml=grp)",
+        "add_a",
+        "namelist /grp/ va",
     ),
 }
 
@@ -565,14 +646,42 @@ def prepare_host_writes(tmp_path, host: HostStatement) -> str:
 
 @pytest.mark.parametrize(
     "host",
-    [*REACHING.values(), *FIELD_WRITES.values(), *SPECIFIERS.values()],
-    ids=[*REACHING, *FIELD_WRITES, *SPECIFIERS],
+    [
+        *REACHING.values(),
+        *FIELD_WRITES.values(),
+        *SPECIFIERS.values(),
+        NAMELIST_READS["field"],
+    ],
+    ids=[*REACHING, *FIELD_WRITES, *SPECIFIERS, "namelist group"],
 )
 def test_change_of_field_takes_its_elements(tmp_path, host):
     access = prepare_host_writes(tmp_path, host)
 
     # The domain forgets its copy of the field.
     assert "call resident%host_objects(.true., c_loc(points)" in access
+
+
+def test_namelist_read_takes_index_array_of_group(tmp_path):
+    access = prepare_host_writes(tmp_path, NAMELIST_READS["index array"])
+    assert "resident%host_takes([" in access
+    assert "resident%held(xis)" in access
+
+
+@pytest.mark.parametrize(
+    "host", UNNAMED_VARIABLES.values(), ids=list(UNNAMED_VARIABLES)
+)
+def test_namelist_group_of_unnamed_variable_publishes(tmp_path, host):
+    access = prepare_host_writes(tmp_path, host)
+    assert "call resident%publish()" in access
+
+
+def test_format_in_place_of_namelist_group_gets_no_access(tmp_path):
+    host = HostStatement(
+        "write(*, form)",
+        "write(*, form)",
+        declarations="character(4) :: form = '(a)'\n" + WALL_GROUP,
+    )
+    assert "resident" not in prepare_host_writes(tmp_path, host)
 
 
 @pytest.mark.parametrize(
@@ -667,7 +776,7 @@ def test_host_loop_changing_target_of_dummy_argument_takes_it(tmp_path):
 @pytest.mark.parametrize("host", READS.values(), ids=list(READS))
 def test_array_that_host_statement_only_reads_is_observed(tmp_path, host):
     access = prepare_host_writes(tmp_path, host)
-    read = "va" if "va" in host.change else "xis"
+    read = "xis" if "xis" in host.change else "va"
     assert write_taken(read).replace("host_takes", "observe") in access
     assert "host_takes" not in access
     assert "release" not in access

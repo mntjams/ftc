@@ -17,7 +17,9 @@ from fparser.two.Fortran2003 import (
     Assignment_Stmt,
     Data_Ref,
     Name,
+    Read_Stmt,
     Type_Declaration_Stmt,
+    Write_Stmt,
 )
 from fparser.two.utils import Base, walk
 
@@ -34,6 +36,7 @@ from compiler.frontend.component_bindings import (
     find_source_scope,
     list_array_components,
 )
+from compiler.frontend.resolver import Unknown
 from compiler.frontend.source_effects import (
     Binding,
     Routine,
@@ -44,6 +47,7 @@ from compiler.frontend.syntax import (
     find_parent_begun_by,
     find_parent_of_kind,
     find_part,
+    get_namelist_group,
     get_specifier,
     kind_of,
     list_actual_arguments,
@@ -57,6 +61,7 @@ from compiler.resident.callees import (
     INTRINSIC_ROUTINES,
     Callee,
 )
+from compiler.resident.names import Variable
 from compiler.scopes.associate_names import (
     find_leading_name,
     find_stand_in,
@@ -748,7 +753,12 @@ class _ArrayUses:
             if kind_of(name) == "Name" and id(name) not in self.others
             else None
         )
-        if binding is not None and may_point_at_kept(
+        if binding is not None:
+            self._note_written_through(binding)
+
+    def _note_written_through(self, binding: Binding) -> None:
+        """Note a variable that a statement stores into, if it is a pointer."""
+        if may_point_at_kept(
             binding, binding.name, self.facts.assigned_pointers
         ):
             self.through.add(binding.root)
@@ -806,6 +816,85 @@ class _ArrayUses:
             self.written.update(
                 self.collect_named_arrays(find_leading_name(reference))
             )
+
+    def note_namelists_in(self, node: Base) -> None:
+        """
+        Note the variables of the namelist groups that ``node`` reads or
+        writes, which its statements do not name: ``units`` for
+        ``read (10, nml=grp)`` after ``namelist /grp/ units``.
+
+        What is reached is not known where the sources do not show the
+        variables, and where no name of the routine means one of them.
+        """
+        scopes = self.facts.get_call_model().scopes[self.routine.qualified]
+        for statement in walk(node, (Read_Stmt, Write_Stmt)):
+            group = get_namelist_group(statement)
+            if group is None:
+                continue
+
+            names = scopes.list_namelist_objects(group, statement)
+            if names is None:
+                self.calls.add(OPAQUE)
+                continue
+
+            for variable in scopes.list_namelist_variables(group, statement):
+                arrays = self._list_group_arrays(variable, names, statement)
+                if arrays is None:
+                    self.calls.add(OPAQUE)
+                    continue
+
+                for array in arrays:
+                    self.arrays.setdefault(array.root, array)
+                    self.elsewhere.add(array.root)
+                    if isinstance(statement, Read_Stmt):
+                        self.written.add(array.root)
+                        self._note_written_through(array)
+
+    def _list_group_arrays(
+        self,
+        variable: Variable | Unknown | None,
+        names: Collection[str],
+        statement: Base,
+    ) -> list[Binding] | None:
+        """
+        List the arrays of a variable of a namelist group, under the name that
+        ``statement`` can give it: the variable itself, where it is an array or
+        a pointer, or those that the object holds.
+
+        ``names`` are those by which the routine sees the group's variables.
+        Returns None where the sources do not show the variable, and where it
+        has arrays but none of ``names`` means it at the statement.
+        """
+        if not isinstance(variable, Variable):
+            return None
+
+        module = self.analysis.modules.get(variable.scope)
+        routine = find_routine(self.analysis, variable.scope)
+        declaring = module or (routine.scope if routine is not None else None)
+        binding = (
+            declaring.bindings.get(variable.name)
+            if declaring is not None
+            else None
+        )
+        if binding is None:
+            return None
+
+        scope = find_source_scope(self.analysis, statement, self.routine.scope)
+        name = next(
+            (
+                name
+                for name in sorted(names)
+                if self.analysis._find_binding(scope, name) is binding
+            ),
+            None,
+        )
+        named = replace(binding, name=name or binding.name)
+        arrays = (
+            [named]
+            if _is_array_or_pointer(binding)
+            else list_array_components(self.analysis, scope, named, scope)
+        )
+        return arrays if name is not None or not arrays else None
 
     def note_components_in(self, node: Base, inquired: Collection[int]) -> None:
         """
@@ -937,6 +1026,7 @@ class _ArrayUses:
         for site in list_call_sites(self.facts, self.routine, node):
             self._note_call(site)
         self.note_writes_in(node)
+        self.note_namelists_in(node)
         inquired = (
             collect_inquired_arguments(node)
             | collect_allocation_shapes(node)
