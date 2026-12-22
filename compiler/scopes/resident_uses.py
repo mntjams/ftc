@@ -14,17 +14,18 @@ from dataclasses import replace
 from typing import NamedTuple, TypedDict
 
 from fparser.two.Fortran2003 import (
-    Allocate_Stmt,
     Assignment_Stmt,
     Data_Ref,
-    Deallocate_Stmt,
     Name,
-    Read_Stmt,
     Type_Declaration_Stmt,
 )
 from fparser.two.utils import Base, walk
 
 from compiler.frontend.arguments import pair_actuals
+from compiler.frontend.changed_references import (
+    ChangeKind,
+    list_changed_references,
+)
 from compiler.frontend.component_bindings import (
     ComponentAccess,
     Member,
@@ -43,10 +44,12 @@ from compiler.frontend.syntax import (
     find_parent_begun_by,
     find_parent_of_kind,
     find_part,
+    get_specifier,
     kind_of,
     list_actual_arguments,
     list_names_given_values,
     list_reference_parts,
+    unwrap_substring,
 )
 from compiler.ir import CompilationError
 from compiler.resident.callees import (
@@ -88,7 +91,6 @@ from compiler.scopes.resident_syntax import (
     collect_inquired_arguments,
     collect_other_names,
     collect_pointer_objects,
-    list_allocated_objects,
     list_subscripts_of,
     write_text_of,
 )
@@ -756,36 +758,57 @@ class _ArrayUses:
 
     def note_writes_in(self, node: Base) -> None:
         """
-        Note writes, including allocation of components and deallocation.
-
-        What an assignment through a pointer component changes is not known.
+        Note what the statements in ``node`` change besides what their calls
+        do: what they store into, deallocate or give components storage.
         """
-        for statement in walk(node, Assignment_Stmt):
-            target = statement.items[0]
-            if self.is_through_pointer_component(target):
-                self.calls.update((UNRESOLVED, OPAQUE))
+        for reference, kind in list_changed_references(node):
+            if kind is ChangeKind.STORE:
+                # The unit of a WRITE is a number, which is read, or an
+                # internal file: no entry keeps characters.
+                if not _is_unit(reference):
+                    self._note_store(unwrap_substring(reference))
+            elif kind is ChangeKind.DEALLOCATE:
+                self._note_deallocation(reference)
+            elif kind is ChangeKind.ALLOCATE:
+                self._note_holder(reference)
 
-            self.written.update(self.find_component_array(target))
-            while kind_of(target) in {"Part_Ref", "Data_Ref"}:
-                target = target.items[0]
-            self.written.update(self.collect_named_arrays(target))
-            self.note_pointer_written_through(target)
+    def _note_store(self, reference: Base) -> None:
+        """
+        Note that a statement gives a variable a value.
 
-        for statement in walk(node, Read_Stmt):
-            self.written.update(self.collect_named_arrays(statement))
-            for reference in walk(statement, Data_Ref):
-                self.written.update(self.find_component_array(reference))
-            for name in walk(statement, Name):
-                self.note_pointer_written_through(name)
+        What a store through a pointer component changes is not known.
+        """
+        if self.is_through_pointer_component(reference):
+            self.calls.update((UNRESOLVED, OPAQUE))
 
-        for statement in walk(node, Deallocate_Stmt):
-            self.released.update(self.collect_named_arrays(statement))
+        name = find_leading_name(reference)
+        self.written.update(
+            self.find_component_array(reference)
+            | self.collect_named_arrays(name)
+        )
+        self.note_pointer_written_through(name)
 
-        for statement in walk(node, Allocate_Stmt):
-            for target in list_allocated_objects(statement):
-                if kind_of(target) == "Data_Ref":
-                    root = find_leading_name(target)
-                    self.written.update(self.collect_named_arrays(root))
+    def _note_deallocation(self, reference: Base) -> None:
+        """
+        Note that a statement deallocates a variable: an array, a pointer, a
+        component or an object, with the arrays it holds.
+        """
+        if kind_of(reference) == "Data_Ref":
+            self.released.update(self.find_component_array(reference))
+            self._note_holder(reference)
+        else:
+            self.released.update(self.collect_named_arrays(reference))
+
+    def _note_holder(self, reference: Base) -> None:
+        """
+        Note that a statement changes the elements of the array that holds a
+        component which it allocates or deallocates: those of ``tab`` for
+        ``tab(k)%p``.
+        """
+        if kind_of(reference) == "Data_Ref":
+            self.written.update(
+                self.collect_named_arrays(find_leading_name(reference))
+            )
 
     def note_components_in(self, node: Base, inquired: Collection[int]) -> None:
         """
@@ -957,6 +980,18 @@ class _ArrayUses:
                 )
             },
         )
+
+
+def _is_unit(reference: Base) -> bool:
+    """
+    Tell whether a reference that a WRITE statement holds is its unit:
+    ``units(2)`` of ``write(units(2), *) n``.
+    """
+    specifier = find_parent_of_kind(reference, "Io_Control_Spec")
+    return specifier is not None and get_specifier(specifier).keyword in {
+        None,
+        "UNIT",
+    }
 
 
 def _find_owner(binding: Binding) -> Binding:

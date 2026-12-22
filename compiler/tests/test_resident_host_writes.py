@@ -89,6 +89,27 @@ FIELD_WRITES = {
     ),
 }
 
+# Host statements that set ``points(5)%left``, natively 11, by a specifier: a
+# status to 0, and a unit number to one that is not 11.
+SPECIFIERS = {
+    "stat= of allocate": HostStatement(
+        "allocate(c(n), stat=points(5)%left)",
+        "allocate(c(n), stat=points(5)%left)",
+        declarations="real(8), allocatable :: c(:)",
+    ),
+    "stat= of deallocate": HostStatement(
+        dedent("""\
+            allocate(c(n))
+            deallocate(c, stat=points(5)%left)"""),
+        "deallocate(c, stat=points(5)%left)",
+        declarations="real(8), allocatable :: c(:)",
+    ),
+    "newunit=": write_single("open(newunit=points(5)%left, status='scratch')"),
+    "iostat= of close": write_single("close(10, iostat=points(5)%left)"),
+    "iostat= of write": write_single("write(*, *, iostat=points(5)%left) n"),
+    "number=": write_single("inquire(6, number=points(5)%left)"),
+}
+
 # Host statements that set ``points(5)%left`` through an associate name.
 ASSOCIATED_FIELDS = {
     "element": HostStatement(
@@ -320,6 +341,15 @@ UNASKED_POINTERS = {
         "type(holder) :: hp",
         POINTING,
     ),
+    "component read into": HostStatement(
+        dedent("""\
+            hp%a => xis
+            read(text, *) hp%a(5)"""),
+        "read(text, *) hp%a(5)",
+        "add_a",
+        "type(holder) :: hp\ncharacter :: text = '8'",
+        POINTING,
+    ),
     "without status": HostStatement(
         dedent("""\
             up => xis
@@ -329,6 +359,37 @@ UNASKED_POINTERS = {
         "integer, pointer :: up(:)",
         POINTING,
     ),
+}
+
+# Host statements that read ``va``, which ``add_a`` writes, or ``xis``, and
+# change neither.
+READS = {
+    "subscript in deallocate": HostStatement(
+        dedent("""\
+            allocate(hs(1)%a(n))
+            deallocate(hs(nint(va(2)))%a)"""),
+        "deallocate(hs(nint(va(2)))%a)",
+        "add_a",
+        "type(holder) :: hs(3)",
+        POINTING,
+    ),
+    "subscript of input item": HostStatement(
+        "read(text, *) c(nint(va(2)))",
+        "read(text, *) c(nint(va(2)))",
+        "add_a",
+        "character :: text = '8'\nreal(8) :: c(3)",
+    ),
+    "unit number": write_single("write(xis(3), *) n", "add_a"),
+    "unit of skipped record": HostStatement(
+        dedent("""\
+            open(10, status='scratch')
+            write(10, *) n
+            rewind(10)
+            read(xis(5))"""),
+        "read(xis(5))",
+        "add_a",
+    ),
+    "transfer waited for": write_single("wait(6, id=xis(5))", "add_a"),
 }
 
 # A pointer at characters, which no entry keeps.
@@ -477,8 +538,8 @@ def prepare_host_writes(tmp_path, host: HostStatement) -> str:
 
 @pytest.mark.parametrize(
     "host",
-    [*REACHING.values(), *FIELD_WRITES.values()],
-    ids=[*REACHING, *FIELD_WRITES],
+    [*REACHING.values(), *FIELD_WRITES.values(), *SPECIFIERS.values()],
+    ids=[*REACHING, *FIELD_WRITES, *SPECIFIERS],
 )
 def test_change_of_field_takes_its_elements(tmp_path, host):
     access = prepare_host_writes(tmp_path, host)
@@ -570,6 +631,41 @@ def test_write_through_pointer_that_cannot_be_asked_publishes(tmp_path, host):
     access = prepare_host_writes(tmp_path, host)
     assert "call resident%publish()" in access
     assert "associated(" not in access
+
+
+@pytest.mark.parametrize("host", READS.values(), ids=list(READS))
+def test_array_that_host_statement_only_reads_is_observed(tmp_path, host):
+    access = prepare_host_writes(tmp_path, host)
+    read = "va" if "va" in host.change else "xis"
+    assert write_taken(read).replace("host_takes", "observe") in access
+    assert "host_takes" not in access
+    assert "release" not in access
+
+
+def test_deallocated_component_is_released(tmp_path):
+    module = dedent("""\
+        module flows
+        type flow_t
+          real(8), allocatable :: u(:)
+        end type
+        type(flow_t) :: flow
+        contains
+        subroutine step()
+          integer :: i
+          do i = 1, size(flow%u)
+            flow%u(i) = flow%u(i) + 1
+          end do
+          deallocate(flow%u)
+        end subroutine
+        end module
+        """)
+    _, texts = prepare_sources(
+        tmp_path, {"flows.f90": module}, ("flows::step",)
+    )
+
+    # The values on the device go with the array: none comes back first.
+    before, _, _ = texts["flows.f90"].partition("\n  deallocate(flow%u)")
+    assert before.endswith("call resident%release(flow%u)")
 
 
 def test_subscript_of_associated_pointer_is_read(tmp_path):
