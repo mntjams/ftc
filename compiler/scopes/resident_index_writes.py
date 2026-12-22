@@ -62,6 +62,7 @@ from compiler.scopes.helper_closure import (
 from compiler.scopes.numerical import ARRAY_INQUIRIES, find_known_access
 from compiler.scopes.regions import read_promise
 from compiler.scopes.resident_calls import list_writable_actuals
+from compiler.scopes.resident_facts import ExportFacts
 from compiler.scopes.resident_records import (
     CheckedTuple,
     EntryNestsRecord,
@@ -196,7 +197,7 @@ class _EntryChecks:
 class _Nest:
     """Facts shared by direct references and helper calls of one nest."""
 
-    analysis: SourceEffects
+    facts: ExportFacts
     routine: Routine
     checks: _EntryChecks
     loop: Base
@@ -208,6 +209,11 @@ class _Nest:
     arrays_set: set[str]
     accesses: Mapping[str, _Accesses]
     roots: set[str] = field(default_factory=set)
+
+    @property
+    def analysis(self) -> SourceEffects:
+        """The sources, whose names and routines most questions are about."""
+        return self.facts.analysis
 
 
 @dataclass
@@ -249,7 +255,7 @@ class _CheckPath:
 
 
 def list_indirect_writes(
-    analysis: SourceEffects,
+    facts: ExportFacts,
     routine: Routine,
     loops: Sequence[Base],
     entry: EntryNestsRecord,
@@ -330,6 +336,7 @@ def list_indirect_writes(
     (``guards`` and ``ways``), as in a loop over points of which each changes
     the array of its own ``component``.
     """
+    analysis = facts.analysis
     checks = _EntryChecks(
         bound={record["resource"] for record in entry["resources"]},
         spelled=spelled or {},
@@ -344,7 +351,7 @@ def list_indirect_writes(
     )
 
     for loop in loops:
-        nest = _read_nest(analysis, routine, checks, loop)
+        nest = _read_nest(facts, routine, checks, loop)
         _collect_direct_references(nest)
         _collect_helper_reads(nest)
         checks.by_nest.append(nest.roots)
@@ -439,13 +446,14 @@ def _read_written_name(target: Base) -> str | None:
 
 
 def _read_nest(
-    analysis: SourceEffects, routine: Routine, checks: _EntryChecks, loop: Base
+    facts: ExportFacts, routine: Routine, checks: _EntryChecks, loop: Base
 ) -> _Nest:
     """Collect scalar assignments and direct array accesses of a nest."""
+    analysis = facts.analysis
     promised = read_promise(loop) is not None
     computed = collect_assigned_names([loop], target=_read_written_name)
     forwarded = _find_forwarded_scalars(analysis, routine, loop, computed)
-    set_otherwise = _list_names_set_otherwise(analysis, routine, loop)
+    set_otherwise = _list_names_set_otherwise(facts, routine, loop)
     arrays_set = _list_arrays_set(loop)
 
     # The forwarded scalars that a condition may stand for: those that no
@@ -489,7 +497,7 @@ def _read_nest(
             accesses[binding.root]["written"].add(_write_tuple_text(target))
 
     return _Nest(
-        analysis=analysis,
+        facts=facts,
         routine=routine,
         checks=checks,
         loop=loop,
@@ -1642,7 +1650,7 @@ def _is_passed_to_call(reference: Base) -> bool:
 
 
 def _list_names_set_otherwise(
-    analysis: SourceEffects, routine: Routine, loop: Base
+    facts: ExportFacts, routine: Routine, loop: Base
 ) -> set[str]:
     """
     List the names, in lower case, that a nest may set other than by an
@@ -1650,15 +1658,18 @@ def _list_names_set_otherwise(
     statements pass to a dummy argument that may change them.
 
     For ``call shift(k, idx(i) + 1)`` in ``do i = 1, n``, they are ``i`` and
-    ``k``. A dummy argument with INTENT(IN) changes no variable of the caller:
+    ``k``. A dummy argument with INTENT(IN) that is no pointer, or with VALUE,
+    changes no variable of the caller (see ``may_change_actual``):
     ``call weigh(k, x)`` with such a dummy for ``k`` sets ``x`` alone. Where the
     routine of a call is not known, nor is which dummy argument a variable is
     for, the variable counts as set.
     """
 
     def list_changed(call: Base) -> Iterator[str]:
-        callee = _find_callee(analysis, routine, call)
-        for value in list_writable_actuals(callee, list_actual_arguments(call)):
+        callee = _find_callee(facts.analysis, routine, call)
+        for value in list_writable_actuals(
+            facts, callee, list_actual_arguments(call)
+        ):
             if (name := _read_written_name(value)) is not None:
                 yield name
 
@@ -2612,7 +2623,7 @@ def _build_helper_frame(
 
     computed = collect_assigned_names([helper.execution])
     modified = computed | _list_names_set_otherwise(
-        nest.analysis, helper, helper.execution
+        nest.facts, helper, helper.execution
     )
     return _HelperFrame(
         routine=helper,
@@ -2688,7 +2699,9 @@ def _record_helper_writes(
 
     for call in walk(execution, Call_Stmt):
         callee = _find_callee(nest.analysis, frame.routine, call)
-        for value in list_writable_actuals(callee, list_actual_arguments(call)):
+        for value in list_writable_actuals(
+            nest.facts, callee, list_actual_arguments(call)
+        ):
             if kind_of(value) not in {"Name", "Part_Ref"}:
                 continue
 

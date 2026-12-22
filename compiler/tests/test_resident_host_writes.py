@@ -295,6 +295,8 @@ POINTERS = {
 
 # ``tweak`` sets ``xis(5)`` to ``xis(4)`` through a pointer of its own, and
 # ``holder`` has a pointer component.
+# INTENT(IN) lets ``set_target`` change what its pointer points at, and VALUE
+# gives ``look`` a copy.
 POINTING = TARGETS.replace(
     "type box",
     dedent("""\
@@ -313,6 +315,14 @@ POINTING = TARGETS.replace(
         subroutine nudge(h)
           type(holder), intent(inout) :: h
           h%a(5) = h%a(4)
+        end subroutine
+        subroutine set_target(p)
+          integer, pointer, intent(in) :: p(:)
+          p(5) = p(4)
+        end subroutine
+        subroutine look(x)
+          real(8), value :: x
+          if (x < 0) print *, x
         end subroutine
         end module"""),
 )
@@ -390,7 +400,24 @@ READS = {
         "add_a",
     ),
     "transfer waited for": write_single("wait(6, id=xis(5))", "add_a"),
+    "argument passed by value": HostStatement(
+        "call look(va(2))", "call look(va(2))", "add_a", module=POINTING
+    ),
 }
+
+# A host loop that sets ``xis(5)`` to ``xis(4)`` through a pointer **Dummy
+# argument** with INTENT(IN). The PRINT keeps the loop on the host, which gets
+# one **Host access** for its calls too.
+POINTER_DUMMY = HostStatement(
+    dedent("""\
+        do k = 1, 2
+          print *, k
+          call set_target(xis)
+        end do"""),
+    "do k = 1, 2",
+    "add_a",
+    module=POINTING,
+)
 
 # A pointer at characters, which no entry keeps.
 CHARACTERS = HostStatement(
@@ -631,6 +658,10 @@ def test_write_through_pointer_that_cannot_be_asked_publishes(tmp_path, host):
     access = prepare_host_writes(tmp_path, host)
     assert "call resident%publish()" in access
     assert "associated(" not in access
+
+
+def test_host_loop_changing_target_of_dummy_argument_takes_it(tmp_path):
+    assert write_taken("xis") in prepare_host_writes(tmp_path, POINTER_DUMMY)
 
 
 @pytest.mark.parametrize("host", READS.values(), ids=list(READS))

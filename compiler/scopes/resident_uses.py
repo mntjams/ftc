@@ -67,7 +67,7 @@ from compiler.scopes.resident_calls import (
     calls_pure_scalar_function,
     find_routine,
     list_call_sites,
-    list_writable_actuals,
+    may_change_actual,
 )
 from compiler.scopes.resident_facts import CallSite, ExportFacts
 from compiler.scopes.resident_finalization import may_finalize
@@ -498,12 +498,9 @@ class _ArrayUses:
         does, and counts as one.
         """
         analysis = self.analysis
-        for value, dummy in bind_actuals(
-            find_routine(analysis, target.routine) if target else None,
-            arguments,
-            target,
-        ):
-            if dummy is None or dummy.intent != "in":
+        callee = find_routine(analysis, target.routine) if target else None
+        for value, dummy in bind_actuals(callee, arguments, target):
+            if may_change_actual(self.facts, callee, dummy):
                 self._note_written_argument(value)
             if kind_of(value) == "Name":
                 # An associate name hands over all of an array only where it
@@ -665,7 +662,7 @@ class _ArrayUses:
 
         for target in found.routines:
             if target.routine.startswith(INTRINSIC):
-                for value in list_writable_actuals(None, call.actuals):
+                for value, _dummy in bind_actuals(None, call.actuals):
                     self._note_written_argument(value)
                 continue
             self.note_arguments(call.actuals, target)
@@ -675,7 +672,7 @@ class _ArrayUses:
                 dummy = (
                     callee.scope.bindings.get(target.passed) if callee else None
                 )
-                if dummy is None or dummy.intent != "in":
+                if may_change_actual(self.facts, callee, dummy):
                     self.written.update(held)
 
     def note_handed_object(self, name: Base) -> set[str]:

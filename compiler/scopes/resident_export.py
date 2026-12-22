@@ -1264,7 +1264,7 @@ class _SelectedRoutine(_RoutineScan):
         }
         checked_tuples: list[CheckedTuple] = []
         for checked_tuple in list_indirect_writes(
-            self.analysis,
+            self.facts,
             self.routine,
             loops,
             extract.public,
