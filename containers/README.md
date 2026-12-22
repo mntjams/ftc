@@ -29,6 +29,7 @@ Choose a [description](../benchmarks/README.md#elmm) with `--elmm master` (defau
 
 Use Linux with a visible NVIDIA GPU, compatible driver and toolkit, GNU Fortran 15,
 a CUDA-compatible C++ compiler, FFTW (single, double and OpenMP), BLAS and LAPACK.
+`--elmm cut-cells` also needs the [CGAL and Boost headers](../benchmarks/README.md#cgal-for-cut-cells).
 The runner uses `python3` by default. Set `PYTHON` if needed to select Python 3.12+ with `venv` and `pip`.
 It installs missing packages, including CMake 4+ and Ninja, in a private environment and may need network access.
 
@@ -120,6 +121,9 @@ Check `sinfo` and the [cluster guide](https://gitlab.mff.cuni.cz/mff/hpc/cluster
 | `hopper01` | `gpu-ffa-gpulab` | Site default |
 | `bw01` | `gpu-short` | `kdss` |
 | Other | Specify `--partition` | Site default |
+
+`bw01` has Apptainer and Boost 1.75 but no CGAL (checked 22 December 2026).
+Run `--elmm cut-cells` there in an [image with CGAL](#build-and-inspect-an-image).
 
 ```bash
 ./run_on_node.sh hopper01 --dry-run
@@ -255,9 +259,11 @@ SIF_FILE=/work/$USER/fortran.sif ./containers/run-apptainer.sh doctor
 ```
 
 Build on a worker. Set `CONTAINER_BUILD_TMPDIR` for Apptainer staging. The images package CUDA,
-GNU Fortran, C++, FFTW, OpenBLAS, LAPACK and the Python dependencies. `--arch auto` checks the
+GNU Fortran, C++, CGAL, FFTW, OpenBLAS, LAPACK and the Python dependencies. `--arch auto` checks the
 allocated device. An incompatible target fails before the build. Confirm execution from the launch trace.
 
+- **`--elmm cut-cells`** needs CGAL. Images built from an older checkout lack it, so rebuild them.
+  In an old image the build stops before preparation, and `resident/build.log` names the missing header.
 - Under Slurm use `GPU_DEVICES=GPU-UUID` for Docker or Podman. Scheduler ordinals can select the
   wrong physical device. Podman needs NVIDIA CDI. Apptainer and native runs respect CUDA visibility.
 - `WORKSPACE_ROOT` and `COMPILER_ROOT` mount read-only source overrides.
