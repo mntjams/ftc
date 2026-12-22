@@ -45,8 +45,9 @@ Callers choose which targets, DO variables and CALL arguments count.
 `scopes.resident_index_writes.list_indirect_writes` counts assignments to plain names
 for forwarding. A DO variable or an Actual argument such as `k` or `cfg%limit` can
 invalidate forwarding of `k` or `cfg`. The assignment walk exempts an Actual argument
-only when its Dummy argument has a known `INTENT(IN)`. A separate walk follows pure
-Helpers to translate their array reads and check for writes.
+only when `list_changed_dummies` leaves out its Dummy argument: one with `VALUE`, or with
+`INTENT(IN)` and no `POINTER`. A separate walk follows pure Helpers to translate their
+array reads and check for writes.
 
 ### Can a function read Lists during gathering?
 
@@ -60,6 +61,15 @@ Unresolved calls and CALL statements in the Nest prevent gathering.
 `scopes.resident_uses.collect_array_uses` and `resident.project.HostAudit.collect_reached`
 follow calls after export. They track arrays and pointers by declaring scope, omit scalars
 and flag calls that might reach unknown code.
+
+| Change by | Read from |
+| --- | --- |
+| Assignment, READ item, status or other specifier, ALLOCATE, DEALLOCATE | `list_changed_references` |
+| Call | `list_changed_dummies` of each known target. An unknown target may change every Actual argument. |
+| READ of a namelist group | `Names.list_namelist_variables`. WRITE reads the same variables. |
+
+A namelist group makes the statement `publish` where the sources do not show a variable of it,
+or where the Routine cannot name one that holds arrays.
 
 ## Changes across Routines
 

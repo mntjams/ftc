@@ -307,8 +307,9 @@ class ArrayUses(NamedTuple):
     # an associate name is no ALLOCATABLE or POINTER array.
     objects: dict[str, str]
 
-    # The pointers that the statements write through, by resource: assignment
-    # targets and input items (see ``may_point_at_kept``).
+    # The pointers that the statements write through, by resource: what they
+    # store into where they name it, or by a namelist group (see
+    # ``may_point_at_kept``).
     through: set[str]
 
     # The pointers that can be asked where they point, by resource (see
@@ -1171,9 +1172,10 @@ def collect_array_uses(
     as an array of its own (see ``is_whole_part``). Any other section or an
     expression of it is evaluated here, so it counts as a use, like any other
     mention. Asking for an array's bounds or allocation, or allocating it, reads
-    none of its values. The arrays the statements may change are an assignment
-    target, input, and an argument of a routine that does not take it
-    INTENT(IN).
+    none of its values. The arrays the statements may change are those that they
+    store into (see ``list_changed_references``), the variables of a namelist
+    group that they read, and an argument of a routine that may change it (see
+    ``may_change_actual``).
 
     ``MOVE_ALLOC(from, to)`` transfers the allocation of ``from`` without
     reading its values. What ``to`` held before is deallocated and can run
