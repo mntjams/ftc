@@ -862,6 +862,16 @@ class Specifier(NamedTuple):
     value: Base
 
 
+def get_length_variable(statement: Base) -> Base | None:
+    """
+    Read the variable that an INQUIRE statement gives the length of a list:
+    ``n`` for ``inquire (iolength=n) a``.
+
+    Returns None for one that asks about a unit or a file.
+    """
+    return statement.items[1]
+
+
 def get_specifier(specifier: Base) -> Specifier:
     """
     Read a specifier of a statement: ``Specifier("NML", grp)`` for ``nml=grp``.

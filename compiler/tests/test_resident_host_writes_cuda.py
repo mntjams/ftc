@@ -107,7 +107,7 @@ def test_specifier_setting_field_reaches_entry(
 ):
     device, native = run_host_change(tmp_path, resident_builder, host)
 
-    # The specifier sets the 11 that the field held.
+    # The specifier replaces the 11 that the field held.
     assert "w(4), w(5):      9.0" in native.output
     assert "w(4), w(5):      9.0    11.0" not in native.output
     assert device.output == native.output

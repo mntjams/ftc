@@ -1531,9 +1531,9 @@ def _read_statement(
     ) or any(
         scopes.may_designate_pointer(node, node)
         or scopes.may_designate_target(node, node)
-        if change is ChangeKind.STORE
+        if change_kind is ChangeKind.STORE
         else scopes.may_go_through_pointer_to(node, node)
-        for node, change in list_changed_references(statement)
+        for node, change_kind in list_changed_references(statement)
     ):
         changes.stores_aliased = True
     return changes

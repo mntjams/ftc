@@ -307,9 +307,9 @@ class ArrayUses(NamedTuple):
     # an associate name is no ALLOCATABLE or POINTER array.
     objects: dict[str, str]
 
-    # The pointers that the statements write through, by resource: what they
-    # store into where they name it, or by a namelist group (see
-    # ``may_point_at_kept``).
+    # The pointers that the statements write through, by resource (see
+    # ``may_point_at_kept``): ``p`` for ``p(1) = 0``, and for a READ of a
+    # namelist group that has ``p``.
     through: set[str]
 
     # The pointers that can be asked where they point, by resource (see
@@ -742,23 +742,14 @@ class _ArrayUses:
             dtype, scope = member.dtype, member.scope
         return False
 
-    def note_pointer_written_through(self, name: Base) -> None:
+    def _note_pointer_written_through(self, binding: Binding) -> None:
         """
-        Note a pointer that a statement writes through where it names it.
+        Note a variable that a statement stores into, where it is a pointer
+        that may point at values entries keep.
 
         Handing a pointer to a routine, which may associate it anew, is no
         write through it.
         """
-        binding = (
-            self.find_binding(name)
-            if kind_of(name) == "Name" and id(name) not in self.others
-            else None
-        )
-        if binding is not None:
-            self._note_written_through(binding)
-
-    def _note_written_through(self, binding: Binding) -> None:
-        """Note a variable that a statement stores into, if it is a pointer."""
         if may_point_at_kept(
             binding, binding.name, self.facts.assigned_pointers
         ):
@@ -779,6 +770,7 @@ class _ArrayUses:
                 self._note_deallocation(reference)
             elif kind is ChangeKind.ALLOCATE:
                 self._note_holder(reference)
+            # A pointer that gets another target changes no array.
 
     def _note_store(self, reference: Base) -> None:
         """
@@ -794,15 +786,25 @@ class _ArrayUses:
             self.find_component_array(reference)
             | self.collect_named_arrays(name)
         )
-        self.note_pointer_written_through(name)
+        binding = (
+            self.find_binding(name)
+            if kind_of(name) == "Name" and id(name) not in self.others
+            else None
+        )
+        if binding is not None:
+            self._note_pointer_written_through(binding)
 
     def _note_deallocation(self, reference: Base) -> None:
         """
         Note that a statement deallocates a variable: an array, a pointer, a
         component or an object, with the arrays it holds.
+
+        The host takes a component instead of releasing it. A release discards
+        the values before the statements run, which may read them first or not
+        deallocate it: ``if (o%c(1) > 3) deallocate(o%c)``.
         """
         if kind_of(reference) == "Data_Ref":
-            self.released.update(self.find_component_array(reference))
+            self.written.update(self.find_component_array(reference))
             self._note_holder(reference)
         else:
             self.released.update(self.collect_named_arrays(reference))
@@ -825,7 +827,7 @@ class _ArrayUses:
         ``read (10, nml=grp)`` after ``namelist /grp/ units``.
 
         What is reached is not known where the sources do not show the
-        variables, and where no name of the routine means one of them.
+        variables, and where no name of the routine means one that has arrays.
         """
         scopes = self.facts.get_call_model().scopes[self.routine.qualified]
         for statement in walk(node, (Read_Stmt, Write_Stmt)):
@@ -849,7 +851,7 @@ class _ArrayUses:
                     self.elsewhere.add(array.root)
                     if isinstance(statement, Read_Stmt):
                         self.written.add(array.root)
-                        self._note_written_through(array)
+                        self._note_pointer_written_through(array)
 
     def _list_group_arrays(
         self,
@@ -895,7 +897,9 @@ class _ArrayUses:
             if _is_array_or_pointer(binding)
             else list_array_components(self.analysis, scope, named, scope)
         )
-        return arrays if name is not None or not arrays else None
+        if arrays and name is None:
+            return None
+        return arrays
 
     def note_components_in(self, node: Base, inquired: Collection[int]) -> None:
         """

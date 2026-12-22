@@ -212,7 +212,7 @@ class _Nest:
 
     @property
     def analysis(self) -> SourceEffects:
-        """The sources, whose names and routines most questions are about."""
+        """The analysis of the sources."""
         return self.facts.analysis
 
 

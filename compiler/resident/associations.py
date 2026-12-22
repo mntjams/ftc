@@ -1186,12 +1186,12 @@ class Scopes:
         self, group: str, at: Base
     ) -> frozenset[str] | None:
         """
-        List the names that a READ statement at ``at`` of the namelist group
-        ``group`` changes: the group's objects, by the names that the routine
-        sees them by (see ``Names.list_namelist_objects``).
+        List the names of what a READ or WRITE statement at ``at`` of the
+        namelist group ``group`` transfers: the group's objects, by the names
+        that the routine sees them by (see ``Names.list_namelist_objects``).
 
-        An associate name is a variable, which a READ statement reads as its
-        format: it changes nothing.
+        An associate name is a variable, which the statement reads as its
+        format: it transfers none.
         Returns None where the sources do not show what ``group`` means or
         what its objects are.
         """
@@ -1204,9 +1204,9 @@ class Scopes:
         self, group: str, at: Base
     ) -> frozenset[Variable | Unknown | None]:
         """
-        List the variables that a READ statement at ``at`` of the namelist
-        group ``group`` changes, as ``list_namelist_objects`` finds the group
-        (see ``Names.list_namelist_variables``).
+        List the variables that a READ or WRITE statement at ``at`` of the
+        namelist group ``group`` transfers, as ``list_namelist_objects`` finds
+        the group (see ``Names.list_namelist_variables``).
         """
         around = self._find_construct_naming(group, at)
         if isinstance(around, _Associated):

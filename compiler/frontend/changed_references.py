@@ -49,6 +49,7 @@ from compiler.frontend.syntax import (
     get_allocation_object,
     get_assignment_target,
     get_counted_variable,
+    get_length_variable,
     get_specifier,
     kind_of,
     list_children,
@@ -96,9 +97,8 @@ _SPECIFIERS = (
     Inquire_Spec,
 )
 
-# The statements, and the parts of them, that change what they name.
-# The control of an implied DO in an input or output list changes the
-# routine's variable that it counts with.
+# The statements, and the parts of them, that change what they name (see
+# ``_list_changed_by``).
 _CHANGING = (
     Assignment_Stmt,
     Nonlabel_Do_Stmt,
@@ -151,8 +151,8 @@ def list_changed_references(
     stores into ``codes(2)``; it only reads ``k``.
     ``write (u, *) n`` stores into ``u``, which may be an internal file: the
     statement does not tell it from a unit number.
-    A CALL statement and a namelist READ list only what their specifiers
-    assign (see the module).
+    A CALL statement lists nothing, and a namelist READ only what its
+    specifiers assign: the module says where to find the rest.
     """
     return [
         ChangedReference(reference, _KINDS.get(kind_of(part), ChangeKind.STORE))
@@ -266,7 +266,7 @@ def _find_assigned_unit(statement: Base) -> Base | None:
     Returns None for a WRITE statement whose unit is a number or ``*``.
     """
     if kind_of(statement) == "Inquire_Stmt":
-        return statement.items[1]
+        return get_length_variable(statement)
 
     unit = next(
         value

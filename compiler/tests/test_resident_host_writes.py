@@ -446,9 +446,11 @@ UNASKED_POINTERS = {
     ),
 }
 
-# Host statements that read ``va``, which ``add_a`` writes, or ``xis``, and
-# change neither.
-READS = {
+# Host statements that read ``va``, which ``add_a`` writes, and do not change
+# it.
+# These programs print it wrong where the statement discards the values on the
+# device, or leaves them there.
+PRINTED_READS = {
     "subscript in deallocate": HostStatement(
         dedent("""\
             allocate(hs(1)%a(n))
@@ -458,12 +460,28 @@ READS = {
         "type(holder) :: hs(3)",
         POINTING,
     ),
+    "namelist group written": HostStatement(
+        "write(*, nml=grp)",
+        "write(*, nml=grp)",
+        "add_a",
+        "namelist /grp/ va",
+    ),
+}
+READS = {
+    **PRINTED_READS,
     "subscript of input item": HostStatement(
         "read(text, *) c(nint(va(2)))",
         "read(text, *) c(nint(va(2)))",
         "add_a",
         "character :: text = '8'\nreal(8) :: c(3)",
     ),
+    "argument passed by value": HostStatement(
+        "call look(va(2))", "call look(va(2))", "add_a", module=POINTING
+    ),
+}
+
+# Host statements that read ``xis`` and do not change it.
+INDEX_READS = {
     "unit number": write_single("write(xis(3), *) n", "add_a"),
     "unit of skipped record": HostStatement(
         dedent("""\
@@ -475,22 +493,6 @@ READS = {
         "add_a",
     ),
     "transfer waited for": write_single("wait(6, id=xis(5))", "add_a"),
-    "argument passed by value": HostStatement(
-        "call look(va(2))", "call look(va(2))", "add_a", module=POINTING
-    ),
-    "namelist group written": HostStatement(
-        "write(*, nml=grp)",
-        "write(*, nml=grp)",
-        "add_a",
-        "namelist /grp/ va",
-    ),
-}
-
-# Those that print ``va``, or whose program would print it wrong if they gave up
-# its values on the device.
-PRINTED_READS = {
-    name: READS[name]
-    for name in ("subscript in deallocate", "namelist group written")
 }
 
 # A host loop that sets ``xis(5)`` to ``xis(4)`` through a pointer **Dummy
@@ -622,6 +624,13 @@ def write_taken(name: str) -> str:
     """Write the call that has the host take ``name`` from the domain."""
     return dedent(f"""\
         if (fort_host1) call resident%host_takes([ &
+                  resident%held({name})])""")
+
+
+def write_observed(name: str) -> str:
+    """Write the call that brings the host's copy of ``name`` up to date."""
+    return dedent(f"""\
+        if (fort_host1) call resident%observe([ &
                   resident%held({name})])""")
 
 
@@ -789,17 +798,28 @@ def test_host_loop_changing_target_of_dummy_argument_takes_it(tmp_path):
     assert write_taken("xis") in prepare_host_writes(tmp_path, POINTER_DUMMY)
 
 
-@pytest.mark.parametrize("host", READS.values(), ids=list(READS))
-def test_array_that_host_statement_only_reads_is_observed(tmp_path, host):
+@pytest.mark.parametrize(
+    ("array", "host"),
+    [
+        *(("va", host) for host in READS.values()),
+        *(("xis", host) for host in INDEX_READS.values()),
+    ],
+    ids=[*READS, *INDEX_READS],
+)
+def test_array_that_host_statement_only_reads_is_observed(
+    tmp_path, array, host
+):
     access = prepare_host_writes(tmp_path, host)
-    read = "xis" if "xis" in host.change else "va"
-    assert write_taken(read).replace("host_takes", "observe") in access
+    assert write_observed(array) in access
     assert "host_takes" not in access
     assert "release" not in access
 
 
-def test_deallocated_component_is_released(tmp_path):
-    module = dedent("""\
+# The condition reads the values on the device, and where it does not hold, the
+# component keeps them.
+@pytest.mark.parametrize("condition", ["", "if (flow%u(1) > 3) "])
+def test_host_takes_component_that_it_deallocates(tmp_path, condition):
+    module = dedent(f"""\
         module flows
         type flow_t
           real(8), allocatable :: u(:)
@@ -811,7 +831,7 @@ def test_deallocated_component_is_released(tmp_path):
           do i = 1, size(flow%u)
             flow%u(i) = flow%u(i) + 1
           end do
-          deallocate(flow%u)
+          {condition}deallocate(flow%u)
         end subroutine
         end module
         """)
@@ -819,9 +839,10 @@ def test_deallocated_component_is_released(tmp_path):
         tmp_path, {"flows.f90": module}, ("flows::step",)
     )
 
-    # The values on the device go with the array: none comes back first.
-    before, _, _ = texts["flows.f90"].partition("\n  deallocate(flow%u)")
-    assert before.endswith("call resident%release(flow%u)")
+    before, _, _ = texts["flows.f90"].partition(
+        f"\n  {condition}deallocate(flow%u)"
+    )
+    assert before.endswith(write_taken("flow%u"))
 
 
 def test_subscript_of_associated_pointer_is_read(tmp_path):
