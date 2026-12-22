@@ -195,15 +195,12 @@ _CHANGING = (
 
 # The specifiers that assign a variable: the status and message of an
 # allocation or of an input or output statement, the unit that an OPEN
-# statement gives, how many characters a READ statement reads, and the transfer
-# that a READ or WRITE statement starts.
-_ASSIGNING = frozenset(
-    {"STAT", "ERRMSG", "IOSTAT", "IOMSG", "NEWUNIT", "SIZE", "ID"}
-)
+# statement gives, and how many characters a READ statement reads.
+_ASSIGNING = frozenset({"STAT", "ERRMSG", "IOSTAT", "IOMSG", "NEWUNIT", "SIZE"})
 
-# The specifiers of an INQUIRE statement that say what it asks about; each other
-# one assigns a variable.
-_ASKING = frozenset({"UNIT", "FILE", "ID"})
+# The specifiers of an INQUIRE statement that say what it asks about, and the
+# label it goes to on an error; each other one assigns a variable.
+_ASKING = frozenset({"UNIT", "FILE", "ID", "ERR"})
 
 # The parts of an ALLOCATE, DEALLOCATE or NULLIFY statement that list the
 # variables it gives other storage.
@@ -1417,11 +1414,12 @@ def _collect_changed_nodes(node: Base) -> list[Base] | None:
     statement the variable that ``iolength=`` names.
     A specifier changes the variable it assigns: ``k`` of ``stat=k`` or
     ``iostat=k``, or of any specifier of an INQUIRE statement but those that
-    say what it asks about.
+    say what it asks about. ``id=k`` assigns the transfer that a READ or WRITE
+    statement starts, and names the one that a WAIT statement waits for.
     An input statement changes the variables it reads into: ``w(k)`` for
-    ``read (buf, *) w(k)``.
-    Returns None for a statement without a fixed target list, such as a CALL
-    statement or a namelist READ.
+    ``read (buf, *) w(k)``, and none for ``read (k)``, which skips a record.
+    Returns None for a statement that does not name what it changes, such as a
+    CALL statement or a namelist READ.
     """
     kind = kind_of(node)
     if kind in {"Assignment_Stmt", "Pointer_Assignment_Stmt"}:
@@ -1443,19 +1441,23 @@ def _collect_changed_nodes(node: Base) -> list[Base] | None:
             else item
             for item in list_children(require_part(node, _OBJECTS[kind]))
         ]
-    # The parser reads the items of ``read *, k`` as an output list.
-    if kind == "Read_Stmt" and (
-        items := find_part(node, "Input_Item_List")
-        or find_part(node, "Output_Item_List")
-    ):
-        return _list_read_items(items)
+    if kind == "Read_Stmt":
+        # The parser reads the items of ``read *, k`` as an output list.
+        items = find_part(node, "Input_Item_List") or find_part(
+            node, "Output_Item_List"
+        )
+        if items is not None:
+            return _list_read_items(items)
+        return None if get_namelist_group(node) is not None else []
     if kind in {"Write_Stmt", "Inquire_Stmt"}:
         assigned = _find_assigned_unit(node)
         return [assigned] if assigned is not None else []
     if isinstance(node, _SPECIFIERS):
         keyword, value = get_specifier(node)
-        assigns = keyword in _ASSIGNING or (
-            kind == "Inquire_Spec" and keyword not in {None, *_ASKING}
+        assigns = (
+            keyword in _ASSIGNING
+            or (kind == "Inquire_Spec" and keyword not in {None, *_ASKING})
+            or (kind == "Io_Control_Spec" and keyword == "ID")
         )
         return [value] if assigns else []
     return None
