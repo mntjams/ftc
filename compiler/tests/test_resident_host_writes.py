@@ -356,14 +356,14 @@ POINTERS = {
     ),
     "pointer of a namelist group": HostStatement(
         dedent("""\
-            fp => points%left
+            xp => xis
             read(text, nml=grp)"""),
         "read(text, nml=grp)",
-        "read_f",
+        "add_a",
         dedent("""\
-            integer, pointer :: fp(:) => null()
-            character(24) :: text = '&grp fp(5)=8 /'
-            namelist /grp/ fp"""),
+            integer, pointer :: xp(:) => null()
+            character(24) :: text = '&grp xp(5)=8 /'
+            namelist /grp/ xp"""),
         TARGETS,
     ),
 }
@@ -467,8 +467,8 @@ READS = {
     "unit number": write_single("write(xis(3), *) n", "add_a"),
     "unit of skipped record": HostStatement(
         dedent("""\
-            open(10, status='scratch')
-            write(10, *) n
+            open(10, status='scratch', form='unformatted')
+            write(10) n
             rewind(10)
             read(xis(5))"""),
         "read(xis(5))",
@@ -484,6 +484,13 @@ READS = {
         "add_a",
         "namelist /grp/ va",
     ),
+}
+
+# Those that print ``va``, or whose program would print it wrong if they gave up
+# its values on the device.
+PRINTED_READS = {
+    name: READS[name]
+    for name in ("subscript in deallocate", "namelist group written")
 }
 
 # A host loop that sets ``xis(5)`` to ``xis(4)`` through a pointer **Dummy
@@ -519,6 +526,8 @@ CHANGES = {
         "associate": {**ASSOCIATED_FIELDS, **ASSOCIATED_INDICES},
         "unnamed": {**UNNAMED_CALLS, **ASSIGNMENTS},
         "pointer": {**POINTERS, **UNASKED_POINTERS},
+        "namelist": {**NAMELIST_READS, "hidden variable": HIDDEN_VARIABLE},
+        "dummy argument": {"pointer": POINTER_DUMMY},
     }.items()
     for name, host in hosts.items()
 }
@@ -572,7 +581,14 @@ def write_host_writes(host: HostStatement) -> str:
 SET_XIS = write_single("call set_xis()", "add_a")
 HOST_PROGRAMS = {
     host: f"host_writes_{i}"
-    for i, host in enumerate((*CHANGES.values(), SET_XIS))
+    for i, host in enumerate(
+        (
+            *CHANGES.values(),
+            *SPECIFIERS.values(),
+            *PRINTED_READS.values(),
+            SET_XIS,
+        )
+    )
 }
 HOST_MODULES = {
     WALLS_SOURCE: "walls",
