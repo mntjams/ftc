@@ -802,18 +802,21 @@ class _ArrayUses:
         The host takes a component instead of releasing it. A release discards
         the values before the statements run, which may read them first or not
         deallocate it: ``if (o%c(1) > 3) deallocate(o%c)``.
+
+        The array that holds the component, ``pts`` for ``pts(k)%ip``, counts as
+        released, so that a host loop that calls the routine of the statement
+        ends the stay. To take ``pts`` would not cover the memory of
+        ``pts(k)%ip``: the domain would keep its copy of what is freed.
         """
-        if kind_of(reference) == "Data_Ref":
-            self.written.update(self.find_component_array(reference))
-            self._note_holder(reference)
-        else:
-            self.released.update(self.collect_named_arrays(reference))
+        self.written.update(self.find_component_array(reference))
+        self.released.update(
+            self.collect_named_arrays(find_leading_name(reference))
+        )
 
     def _note_holder(self, reference: Base) -> None:
         """
         Note that a statement changes the elements of the array that holds a
-        component which it allocates or deallocates: those of ``tab`` for
-        ``tab(k)%p``.
+        component which it allocates: those of ``tab`` for ``tab(k)%p``.
         """
         if kind_of(reference) == "Data_Ref":
             self.written.update(
