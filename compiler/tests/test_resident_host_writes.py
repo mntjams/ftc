@@ -968,46 +968,14 @@ def test_host_takes_component_that_it_deallocates(tmp_path, condition):
 
 # An entry keeps the coefficients of ``pts(k)%ip``, whose memory ``drop`` frees.
 # The PRINT keeps the loop that calls it on the host.
+LISTS = RESIDENT / "host_writes/lists.f90"
+
+
 def test_loop_deallocating_components_of_elements_ends_stay(tmp_path):
-    module = dedent("""\
-        module lists
-        type cell
-          real(8) :: coef
-        end type
-        type point
-          integer :: n
-          type(cell), allocatable :: ip(:)
-        end type
-        type(point) :: pts(10)
-        contains
-        subroutine scale(k)
-          integer, intent(in) :: k
-          integer :: i
-          do i = 1, size(pts)
-            pts(i)%n = pts(i)%n + 1
-          end do
-          do i = 1, size(pts(k)%ip)
-            pts(k)%ip(i)%coef = pts(k)%ip(i)%coef * 2
-          end do
-        end subroutine
-        subroutine drop(k)
-          integer, intent(in) :: k
-          deallocate(pts(k)%ip)
-        end subroutine
-        subroutine step()
-          integer :: k
-          call scale(2)
-          do k = 1, 2
-            print *, k
-            call drop(k)
-          end do
-        end subroutine
-        end module
-        """)
     _, texts = prepare_sources(
-        tmp_path, {"lists.f90": module}, ("lists::scale", "lists::step")
+        tmp_path, {LISTS.name: LISTS}, ("lists::scale", "lists::step")
     )
-    text = texts["lists.f90"]
+    text = texts[LISTS.name]
     before = text[text.index("call scale(2)") : text.index("do k = 1, 2")]
     assert "call resident%end_epoch()" in before
 
