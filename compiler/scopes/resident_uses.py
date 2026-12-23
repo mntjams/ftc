@@ -1216,6 +1216,8 @@ def collect_array_uses(
 
     - an array that they deallocate and that is no component;
     - ``tab`` where they deallocate ``tab(k)%p``;
+    - what ``to`` of ``MOVE_ALLOC(from, to)`` held, also a component such as
+      ``flow%u``;
     - those of an object that they assign whole.
 
     ``MOVE_ALLOC(from, to)`` transfers the allocation of ``from`` without
