@@ -258,7 +258,7 @@ The build::
     # In place of those of [build].
     fortran_options = ["-O3", "-ffast-math", "-fopenmp", "-flto"]
 
-    # In place of the build's own for C.
+    # In place of the build's own for C and C++.
     c_options = ["-O3", "-fopenmp", "-flto"]
 
     # What linking its executables adds.

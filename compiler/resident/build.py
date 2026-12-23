@@ -61,7 +61,7 @@ HIDDEN_OPTIONS = (
 ENTRY_SOURCES = ("shared_interface.f90", "shared_entry.cu")
 
 # The options a Fortran source is compiled with where the application names
-# none, and those of C sources.
+# none, and those of C and C++ sources.
 FORTRAN_OPTIONS = ("-O3", "-fopenmp", "-ffree-line-length-none", "-g")
 C_OPTIONS = ("-O3", "-fopenmp", "-g")
 
