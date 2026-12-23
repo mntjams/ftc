@@ -262,8 +262,10 @@ Build on a worker. Set `CONTAINER_BUILD_TMPDIR` for Apptainer staging. The image
 GNU Fortran, C++, CGAL, FFTW, OpenBLAS, LAPACK, OpenSSL and the Python dependencies. `--arch auto` checks the
 allocated device. An incompatible target fails before the build. Confirm execution from the launch trace.
 
-- **`--elmm cut-cells`** needs CGAL. Images built from an older checkout lack it, so rebuild them.
-  In an old image the build stops before preparation, and `resident/build.log` names the missing header.
+- **Images built from an older checkout** lack OpenSSL and CGAL. Rebuild them for every `--elmm` description:
+  the Poisson solver of all three needs OpenSSL, and `cut-cells` also needs CGAL.
+  In an old image, `master` and `dev` fail when CMake configures the solver. `cut-cells` stops before
+  preparation, and `resident/build.log` names the missing header.
 - Under Slurm use `GPU_DEVICES=GPU-UUID` for Docker or Podman. Scheduler ordinals can select the
   wrong physical device. Podman needs NVIDIA CDI. Apptainer and native runs respect CUDA visibility.
 - `WORKSPACE_ROOT` and `COMPILER_ROOT` mount read-only source overrides.
