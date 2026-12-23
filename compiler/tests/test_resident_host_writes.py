@@ -119,14 +119,17 @@ NAMELIST_READS = {
     "field": HostStatement(
         "read(text, nml=grp)",
         "read(text, nml=grp)",
-        declarations="character(24) :: text = '&grp points(5)%left=8 /'\n"
-        + WALL_GROUP,
+        declarations=dedent(f"""\
+            character(24) :: text = '&grp points(5)%left=8 /'
+            {WALL_GROUP}"""),
     ),
     "index array": HostStatement(
         "read(text, grp)",
         "read(text, grp)",
         "add_a",
-        "character(24) :: text = '&grp xis(5)=8 /'\n" + WALL_GROUP,
+        dedent(f"""\
+            character(24) :: text = '&grp xis(5)=8 /'
+            {WALL_GROUP}"""),
     ),
 }
 
@@ -462,7 +465,9 @@ UNASKED_POINTERS = {
             read(text, *) hp%a(5)"""),
         "read(text, *) hp%a(5)",
         "add_a",
-        "type(holder) :: hp\ncharacter :: text = '8'",
+        dedent("""\
+            type(holder) :: hp
+            character :: text = '8'"""),
         POINTING,
     ),
     "field of list handed to a called routine": HostStatement(
@@ -532,7 +537,9 @@ READS = {
         "read(text, *) c(nint(va(2)))",
         "read(text, *) c(nint(va(2)))",
         "add_a",
-        "character :: text = '8'\nreal(8) :: c(3)",
+        dedent("""\
+            character :: text = '8'
+            real(8) :: c(3)"""),
     ),
     "argument passed by value": HostStatement(
         "call look(va(2))", "call look(va(2))", "add_a", module=POINTING
@@ -555,8 +562,9 @@ INDEX_READS = {
 }
 
 # A host loop that sets ``xis(5)`` to ``xis(4)`` through a pointer **Dummy
-# argument** with INTENT(IN). The PRINT keeps the loop on the host, which gets
-# one **Host access** for its calls too.
+# argument** with INTENT(IN).
+# The PRINT keeps the loop on the host, which gets one **Host access** for its
+# calls too.
 POINTER_DUMMY = HostStatement(
     dedent("""\
         do k = 1, 2
@@ -578,7 +586,9 @@ CHARACTERS = HostStatement(
     "character(len=5), pointer :: cq => null()",
 )
 
-# Every host statement above that sets ``points(5)%left`` or ``xis(5)``.
+# Host statements above after which the native output is the one that the
+# comment on ``HOST_WRITES`` gives.
+# ``SPECIFIERS`` set ``points(5)%left`` to other values.
 CHANGES = {
     f"{group}: {name}": host
     for group, hosts in {
@@ -763,7 +773,9 @@ def test_format_in_place_of_namelist_group_gets_no_access(tmp_path):
     host = HostStatement(
         "write(*, form)",
         "write(*, form)",
-        declarations="character(4) :: form = '(a)'\n" + WALL_GROUP,
+        declarations=dedent(f"""\
+            character(4) :: form = '(a)'
+            {WALL_GROUP}"""),
     )
     assert "resident" not in prepare_host_writes(tmp_path, host)
 
