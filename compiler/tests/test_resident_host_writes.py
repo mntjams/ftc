@@ -199,7 +199,7 @@ UNLISTED_ARRAYS = {
 
 # Transfers of namelist groups with variables that the program cannot name or
 # that the sources do not show, and of ``UNLISTED_ARRAYS``.
-UNNAMED_VARIABLES = {
+PUBLISHED_GROUPS = {
     "hidden by BLOCK": HIDDEN_VARIABLE,
     "private to module": HostStatement(
         dedent("""\
@@ -826,14 +826,16 @@ def test_namelist_read_takes_index_array_of_group(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "host", UNNAMED_VARIABLES.values(), ids=list(UNNAMED_VARIABLES)
+    "host", PUBLISHED_GROUPS.values(), ids=list(PUBLISHED_GROUPS)
 )
-def test_namelist_group_of_unnamed_variable_publishes(tmp_path, host):
+def test_namelist_group_with_unlisted_array_publishes(tmp_path, host):
     access = prepare_host_writes(tmp_path, host)
     assert "call resident%publish()" in access
 
 
-def test_namelist_group_of_object_without_arrays_gets_no_access(tmp_path):
+def test_namelist_group_of_object_with_only_character_array_gets_no_access(
+    tmp_path,
+):
     host = HostStatement(
         "read(10, nml=grp)",
         "read(10, nml=grp)",
