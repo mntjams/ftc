@@ -168,6 +168,12 @@ UNLISTED_ARRAYS = {
             "array of objects": "type(path) :: main(3)",
         }.items()
     },
+    "array of objects by DIMENSION": dedent("""\
+        type path
+          integer :: steps(10)
+        end type
+        type(path) :: main
+        dimension :: main(3)"""),
     "nested object": dedent("""\
         type path
           integer :: steps(10)

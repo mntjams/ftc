@@ -24,6 +24,7 @@ from fparser.two.Fortran2003 import (
 from fparser.two.utils import Base, walk
 
 from compiler.frontend.arguments import pair_actuals
+from compiler.frontend.call_bindings import has_separate_shape
 from compiler.frontend.changed_references import (
     ChangeKind,
     list_changed_references,
@@ -874,10 +875,15 @@ class _ArrayUses:
         a pointer, or those that the object holds.
 
         ``names`` are those by which the routine sees the group's variables.
-        Returns None where the sources do not show the variable, where it has
-        arrays but none of ``names`` means it at the statement, and where it
-        may hold an array that this does not list: ``flow%u`` of an allocatable
-        ``flow``, or ``tab(2)%u``, which an access to ``tab`` does not cover.
+        Returns None where:
+
+        - the sources do not show the variable;
+        - a separate statement gives its bounds, such as ``dimension v(10)``,
+          which its binding leaves out;
+        - it has arrays but none of ``names`` means it at the statement;
+        - it may hold an array that this does not list: ``flow%u`` of an
+          allocatable ``flow``, or ``tab(2)%u``, which an access to ``tab``
+          does not cover.
         """
         if not isinstance(variable, Variable):
             return None
@@ -885,11 +891,10 @@ class _ArrayUses:
         module = self.analysis.modules.get(variable.scope)
         routine = find_routine(self.analysis, variable.scope)
         declaring = module or (routine.scope if routine is not None else None)
-        binding = (
-            declaring.bindings.get(variable.name)
-            if declaring is not None
-            else None
-        )
+        if declaring is None or has_separate_shape(declaring, variable.name):
+            return None
+
+        binding = declaring.bindings.get(variable.name)
         if binding is None:
             return None
 
