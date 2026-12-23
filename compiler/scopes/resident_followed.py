@@ -854,8 +854,8 @@ def build_host_routine_records(
 
         outside: dict[str, OutsideArray] = {}
         for root, binding in uses.arrays.items():
-            # A pointer of its own may point at anything: what a write through
-            # it changes, the callers cannot name.
+            # A pointer of its own may point at anything: what the statements
+            # read or change through it, the callers cannot name.
             if root.startswith(name + "::") and root in uses.through:
                 calls = calls | {OPAQUE}
 

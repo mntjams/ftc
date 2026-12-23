@@ -524,6 +524,29 @@ UNASKED_POINTERS = {
     ),
 }
 
+# Host statements that read ``xis`` through a pointer that host code cannot ask
+# where it points.
+UNASKED_READS = {
+    name: HostStatement(
+        dedent(f"""\
+            up => xis
+            {read}"""),
+        read,
+        "add_a",
+        dedent("""\
+            integer, pointer :: up(:)
+            character :: text = '8'
+            real(8) :: c(30)
+            namelist /grp/ up"""),
+        TARGETS,
+    )
+    for name, read in {
+        "subscript of input item": "read(text, *) c(up(5))",
+        "unit of skipped record": "read(up(5))",
+        "namelist group written": "write(*, nml=grp)",
+    }.items()
+}
+
 # Host statements that change a field of the elements of a **List**.
 LIST_CHANGES = {
     name: HostStatement(
@@ -909,9 +932,11 @@ def test_change_through_pointer_takes_what_it_points_at(tmp_path, host):
 
 
 @pytest.mark.parametrize(
-    "host", UNASKED_POINTERS.values(), ids=list(UNASKED_POINTERS)
+    "host",
+    [*UNASKED_POINTERS.values(), *UNASKED_READS.values()],
+    ids=[*UNASKED_POINTERS, *UNASKED_READS],
 )
-def test_write_through_pointer_that_cannot_be_asked_publishes(tmp_path, host):
+def test_use_of_pointer_that_cannot_be_asked_publishes(tmp_path, host):
     access = prepare_host_writes(tmp_path, host)
     assert "call resident%publish()" in access
     assert "associated(" not in access

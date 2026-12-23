@@ -314,9 +314,9 @@ class ArrayUses(NamedTuple):
     # an associate name is no ALLOCATABLE or POINTER array.
     objects: dict[str, str]
 
-    # The pointers that the statements write through, by resource (see
-    # ``may_point_at_kept``): ``p`` for ``p(1) = 0``, and for a READ of a
-    # namelist group that has ``p``.
+    # The pointers that the statements write through, or that a READ statement
+    # or a namelist group names, by resource (see ``may_point_at_kept``): ``p``
+    # for ``p(1) = 0`` and for ``read (10, *) x(p(2))``.
     through: set[str]
 
     # The pointers that can be asked where they point, by resource (see
@@ -748,11 +748,13 @@ class _ArrayUses:
             dtype, scope = member.dtype, member.scope
         return False
 
-    def _note_pointer_written_through(self, binding: Binding) -> None:
+    def _note_pointer(self, binding: Binding) -> None:
         """
-        Note a variable that a statement stores into, where it is a pointer
-        that may point at values entries keep.
+        Note a variable for ``ArrayUses.through``, where it is a pointer that
+        may point at values entries keep.
 
+        Another read through a pointer, such as ``print *, p(2)``, is not
+        noted: it gets an access only where ``is_askable_pointer`` holds.
         Handing a pointer to a routine, which may associate it anew, is no
         write through it.
         """
@@ -760,6 +762,15 @@ class _ArrayUses:
             binding, binding.name, self.facts.assigned_pointers
         ):
             self.through.add(binding.root)
+
+    def _note_pointers_in(self, node: Base) -> None:
+        """Note the pointers that ``node`` names (see ``_note_pointer``)."""
+        for name in walk(node, Name):
+            binding = (
+                self.find_binding(name) if id(name) not in self.others else None
+            )
+            if binding is not None:
+                self._note_pointer(binding)
 
     def note_writes_in(self, node: Base) -> None:
         """
@@ -794,13 +805,7 @@ class _ArrayUses:
             self.find_component_array(reference)
             | self.collect_named_arrays(name)
         )
-        binding = (
-            self.find_binding(name)
-            if kind_of(name) == "Name" and id(name) not in self.others
-            else None
-        )
-        if binding is not None:
-            self._note_pointer_written_through(binding)
+        self._note_pointers_in(name)
 
     def _note_deallocation(self, reference: Base) -> None:
         """
@@ -859,9 +864,9 @@ class _ArrayUses:
                 for array in arrays:
                     self.arrays.setdefault(array.root, array)
                     self.elsewhere.add(array.root)
+                    self._note_pointer(array)
                     if isinstance(statement, Read_Stmt):
                         self.written.add(array.root)
-                        self._note_pointer_written_through(array)
 
     def _list_group_arrays(
         self,
@@ -1049,6 +1054,8 @@ class _ArrayUses:
         for site in list_call_sites(self.facts, self.routine, node):
             self._note_call(site)
         self.note_writes_in(node)
+        for statement in walk(node, Read_Stmt):
+            self._note_pointers_in(statement)
         self.note_namelists_in(node)
         inquired = (
             collect_inquired_arguments(node)
@@ -1061,8 +1068,8 @@ class _ArrayUses:
     def build_uses(self) -> ArrayUses:
         named = set(self.arrays)
 
-        # What a write through a pointer that cannot be asked where it points
-        # changes is not known.
+        # What a pointer that cannot be asked where it points reaches is not
+        # known.
         unknown = any(
             not is_askable_pointer(
                 self.arrays[root], self.facts.assigned_pointers
