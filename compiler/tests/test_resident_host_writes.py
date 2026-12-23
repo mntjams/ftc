@@ -145,8 +145,50 @@ HIDDEN_VARIABLE = HostStatement(
     NAMELIST_READS["index array"].declarations,
 )
 
-# Reads of namelist groups with variables that the program cannot name, that
-# the sources do not show, or that hold points in an array of their own.
+# Objects that hold an array which the access for a namelist group does not
+# list.
+UNLISTED_ARRAYS = {
+    "array of points": dedent("""\
+        type path
+          type(point) :: ends(2)
+        end type
+        type, extends(path) :: road
+          integer :: lanes
+        end type
+        type(road) :: main"""),
+    **{
+        name: dedent(f"""\
+            type path
+              integer :: steps(10)
+            end type
+            {declaration}""")
+        for name, declaration in {
+            "allocatable object": "type(path), allocatable :: main",
+            "pointer": "type(path), pointer :: main",
+            "array of objects": "type(path) :: main(3)",
+        }.items()
+    },
+    "nested object": dedent("""\
+        type path
+          integer :: steps(10)
+        end type
+        type road
+          type(path) :: path
+        end type
+        type town
+          type(road) :: road
+        end type
+        type state
+          type(town) :: town
+        end type
+        type land
+          type(state) :: state
+        end type
+        type(land) :: main"""),
+}
+
+# Transfers of namelist groups with variables that the program cannot name,
+# that the sources do not show, or that hold ``UNLISTED_ARRAYS``.
 UNNAMED_VARIABLES = {
     "hidden by BLOCK": HIDDEN_VARIABLE,
     "private to module": HostStatement(
@@ -174,29 +216,15 @@ UNNAMED_VARIABLES = {
         "read(10, nml=grp)",
         "add_a",
     ),
-    "holding array of points": HostStatement(
-        "read(10, nml=grp)",
-        "read(10, nml=grp)",
-        declarations=dedent("""\
-            type path
-              type(point) :: ends(2)
-            end type
-            type, extends(path) :: road
-              integer :: lanes
-            end type
-            type(road) :: main
-            namelist /grp/ main"""),
-    ),
-    "array of objects holding points": HostStatement(
-        "read(10, nml=grp)",
-        "read(10, nml=grp)",
-        declarations=dedent("""\
-            type path
-              type(point) :: ends(2)
-            end type
-            type(path) :: paths(3)
-            namelist /grp/ paths"""),
-    ),
+    **{
+        f"{name}, {transfer}": HostStatement(
+            f"{transfer}(10, nml=grp)",
+            f"{transfer}(10, nml=grp)",
+            declarations=f"{declarations}\nnamelist /grp/ main",
+        )
+        for name, declarations in UNLISTED_ARRAYS.items()
+        for transfer in ("read", "write")
+    },
 }
 
 # Host statements that set ``points(5)%left`` through an associate name.
@@ -767,6 +795,21 @@ def test_namelist_read_takes_index_array_of_group(tmp_path):
 def test_namelist_group_of_unnamed_variable_publishes(tmp_path, host):
     access = prepare_host_writes(tmp_path, host)
     assert "call resident%publish()" in access
+
+
+def test_namelist_group_of_object_without_arrays_gets_no_access(tmp_path):
+    host = HostStatement(
+        "read(10, nml=grp)",
+        "read(10, nml=grp)",
+        declarations=dedent("""\
+            type label
+              integer :: size
+              character(5) :: lines(2)
+            end type
+            type(label), allocatable :: title
+            namelist /grp/ title"""),
+    )
+    assert "resident" not in prepare_host_writes(tmp_path, host)
 
 
 def test_format_in_place_of_namelist_group_gets_no_access(tmp_path):

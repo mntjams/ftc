@@ -69,8 +69,8 @@ and flag calls that might reach unknown code.
 | READ of a namelist group | `Names.list_namelist_variables`. WRITE reads the same variables. |
 
 A namelist group makes the statement `publish` where the sources do not show a variable of it,
-where the Routine cannot name one that holds arrays, or where one holds an array of objects,
-such as `box%pts` for `type(point) :: pts(10)`.
+where the Routine cannot name one that has arrays, or where one may hold an array that export
+does not list, such as `flow%u` of an allocatable `flow`, or `box%pts` for `type(point) :: pts(10)`.
 
 ## Changes across Routines
 

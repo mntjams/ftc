@@ -34,7 +34,7 @@ from compiler.frontend.component_bindings import (
     find_declaring_type,
     find_member,
     find_source_scope,
-    holds_array_of_objects,
+    holds_unlisted_array,
     list_array_components,
 )
 from compiler.frontend.resolver import Unknown
@@ -874,10 +874,10 @@ class _ArrayUses:
         a pointer, or those that the object holds.
 
         ``names`` are those by which the routine sees the group's variables.
-        Returns None where the sources do not show the variable, where it
-        holds an array of objects, whose fields no access of its own covers
-        (see ``list_fields_inside``), and where it has arrays but none of
-        ``names`` means it at the statement.
+        Returns None where the sources do not show the variable, where it has
+        arrays but none of ``names`` means it at the statement, and where it
+        may hold an array that this does not list: ``flow%u`` of an allocatable
+        ``flow``, or ``tab(2)%u``, which an access to ``tab`` does not cover.
         """
         if not isinstance(variable, Variable):
             return None
@@ -894,9 +894,6 @@ class _ArrayUses:
             return None
 
         scope = find_source_scope(self.analysis, statement, self.routine.scope)
-        if holds_array_of_objects(self.analysis, scope, binding):
-            return None
-
         name = next(
             (
                 name
@@ -911,7 +908,9 @@ class _ArrayUses:
             if _is_array_or_pointer(binding)
             else list_array_components(self.analysis, scope, named, scope)
         )
-        if arrays and name is None:
+        if (arrays and name is None) or holds_unlisted_array(
+            self.analysis, scope, binding, {array.root for array in arrays}
+        ):
             return None
         return arrays
 

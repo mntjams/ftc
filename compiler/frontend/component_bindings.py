@@ -10,7 +10,7 @@ and expression selectors deliberately retain an explicit source boundary.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Collection, Iterator
 from copy import copy
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, NamedTuple, overload
@@ -57,7 +57,7 @@ __all__ = [
     "find_member",
     "find_references",
     "find_source_scope",
-    "holds_array_of_objects",
+    "holds_unlisted_array",
     "list_array_components",
     "register_associates",
     "register_types",
@@ -342,43 +342,65 @@ def list_array_components(
     return found
 
 
-def holds_array_of_objects(
-    analysis: SourceEffects, scope: Scope, owner: Binding
+def holds_unlisted_array(
+    analysis: SourceEffects,
+    scope: Scope,
+    owner: Binding,
+    listed: Collection[str],
 ) -> bool:
     """
-    Tell whether a variable of derived type holds an array of objects in a
-    component, such as ``box%pts`` for ``type(point) :: pts(10)``.
+    Tell whether a variable of derived type may hold an array that is not
+    among ``listed``, by resource.
 
-    The component may be one of an object that is a component, or of a type
-    that the variable's type extends. ``list_array_components`` leaves such
-    arrays out. True also where the sources do not show a type.
+    With only ``main%w`` listed, ``type(path) :: main`` holds ``main%ends``:
+
+        type path
+            real :: w(3)
+            type(point) :: ends(2)
+        end type
+
+    It may hold one behind a pointer or allocatable component, in an object of
+    a type that the sources do not show, and in a CLASS object, whose type can
+    extend the declared one.
+    Characters and complex numbers do not count: no entry keeps them.
     """
-    pending = [(owner.declaring_scope or scope, owner.dtype)]
-    seen: set[int] = set()
-    while pending:
-        defining, dtype = pending.pop()
-        typename = _read_typename(dtype) or _read_classname(dtype)
-        if typename is None:
-            continue
 
-        schema = analysis.derived_types.resolve(defining, typename)
+    def visit(defining: Scope, dtype: str, resource: str) -> bool:
+        if not dtype.startswith(("type", "class")):
+            return False
+
+        typename = _read_typename(dtype)
+        schema = (
+            analysis.derived_types.resolve(defining, typename)
+            if typename
+            else None
+        )
         if schema is None or schema.reason:
             return True
 
-        if id(schema.node) in seen:
-            continue
+        for name, component in schema.members.items():
+            member = f"{resource}%{name}"
+            member_type = str(component.dtype).lower()
+            if member in listed or member_type.startswith(
+                ("character", "complex")
+            ):
+                continue
 
-        seen.add(id(schema.node))
-        for component in schema.members.values():
-            if component.axes and _DERIVED.fullmatch(
-                str(component.dtype).lower()
+            if (
+                component.axes
+                or component.flags & {"pointer", "allocatable"}
+                or visit(schema.scope, member_type, member)
             ):
                 return True
-            pending.append((schema.scope, str(component.dtype)))
 
-        if schema.parent:
-            pending.append((schema.scope, f"type({schema.parent})"))
-    return False
+        # Inherited components are named like the type's own.
+        return schema.parent is not None and visit(
+            schema.scope, f"type({schema.parent})", resource
+        )
+
+    return visit(
+        owner.declaring_scope or scope, str(owner.dtype).lower(), owner.root
+    )
 
 
 def _find_declaration(
