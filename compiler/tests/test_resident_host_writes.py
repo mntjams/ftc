@@ -391,8 +391,8 @@ POINTERS = {
     ),
 }
 
-# ``tweak`` sets ``xis(5)`` to ``xis(4)`` through a pointer of its own, and
-# ``holder`` has a pointer component.
+# ``tweak`` sets ``xis(5)`` to ``xis(4)`` through a pointer of its own.
+# ``holder`` and ``path`` have pointer components.
 # INTENT(IN) lets ``set_target`` change what its pointer points at, and VALUE
 # gives ``look`` a copy.
 POINTING = TARGETS.replace(
@@ -400,6 +400,9 @@ POINTING = TARGETS.replace(
     dedent("""\
         type holder
           integer, pointer :: a(:) => null()
+        end type
+        type path
+          type(point), pointer :: ip(:) => null()
         end type
         type box"""),
 ).replace(
@@ -417,6 +420,10 @@ POINTING = TARGETS.replace(
         subroutine set_target(p)
           integer, pointer, intent(in) :: p(:)
           p(5) = p(4)
+        end subroutine
+        subroutine set_value(x)
+          integer, intent(inout) :: x
+          x = 8
         end subroutine
         subroutine look(x)
           real(8), value :: x
@@ -458,6 +465,15 @@ UNASKED_POINTERS = {
         "type(holder) :: hp\ncharacter :: text = '8'",
         POINTING,
     ),
+    "field of list handed to a called routine": HostStatement(
+        dedent("""\
+            paths(2)%ip => points
+            call set_value(paths(2)%ip(5)%left)"""),
+        "call set_value(paths(2)%ip(5)%left)",
+        "read_f",
+        "type(path) :: paths(3)",
+        POINTING,
+    ),
     "without status": HostStatement(
         dedent("""\
             up => xis
@@ -467,6 +483,26 @@ UNASKED_POINTERS = {
         "integer, pointer :: up(:)",
         POINTING,
     ),
+}
+
+# Host statements that change a field of the elements of a **List**.
+LIST_CHANGES = {
+    name: HostStatement(
+        dedent(f"""\
+            allocate(roads(2)%ip(5))
+            {change}"""),
+        change,
+        declarations=dedent("""\
+            type road
+              type(point), allocatable :: ip(:)
+            end type
+            type(road) :: roads(3)
+            character :: text = '8'"""),
+    )
+    for name, change in {
+        "input item": "read(text, *) roads(2)%ip(5)%left",
+        "status": "close(10, iostat=roads(2)%ip(5)%left)",
+    }.items()
 }
 
 # Host statements that read ``va``, which ``add_a`` writes, and do not change
@@ -815,6 +851,13 @@ def test_write_through_pointer_that_cannot_be_asked_publishes(tmp_path, host):
     access = prepare_host_writes(tmp_path, host)
     assert "call resident%publish()" in access
     assert "associated(" not in access
+
+
+# No access to one array covers the lists of a table.
+@pytest.mark.parametrize("host", LIST_CHANGES.values(), ids=list(LIST_CHANGES))
+def test_change_of_list_publishes(tmp_path, host):
+    access = prepare_host_writes(tmp_path, host)
+    assert "call resident%publish()" in access
 
 
 def test_host_loop_changing_target_of_dummy_argument_takes_it(tmp_path):

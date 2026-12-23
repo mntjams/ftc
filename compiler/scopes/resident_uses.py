@@ -296,6 +296,11 @@ class ArrayUses(NamedTuple):
     written: set[str]
     released: set[str]
 
+    # The references that the statements store into, and the actual arguments
+    # that a routine may change, by identity: ``points(k)%ip(2)%c`` of
+    # ``read (10, *) points(k)%ip(2)%c``.
+    changed: set[int]
+
     # The arrays handed to a routine as a section that a dummy of assumed shape
     # takes where it stands: only a routine with entries sees to such a part (a
     # followed one asks for its dummy, which is no array it keeps).
@@ -331,6 +336,7 @@ class _ArrayUses:
         self.elsewhere: set[str] = set()
         self.written: set[str] = set()
         self.released: set[str] = set()
+        self.changed: set[int] = set()
 
         # The names that are whole arrays handed to a routine, by identity.
         self.passed: set[int] = set()
@@ -558,7 +564,8 @@ class _ArrayUses:
                 self.sectioned.add(id(named))
 
     def _note_written_argument(self, value: Base) -> None:
-        """Note the arrays a callee may change through one actual argument."""
+        """Note what a callee may change through one actual argument."""
+        self.changed.add(id(value))
         self.written.update(
             self.collect_named_arrays(value) | self.find_component_array(value)
         )
@@ -609,10 +616,7 @@ class _ArrayUses:
 
         for name in ("stat", "errmsg"):
             if name in given:
-                self.written.update(
-                    self.collect_named_arrays(given[name])
-                    | self.find_component_array(given[name])
-                )
+                self._note_written_argument(given[name])
 
         self.moved.add(id(given["from"]))
         self.released.update(
@@ -779,6 +783,7 @@ class _ArrayUses:
 
         What a store through a pointer component changes is not known.
         """
+        self.changed.add(id(reference))
         if self.is_through_pointer_component(reference):
             self.calls.update((UNRESOLVED, OPAQUE))
 
@@ -1066,6 +1071,7 @@ class _ArrayUses:
             elsewhere=self.elsewhere,
             written=self.written & named,
             released=self.released & named,
+            changed=self.changed,
             sections=self.sections & named,
             objects={
                 root: name
@@ -1214,15 +1220,18 @@ class TableUses(NamedTuple):
     # One record per field, in the order of table, component and field.
     fields: list[TableField]
 
-    # Whether the statements assign one of the fields.
-    assigned: bool
+    # Whether the statements may change one of the fields.
+    changed: bool
 
     # The references themselves, by identity.
     references: set[int]
 
 
 def find_table_uses(
-    analysis: SourceEffects, routine: Routine, nodes: Sequence[Base]
+    analysis: SourceEffects,
+    routine: Routine,
+    nodes: Sequence[Base],
+    changed: Collection[int],
 ) -> TableUses:
     """
     Find the fields that statements reach through the lists of a table.
@@ -1244,15 +1253,13 @@ def find_table_uses(
             "exists": "associated",
         }
 
-    No hand-over of a single array covers an assignment to such a field.
+    No hand-over of a single array covers a change of such a field.
+    ``changed`` are the references that the statements may change (see
+    ``ArrayUses.changed``).
     """
     found: dict[_TableFieldKey, TableField] = {}
-    assigned = False
     references: set[int] = set()
     for node in nodes:
-        targets = {
-            id(statement.items[0]) for statement in walk(node, Assignment_Stmt)
-        }
         for reference in walk(node, Data_Ref):
             parts = reference.items
             if (
@@ -1311,10 +1318,11 @@ def find_table_uses(
                 "field": key.field,
                 "exists": "associated" if "pointer" in flags else "allocated",
             }
-            assigned = assigned or id(reference) in targets
             references.add(id(reference))
     return TableUses(
-        [found[key] for key in sorted(found)], assigned, references
+        [found[key] for key in sorted(found)],
+        not references.isdisjoint(changed),
+        references,
     )
 
 

@@ -843,6 +843,7 @@ def build_host_routine_records(
                 elsewhere=set(),
                 written=set(),
                 released=set(),
+                changed=set(),
                 sections=set(),
                 objects={},
                 through=set(),

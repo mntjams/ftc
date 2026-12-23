@@ -555,7 +555,9 @@ class _RoutineScan:
                 self._collect_reached_arrays(records).items()
             )
         ]
-        through = find_table_uses(self.analysis, self.routine, nodes)
+        through = find_table_uses(
+            self.analysis, self.routine, nodes, uses.changed
+        )
         inside = list_fields_inside(
             self.analysis, self.routine, nodes, through.references
         )
@@ -575,7 +577,7 @@ class _RoutineScan:
             found["reentrant"] = True
         if (
             OPAQUE in uses.calls
-            or through.assigned
+            or through.changed
             or any(record["opaque"] for record in records)
         ):
             found["opaque"] = True
