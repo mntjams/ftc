@@ -143,7 +143,7 @@ class Toolchain:
         """
         List the headers that the C++ compiler does not find.
 
-        It searches the system's directories and ``CPATH``, as in a build.
+        It searches the system's directories and ``CPATH``.
 
         For ``CGAL/version.h`` it preprocesses:
 
