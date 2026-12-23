@@ -1,7 +1,7 @@
 """
-A host statement that may change data that entries keep on the device
-announces it in its **Host access**: the device's copy, and the kept answer of
-an **Index check**, see the change.
+A host statement that reads or changes data that entries keep on the device
+announces it in its **Host access**: a read sees the device's values, and the
+device's copy and the kept answer of an **Index check** see a change.
 """
 
 from pathlib import Path
@@ -54,14 +54,14 @@ ENTRIES = ("walls::read_f", "walls::add_a")
 
 class HostStatement(NamedTuple):
     """
-    Host statements between two calls of an entry, the one of them that
-    changes bound data, and what the program needs for them.
+    Host statements between two calls of an entry, the one of them whose
+    **Host access** the test checks, and what the program needs for them.
     """
 
     # The statements, one to a line.
     statements: str
 
-    # The statement that changes bound data.
+    # The statement whose **Host access** the test checks.
     change: str
 
     entry: str = "read_f"
@@ -787,7 +787,7 @@ def prepare_program(tmp_path, module_text, program_text, routines):
 def prepare_host_writes(tmp_path, host: HostStatement) -> str:
     """
     Prepare the program of ``host``, and find what the preparation writes
-    right before the statement that changes bound data.
+    right before the statement whose **Host access** the test checks.
 
     That is all between it and the line before it, without that line.
     """

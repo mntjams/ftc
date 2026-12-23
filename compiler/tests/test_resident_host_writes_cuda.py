@@ -1,6 +1,6 @@
 """
-A host statement that changes data that entries keep on the device, between
-two calls of an entry: the values are the native program's.
+A host statement that reads or changes data that entries keep on the device,
+between two calls of an entry: the values are the native program's.
 """
 
 from textwrap import dedent
@@ -84,7 +84,7 @@ FIELD_CHANGES, INDEX_CHANGES = (
 
 
 def run_host_change(tmp_path, resident_builder, host):
-    """Run this change with the other programs for its module built once."""
+    """Run the program of ``host``, built once with others for its module."""
     group = HOST_GROUPS[host.module]
     _, binaries = group.build(
         resident_builder, "host_" + HOST_MODULES[host.module]
