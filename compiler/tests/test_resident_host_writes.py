@@ -559,6 +559,9 @@ PRINTED_READS = {
         "namelist /grp/ va",
     ),
 }
+
+# All host statements that only read ``va``.
+# An unnecessary ``host_takes`` for the added ones leaves the output right.
 READS = {
     **PRINTED_READS,
     "subscript of input item": HostStatement(
