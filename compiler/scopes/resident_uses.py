@@ -1191,10 +1191,18 @@ def collect_array_uses(
     as an array of its own (see ``is_whole_part``). Any other section or an
     expression of it is evaluated here, so it counts as a use, like any other
     mention. Asking for an array's bounds or allocation, or allocating it, reads
-    none of its values. The arrays the statements may change are those that they
-    store into (see ``list_changed_references``), the variables of a namelist
-    group that they read, and an argument of a routine that may change it (see
-    ``may_change_actual``).
+    none of its values.
+
+    The arrays the statements may change are:
+
+    - those that they store into (see ``list_changed_references``);
+    - the variables of a namelist group that they read;
+    - an argument of a routine that may change it (see ``may_change_actual``);
+    - a component that they deallocate, such as ``flow%u``;
+    - ``tab`` where they allocate ``tab(k)%p``.
+
+    Where they deallocate ``tab(k)%p``, they release ``tab``, as they do any
+    other array that they deallocate.
 
     ``MOVE_ALLOC(from, to)`` transfers the allocation of ``from`` without
     reading its values. What ``to`` held before is deallocated and can run

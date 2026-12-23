@@ -5,11 +5,11 @@ The change summaries, the rewrite of ASSOCIATE constructs and the export of a
 resident build all ask this of ``list_changed_references``. Each of them
 decides what the names mean and what a change of them entails.
 
-Two statements change variables that they do not name, or not as changed:
+The references leave out what a statement changes in two other ways:
 
-- a CALL statement, which changes what its routine does (see
-  ``compiler.resident.callees.list_changed_dummies``);
-- a READ statement of a namelist group, which changes the group's objects
+- by a call, as a CALL statement or a function reference, which changes what
+  its routine does (see ``compiler.resident.callees.list_changed_dummies``);
+- by a READ of a namelist group, which changes the group's objects
   (see ``compiler.resident.names.Names.list_namelist_objects``).
 """
 
@@ -151,8 +151,9 @@ def list_changed_references(
     stores into ``codes(2)``; it only reads ``k``.
     ``write (u, *) n`` stores into ``u``, which may be an internal file: the
     statement does not tell it from a unit number.
-    A CALL statement lists nothing, and a namelist READ only what its
-    specifiers assign: the module says where to find the rest.
+    A CALL statement or a function reference lists nothing, and a namelist
+    READ only what its specifiers assign: the module says where to find the
+    rest.
     """
     return [
         ChangedReference(reference, _KINDS.get(kind_of(part), ChangeKind.STORE))
@@ -221,8 +222,8 @@ def _list_changed_by(part: Base) -> Sequence[Base]:
 def _list_assigned_by_specifier(specifier: Base) -> list[Base]:
     """
     List the variable that a specifier assigns: ``k`` of ``stat=k`` or
-    ``iostat=k``, or of any specifier of an INQUIRE statement but those that
-    say what it asks about.
+    ``iostat=k``, or of any specifier of an INQUIRE statement but ``err=`` and
+    those that say what it asks about.
 
     ``id=k`` assigns the transfer that a READ or WRITE statement starts, and
     names the one that a WAIT statement waits for.
