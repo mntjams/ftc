@@ -73,7 +73,8 @@ A namelist group makes the statement `publish` where:
 - the sources do not show a variable of it;
 - a separate statement gives the bounds of one, such as `dimension v(10)`;
 - the Routine cannot name one that has arrays;
-- one is a pointer that may be undefined, such as `integer, pointer :: p(:)` without `=> null()`;
+- one is a pointer that may be undefined and may point at values that Entries keep,
+  such as `p` where the sources have `integer, pointer :: p(:)`, without `=> null()`, and `p => a`;
 - one may hold an array that export does not list, such as `flow%u` of an allocatable `flow`,
   or `box%pts` for `type(point) :: pts(10)`.
 

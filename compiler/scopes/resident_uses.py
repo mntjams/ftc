@@ -755,6 +755,8 @@ class _ArrayUses:
 
         Another read through a pointer, such as ``print *, p(2)``, is not
         noted: it gets an access only where ``is_askable_pointer`` holds.
+        Noting every read would add a ``publish`` to programs such as ELMM, at
+        its ``CALL Output(...)``.
         Handing a pointer to a routine, which may associate it anew, is no
         write through it.
         """
