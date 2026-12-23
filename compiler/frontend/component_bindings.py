@@ -57,6 +57,7 @@ __all__ = [
     "find_member",
     "find_references",
     "find_source_scope",
+    "holds_array_of_objects",
     "list_array_components",
     "register_associates",
     "register_types",
@@ -339,6 +340,45 @@ def list_array_components(
     }:
         visit(owner, owner.declaring_scope or scope, owner.name, 0)
     return found
+
+
+def holds_array_of_objects(
+    analysis: SourceEffects, scope: Scope, owner: Binding
+) -> bool:
+    """
+    Tell whether a variable of derived type holds an array of objects in a
+    component, such as ``box%pts`` for ``type(point) :: pts(10)``.
+
+    The component may be one of an object that is a component, or of a type
+    that the variable's type extends. ``list_array_components`` leaves such
+    arrays out. True also where the sources do not show a type.
+    """
+    pending = [(owner.declaring_scope or scope, owner.dtype)]
+    seen: set[int] = set()
+    while pending:
+        defining, dtype = pending.pop()
+        typename = _read_typename(dtype) or _read_classname(dtype)
+        if typename is None:
+            continue
+
+        schema = analysis.derived_types.resolve(defining, typename)
+        if schema is None or schema.reason:
+            return True
+
+        if id(schema.node) in seen:
+            continue
+
+        seen.add(id(schema.node))
+        for component in schema.members.values():
+            if component.axes and _DERIVED.fullmatch(
+                str(component.dtype).lower()
+            ):
+                return True
+            pending.append((schema.scope, str(component.dtype)))
+
+        if schema.parent:
+            pending.append((schema.scope, f"type({schema.parent})"))
+    return False
 
 
 def _find_declaration(

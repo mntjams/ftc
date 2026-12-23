@@ -142,8 +142,8 @@ HIDDEN_VARIABLE = HostStatement(
     NAMELIST_READS["index array"].declarations,
 )
 
-# Reads of namelist groups with variables that the program cannot name, or that
-# the sources do not show.
+# Reads of namelist groups with variables that the program cannot name, that
+# the sources do not show, or that hold points in an array of their own.
 UNNAMED_VARIABLES = {
     "hidden by BLOCK": HIDDEN_VARIABLE,
     "private to module": HostStatement(
@@ -170,6 +170,29 @@ UNNAMED_VARIABLES = {
             end block"""),
         "read(10, nml=grp)",
         "add_a",
+    ),
+    "holding array of points": HostStatement(
+        "read(10, nml=grp)",
+        "read(10, nml=grp)",
+        declarations=dedent("""\
+            type path
+              type(point) :: ends(2)
+            end type
+            type, extends(path) :: road
+              integer :: lanes
+            end type
+            type(road) :: main
+            namelist /grp/ main"""),
+    ),
+    "array of objects holding points": HostStatement(
+        "read(10, nml=grp)",
+        "read(10, nml=grp)",
+        declarations=dedent("""\
+            type path
+              type(point) :: ends(2)
+            end type
+            type(path) :: paths(3)
+            namelist /grp/ paths"""),
     ),
 }
 

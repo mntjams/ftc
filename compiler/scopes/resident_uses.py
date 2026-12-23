@@ -34,6 +34,7 @@ from compiler.frontend.component_bindings import (
     find_declaring_type,
     find_member,
     find_source_scope,
+    holds_array_of_objects,
     list_array_components,
 )
 from compiler.frontend.resolver import Unknown
@@ -868,8 +869,10 @@ class _ArrayUses:
         a pointer, or those that the object holds.
 
         ``names`` are those by which the routine sees the group's variables.
-        Returns None where the sources do not show the variable, and where it
-        has arrays but none of ``names`` means it at the statement.
+        Returns None where the sources do not show the variable, where it
+        holds an array of objects, whose fields no access of its own covers
+        (see ``list_fields_inside``), and where it has arrays but none of
+        ``names`` means it at the statement.
         """
         if not isinstance(variable, Variable):
             return None
@@ -886,6 +889,9 @@ class _ArrayUses:
             return None
 
         scope = find_source_scope(self.analysis, statement, self.routine.scope)
+        if holds_array_of_objects(self.analysis, scope, binding):
+            return None
+
         name = next(
             (
                 name
