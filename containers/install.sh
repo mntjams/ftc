@@ -5,7 +5,7 @@ export DEBIAN_FRONTEND=noninteractive
 apt-get update
 apt-get install -y --no-install-recommends ca-certificates software-properties-common \
     git build-essential make python3 python3-venv python3-dev \
-    libfftw3-dev libopenblas-dev liblapack-dev libcgal-dev time procps
+    libfftw3-dev libopenblas-dev liblapack-dev libssl-dev libcgal-dev time procps
 add-apt-repository -y ppa:ubuntu-toolchain-r/test
 apt-get update
 apt-get install -y --no-install-recommends gfortran-15 gcc-14 g++-14

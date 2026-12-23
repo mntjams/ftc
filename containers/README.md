@@ -28,7 +28,7 @@ Choose a [description](../benchmarks/README.md#elmm) with `--elmm master` (defau
 ### Run natively
 
 Use Linux with a visible NVIDIA GPU, compatible driver and toolkit, GNU Fortran 15,
-a CUDA-compatible C++ compiler, FFTW (single, double and OpenMP), BLAS and LAPACK.
+a CUDA-compatible C++ compiler, FFTW (single, double and OpenMP), BLAS, LAPACK and OpenSSL.
 `--elmm cut-cells` also needs the [CGAL and Boost headers](../benchmarks/README.md#cgal-for-cut-cells).
 The runner uses `python3` by default. Set `PYTHON` if needed to select Python 3.12+ with `venv` and `pip`.
 It installs missing packages, including CMake 4+ and Ninja, in a private environment and may need network access.
@@ -259,7 +259,7 @@ SIF_FILE=/work/$USER/fortran.sif ./containers/run-apptainer.sh doctor
 ```
 
 Build on a worker. Set `CONTAINER_BUILD_TMPDIR` for Apptainer staging. The images package CUDA,
-GNU Fortran, C++, CGAL, FFTW, OpenBLAS, LAPACK and the Python dependencies. `--arch auto` checks the
+GNU Fortran, C++, CGAL, FFTW, OpenBLAS, LAPACK, OpenSSL and the Python dependencies. `--arch auto` checks the
 allocated device. An incompatible target fails before the build. Confirm execution from the launch trace.
 
 - **`--elmm cut-cells`** needs CGAL. Images built from an older checkout lack it, so rebuild them.
