@@ -292,7 +292,7 @@ class ArrayUses(NamedTuple):
     # handed to a routine.
     elsewhere: set[str]
 
-    # The arrays the statements may change, and those they deallocate.
+    # The arrays the statements may change, and those they release.
     written: set[str]
     released: set[str]
 
@@ -763,7 +763,8 @@ class _ArrayUses:
     def note_writes_in(self, node: Base) -> None:
         """
         Note what the statements in ``node`` change besides what their calls
-        do: what they store into, deallocate or give components storage.
+        do: what they store into or deallocate, and the components they give
+        storage.
         """
         for reference, kind in list_changed_references(node):
             if kind is ChangeKind.STORE:
@@ -802,8 +803,8 @@ class _ArrayUses:
 
     def _note_deallocation(self, reference: Base) -> None:
         """
-        Note that a statement deallocates a variable: an array, a pointer, a
-        component or an object, with the arrays it holds.
+        Note that a statement deallocates a variable: an array, a pointer or a
+        component.
 
         The host takes a component instead of releasing it. A release discards
         the values before the statements run, which may read them first or not
@@ -835,8 +836,7 @@ class _ArrayUses:
         writes, which its statements do not name: ``units`` for
         ``read (10, nml=grp)`` after ``namelist /grp/ units``.
 
-        What is reached is not known where the sources do not show the
-        variables, and where no name of the routine means one that has arrays.
+        What is reached may not be known (see ``_list_group_arrays``).
         """
         scopes = self.facts.get_call_model().scopes[self.routine.qualified]
         for statement in walk(node, (Read_Stmt, Write_Stmt)):
@@ -1200,8 +1200,11 @@ def collect_array_uses(
     - a component that they deallocate, such as ``flow%u``;
     - ``tab`` where they allocate ``tab(k)%p``.
 
-    Where they deallocate ``tab(k)%p``, they release ``tab``, as they do any
-    other array that they deallocate.
+    The arrays that they release are:
+
+    - an array that they deallocate and that is no component;
+    - ``tab`` where they deallocate ``tab(k)%p``;
+    - those of an object that they assign whole.
 
     ``MOVE_ALLOC(from, to)`` transfers the allocation of ``from`` without
     reading its values. What ``to`` held before is deallocated and can run
