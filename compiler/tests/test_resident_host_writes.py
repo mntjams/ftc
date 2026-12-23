@@ -145,8 +145,8 @@ HIDDEN_VARIABLE = HostStatement(
     NAMELIST_READS["index array"].declarations,
 )
 
-# Objects that hold an array which the access for a namelist group does not
-# list.
+# Groups of an object that holds an array which the access for a namelist group
+# does not list.
 UNLISTED_ARRAYS = {
     "array of points": dedent("""\
         type path
@@ -155,13 +155,15 @@ UNLISTED_ARRAYS = {
         type, extends(path) :: road
           integer :: lanes
         end type
-        type(road) :: main"""),
+        type(road) :: main
+        namelist /grp/ main"""),
     **{
         name: dedent(f"""\
             type path
               integer :: steps(10)
             end type
-            {declaration}""")
+            {declaration}
+            namelist /grp/ main""")
         for name, declaration in {
             "allocatable object": "type(path), allocatable :: main",
             "pointer": "type(path), pointer :: main",
@@ -173,7 +175,8 @@ UNLISTED_ARRAYS = {
           integer :: steps(10)
         end type
         type(path) :: main
-        dimension :: main(3)"""),
+        dimension :: main(3)
+        namelist /grp/ main"""),
     "nested object": dedent("""\
         type path
           integer :: steps(10)
@@ -190,11 +193,12 @@ UNLISTED_ARRAYS = {
         type land
           type(state) :: state
         end type
-        type(land) :: main"""),
+        type(land) :: main
+        namelist /grp/ main"""),
 }
 
-# Transfers of namelist groups with variables that the program cannot name,
-# that the sources do not show, or that hold ``UNLISTED_ARRAYS``.
+# Transfers of namelist groups with variables that the program cannot name or
+# that the sources do not show, and of ``UNLISTED_ARRAYS``.
 UNNAMED_VARIABLES = {
     "hidden by BLOCK": HIDDEN_VARIABLE,
     "private to module": HostStatement(
@@ -226,7 +230,7 @@ UNNAMED_VARIABLES = {
         f"{name}, {transfer}": HostStatement(
             f"{transfer}(10, nml=grp)",
             f"{transfer}(10, nml=grp)",
-            declarations=f"{declarations}\nnamelist /grp/ main",
+            declarations=declarations,
         )
         for name, declarations in UNLISTED_ARRAYS.items()
         for transfer in ("read", "write")
