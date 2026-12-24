@@ -139,7 +139,7 @@ from compiler.scopes.segments import (
 )
 
 from .array_statements import write_nest
-from .associations import Change, Scopes, list_changes
+from .associations import Change, Scopes, list_changed_names
 from .change_summaries import (
     ChangeSummaries,
     find_variable_at,
@@ -303,7 +303,7 @@ def _collect_changed_names(
     """
     Collect the names that statements of ``scope`` may give a value.
 
-    Those are the names that ``list_changes`` says a statement may change,
+    Those are the names that ``list_changed_names`` says a statement may change,
     such as what it assigns, a loop's variable, what is handed to a routine
     and what a specifier such as ``iostat=k`` assigns, by the variable that an
     associate name stands for; the objects of the namelist groups that are
@@ -315,7 +315,7 @@ def _collect_changed_names(
     for node in nodes:
         found.update(
             scopes.find_standing_for(change.name, change.at).name
-            for change in list_changes(node, scope, names).named
+            for change in list_changed_names(node, scopes).named
         )
         for item in walk(node):
             kind = kind_of(item)

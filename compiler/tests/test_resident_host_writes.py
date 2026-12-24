@@ -1,7 +1,7 @@
 """
-A host statement that may change data that entries keep on the device
-announces it in its **Host access**: the device's copy, and the kept answer of
-an **Index check**, see the change.
+A host statement that reads or changes data that entries keep on the device
+announces it in its **Host access**: a read sees the device's values, and the
+device's copy and the kept answer of an **Index check** see a change.
 """
 
 from pathlib import Path
@@ -54,14 +54,14 @@ ENTRIES = ("walls::read_f", "walls::add_a")
 
 class HostStatement(NamedTuple):
     """
-    Host statements between two calls of an entry, the one of them that
-    changes bound data, and what the program needs for them.
+    Host statements between two calls of an entry, the one of them whose
+    **Host access** the test checks, and what the program needs for them.
     """
 
     # The statements, one to a line.
     statements: str
 
-    # The statement that changes bound data.
+    # The statement whose **Host access** the test checks.
     change: str
 
     entry: str = "read_f"
@@ -87,6 +87,154 @@ FIELD_WRITES = {
     "assignment": write_single(
         "points%left = merge(8, points%left, points%left == 11)"
     ),
+}
+
+# Host statements that set ``points(5)%left``, natively 11, by a specifier: a
+# status to 0, and a unit number to one that is not 11.
+SPECIFIERS = {
+    "stat= of allocate": HostStatement(
+        "allocate(c(n), stat=points(5)%left)",
+        "allocate(c(n), stat=points(5)%left)",
+        declarations="real(8), allocatable :: c(:)",
+    ),
+    "stat= of deallocate": HostStatement(
+        dedent("""\
+            allocate(c(n))
+            deallocate(c, stat=points(5)%left)"""),
+        "deallocate(c, stat=points(5)%left)",
+        declarations="real(8), allocatable :: c(:)",
+    ),
+    "newunit=": write_single("open(newunit=points(5)%left, status='scratch')"),
+    "iostat= of close": write_single("close(10, iostat=points(5)%left)"),
+    "iostat= of write": write_single("write(*, *, iostat=points(5)%left) n"),
+    "number=": write_single("inquire(6, number=points(5)%left)"),
+}
+
+# A group of the program that holds what the entries read.
+WALL_GROUP = "namelist /grp/ k, xis, points"
+
+# Host statements that set ``points(5)%left`` or ``xis(5)`` by a READ of a
+# namelist group, which names neither.
+NAMELIST_READS = {
+    "field": HostStatement(
+        "read(text, nml=grp)",
+        "read(text, nml=grp)",
+        declarations=dedent(f"""\
+            character(24) :: text = '&grp points(5)%left=8 /'
+            {WALL_GROUP}"""),
+    ),
+    "index array": HostStatement(
+        "read(text, grp)",
+        "read(text, grp)",
+        "add_a",
+        dedent(f"""\
+            character(24) :: text = '&grp xis(5)=8 /'
+            {WALL_GROUP}"""),
+    ),
+}
+
+# The READ stands where ``xis`` names another variable.
+HIDDEN_VARIABLE = HostStatement(
+    dedent("""\
+        block
+        character :: xis
+        read(text, nml=grp)
+        end block"""),
+    "read(text, nml=grp)",
+    "add_a",
+    NAMELIST_READS["index array"].declarations,
+)
+
+# Groups of an object that holds an array which the access for a namelist group
+# does not list.
+UNLISTED_ARRAYS = {
+    "array of points": dedent("""\
+        type path
+          type(point) :: ends(2)
+        end type
+        type, extends(path) :: road
+          integer :: lanes
+        end type
+        type(road) :: main
+        namelist /grp/ main"""),
+    **{
+        name: dedent(f"""\
+            type path
+              integer :: steps(10)
+            end type
+            {declaration}
+            namelist /grp/ main""")
+        for name, declaration in {
+            "allocatable object": "type(path), allocatable :: main",
+            "pointer": "type(path), pointer :: main",
+            "array of objects": "type(path) :: main(3)",
+        }.items()
+    },
+    "array of objects by DIMENSION": dedent("""\
+        type path
+          integer :: steps(10)
+        end type
+        type(path) :: main
+        dimension :: main(3)
+        namelist /grp/ main"""),
+    "nested object": dedent("""\
+        type path
+          integer :: steps(10)
+        end type
+        type road
+          type(path) :: path
+        end type
+        type town
+          type(road) :: road
+        end type
+        type state
+          type(town) :: town
+        end type
+        type land
+          type(state) :: state
+        end type
+        type(land) :: main
+        namelist /grp/ main"""),
+}
+
+# Transfers of namelist groups with variables that the program cannot name or
+# that the sources do not show, and of ``UNLISTED_ARRAYS``.
+PUBLISHED_GROUPS = {
+    "hidden by BLOCK": HIDDEN_VARIABLE,
+    "private to module": HostStatement(
+        dedent("""\
+            block
+            use groups, only: grp
+            read(10, nml=grp)
+            end block"""),
+        "read(10, nml=grp)",
+        "add_a",
+        module=WALLS
+        + dedent("""\
+            module groups
+            integer, private :: hidden(3)
+            namelist /grp/ hidden
+            end module
+            """),
+    ),
+    "of module without source": HostStatement(
+        dedent("""\
+            block
+            use unseen, only: grp
+            read(10, nml=grp)
+            end block"""),
+        "read(10, nml=grp)",
+        "add_a",
+    ),
+    **{
+        f"{name}, {transfer}": HostStatement(
+            f"{transfer}(10, nml=grp)",
+            f"{transfer}(10, nml=grp)",
+            declarations=declarations,
+        )
+        for name, declarations in UNLISTED_ARRAYS.items()
+        for transfer in ("read", "write")
+    },
 }
 
 # Host statements that set ``points(5)%left`` through an associate name.
@@ -270,15 +418,32 @@ POINTERS = {
         "integer, pointer :: fp(:) => null()",
         TARGETS,
     ),
+    "pointer of a namelist group": HostStatement(
+        dedent("""\
+            xp => xis
+            read(text, nml=grp)"""),
+        "read(text, nml=grp)",
+        "add_a",
+        dedent("""\
+            integer, pointer :: xp(:) => null()
+            character(24) :: text = '&grp xp(5)=8 /'
+            namelist /grp/ xp"""),
+        TARGETS,
+    ),
 }
 
-# ``tweak`` sets ``xis(5)`` to ``xis(4)`` through a pointer of its own, and
-# ``holder`` has a pointer component.
+# ``tweak`` sets ``xis(5)`` to ``xis(4)`` through a pointer of its own.
+# ``holder`` and ``path`` have pointer components.
+# INTENT(IN) lets ``set_target`` change what its pointer points at, and VALUE
+# gives ``look`` a copy.
 POINTING = TARGETS.replace(
     "type box",
     dedent("""\
         type holder
           integer, pointer :: a(:) => null()
+        end type
+        type path
+          type(point), pointer :: ip(:) => null()
         end type
         type box"""),
 ).replace(
@@ -292,6 +457,18 @@ POINTING = TARGETS.replace(
         subroutine nudge(h)
           type(holder), intent(inout) :: h
           h%a(5) = h%a(4)
+        end subroutine
+        subroutine set_target(p)
+          integer, pointer, intent(in) :: p(:)
+          p(5) = p(4)
+        end subroutine
+        subroutine set_value(x)
+          integer, intent(inout) :: x
+          x = 8
+        end subroutine
+        subroutine look(x)
+          real(8), value :: x
+          if (x < 0) print *, x
         end subroutine
         end module"""),
 )
@@ -320,6 +497,26 @@ UNASKED_POINTERS = {
         "type(holder) :: hp",
         POINTING,
     ),
+    "component read into": HostStatement(
+        dedent("""\
+            hp%a => xis
+            read(text, *) hp%a(5)"""),
+        "read(text, *) hp%a(5)",
+        "add_a",
+        dedent("""\
+            type(holder) :: hp
+            character :: text = '8'"""),
+        POINTING,
+    ),
+    "field of list handed to a called routine": HostStatement(
+        dedent("""\
+            paths(2)%ip => points
+            call set_value(paths(2)%ip(5)%left)"""),
+        "call set_value(paths(2)%ip(5)%left)",
+        "read_f",
+        "type(path) :: paths(3)",
+        POINTING,
+    ),
     "without status": HostStatement(
         dedent("""\
             up => xis
@@ -331,6 +528,118 @@ UNASKED_POINTERS = {
     ),
 }
 
+# Host statements that read ``xis`` through a pointer that host code cannot ask
+# where it points.
+UNASKED_READS = {
+    name: HostStatement(
+        dedent(f"""\
+            up => xis
+            {read}"""),
+        read,
+        "add_a",
+        dedent("""\
+            integer, pointer :: up(:)
+            character :: text = '8'
+            real(8) :: c(30)
+            namelist /grp/ up"""),
+        TARGETS,
+    )
+    for name, read in {
+        "subscript of input item": "read(text, *) c(up(5))",
+        "unit of skipped record": "read(up(5))",
+        "namelist group written": "write(*, nml=grp)",
+    }.items()
+}
+
+# Host statements that change a field of the elements of a **List**.
+LIST_CHANGES = {
+    name: HostStatement(
+        dedent(f"""\
+            allocate(roads(2)%ip(5))
+            {change}"""),
+        change,
+        declarations=dedent("""\
+            type road
+              type(point), allocatable :: ip(:)
+            end type
+            type(road) :: roads(3)
+            character :: text = '8'"""),
+    )
+    for name, change in {
+        "input item": "read(text, *) roads(2)%ip(5)%left",
+        "status": "close(10, iostat=roads(2)%ip(5)%left)",
+    }.items()
+}
+
+# Host statements that read ``va``, which ``add_a`` writes, and do not change
+# it.
+# These programs print it wrong where the statement discards the values on the
+# device, or leaves them there.
+PRINTED_READS = {
+    "subscript in deallocate": HostStatement(
+        dedent("""\
+            allocate(hs(1)%a(n))
+            deallocate(hs(nint(va(2)))%a)"""),
+        "deallocate(hs(nint(va(2)))%a)",
+        "add_a",
+        "type(holder) :: hs(3)",
+        POINTING,
+    ),
+    "namelist group written": HostStatement(
+        "write(*, nml=grp)",
+        "write(*, nml=grp)",
+        "add_a",
+        "namelist /grp/ va",
+    ),
+}
+
+# All host statements that only read ``va``.
+# An unnecessary ``host_takes`` for the added ones leaves the output right.
+READS = {
+    **PRINTED_READS,
+    "subscript of input item": HostStatement(
+        "read(text, *) c(nint(va(2)))",
+        "read(text, *) c(nint(va(2)))",
+        "add_a",
+        dedent("""\
+            character :: text = '8'
+            real(8) :: c(3)"""),
+    ),
+    "argument passed by value": HostStatement(
+        "call look(va(2))", "call look(va(2))", "add_a", module=POINTING
+    ),
+}
+
+# Host statements that read ``xis`` and do not change it.
+INDEX_READS = {
+    "unit number": write_single("write(xis(3), *) n", "add_a"),
+    "unit of skipped record": HostStatement(
+        dedent("""\
+            open(10, status='scratch', form='unformatted')
+            write(10) n
+            rewind(10)
+            read(xis(5))"""),
+        "read(xis(5))",
+        "add_a",
+    ),
+    "transfer waited for": write_single("wait(6, id=xis(5))", "add_a"),
+}
+
+# A host loop that sets ``xis(5)`` to ``xis(4)`` through a pointer **Dummy
+# argument** with INTENT(IN).
+# The PRINT keeps the loop on the host, which gets one **Host access** for its
+# calls too.
+POINTER_DUMMY = HostStatement(
+    dedent("""\
+        do k = 1, 2
+          print *, k
+          call set_target(xis)
+        end do"""),
+    "do k = 1, 2",
+    "add_a",
+    module=POINTING,
+)
+
 # A pointer at characters, which no entry keeps.
 CHARACTERS = HostStatement(
     dedent('''\
@@ -341,7 +650,9 @@ CHARACTERS = HostStatement(
     "character(len=5), pointer :: cq => null()",
 )
 
-# Every host statement above that sets ``points(5)%left`` or ``xis(5)``.
+# Host statements above after which the native output is the one that the
+# comment on ``HOST_WRITES`` gives.
+# ``SPECIFIERS`` set ``points(5)%left`` to other values.
 CHANGES = {
     f"{group}: {name}": host
     for group, hosts in {
@@ -350,6 +661,8 @@ CHANGES = {
         "associate": {**ASSOCIATED_FIELDS, **ASSOCIATED_INDICES},
         "unnamed": {**UNNAMED_CALLS, **ASSIGNMENTS},
         "pointer": {**POINTERS, **UNASKED_POINTERS},
+        "namelist": {**NAMELIST_READS, "hidden variable": HIDDEN_VARIABLE},
+        "dummy argument": {"pointer": POINTER_DUMMY},
     }.items()
     for name, host in hosts.items()
 }
@@ -403,7 +716,14 @@ def write_host_writes(host: HostStatement) -> str:
 SET_XIS = write_single("call set_xis()", "add_a")
 HOST_PROGRAMS = {
     host: f"host_writes_{i}"
-    for i, host in enumerate((*CHANGES.values(), SET_XIS))
+    for i, host in enumerate(
+        (
+            *CHANGES.values(),
+            *SPECIFIERS.values(),
+            *PRINTED_READS.values(),
+            SET_XIS,
+        )
+    )
 }
 HOST_MODULES = {
     WALLS_SOURCE: "walls",
@@ -440,6 +760,13 @@ def write_taken(name: str) -> str:
                   resident%held({name})])""")
 
 
+def write_observed(name: str) -> str:
+    """Write the call that brings the host's copy of ``name`` up to date."""
+    return dedent(f"""\
+        if (fort_host1) call resident%observe([ &
+                  resident%held({name})])""")
+
+
 def prepare_program(tmp_path, module_text, program_text, routines):
     """
     Prepare a module and a program with ``routines`` selected.
@@ -460,7 +787,7 @@ def prepare_program(tmp_path, module_text, program_text, routines):
 def prepare_host_writes(tmp_path, host: HostStatement) -> str:
     """
     Prepare the program of ``host``, and find what the preparation writes
-    right before the statement that changes bound data.
+    right before the statement whose **Host access** the test checks.
 
     That is all between it and the line before it, without that line.
     """
@@ -477,14 +804,61 @@ def prepare_host_writes(tmp_path, host: HostStatement) -> str:
 
 @pytest.mark.parametrize(
     "host",
-    [*REACHING.values(), *FIELD_WRITES.values()],
-    ids=[*REACHING, *FIELD_WRITES],
+    [
+        *REACHING.values(),
+        *FIELD_WRITES.values(),
+        *SPECIFIERS.values(),
+        NAMELIST_READS["field"],
+    ],
+    ids=[*REACHING, *FIELD_WRITES, *SPECIFIERS, "namelist group"],
 )
 def test_change_of_field_takes_its_elements(tmp_path, host):
     access = prepare_host_writes(tmp_path, host)
 
     # The domain forgets its copy of the field.
     assert "call resident%host_objects(.true., c_loc(points)" in access
+
+
+def test_namelist_read_takes_index_array_of_group(tmp_path):
+    access = prepare_host_writes(tmp_path, NAMELIST_READS["index array"])
+    assert "resident%host_takes([" in access
+    assert "resident%held(xis)" in access
+
+
+@pytest.mark.parametrize(
+    "host", PUBLISHED_GROUPS.values(), ids=list(PUBLISHED_GROUPS)
+)
+def test_namelist_group_with_unlisted_array_publishes(tmp_path, host):
+    access = prepare_host_writes(tmp_path, host)
+    assert "call resident%publish()" in access
+
+
+def test_namelist_group_of_object_with_only_character_array_gets_no_access(
+    tmp_path,
+):
+    host = HostStatement(
+        "read(10, nml=grp)",
+        "read(10, nml=grp)",
+        declarations=dedent("""\
+            type label
+              integer :: size
+              character(5) :: lines(2)
+            end type
+            type(label), allocatable :: title
+            namelist /grp/ title"""),
+    )
+    assert "resident" not in prepare_host_writes(tmp_path, host)
+
+
+def test_format_in_place_of_namelist_group_gets_no_access(tmp_path):
+    host = HostStatement(
+        "write(*, form)",
+        "write(*, form)",
+        declarations=dedent(f"""\
+            character(4) :: form = '(a)'
+            {WALL_GROUP}"""),
+    )
+    assert "resident" not in prepare_host_writes(tmp_path, host)
 
 
 @pytest.mark.parametrize(
@@ -564,12 +938,86 @@ def test_change_through_pointer_takes_what_it_points_at(tmp_path, host):
 
 
 @pytest.mark.parametrize(
-    "host", UNASKED_POINTERS.values(), ids=list(UNASKED_POINTERS)
+    "host",
+    [*UNASKED_POINTERS.values(), *UNASKED_READS.values()],
+    ids=[*UNASKED_POINTERS, *UNASKED_READS],
 )
-def test_write_through_pointer_that_cannot_be_asked_publishes(tmp_path, host):
+def test_use_of_pointer_that_cannot_be_asked_publishes(tmp_path, host):
     access = prepare_host_writes(tmp_path, host)
     assert "call resident%publish()" in access
     assert "associated(" not in access
+
+
+# No access to one array covers the lists of a table.
+@pytest.mark.parametrize("host", LIST_CHANGES.values(), ids=list(LIST_CHANGES))
+def test_change_of_list_publishes(tmp_path, host):
+    access = prepare_host_writes(tmp_path, host)
+    assert "call resident%publish()" in access
+
+
+def test_host_loop_changing_target_of_dummy_argument_takes_it(tmp_path):
+    assert write_taken("xis") in prepare_host_writes(tmp_path, POINTER_DUMMY)
+
+
+@pytest.mark.parametrize(
+    ("array", "host"),
+    [
+        *(("va", host) for host in READS.values()),
+        *(("xis", host) for host in INDEX_READS.values()),
+    ],
+    ids=[*READS, *INDEX_READS],
+)
+def test_array_that_host_statement_only_reads_is_observed(
+    tmp_path, array, host
+):
+    access = prepare_host_writes(tmp_path, host)
+    assert write_observed(array) in access
+    assert "host_takes" not in access
+    assert "release" not in access
+
+
+# The condition reads the values on the device, and where it does not hold, the
+# component keeps them.
+@pytest.mark.parametrize("condition", ["", "if (flow%u(1) > 3) "])
+def test_host_takes_component_that_it_deallocates(tmp_path, condition):
+    module = dedent(f"""\
+        module flows
+        type flow_t
+          real(8), allocatable :: u(:)
+        end type
+        type(flow_t) :: flow
+        contains
+        subroutine step()
+          integer :: i
+          do i = 1, size(flow%u)
+            flow%u(i) = flow%u(i) + 1
+          end do
+          {condition}deallocate(flow%u)
+        end subroutine
+        end module
+        """)
+    _, texts = prepare_sources(
+        tmp_path, {"flows.f90": module}, ("flows::step",)
+    )
+
+    before, _, _ = texts["flows.f90"].partition(
+        f"\n  {condition}deallocate(flow%u)"
+    )
+    assert before.endswith(write_taken("flow%u"))
+
+
+# An entry keeps the coefficients of ``pts(k)%ip``, whose memory ``drop`` frees.
+# The PRINT keeps the loop that calls it on the host.
+LISTS = RESIDENT / "host_writes/lists.f90"
+
+
+def test_loop_deallocating_components_of_elements_ends_stay(tmp_path):
+    _, texts = prepare_sources(
+        tmp_path, {LISTS.name: LISTS}, ("lists::scale", "lists::step")
+    )
+    text = texts[LISTS.name]
+    before = text[text.index("call scale(2)") : text.index("do k = 1, 2")]
+    assert "call resident%end_epoch()" in before
 
 
 def test_subscript_of_associated_pointer_is_read(tmp_path):

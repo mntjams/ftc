@@ -263,14 +263,16 @@ def _is_scalar_input(
     ):
         return False
 
-    modules = facts.get_call_model().modules
     for target in targets:
         callee = facts.analysis.routines.get(target)
         if (
             callee is None
             or position >= len(callee.arguments)
-            or callee.arguments[position]
-            in list_changed_dummies(callee.scope.node, modules)
+            or may_change_actual(
+                facts,
+                callee,
+                callee.scope.bindings.get(callee.arguments[position]),
+            )
         ):
             return False
     return True
@@ -438,14 +440,32 @@ def bind_actuals(
         yield Actual(value, dummy)
 
 
+def may_change_actual(
+    facts: ExportFacts, callee: Routine | None, dummy: Binding | None
+) -> bool:
+    """
+    Tell whether a routine may change what a call gives a **Dummy argument**.
+
+    It may as ``callees.list_changed_dummies`` tells, and where the routine or
+    the dummy argument is not known.
+    """
+    if callee is None or dummy is None:
+        return True
+
+    node = callee.scope.node
+    return dummy.name in facts.answers(
+        "changed dummies",
+        (node,),
+        lambda: list_changed_dummies(node, facts.get_call_model().modules),
+    )
+
+
 def list_writable_actuals(
-    callee: Routine | None,
-    actuals: Iterable[Base],
-    target: Callee | None = None,
+    facts: ExportFacts, callee: Routine | None, actuals: Iterable[Base]
 ) -> Iterator[Base]:
     """Yield actual arguments the callee may change, including unknown calls."""
-    for value, dummy in bind_actuals(callee, actuals, target):
-        if dummy is None or dummy.intent != "in":
+    for value, dummy in bind_actuals(callee, actuals):
+        if may_change_actual(facts, callee, dummy):
             yield value
 
 

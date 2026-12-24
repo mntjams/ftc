@@ -117,8 +117,9 @@ class ExportFacts:
     given: dict[DummyRoutine, Callees] | None = None
     complete_callbacks: set[DummyRoutine] = field(default_factory=set)
 
-    # What a call may reach (``resident_calls.list_callees``), and what a loop
-    # is (``resident_loops``).
+    # What a call may reach (``resident_calls.list_callees``), what a loop is
+    # (``resident_loops``), and the **Dummy arguments** through which a routine
+    # may change its caller's variables (``resident_calls.may_change_actual``).
     answers: NodeAnswers = field(default_factory=NodeAnswers)
 
     _model: CallModel | None = field(default=None, init=False)

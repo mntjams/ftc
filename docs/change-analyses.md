@@ -19,8 +19,9 @@ Call these in order.
 | What does a name denote? | `frontend.source_effects.SourceEffects` | All sources at selection and export. Unresolved names have no binding. |
 | Which names alias? | `resident.names.Names.find_entity` | A Routine and its hosts. Local and host variables share `module=None`. |
 | Where was a variable declared? | `Names.find_variable` | Preserves the declaring scope |
-| Which names can change? | `resident.associations.list_changes` | Names as written, including namelist READ objects |
-| Which references can change? | `list_changed_references` | An unresolved call may change every name in its arguments. |
+| Which references does a statement change? | `frontend.changed_references.list_changed_references` | Syntax only. Each comes with its kind: store, allocate, deallocate or associate. Nothing for what a called Routine changes or the objects of a namelist group. |
+| Which names can change? | `resident.associations.list_changed_names` | Names as written, each with its reference. Adds namelist READ objects and every name in a CALL. |
+| Through which Dummy arguments can a call change its Actual arguments? | `resident.callees.list_changed_dummies` | A Routine or interface body. A Dummy argument with attributes in a separate statement counts. |
 
 - **Reach** — `Names.find_reach` may return `CALLS` or `ANYTHING` without following calls.
 - **Exposure and aliasing** — `find_exposure`, `find_include`, `read_aliasing` and `may_redefine`.
@@ -44,8 +45,9 @@ Callers choose which targets, DO variables and CALL arguments count.
 `scopes.resident_index_writes.list_indirect_writes` counts assignments to plain names
 for forwarding. A DO variable or an Actual argument such as `k` or `cfg%limit` can
 invalidate forwarding of `k` or `cfg`. The assignment walk exempts an Actual argument
-only when its Dummy argument has a known `INTENT(IN)`. A separate walk follows pure
-Helpers to translate their array reads and check for writes.
+only when `list_changed_dummies` leaves out its Dummy argument: one with `VALUE`, or with
+`INTENT(IN)` and no `POINTER`. A separate walk follows pure Helpers to translate their
+array reads and check for writes.
 
 ### Can a function read Lists during gathering?
 
@@ -59,6 +61,22 @@ Unresolved calls and CALL statements in the Nest prevent gathering.
 `scopes.resident_uses.collect_array_uses` and `resident.project.HostAudit.collect_reached`
 follow calls after export. They track arrays and pointers by declaring scope, omit scalars
 and flag calls that might reach unknown code.
+
+| Change by | Read from |
+| --- | --- |
+| Assignment, READ item, status or other specifier, ALLOCATE, DEALLOCATE | `list_changed_references` |
+| Call | `list_changed_dummies` of each known target. An unknown target may change every Actual argument. |
+| READ of a namelist group | `Names.list_namelist_variables`. WRITE reads the same variables. |
+
+A namelist group makes the statement `publish` where:
+
+- the sources do not show a variable of it;
+- a separate statement gives the bounds of one, such as `dimension v(10)`;
+- the Routine cannot name one that has arrays;
+- one is a pointer that may be undefined and may point at values that Entries keep,
+  such as `p` where the sources have `integer, pointer :: p(:)`, without `=> null()`, and `p => a`;
+- one may hold an array that export does not list, such as `flow%u` of an allocatable `flow`,
+  or `box%pts` for `type(point) :: pts(10)`.
 
 ## Changes across Routines
 

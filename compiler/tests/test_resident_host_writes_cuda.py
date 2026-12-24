@@ -1,6 +1,6 @@
 """
-A host statement that changes data that entries keep on the device, between
-two calls of an entry: the values are the native program's.
+A host statement that reads or changes data that entries keep on the device,
+between two calls of an entry: the values are the native program's.
 """
 
 from textwrap import dedent
@@ -65,9 +65,11 @@ from compiler.tests.test_resident_host_writes import (
     HOST_MODULES,
     HOST_PROGRAMS,
     POINTED,
+    PRINTED_READS,
     SET_XIS,
     SHIFTING,
     SHIFTING_ENTRIES,
+    SPECIFIERS,
 )
 
 pytestmark = pytest.mark.cuda
@@ -82,7 +84,7 @@ FIELD_CHANGES, INDEX_CHANGES = (
 
 
 def run_host_change(tmp_path, resident_builder, host):
-    """Run this change with the other programs for its module built once."""
+    """Run the program of ``host``, built once with others for its module."""
     group = HOST_GROUPS[host.module]
     _, binaries = group.build(
         resident_builder, "host_" + HOST_MODULES[host.module]
@@ -97,6 +99,30 @@ def test_change_of_field_reaches_entry(tmp_path, host, resident_builder):
     device, native = run_host_change(tmp_path, resident_builder, host)
     assert "w(4), w(5):      9.0     8.0" in native.output
     assert device.output == native.output
+
+
+@pytest.mark.parametrize("host", SPECIFIERS.values(), ids=list(SPECIFIERS))
+def test_specifier_setting_field_reaches_entry(
+    tmp_path, host, resident_builder
+):
+    device, native = run_host_change(tmp_path, resident_builder, host)
+
+    # The specifier replaces the 11 that the field held.
+    assert "w(4), w(5):      9.0" in native.output
+    assert "w(4), w(5):      9.0    11.0" not in native.output
+    assert device.output == native.output
+
+
+@pytest.mark.parametrize(
+    "host", PRINTED_READS.values(), ids=list(PRINTED_READS)
+)
+def test_statement_reading_array_keeps_its_values(
+    tmp_path, host, resident_builder
+):
+    device, native = run_host_change(tmp_path, resident_builder, host)
+    assert "va(8), va(10):      2.0     2.0" in native.output
+    assert device.output == native.output
+    assert count_launches(device.trace) == 2, "\n".join(device.trace[-40:])
 
 
 @pytest.mark.parametrize(

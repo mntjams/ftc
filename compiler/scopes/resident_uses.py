@@ -14,25 +14,31 @@ from dataclasses import replace
 from typing import NamedTuple, TypedDict
 
 from fparser.two.Fortran2003 import (
-    Allocate_Stmt,
     Assignment_Stmt,
     Data_Ref,
-    Deallocate_Stmt,
     Name,
     Read_Stmt,
     Type_Declaration_Stmt,
+    Write_Stmt,
 )
 from fparser.two.utils import Base, walk
 
 from compiler.frontend.arguments import pair_actuals
+from compiler.frontend.call_bindings import has_separate_shape
+from compiler.frontend.changed_references import (
+    ChangeKind,
+    list_changed_references,
+)
 from compiler.frontend.component_bindings import (
     ComponentAccess,
     Member,
     find_declaring_type,
     find_member,
     find_source_scope,
+    holds_unlisted_array,
     list_array_components,
 )
+from compiler.frontend.resolver import Unknown
 from compiler.frontend.source_effects import (
     Binding,
     Routine,
@@ -43,10 +49,13 @@ from compiler.frontend.syntax import (
     find_parent_begun_by,
     find_parent_of_kind,
     find_part,
+    get_namelist_group,
+    get_specifier,
     kind_of,
     list_actual_arguments,
     list_names_given_values,
     list_reference_parts,
+    unwrap_substring,
 )
 from compiler.ir import CompilationError
 from compiler.resident.callees import (
@@ -54,6 +63,7 @@ from compiler.resident.callees import (
     INTRINSIC_ROUTINES,
     Callee,
 )
+from compiler.resident.names import Variable
 from compiler.scopes.associate_names import (
     find_leading_name,
     find_stand_in,
@@ -64,7 +74,7 @@ from compiler.scopes.resident_calls import (
     calls_pure_scalar_function,
     find_routine,
     list_call_sites,
-    list_writable_actuals,
+    may_change_actual,
 )
 from compiler.scopes.resident_facts import CallSite, ExportFacts
 from compiler.scopes.resident_finalization import may_finalize
@@ -88,7 +98,6 @@ from compiler.scopes.resident_syntax import (
     collect_inquired_arguments,
     collect_other_names,
     collect_pointer_objects,
-    list_allocated_objects,
     list_subscripts_of,
     write_text_of,
 )
@@ -284,9 +293,14 @@ class ArrayUses(NamedTuple):
     # handed to a routine.
     elsewhere: set[str]
 
-    # The arrays the statements may change, and those they deallocate.
+    # The arrays the statements may change, and those they release.
     written: set[str]
     released: set[str]
+
+    # The references that the statements store into, and the actual arguments
+    # that a routine may change, by identity: ``points(k)%ip(2)%c`` of
+    # ``read (10, *) points(k)%ip(2)%c``.
+    changed: set[int]
 
     # The arrays handed to a routine as a section that a dummy of assumed shape
     # takes where it stands: only a routine with entries sees to such a part (a
@@ -300,8 +314,9 @@ class ArrayUses(NamedTuple):
     # an associate name is no ALLOCATABLE or POINTER array.
     objects: dict[str, str]
 
-    # The pointers that the statements write through, by resource: assignment
-    # targets and input items (see ``may_point_at_kept``).
+    # The pointers that the statements write through, or that a READ statement
+    # or a namelist group names, by resource (see ``may_point_at_kept``): ``p``
+    # for ``p(1) = 0`` and for ``read (10, *) x(p(2))``.
     through: set[str]
 
     # The pointers that can be asked where they point, by resource (see
@@ -322,6 +337,7 @@ class _ArrayUses:
         self.elsewhere: set[str] = set()
         self.written: set[str] = set()
         self.released: set[str] = set()
+        self.changed: set[int] = set()
 
         # The names that are whole arrays handed to a routine, by identity.
         self.passed: set[int] = set()
@@ -496,12 +512,9 @@ class _ArrayUses:
         does, and counts as one.
         """
         analysis = self.analysis
-        for value, dummy in bind_actuals(
-            find_routine(analysis, target.routine) if target else None,
-            arguments,
-            target,
-        ):
-            if dummy is None or dummy.intent != "in":
+        callee = find_routine(analysis, target.routine) if target else None
+        for value, dummy in bind_actuals(callee, arguments, target):
+            if may_change_actual(self.facts, callee, dummy):
                 self._note_written_argument(value)
             if kind_of(value) == "Name":
                 # An associate name hands over all of an array only where it
@@ -552,7 +565,8 @@ class _ArrayUses:
                 self.sectioned.add(id(named))
 
     def _note_written_argument(self, value: Base) -> None:
-        """Note the arrays a callee may change through one actual argument."""
+        """Note what a callee may change through one actual argument."""
+        self.changed.add(id(value))
         self.written.update(
             self.collect_named_arrays(value) | self.find_component_array(value)
         )
@@ -603,10 +617,7 @@ class _ArrayUses:
 
         for name in ("stat", "errmsg"):
             if name in given:
-                self.written.update(
-                    self.collect_named_arrays(given[name])
-                    | self.find_component_array(given[name])
-                )
+                self._note_written_argument(given[name])
 
         self.moved.add(id(given["from"]))
         self.released.update(
@@ -663,7 +674,7 @@ class _ArrayUses:
 
         for target in found.routines:
             if target.routine.startswith(INTRINSIC):
-                for value in list_writable_actuals(None, call.actuals):
+                for value, _dummy in bind_actuals(None, call.actuals):
                     self._note_written_argument(value)
                 continue
             self.note_arguments(call.actuals, target)
@@ -673,7 +684,7 @@ class _ArrayUses:
                 dummy = (
                     callee.scope.bindings.get(target.passed) if callee else None
                 )
-                if dummy is None or dummy.intent != "in":
+                if may_change_actual(self.facts, callee, dummy):
                     self.written.update(held)
 
     def note_handed_object(self, name: Base) -> set[str]:
@@ -737,55 +748,183 @@ class _ArrayUses:
             dtype, scope = member.dtype, member.scope
         return False
 
-    def note_pointer_written_through(self, name: Base) -> None:
+    def _note_pointer(self, binding: Binding) -> None:
         """
-        Note a pointer that a statement writes through where it names it.
+        Note a variable for ``ArrayUses.through``, where it is a pointer that
+        may point at values entries keep.
 
+        Another read through a pointer, such as ``print *, p(2)``, is not
+        noted: it gets an access only where ``is_askable_pointer`` holds.
+        Noting every read would add a ``publish`` to programs such as ELMM, at
+        its ``CALL Output(...)``.
         Handing a pointer to a routine, which may associate it anew, is no
         write through it.
         """
-        binding = (
-            self.find_binding(name)
-            if kind_of(name) == "Name" and id(name) not in self.others
-            else None
-        )
-        if binding is not None and may_point_at_kept(
+        if may_point_at_kept(
             binding, binding.name, self.facts.assigned_pointers
         ):
             self.through.add(binding.root)
 
+    def _note_pointers_in(self, node: Base) -> None:
+        """Note the pointers that ``node`` names (see ``_note_pointer``)."""
+        for name in walk(node, Name):
+            binding = (
+                self.find_binding(name) if id(name) not in self.others else None
+            )
+            if binding is not None:
+                self._note_pointer(binding)
+
     def note_writes_in(self, node: Base) -> None:
         """
-        Note writes, including allocation of components and deallocation.
-
-        What an assignment through a pointer component changes is not known.
+        Note what the statements in ``node`` change besides what their calls
+        do: what they store into or deallocate, and the components they give
+        storage.
         """
-        for statement in walk(node, Assignment_Stmt):
-            target = statement.items[0]
-            if self.is_through_pointer_component(target):
-                self.calls.update((UNRESOLVED, OPAQUE))
+        for reference, kind in list_changed_references(node):
+            if kind is ChangeKind.STORE:
+                # The unit of a WRITE is a number, which is read, or an
+                # internal file: no entry keeps characters.
+                if not _is_unit(reference):
+                    self._note_store(unwrap_substring(reference))
+            elif kind is ChangeKind.DEALLOCATE:
+                self._note_deallocation(reference)
+            elif kind is ChangeKind.ALLOCATE:
+                self._note_holder(reference)
+            # A pointer that gets another target changes no array.
 
-            self.written.update(self.find_component_array(target))
-            while kind_of(target) in {"Part_Ref", "Data_Ref"}:
-                target = target.items[0]
-            self.written.update(self.collect_named_arrays(target))
-            self.note_pointer_written_through(target)
+    def _note_store(self, reference: Base) -> None:
+        """
+        Note that a statement gives a variable a value.
 
-        for statement in walk(node, Read_Stmt):
-            self.written.update(self.collect_named_arrays(statement))
-            for reference in walk(statement, Data_Ref):
-                self.written.update(self.find_component_array(reference))
-            for name in walk(statement, Name):
-                self.note_pointer_written_through(name)
+        What a store through a pointer component changes is not known.
+        """
+        self.changed.add(id(reference))
+        if self.is_through_pointer_component(reference):
+            self.calls.update((UNRESOLVED, OPAQUE))
 
-        for statement in walk(node, Deallocate_Stmt):
-            self.released.update(self.collect_named_arrays(statement))
+        name = find_leading_name(reference)
+        self.written.update(
+            self.find_component_array(reference)
+            | self.collect_named_arrays(name)
+        )
+        self._note_pointers_in(name)
 
-        for statement in walk(node, Allocate_Stmt):
-            for target in list_allocated_objects(statement):
-                if kind_of(target) == "Data_Ref":
-                    root = find_leading_name(target)
-                    self.written.update(self.collect_named_arrays(root))
+    def _note_deallocation(self, reference: Base) -> None:
+        """
+        Note that a statement deallocates a variable: an array, a pointer or a
+        component.
+
+        The host takes a component instead of releasing it. A release discards
+        the values before the statements run, which may read them first or not
+        deallocate it: ``if (o%c(1) > 3) deallocate(o%c)``.
+
+        The array that holds the component, ``pts`` for ``pts(k)%ip``, counts as
+        released, so that a host loop that calls the routine of the statement
+        ends the stay. To take ``pts`` would not cover the memory of
+        ``pts(k)%ip``: the domain would keep its copy of what is freed.
+        """
+        self.written.update(self.find_component_array(reference))
+        self.released.update(
+            self.collect_named_arrays(find_leading_name(reference))
+        )
+
+    def _note_holder(self, reference: Base) -> None:
+        """
+        Note that a statement changes the elements of the array that holds a
+        component which it allocates: those of ``tab`` for ``tab(k)%p``.
+        """
+        if kind_of(reference) == "Data_Ref":
+            self.written.update(
+                self.collect_named_arrays(find_leading_name(reference))
+            )
+
+    def note_namelists_in(self, node: Base) -> None:
+        """
+        Note the variables of the namelist groups that ``node`` reads or
+        writes, which its statements do not name: ``units`` for
+        ``read (10, nml=grp)`` after ``namelist /grp/ units``.
+
+        What is reached may not be known (see ``_list_group_arrays``).
+        """
+        scopes = self.facts.get_call_model().scopes[self.routine.qualified]
+        for statement in walk(node, (Read_Stmt, Write_Stmt)):
+            group = get_namelist_group(statement)
+            if group is None:
+                continue
+
+            names = scopes.list_namelist_objects(group, statement)
+            if names is None:
+                self.calls.add(OPAQUE)
+                continue
+
+            for variable in scopes.list_namelist_variables(group, statement):
+                arrays = self._list_group_arrays(variable, names, statement)
+                if arrays is None:
+                    self.calls.add(OPAQUE)
+                    continue
+
+                for array in arrays:
+                    self.arrays.setdefault(array.root, array)
+                    self.elsewhere.add(array.root)
+                    self._note_pointer(array)
+                    if isinstance(statement, Read_Stmt):
+                        self.written.add(array.root)
+
+    def _list_group_arrays(
+        self,
+        variable: Variable | Unknown | None,
+        names: Collection[str],
+        statement: Base,
+    ) -> list[Binding] | None:
+        """
+        List the arrays of a variable of a namelist group, under the name that
+        ``statement`` can give it: the variable itself, where it is an array or
+        a pointer, or those that the object holds.
+
+        ``names`` are those by which the routine sees the group's variables.
+        Returns None where:
+
+        - the sources do not show the variable;
+        - a separate statement gives its bounds, such as ``dimension v(10)``,
+          which its binding leaves out;
+        - it has arrays but none of ``names`` means it at the statement;
+        - it may hold an array that this does not list: ``flow%u`` of an
+          allocatable ``flow``, or ``tab(2)%u``, which an access to ``tab``
+          does not cover.
+        """
+        if not isinstance(variable, Variable):
+            return None
+
+        module = self.analysis.modules.get(variable.scope)
+        routine = find_routine(self.analysis, variable.scope)
+        declaring = module or (routine.scope if routine is not None else None)
+        if declaring is None or has_separate_shape(declaring, variable.name):
+            return None
+
+        binding = declaring.bindings.get(variable.name)
+        if binding is None:
+            return None
+
+        scope = find_source_scope(self.analysis, statement, self.routine.scope)
+        name = next(
+            (
+                name
+                for name in sorted(names)
+                if self.analysis._find_binding(scope, name) is binding
+            ),
+            None,
+        )
+        named = replace(binding, name=name or binding.name)
+        arrays = (
+            [named]
+            if _is_array_or_pointer(binding)
+            else list_array_components(self.analysis, scope, named, scope)
+        )
+        if (arrays and name is None) or holds_unlisted_array(
+            self.analysis, scope, binding, {array.root for array in arrays}
+        ):
+            return None
+        return arrays
 
     def note_components_in(self, node: Base, inquired: Collection[int]) -> None:
         """
@@ -917,6 +1056,9 @@ class _ArrayUses:
         for site in list_call_sites(self.facts, self.routine, node):
             self._note_call(site)
         self.note_writes_in(node)
+        for statement in walk(node, Read_Stmt):
+            self._note_pointers_in(statement)
+        self.note_namelists_in(node)
         inquired = (
             collect_inquired_arguments(node)
             | collect_allocation_shapes(node)
@@ -928,8 +1070,8 @@ class _ArrayUses:
     def build_uses(self) -> ArrayUses:
         named = set(self.arrays)
 
-        # What a write through a pointer that cannot be asked where it points
-        # changes is not known.
+        # What a pointer that cannot be asked where it points reaches is not
+        # known.
         unknown = any(
             not is_askable_pointer(
                 self.arrays[root], self.facts.assigned_pointers
@@ -942,6 +1084,7 @@ class _ArrayUses:
             elsewhere=self.elsewhere,
             written=self.written & named,
             released=self.released & named,
+            changed=self.changed,
             sections=self.sections & named,
             objects={
                 root: name
@@ -957,6 +1100,18 @@ class _ArrayUses:
                 )
             },
         )
+
+
+def _is_unit(reference: Base) -> bool:
+    """
+    Tell whether a reference that a WRITE statement holds is its unit:
+    ``units(2)`` of ``write(units(2), *) n``.
+    """
+    specifier = find_parent_of_kind(reference, "Io_Control_Spec")
+    return specifier is not None and get_specifier(specifier).keyword in {
+        None,
+        "UNIT",
+    }
 
 
 def _find_owner(binding: Binding) -> Binding:
@@ -1049,9 +1204,23 @@ def collect_array_uses(
     as an array of its own (see ``is_whole_part``). Any other section or an
     expression of it is evaluated here, so it counts as a use, like any other
     mention. Asking for an array's bounds or allocation, or allocating it, reads
-    none of its values. The arrays the statements may change are an assignment
-    target, input, and an argument of a routine that does not take it
-    INTENT(IN).
+    none of its values.
+
+    The arrays the statements may change are:
+
+    - those that they store into (see ``list_changed_references``);
+    - the variables of a namelist group that they read;
+    - an argument of a routine that may change it (see ``may_change_actual``);
+    - a component that they deallocate, such as ``flow%u``;
+    - ``tab`` where they allocate ``tab(k)%p``.
+
+    The arrays that they release are:
+
+    - an array that they deallocate and that is no component;
+    - ``tab`` where they deallocate ``tab(k)%p``;
+    - what ``to`` of ``MOVE_ALLOC(from, to)`` held, also a component such as
+      ``flow%u``;
+    - those of an object that they assign whole.
 
     ``MOVE_ALLOC(from, to)`` transfers the allocation of ``from`` without
     reading its values. What ``to`` held before is deallocated and can run
@@ -1077,15 +1246,18 @@ class TableUses(NamedTuple):
     # One record per field, in the order of table, component and field.
     fields: list[TableField]
 
-    # Whether the statements assign one of the fields.
-    assigned: bool
+    # Whether the statements may change one of the fields.
+    changed: bool
 
     # The references themselves, by identity.
     references: set[int]
 
 
 def find_table_uses(
-    analysis: SourceEffects, routine: Routine, nodes: Sequence[Base]
+    analysis: SourceEffects,
+    routine: Routine,
+    nodes: Sequence[Base],
+    changed: Collection[int],
 ) -> TableUses:
     """
     Find the fields that statements reach through the lists of a table.
@@ -1107,15 +1279,13 @@ def find_table_uses(
             "exists": "associated",
         }
 
-    No hand-over of a single array covers an assignment to such a field.
+    No hand-over of a single array covers a change of such a field.
+    ``changed`` are the references that the statements may change (see
+    ``ArrayUses.changed``).
     """
     found: dict[_TableFieldKey, TableField] = {}
-    assigned = False
     references: set[int] = set()
     for node in nodes:
-        targets = {
-            id(statement.items[0]) for statement in walk(node, Assignment_Stmt)
-        }
         for reference in walk(node, Data_Ref):
             parts = reference.items
             if (
@@ -1174,10 +1344,11 @@ def find_table_uses(
                 "field": key.field,
                 "exists": "associated" if "pointer" in flags else "allocated",
             }
-            assigned = assigned or id(reference) in targets
             references.add(id(reference))
     return TableUses(
-        [found[key] for key in sorted(found)], assigned, references
+        [found[key] for key in sorted(found)],
+        not references.isdisjoint(changed),
+        references,
     )
 
 

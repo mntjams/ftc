@@ -797,6 +797,21 @@ def get_reference_name(reference: Base) -> str:
     return str(reference.items[0]).lower()
 
 
+def read_base_name(designator: Base) -> str:
+    """
+    Read the lower-case name of the variable that a designator starts from:
+    ``points`` for ``points(j)%x(2)``.
+    """
+    base = unwrap_substring(designator)
+    while kind_of(base) in {"Data_Ref", "Data_Pointer_Object"}:
+        base = list_reference_parts(base)[0]
+    return (
+        str(base).lower()
+        if kind_of(base) == "Name"
+        else get_reference_name(base)
+    )
+
+
 def get_designator(reference: Base) -> Base:
     """
     Read what a reference with arguments begins with.
@@ -847,6 +862,16 @@ class Specifier(NamedTuple):
     value: Base
 
 
+def get_length_variable(statement: Base) -> Base | None:
+    """
+    Read the variable that an INQUIRE statement gives the length of a list:
+    ``n`` for ``inquire (iolength=n) a``.
+
+    Returns None for one that asks about a unit or a file.
+    """
+    return statement.items[1]
+
+
 def get_specifier(specifier: Base) -> Specifier:
     """
     Read a specifier of a statement: ``Specifier("NML", grp)`` for ``nml=grp``.
@@ -857,15 +882,18 @@ def get_specifier(specifier: Base) -> Specifier:
 
 def get_namelist_group(statement: Base) -> str | None:
     """
-    Read the lower-case name that a READ statement gives a namelist group:
-    ``grp`` of ``read (buf, nml=grp)`` and of ``read (buf, grp)``.
+    Read the lower-case name that a READ or WRITE statement gives a namelist
+    group: ``grp`` of ``read (buf, nml=grp)`` and of ``read (buf, grp)``.
 
     A second specifier without a keyword names a group or, as ``fmt`` of
-    ``read (buf, fmt) k``, a format; a statement with an input list has a
-    format.
+    ``read (buf, fmt) k``, a format; a statement with an input or output list
+    has a format.
     Returns None where the statement names no group.
     """
-    has_input = find_part(statement, "Input_Item_List") is not None
+    has_items = (
+        find_part(statement, "Input_Item_List") is not None
+        or find_part(statement, "Output_Item_List") is not None
+    )
     for place, specifier in enumerate(
         list_children(find_part(statement, "Io_Control_Spec_List"))
     ):
@@ -873,7 +901,7 @@ def get_namelist_group(statement: Base) -> str | None:
         if keyword == "NML" or (
             keyword is None
             and place == 1
-            and not has_input
+            and not has_items
             and kind_of(value) == "Name"
         ):
             return str(value).lower()

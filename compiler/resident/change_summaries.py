@@ -52,6 +52,11 @@ from fparser.two.utils import Base, FortranSyntaxError, walk
 from compiler.frontend.arguments import (
     map_actual_arguments,
 )
+from compiler.frontend.changed_references import (
+    ChangeKind,
+    list_changed_references,
+    list_reassociated_objects,
+)
 from compiler.frontend.openmp import (
     NAME,
     DirectivePart,
@@ -67,6 +72,7 @@ from compiler.frontend.syntax import (
     get_actual_value,
     get_array_specs,
     get_header_prefix,
+    get_namelist_group,
     get_parent,
     get_pointer_target,
     get_reference_name,
@@ -79,9 +85,7 @@ from compiler.resident.associations import (
     Change,
     Scopes,
     calls_function,
-    list_changed_references,
-    list_changes,
-    list_reassociated_objects,
+    list_changed_names,
 )
 from compiler.resident.callees import (
     DESCRIBED_OUTSIDE,
@@ -133,7 +137,7 @@ from compiler.resident.routines import (
 from compiler.scopes.reach import walk_closure
 
 # The statements that the summary recognizes: those whose changes
-# ``associations.list_changes`` lists, and those that change nothing.
+# ``associations.list_changed_names`` lists, and those that change nothing.
 _KNOWN_STATEMENTS = frozenset(
     {
         # Changing.
@@ -1488,21 +1492,20 @@ def _read_statement(
     if kind in _HOLDING:
         return changes
 
-    found = list_changes(statement, scopes.routine, scopes.names)
+    found = list_changed_names(statement, scopes)
     unknown = found.describe_unknown_groups()
     if unknown is not None:
         changes.reasons.add(
             Reason(qualified, ReasonKind.UNSEEN_VARIABLE, unknown)
         )
 
-    changed = [
-        scopes.find_standing_for(change.name, change.at)
-        for change in found.named
-        # A call changes what its callee changes.
-        if kind_of(change.at) != "Call_Stmt"
-    ]
+    # A call changes what its callee changes.
+    changed = found.named if kind != "Call_Stmt" else []
     for change in [
-        *changed,
+        *(
+            scopes.find_standing_for(change.name, change.at)
+            for change in changed
+        ),
         *(scopes.find_standing_for(name, statement) for name in found.objects),
     ]:
         _add_change(change, scopes, changes)
@@ -1522,21 +1525,15 @@ def _read_statement(
                 )
             )
 
-    # A call stores into what its callee and its arguments do.
-    references = (
-        []
-        if kind == "Call_Stmt"
-        else [
-            reference.node for reference in list_changed_references(statement)
-        ]
-    )
-    if any(
-        scopes.may_designate_pointer(reference, reference)
-        or scopes.may_designate_target(reference, reference)
-        for reference in references
+    # A namelist READ may store into any object of its group.
+    if (
+        kind == "Read_Stmt" and get_namelist_group(statement) is not None
     ) or any(
-        scopes.may_go_through_pointer_to(item, item)
-        for item in list_reassociated_objects(statement)
+        scopes.may_designate_pointer(node, node)
+        or scopes.may_designate_target(node, node)
+        if change_kind is ChangeKind.STORE
+        else scopes.may_go_through_pointer_to(node, node)
+        for node, change_kind in list_changed_references(statement)
     ):
         changes.stores_aliased = True
     return changes

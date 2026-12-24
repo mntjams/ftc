@@ -5,6 +5,7 @@ from collections.abc import Collection
 from fparser.two.utils import Base, walk
 
 from compiler.frontend.arguments import pair_actuals
+from compiler.frontend.changed_references import list_reassociated_objects
 from compiler.frontend.component_bindings import find_source_scope
 from compiler.frontend.source_effects import Routine, Scope
 from compiler.frontend.syntax import (
@@ -24,7 +25,6 @@ from compiler.frontend.syntax import (
     unwrap_parentheses,
     walk_ancestors,
 )
-from compiler.resident.associations import list_reassociated_objects
 from compiler.resident.callees import (
     may_mean_intrinsic,
     read_outside_call,

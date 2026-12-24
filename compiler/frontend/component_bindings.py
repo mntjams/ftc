@@ -10,7 +10,7 @@ and expression selectors deliberately retain an explicit source boundary.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Collection, Iterator
 from copy import copy
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, NamedTuple, overload
@@ -57,6 +57,7 @@ __all__ = [
     "find_member",
     "find_references",
     "find_source_scope",
+    "holds_unlisted_array",
     "list_array_components",
     "register_associates",
     "register_types",
@@ -339,6 +340,67 @@ def list_array_components(
     }:
         visit(owner, owner.declaring_scope or scope, owner.name, 0)
     return found
+
+
+def holds_unlisted_array(
+    analysis: SourceEffects,
+    scope: Scope,
+    owner: Binding,
+    listed: Collection[str],
+) -> bool:
+    """
+    Tell whether a variable of derived type may hold an array that is not
+    among ``listed``, by resource.
+
+    With only ``main%w`` listed, ``type(path) :: main`` holds ``main%ends``:
+
+        type path
+            real :: w(3)
+            type(point) :: ends(2)
+        end type
+
+    It may hold one behind a pointer or allocatable component, in an object of
+    a type that the sources do not show, and in a CLASS object, whose type can
+    extend the declared one.
+    Characters and complex numbers do not count: no entry keeps them.
+    """
+
+    def visit(defining: Scope, dtype: str, resource: str) -> bool:
+        if not dtype.startswith(("type", "class")):
+            return False
+
+        typename = _read_typename(dtype)
+        schema = (
+            analysis.derived_types.resolve(defining, typename)
+            if typename
+            else None
+        )
+        if schema is None or schema.reason:
+            return True
+
+        for name, component in schema.members.items():
+            member = f"{resource}%{name}"
+            member_type = str(component.dtype).lower()
+            if member in listed or member_type.startswith(
+                ("character", "complex")
+            ):
+                continue
+
+            if (
+                component.axes
+                or component.flags & {"pointer", "allocatable"}
+                or visit(schema.scope, member_type, member)
+            ):
+                return True
+
+        # Inherited components are named like the type's own.
+        return schema.parent is not None and visit(
+            schema.scope, f"type({schema.parent})", resource
+        )
+
+    return visit(
+        owner.declaring_scope or scope, str(owner.dtype).lower(), owner.root
+    )
 
 
 def _find_declaration(
