@@ -42,6 +42,7 @@ from compiler.resident.build import (
     write_cmake_lists,
 )
 from compiler.resident.project import Assumption, Selection, _qualify
+from compiler.tests.native_support import require_cxx
 from compiler.tests.resident_application_support import (
     require_fortran,
 )
@@ -2069,6 +2070,153 @@ def test_driver_refuses_compiler_it_cannot_find_before_it_prepares(
         )
     assert capsys.readouterr().err == "error: No such compiler: no-such-cxx\n"
     assert not (tmp_path / "cdu").exists()
+
+
+def test_cxx_extra_source_gets_its_options_in_generated_project(
+    tmp_path, monkeypatch
+):
+    (tmp_path / "geometry/src").mkdir(parents=True)
+    (tmp_path / "geometry/src/main.f90").write_text(
+        dedent("""\
+            program p
+            end program p
+            """)
+    )
+    (tmp_path / "geometry/src/shape.cc").write_text("")
+    (tmp_path / "app").mkdir()
+    description = write_description(
+        tmp_path / "app",
+        dedent("""\
+            [inputs.geometry]
+            copy = ["src"]
+            [build]
+            extra_sources = ["geometry:src/shape.cc"]
+            link = ["stdc++"]
+            [build.source_options]
+            "geometry:src/shape.cc" = ["-std=c++17", "-frounding-math"]
+            [[executable]]
+            name = "app"
+            kind = "gpu"
+            [[executable]]
+            name = "app-native"
+            kind = "native"
+            """),
+        sources=("geometry:src/main.f90",),
+    )
+
+    # Stands in for CMake: leaves the files that the build reads afterwards.
+    (tmp_path / "tools").mkdir()
+    cmake = tmp_path / "tools/cmake"
+    cmake.write_text(
+        dedent("""\
+            #!/bin/sh
+            mkdir -p build
+            touch build/CMakeCache.txt build/app build/app-native
+            """)
+    )
+    cmake.chmod(0o755)
+    monkeypatch.setenv(
+        "PATH", f"{tmp_path / 'tools'}{os.pathsep}{os.environ['PATH']}"
+    )
+
+    output = tmp_path / "out"
+    main(
+        [
+            str(description),
+            "--input",
+            f"geometry={tmp_path / 'geometry'}",
+            "--output",
+            str(output),
+            "--fortran",
+            require_fortran(),
+            "--cxx",
+            "sh",
+            "--nvcc",
+            "sh",
+            "--architecture",
+            "86",
+        ]
+    )
+    project = (output / "CMakeLists.txt").read_text()
+    source = output / "application/geometry/src/shape.cc"
+    assert (
+        f'set_source_files_properties("{source}" PROPERTIES '
+        'COMPILE_OPTIONS "-std=c++17;-frounding-math")\n'
+    ) in project
+
+    # Both programs compile it and link the C++ library.
+    for name in ("native", "resident"):
+        library = project[project.index(f"add_library({name}_objects OBJECT") :]
+        assert f'"{source}"' in library[: library.index("\n)")]
+        [link] = [
+            line
+            for line in project.splitlines()
+            if line.startswith(f"target_link_libraries({name}_objects ")
+        ]
+        assert "native_libraries" in link
+    assert (
+        "target_link_libraries(native_libraries INTERFACE stdc++)\n" in project
+    )
+
+
+def test_missing_header_stops_build_before_preparation(
+    tmp_path, monkeypatch, capsys
+):
+    # `CPATH` leads to one of the two headers.
+    (tmp_path / "include/shapes").mkdir(parents=True)
+    (tmp_path / "include/shapes/box.hpp").write_text("")
+    monkeypatch.setenv("CPATH", str(tmp_path / "include"))
+
+    (tmp_path / "app").mkdir()
+    (tmp_path / "app/main.f90").write_text(
+        dedent("""\
+            program p
+            end program p
+            """)
+    )
+    description = write_description(
+        tmp_path / "app",
+        dedent("""\
+            [build.cxx_headers]
+            "shapes/box.hpp" = "install Shapes"
+            "meshes/no_such_mesh.hpp" = "install Meshes, or use the image"
+            """),
+        sources=("main.f90",),
+    )
+    output = tmp_path / "out"
+    preparation = [
+        str(description),
+        "--output",
+        str(output),
+        "--fortran",
+        require_fortran(),
+    ]
+    build = [
+        *preparation,
+        "--cxx",
+        require_cxx(),
+        "--nvcc",
+        "sh",
+        "--architecture",
+        "86",
+    ]
+    message = (
+        f"error: {require_cxx()} finds no header meshes/no_such_mesh.hpp: "
+        "install Meshes, or use the image\n"
+    )
+
+    with pytest.raises(SystemExit):
+        main(build)
+    assert capsys.readouterr().err == message
+    assert not output.exists()
+
+    # `--prepare-only` needs no header.
+    # `--build-prepared` does.
+    main([*preparation, "--prepare-only"])
+    capsys.readouterr()
+    with pytest.raises(SystemExit):
+        main([*build, "--build-prepared"])
+    assert capsys.readouterr().err == message
 
 
 def test_input_is_checkout_of_its_revision_or_of_descendant(tmp_path):

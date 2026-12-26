@@ -34,7 +34,8 @@ Choose a description for the atmospheric boundary layer simulation. The node run
 | [dev.toml](elmm/dev.toml) | `--elmm dev` | `compact-filters`, simple channel |
 | [cut-cells.toml](elmm/cut-cells.toml) | `--elmm cut-cells` | `momentum-cut-cells`, [sphere](../containers/cases/sphere/README.md) |
 
-For a local build, install BLAS, LAPACK and both single- and double-precision FFTW with OpenMP.
+For a local build, install BLAS, LAPACK, OpenSSL and both single- and double-precision FFTW with OpenMP.
+`cut-cells.toml` also needs [CGAL and Boost](#cgal-for-cut-cells).
 Supply ELMM, PoisFFT, VkFFT and the device Poisson solver at the revisions in `[inputs]` or their
 descendants. The [GPU runner](../containers/README.md#prepare-dependencies) can fetch these automatically.
 
@@ -56,6 +57,15 @@ python -m compiler.resident benchmarks/elmm/master.toml \
 | --- | --- | --- |
 | Initialization, time loop and finalization timings | `ELMM-native` | `ELMM` |
 | Timings plus final fields and running averages | `ELMM-native-full20` | `ELMM-full20` |
+
+### CGAL for cut-cells
+
+`cut-cells.toml` builds ELMM's CGAL module, which reads solid bodies from files.
+Without the headers of CGAL and Boost, the build stops before preparation.
+
+- **Ubuntu** — `libcgal-dev` installs both.
+- **`CPATH`** — Add the absolute paths of their include directories if they are outside the system ones.
+- **`--prepare-only`** — Works without them.
 
 ### What runs on the device
 
