@@ -1190,33 +1190,43 @@ class _Slots:
         return f"{tag.name_trips(axis)} = max(0, (({upper}) - {low} + {step}) / {step})"
 
     def write_bounds(self) -> list[str]:
-        """Save rectangular bounds and the maximum for a varying last row."""
+        """
+        Save rectangular bounds and the maximum for a varying last row.
+
+        As in the nest, an inner bound is read only where every loop around it
+        has an iteration. Without one, the array of ``lbound(phi(l)%arr, 1)``
+        or an optional ``m`` need not be there.
+        """
         tag = self.tag
         result = []
         for axis, loop in enumerate(self.loops, 1):
+            trips = tag.name_trips(axis)
             if axis == len(self.loops) and self.varying:
                 # The ordinal and its signed offset must fit in the default
                 # integer before a slot can reconstruct the point.
-                trips = tag.name_trips(axis)
                 limit = min(
                     INTEGER_MAX, 1 + INTEGER_MAX // abs(self.varying.step)
                 )
-                result.extend(
-                    [
-                        f"{tag.name_stride(axis)} = {loop.step}",
-                        f"{tag}wide = {self.varying.extent}",
-                        f"{trips} = -1",
-                        f"if ({tag}wide <= {limit}) {trips} = int({tag}wide)",
-                    ]
-                )
+                bounds = [
+                    f"{tag.name_stride(axis)} = {loop.step}",
+                    f"{tag}wide = {self.varying.extent}",
+                    f"{trips} = -1",
+                    f"if ({tag}wide <= {limit}) {trips} = int({tag}wide)",
+                ]
             else:
-                result.extend(
-                    [
-                        f"{tag.name_low(axis)} = {loop.lower}",
-                        f"{tag.name_stride(axis)} = {loop.step}",
-                        self.write_trips(axis, loop.upper),
-                    ]
-                )
+                bounds = [
+                    f"{tag.name_low(axis)} = {loop.lower}",
+                    f"{tag.name_stride(axis)} = {loop.step}",
+                    self.write_trips(axis, loop.upper),
+                ]
+            if axis > 1:
+                bounds = [
+                    f"{trips} = 0",
+                    f"if ({tag.name_trips(axis - 1)} > 0) then",
+                    *("  " + line for line in bounds),
+                    "end if",
+                ]
+            result.extend(bounds)
         return result
 
     def write_count(self) -> str:
