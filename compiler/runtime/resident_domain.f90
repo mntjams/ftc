@@ -35,6 +35,8 @@ module fort_resident_domain
     integer(c_size_t), allocatable :: extents(:)
     character(:), allocatable :: origin
     logical :: persistent=.false.
+    ! Whether Fortran may free the array while it is still kept: see mark_vanishing.
+    logical :: vanishing=.false.
   end type
 
   ! A slot of lent storage: one allocation of one shape that a site keeps.
@@ -130,6 +132,8 @@ module fort_resident_domain
     procedure :: host_objects
     procedure :: host_gives_elements
     procedure :: release
+    procedure :: mark_vanishing
+    procedure :: forget_vanished
     procedure :: lent_bytes
     procedure :: work_real32_3
     procedure :: work_real64_3
@@ -1091,6 +1095,36 @@ contains
     if (.not. self%active) return
     if (size(values,kind=c_size_t)==0) return
     call retire_storage(self,transfer(c_loc(values),0_c_int64_t),size(values,kind=c_int64_t))
+  end subroutine
+
+  ! Fortran frees some arrays where no statement can release what is kept of them: a local array where its
+  ! routine ends, and the copy of an actual argument after the call. An entry marks what it bound for one.
+  subroutine mark_vanishing(self, handles)
+    class(resident_domain), intent(inout) :: self
+    integer(c_int64_t), intent(in) :: handles(:)
+    integer :: i
+    if (.not. allocated(self%storage)) return
+    do i=1,size(self%storage)
+      if (any(handles == self%storage(i)%handle)) self%storage(i)%vanishing=.true.
+    enddo
+  end subroutine
+
+  ! Whether a marked array still stands where it was cannot be told: one of these handles may be of an array
+  ! that is gone, and an entry is about to bind another at its address. Where one is marked, every value comes
+  ! back to the host, and the entry binds its arrays anew. Without handles, any marked array counts.
+  subroutine forget_vanished(self, handles)
+    class(resident_domain), intent(inout) :: self
+    integer(c_int64_t), optional, intent(in) :: handles(:)
+    integer :: i
+    if (.not. allocated(self%storage)) return
+    do i=1,size(self%storage)
+      if (.not. self%storage(i)%vanishing) cycle
+      if (present(handles)) then
+        if (.not. any(handles == self%storage(i)%handle)) cycle
+      endif
+      call self%publish()
+      return
+    enddo
   end subroutine
 
   subroutine retire_storage(self, address, count)

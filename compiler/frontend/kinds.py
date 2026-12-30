@@ -176,6 +176,9 @@ _INTRINSIC_EXPORTS = {
     "ieee_features": IEEE_FEATURES_NAMES,
 }
 
+# The names that a USE of ISO_C_BINDING without ONLY brings.
+ISO_C_BINDING_NAMES = _INTRINSIC_EXPORTS["iso_c_binding"]
+
 # The scalar types of INTEGER and LOGICAL declarations, by type and kind: those
 # of the default kind.
 _SCALAR_TYPES = {

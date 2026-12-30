@@ -145,21 +145,25 @@ MANY_ASSIGNING = frozenset(
     {"Forall_Stmt", "Forall_Construct", "Where_Stmt", "Where_Construct"}
 )
 
-# What an expression of integer constants and scalars is made of.
-PLAIN = frozenset(
+# The parts of an integer expression that only combine others.
+ARITHMETIC = frozenset(
     {
-        "Name",
-        "Int_Literal_Constant",
         "Level_2_Expr",
         "Level_2_Unary_Expr",
         "Add_Operand",
         "Mult_Operand",
         "Parenthesis",
-        SUBSCRIPTS,
-        "str",
-        "NoneType",
     }
 )
+
+# What an expression of integer constants and scalars is made of.
+PLAIN = ARITHMETIC | {
+    "Name",
+    "Int_Literal_Constant",
+    SUBSCRIPTS,
+    "str",
+    "NoneType",
+}
 
 # A call that may reach a routine of the sources that is not known.
 OPAQUE = "$opaque"

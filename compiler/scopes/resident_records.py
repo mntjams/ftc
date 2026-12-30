@@ -37,6 +37,15 @@ class DummyArgumentRecord(TypedDict):
     lower_bound_dimension: int | None
 
 
+class OwnerRecord(TypedDict):
+    """The element that holds an **Owned array**, such as ``phi(l)``."""
+
+    subscripts: list[str]
+
+    # Whether the array of elements is allocatable, and so may not be there.
+    allocatable: bool
+
+
 class ResourceRecord(BindingRecord):
     """What an entry binds, as its entry nests report it and export marks it."""
 
@@ -46,6 +55,13 @@ class ResourceRecord(BindingRecord):
 
     # The field under the type's defining name, even after a USE rename.
     field_origin: NotRequired[str]
+
+    # The element that holds an **Owned array**.
+    owner: NotRequired[OwnerRecord]
+
+    # Fortran may free the array where no Host access stands (see
+    # ``resident_lifetimes.may_vanish``).
+    vanishes: NotRequired[bool]
 
 
 def list_field_names(resource: Mapping[str, Any]) -> tuple[str, ...]:
@@ -159,6 +175,10 @@ class ArrayItem(TypedDict):
 
     # Handed as a section that a dummy of assumed shape takes where it stands.
     section: NotRequired[bool]
+
+    # An array of objects that only selects an element for the array that it
+    # holds, as ``phi`` does in ``phi(l)%arr``.
+    selected_from: NotRequired[bool]
 
     # The inquiries that say whether the array is there, such as ``allocated``.
     exists: list[str]

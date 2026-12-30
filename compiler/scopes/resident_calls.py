@@ -17,6 +17,7 @@ from fparser.two.utils import Base
 from compiler.frontend.arguments import (
     MisplacedArgument,
     match_actuals_to_dummies,
+    pair_actuals,
 )
 from compiler.frontend.call_bindings import (
     has_separate_shape,
@@ -51,6 +52,8 @@ from compiler.frontend.syntax import (
 )
 from compiler.resident.associations import calls_function
 from compiler.resident.callees import (
+    INTRINSIC,
+    INTRINSIC_ROUTINES,
     Call,
     Callee,
     Callees,
@@ -454,6 +457,66 @@ def bind_actuals(
                 callee.scope.bindings.get(name),
                 name in callee.scope.assumed_rank,
             )
+
+
+def _list_moved_actuals(facts: ExportFacts, site: CallSite) -> Iterator[Base]:
+    """
+    Yield the actual arguments whose allocation a call may free or hand on.
+
+    They are FROM of MOVE_ALLOC and what an ALLOCATABLE **Dummy argument**
+    gets, unless it is INTENT(IN).
+    """
+    written = site.list_written_arguments()
+    for target in site.call.callees.routines:
+        if target.routine == INTRINSIC + "move_alloc":
+            dummies = INTRINSIC_ROUTINES["move_alloc"].dummies
+            for value, name in pair_actuals(dummies, written):
+                if name == "from":
+                    yield value
+            continue
+
+        callee = find_routine(facts.analysis, target.routine)
+        for value, dummy, _ in bind_actuals(callee, written, target):
+            if (
+                dummy is not None
+                and "allocatable" in dummy.attributes
+                and dummy.intent != "in"
+            ):
+                yield value
+
+
+def collect_moved_allocations(facts: ExportFacts) -> set[str]:
+    """
+    Collect the arrays whose allocation a call of the sources may free or hand
+    on under another name.
+
+    A component comes as its name and a variable as its resource: ``arr`` and
+    ``levels::phi`` for
+
+        call move_alloc(phi(l)%arr, t)
+        call resize(phi)
+    """
+
+    def collect() -> set[str]:
+        analysis = facts.analysis
+        moved: set[str] = set()
+        for routine in (
+            *analysis.routines.values(),
+            *analysis.numerical_helpers.values(),
+        ):
+            for site in list_call_sites(facts, routine):
+                for value in _list_moved_actuals(facts, site):
+                    *_, name = str(value).lower().replace(" ", "").split("%")
+                    scope = find_source_scope(analysis, value, routine.scope)
+                    binding = (
+                        analysis._find_binding(scope, value)
+                        if kind_of(value) == "Name"
+                        else None
+                    )
+                    moved.add(binding.root if binding is not None else name)
+        return moved
+
+    return facts.answers("moved allocations", (), collect)
 
 
 def may_change_actual(

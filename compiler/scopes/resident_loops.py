@@ -20,7 +20,11 @@ from fparser.two.Fortran2003 import (
 )
 from fparser.two.utils import Base, walk
 
-from compiler.frontend.component_bindings import find_component_access
+from compiler.frontend.component_bindings import (
+    find_component_access,
+    find_source_scope,
+    is_owned_array,
+)
 from compiler.frontend.source_effects import Binding, Routine, SourceEffects
 from compiler.frontend.syntax import (
     find_do_counter,
@@ -30,6 +34,7 @@ from compiler.frontend.syntax import (
     list_children,
 )
 from compiler.ir import CompilationError
+from compiler.scopes.numerical import find_known_access
 from compiler.scopes.resident_calls import list_callees
 from compiler.scopes.resident_facts import ExportFacts
 from compiler.scopes.resident_parts import (
@@ -348,7 +353,9 @@ def is_over_points(facts: ExportFacts, routine: Routine, loop: Base) -> bool:
       of several fields: the points are the called routine's;
     - picks the objects whose bound routines it calls, such as the frames
       that a step saves (see ``_is_bound_object``): it runs as often as the
-      program made them.
+      program made them;
+    - picks the elements whose **Owned arrays** it uses, such as the levels
+      ``phi(l)`` of ``phi(l)%arr(i, j)``: the points are those of the arrays.
 
     A loop that goes from part to part of an array (see ``is_over_parts``) is
     the host's whatever else its variable picks: a value kept for each part
@@ -371,7 +378,12 @@ def _is_over_points(facts: ExportFacts, routine: Routine, loop: Base) -> bool:
             if kind_of(reference.items[0]) == "Name"
             else None
         )
-        if binding is None or not binding.rank or _is_bound_object(reference):
+        if (
+            binding is None
+            or not binding.rank
+            or _is_bound_object(reference)
+            or _is_owner(analysis, routine, reference)
+        ):
             continue
 
         subscripts = list_subscripts_of(reference)
@@ -401,6 +413,22 @@ def _is_bound_object(reference: Base) -> bool:
     while (above := find_parent_begun_by(node, "Data_Ref")) is not None:
         node = above
     return find_parent_begun_by(node, "Procedure_Designator") is not None
+
+
+def _is_owner(
+    analysis: SourceEffects, routine: Routine, reference: Base
+) -> bool:
+    """
+    Tell whether a reference selects the element that holds an **Owned array**,
+    as ``phi(l)`` does in ``phi(l)%arr(i, j)``.
+    """
+    component = find_parent_begun_by(reference, "Data_Ref")
+    if component is None:
+        return False
+
+    scope = find_source_scope(analysis, component, routine.scope)
+    access = find_known_access(analysis, scope, component)
+    return access is not None and is_owned_array(access.binding)
 
 
 def is_over_parts(facts: ExportFacts, routine: Routine, loop: Base) -> bool:

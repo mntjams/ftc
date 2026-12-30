@@ -108,6 +108,11 @@ class Binding:
     # has none (``hasattr`` tells).
     component_object: Binding = field(init=False, repr=False, compare=False)
 
+    # The subscripts that select the element holding an **Owned array**, such
+    # as ``("l",)`` for ``phi(l)%arr``.
+    # Empty for any other variable.
+    owner_subscripts: tuple[str, ...] = ()
+
     def make_signature(self) -> BindingSignature:
         return BindingSignature(self.dtype, self.kind, self.rank)
 

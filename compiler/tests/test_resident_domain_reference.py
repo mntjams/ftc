@@ -473,3 +473,16 @@ def test_odd_length_fields_keep_last_value_and_adjacent_field(
         "1.00",
         "1.00",
     ]
+
+
+def test_vanishing_array_is_forgotten_where_another_may_stand(
+    reference_domain, tmp_path
+):
+    program = RESIDENT / "domain_reference/vanishing.f90"
+    assert run(reference_domain, tmp_path, program) == [
+        "T",
+        "T",
+        "F",
+        "T",
+        "F",
+    ]

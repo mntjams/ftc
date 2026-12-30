@@ -27,9 +27,16 @@ from fparser.two.utils import Base, walk
 
 from compiler.frontend.component_bindings import (
     ComponentAccess,
+    check_component_visible,
     find_source_scope,
+    is_owned_array,
 )
-from compiler.frontend.source_effects import Binding, PartRecord
+from compiler.frontend.source_effects import (
+    Binding,
+    PartRecord,
+    Routine,
+    SourceEffects,
+)
 from compiler.frontend.syntax import (
     get_condition,
     get_conditional_statement,
@@ -44,17 +51,20 @@ from compiler.frontend.syntax import (
 )
 from compiler.ir import CompilationError
 from compiler.resident.editing import shares_lines
+from compiler.scopes.helper_closure import is_intrinsic_shadowed
 from compiler.scopes.numerical import find_known_access
 from compiler.scopes.reach import compute_closure
 from compiler.scopes.region_context import collect_entry_nests_context
 from compiler.scopes.regions import (
     IncomingScalarReads,
     ListChosenByHelper,
+    OwnerChosenInside,
     check_assumed_rank,
     extract_entry_nests,
     list_do_line_comments,
 )
 from compiler.scopes.resident_calls import (
+    collect_moved_allocations,
     find_testable_callback,
     list_call_sites,
     list_callees,
@@ -63,6 +73,7 @@ from compiler.scopes.resident_facts import ExportFacts, NodeAnswers
 from compiler.scopes.resident_finalization import list_host_nodes
 from compiler.scopes.resident_followed import HostRecord
 from compiler.scopes.resident_index_writes import list_indirect_writes
+from compiler.scopes.resident_lifetimes import may_vanish
 from compiler.scopes.resident_loops import (
     holds_entries,
     is_around_nests,
@@ -85,11 +96,16 @@ from compiler.scopes.resident_records import (
     IncomingReadReason,
     ListChoiceReason,
     ModuleImport,
+    OwnerRecord,
     Rejection,
     ResourceRecord,
     Structure,
     make_rejection,
     mark_as_alternative,
+)
+from compiler.scopes.resident_splice import (
+    BLOCK_INTRINSICS,
+    hides_in_entry_block,
 )
 from compiler.scopes.resident_storage import (
     StorageUses,
@@ -402,6 +418,133 @@ class _Group:
         directives of an OpenMP construct.
         """
         return len(self.loops) == len(self.nodes)
+
+
+def _describe_owner(
+    facts: ExportFacts, routine: Routine, binding: Binding
+) -> OwnerRecord:
+    """
+    Describe the element that holds an **Owned array** for the block that calls
+    the entry.
+
+    Raises an error where the sources hand on the allocation of the table or of
+    any component of the array's name, and where ``arr`` is private to another
+    module.
+    """
+    table = binding.component_object
+    moved = collect_moved_allocations(facts)
+    for name in (binding.root.rsplit("%", 1)[1], table.root):
+        if name in moved:
+            raise CompilationError(
+                f"the sources hand on the allocation of {name}, and may free "
+                f"it where no Host access stands: {binding.name}"
+            )
+
+    check_component_visible(facts.analysis, routine.scope, binding)
+    return {
+        "subscripts": list(binding.owner_subscripts),
+        "allocatable": "allocatable" in table.attributes,
+    }
+
+
+def _check_storage_stays(
+    facts: ExportFacts,
+    routine: Routine,
+    bindings: Collection[Binding],
+    asking: Collection[str],
+) -> None:
+    """
+    Check that a statement frees each array beside an **Owned array**.
+
+    Fortran frees an allocatable ``work`` without SAVE where its routine ends,
+    and no Host access stands there. The device copy would stay registered, and
+    an array allocated at the same address later would find the values of
+    ``work``.
+    """
+    if not any(map(is_owned_array, bindings)):
+        return
+
+    for binding in bindings:
+        if (
+            binding.rank
+            and not is_owned_array(binding)
+            and may_vanish(facts, routine, binding, asking)
+        ):
+            raise CompilationError(
+                f"Fortran may free {binding.name} where no Host access stands"
+            )
+
+
+# The kind of a literal, such as ``c_float`` in ``0.1_c_float``.
+_LITERAL_KIND = re.compile(r"(?i)[\d.]_([a-z]\w*)")
+
+
+def _check_names_at_call(
+    analysis: SourceEffects,
+    routine: Routine,
+    nodes: Sequence[Base],
+    extracted: EntryNestsExtraction,
+    imports: Sequence[ModuleImport],
+) -> None:
+    """
+    Check what the names of nests over **Owned arrays** mean where their entry
+    is called.
+
+    The block of the call holds the original statements too. It may hide the
+    ``c_short`` that they mean, or need the intrinsic ``ubound`` where the
+    routine has a variable of that name. And a write to an array with TARGET may
+    change any other variable with TARGET, which the entry takes as it was at
+    the call.
+
+    ``nodes`` are the nests as the source has them. The block itself reads the
+    elements, the parts and the branches that an attempt takes out of them.
+    """
+    if not any(map(is_owned_array, extracted.bindings)):
+        return
+
+    # What a helper reads of its module may have no name in the nests.
+    variables = {
+        re.split(r"[%(]", binding.name)[0].lower(): binding
+        for binding in extracted.bindings
+    }
+    source = "\n".join(str(node) for node in nodes).lower()
+    names = {*variables, *_LITERAL_KIND.findall(source)}
+    for name in walk_nodes(nodes, Name):
+        scope = find_source_scope(analysis, name, routine.scope)
+        binding = analysis._find_binding(scope, name)
+        names.add(str(name).lower())
+        if binding is not None:
+            variables[str(name).lower()] = binding
+
+    # A kind that the routine imports from ISO_C_BINDING means the same there.
+    aliases = {alias for _module, _entity, alias in imports}
+    for name in sorted(names):
+        if (hides_in_entry_block(name) or name in aliases) and (
+            name in variables or is_intrinsic_shadowed(analysis, routine, name)
+        ):
+            raise CompilationError(
+                f"the call of the entry hides {name}, which its nests use"
+            )
+
+    for name in BLOCK_INTRINSICS:
+        if name in variables or is_intrinsic_shadowed(analysis, routine, name):
+            raise CompilationError(
+                f"the call of the entry needs the intrinsic function {name}, "
+                "which the routine gives another meaning"
+            )
+
+    arrays = {
+        binding.root: binding for binding in extracted.bindings if binding.rank
+    }
+    if any(
+        "target" in arrays[root].attributes
+        for root in extracted.written_resources
+    ):
+        for binding in variables.values():
+            if "target" in binding.attributes and binding.root not in arrays:
+                raise CompilationError(
+                    "a write to a TARGET array may change " + binding.name
+                )
 
 
 @dataclass
@@ -720,7 +863,6 @@ class _RoutineScan:
             record.get("indirect_allocation") for record in records
         ):
             found["indirect_allocation"] = True
-
         if uses.calls or _repeats_condition(nodes):
             self._add_storage(found, nodes)
 
@@ -775,7 +917,9 @@ class _RoutineScan:
             # A namelist uses arrays that no reference names.
             named = {*storage.uses, *(name for name, _, _ in storage.passes)}
             uses = self._collect_array_uses(part)
-            arrays = map(write_storage_name, uses.arrays)
+            arrays = map(
+                write_storage_name, uses.arrays.keys() - uses.selected_from
+            )
             return storage._replace(
                 uses=storage.uses
                 | {array for array in arrays if not overlaps(array, named)}
@@ -1249,6 +1393,21 @@ class _SelectedRoutine(_RoutineScan):
                 edits.undo()
                 self._attempt(group, False, without)
                 return
+
+            edits.undo()
+            _check_storage_stays(
+                self.facts,
+                self.routine,
+                extract.extracted.bindings,
+                self.asking,
+            )
+            _check_names_at_call(
+                self.analysis,
+                self.routine,
+                group.selected,
+                extract.extracted,
+                extract.imports,
+            )
         except CompilationError as error:
             edits.undo()
             self._retry_or_reject(
@@ -1256,7 +1415,6 @@ class _SelectedRoutine(_RoutineScan):
             )
             return
 
-        edits.undo()
         entry = self._build_entry_record(
             group, extract, values, sections, unless
         )
@@ -1348,6 +1506,18 @@ class _SelectedRoutine(_RoutineScan):
             self.analysis, self.routine.scope, selected
         )
         check_lists_as_bound(fields, selected, public["written_resources"])
+        for binding, record in zip(
+            extracted.bindings, public["resources"], strict=True
+        ):
+            if is_owned_array(binding):
+                record["owner"] = _describe_owner(
+                    self.facts, self.routine, binding
+                )
+            elif binding.rank and may_vanish(
+                self.facts, self.routine, binding, self.asking
+            ):
+                record["vanishes"] = True
+
         self._annotate_resources(public["resources"], group, sections, fields)
         imports = self.list_unnamed_imports(public["resources"])
         return _Extract(
@@ -1479,7 +1649,7 @@ class _SelectedRoutine(_RoutineScan):
             len(nodes) == 1
             and (
                 is_around_nests(self.facts, nodes[0])
-                or isinstance(error, ListChosenInside)
+                or isinstance(error, (ListChosenInside, OwnerChosenInside))
                 or holds_entries(
                     self.facts, self.routine, nodes[0], self.launching, True
                 )
@@ -1488,7 +1658,8 @@ class _SelectedRoutine(_RoutineScan):
         ):
             # Not a nest but a loop around nests, or around calls that come to
             # entries, such as an iteration, a time loop, a loop over the
-            # directions or one from list to list: the host runs it, and what
+            # directions or one from list to list or element to element:
+            # the host runs it, and what
             # stands in its body is looked at in its own right.
             return
 

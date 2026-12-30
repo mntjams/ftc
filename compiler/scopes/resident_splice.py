@@ -17,13 +17,21 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from collections.abc import (
+    Callable,
+    Collection,
+    Iterable,
+    Iterator,
+    Mapping,
+    Sequence,
+)
 from dataclasses import dataclass, field
 from hashlib import sha256
 from pathlib import Path
 from textwrap import dedent, indent
 from typing import Any, NamedTuple
 
+from compiler.frontend.kinds import ISO_C_BINDING_NAMES
 from compiler.resident.editing import read_code, separate_statements
 from compiler.scopes.resident_records import list_field_names
 from compiler.scopes.resident_syntax import (
@@ -108,6 +116,62 @@ _HOST = GENERATED + "host"
 
 # The subscripts of a table, before the number of the axis.
 _TABLE_AXIS = GENERATED + "t"
+
+# What the block that calls an entry imports from the runtime, beside all of
+# ISO_C_BINDING.
+_RUNTIME_IMPORTS = (HOST_RUNTIME_IMPORT, "resident_require")
+
+# The intrinsic functions that the block calls.
+BLOCK_INTRINSICS = (
+    "allocated",
+    "any",
+    "associated",
+    "huge",
+    "int",
+    "is_contiguous",
+    "lbound",
+    "logical",
+    "max",
+    "shape",
+    "size",
+    "storage_size",
+    "ubound",
+)
+
+# The names that the block declares or imports as they are.
+_BLOCK_NAMES = frozenset(
+    {
+        *_RUNTIME_IMPORTS,
+        *ISO_C_BINDING_NAMES,
+        _RUN,
+        _RESIDENT,
+        _STATUS,
+        _DISTINCT,
+        _CHECKED,
+        _ANSWER,
+        _UNCHECKED,
+        _MASK_STATUS,
+        _MASK_BYTES,
+        _AXIS,
+        _COUNT,
+        _REACHED,
+    }
+)
+
+# How its other names begin: those with a number or the name of an array, and
+# the constants of the runtime.
+# The variables of loops in an **Index check** are ``fort_iter_1`` and so on.
+_BLOCK_PREFIXES = (
+    GENERATED + "iter_",
+    _HANDLE,
+    _NONE,
+    _LOW,
+    _SOME,
+    _SEEN,
+    _STARTS,
+    _HOST,
+    GENERATED + "scope_",
+)
 
 # The bits of a byte, for the size of an element of derived type.
 _BYTE = 8
@@ -633,6 +697,27 @@ def _find_stand_ins(
     )
 
 
+def hides_in_entry_block(name: str) -> bool:
+    """
+    Tell whether the block that calls an entry means something else by a name
+    of the routine, such as ``resident``, ``c_short`` or ``fort_handle_a``.
+    """
+    name = name.lower()
+    return (
+        name in _BLOCK_NAMES
+        or name.startswith(_BLOCK_PREFIXES)
+        or re.fullmatch(_TABLE_AXIS + r"\d+", name) is not None
+    )
+
+
+def _write_in_range(subscript: str, array: str, axis: int) -> str:
+    """Write the condition that a dimension of an array has a subscript."""
+    return (
+        f"({subscript}) >= lbound({array},{axis}) .and. "
+        f"({subscript}) <= ubound({array},{axis})"
+    )
+
+
 class _Named(NamedTuple):
     """How a block names what a dummy argument of the entry stands for."""
 
@@ -697,9 +782,15 @@ class _Bound:
     # The declarations of what stands for arrays that are not there.
     declared_stand_ins: list[str] = field(default_factory=list)
 
-    # What must hold of the arrays whose parts are bound, each asked only when
-    # the one before it holds.
-    parts_there: list[str] = field(default_factory=list)
+    # What must hold before the arrays are bound, each asked only when the one
+    # before it holds: the array of which a part is bound has that part, and
+    # the element that holds an **Owned array** is there, with the array if
+    # the nests write it.
+    must_hold: list[str] = field(default_factory=list)
+
+    # The statements that forget what is kept for an array that is gone, where
+    # one of these arrays may stand now.
+    forgetting: list[str] = field(default_factory=list)
 
     def add(self, dummy: Mapping[str, Any]) -> None:
         """
@@ -804,6 +895,15 @@ class _Bound:
         self.handles.append(handle)
         return handle
 
+    def _forget_vanished(
+        self, array: str, *, may_be_unallocated: bool = False
+    ) -> None:
+        guard = f"if (allocated({array})) " if may_be_unallocated else ""
+        self.forgetting.append(
+            f"        {guard}call resident%forget_vanished( &\n"
+            f"          resident%held({array}))"
+        )
+
     def bind_part(
         self, dummy: Mapping[str, Any], binding: Mapping[str, Any]
     ) -> None:
@@ -826,6 +926,7 @@ class _Bound:
         handle = self._add_handle(dummy)
         self.plain.append(handle)
         section = f"{array}({':,' * rank}{subscript})"
+        self._forget_vanished(section)
         bounds = ", ".join(
             f"lbound({array},{axis})" for axis in range(1, rank + 1)
         )
@@ -836,11 +937,9 @@ class _Bound:
         {handle}=resident%{method}({section}, &
           [{bounds}],.true., &
           origin='{origin}',tolerant=.true.)""")
-        self.parts_there += (
+        self.must_hold += (
             [f"allocated({array})"] if binding["part"]["allocatable"] else []
-        ) + [
-            f"({subscript}) >= lbound({array},{rank + 1}) .and. ({subscript}) <= ubound({array},{rank + 1})"
-        ]
+        ) + [_write_in_range(subscript, array, rank + 1)]
 
     def bind_field(
         self,
@@ -853,6 +952,7 @@ class _Bound:
         domain's copy of it.
         """
         handle = self._add_handle(dummy)
+        self.forgetting.append("        call resident%forget_vanished()")
         origin = self.entry_nests["routine"] + "::" + binding["name"]
         kind = _require_kind(binding, "field").field
         self.kinds.add(kind)
@@ -894,9 +994,27 @@ class _Bound:
         origin = self.entry_nests["routine"] + "::" + binding["name"]
         kind = _require_kind(binding, "array")
         name, resource = named.name, dummy["resource"]
+        if "owner" in binding:
+            table = named.owner.split("(", 1)[0]
+            if binding["owner"]["allocatable"]:
+                self.must_hold.append(f"allocated({table})")
+            self.must_hold += [
+                _write_in_range(subscript, table, axis)
+                for axis, subscript in enumerate(
+                    binding["owner"]["subscripts"], 1
+                )
+            ]
+
+            # An array that is only read may have a stand-in instead.
+            if resource not in self.stand_ins.names:
+                self.must_hold.append(f"allocated({name})")
+
         bind = (
             f"{handle}=resident%{kind.bind}({name},lbound({name}),.true., &\n"
             f"          origin='{origin}',tolerant=.true.)"
+        )
+        self._forget_vanished(
+            name, may_be_unallocated=resource in self.stand_ins.unallocated
         )
         if resource in self.stand_ins.names:
             rank = binding["rank"]
@@ -982,7 +1100,7 @@ def _write_call(
 
 
 def _write_residency_conditions(
-    entry_nests: Mapping[str, Any], active: str, parts_there: Iterable[str]
+    entry_nests: Mapping[str, Any], active: str, must_hold: Iterable[str]
 ) -> list[str]:
     """
     Write what must hold for the device to run the statements, besides the
@@ -1017,7 +1135,7 @@ def _write_residency_conditions(
 
     code += [
         f"      if ({_RESIDENT}) {_RESIDENT} = {condition}"
-        for condition in parts_there
+        for condition in must_hold
     ]
 
     # The entry holds no branch that only the host can run: where the condition
@@ -1190,6 +1308,8 @@ def write_entry_call_block(
     entry_nests: Mapping[str, Any],
     entry: Mapping[str, Any],
     kept: Collection[str] = (),
+    *,
+    tracks_vanishing: bool = False,
 ) -> str:
     """
     Write the block that replaces one compiled span.
@@ -1225,7 +1345,9 @@ def write_entry_call_block(
     A field of an array of derived type is bound through the domain's copy of
     it. A resource that stands for a part of an array (its ``part``) is bound
     as ``array(:, :, subscript)`` with the array's own lower bounds, where the
-    array is allocated and has that part.
+    array is allocated and has that part. An **Owned array** such as
+    ``phi(l)%arr`` is bound where ``phi`` is allocated and has the element,
+    and where the array itself is allocated if the nests write it.
 
     One element of the block's own stands for an array that the nests only
     read and that is not there: one that is not allocated, or one without an
@@ -1251,12 +1373,19 @@ def write_entry_call_block(
       the shape the entry was compiled for (a tile step that is not positive,
       sections whose extents differ);
     - where an array of which a part is bound is not allocated or does not
-      have that part.
+      have that part;
+    - where the element that holds an **Owned array** is not there, or where
+      the nests write the array and it is not allocated.
 
     They run with the **Host access** they need as host code that stays on
     the host (the entry nests' ``fallback``, as the audit judges it; ``kept``
     holds the resources entries bind): the arrays they read come up to date and
     those they change are taken by the host, and nothing else moves.
+
+    With ``tracks_vanishing``, an entry marks the arrays that Fortran may free
+    where no Host access stands (their ``vanishes``), and one over an **Owned
+    array** first forgets what is kept of such arrays at the addresses that it
+    is about to bind.
     """
     bindings = {
         binding["resource"]: binding for binding in entry_nests["resources"]
@@ -1272,6 +1401,20 @@ def write_entry_call_block(
         bound.add(dummy)
 
     registration = bound.registration
+    if tracks_vanishing:
+        vanishing = [
+            handle
+            for resource, handle in bound.by_resource.items()
+            if bindings[resource].get("vanishes")
+        ]
+        if any("owner" in binding for binding in bindings.values()):
+            registration = list(dict.fromkeys(bound.forgetting)) + registration
+        elif vanishing:
+            registration.append(
+                "        call resident%mark_vanishing([ &\n          "
+                + ", &\n          ".join(vanishing)
+                + "])"
+            )
     if entry_nests.get("observed"):
         # The call reads elements of these arrays on the host.
         # Should entries keep one on the device, its values come back first.
@@ -1308,7 +1451,7 @@ def write_entry_call_block(
     block
       use, intrinsic :: iso_c_binding
       use fort_scoped_memory, only: {constants}
-      use fort_resident_application, only: resident, resident_require
+      use fort_resident_application, only: {", ".join(_RUNTIME_IMPORTS)}
       use {entry["fortran_module"]}, only: {_RUN} => run""",
         # Variables of the modules of routines that the nests call, which have
         # no name here.
@@ -1325,7 +1468,7 @@ def write_entry_call_block(
         f"      logical :: {_RESIDENT}",
         *([f"      integer(c_int) :: {_STATUS}"] if conditional else []),
         *index_check.declarations,
-        *_write_residency_conditions(entry_nests, active, bound.parts_there),
+        *_write_residency_conditions(entry_nests, active, bound.must_hold),
         # Where the shape of the nests is not what the entry was compiled for,
         # the original statements run.
         *(
@@ -1487,6 +1630,20 @@ def collect_bound_resources(packages: Iterable[Mapping[str, Any]]) -> set[str]:
                     if "part" in resource:
                         found.add(resource["part"]["resource"])
     return found
+
+
+def binds_owned_arrays(packages: Iterable[Mapping[str, Any]]) -> bool:
+    """Tell whether an entry binds an **Owned array**."""
+    return any("owner" in resource for resource in _list_resources(packages))
+
+
+def _list_resources(
+    packages: Iterable[Mapping[str, Any]],
+) -> Iterator[Mapping[str, Any]]:
+    """List what the entries of the packages bind."""
+    for package in packages:
+        for item in package["entries"]:
+            yield from item["entry_nests"]["resources"]
 
 
 def collect_bound_fields(packages: Iterable[Mapping[str, Any]]) -> set[str]:
@@ -2295,6 +2452,9 @@ def _collect_edits(
     """
     edits: dict[str, list[_Edit]] = {}
     bound = collect_bound_resources(packages) | set(kept)
+    tracks_vanishing = binds_owned_arrays(packages) and any(
+        resource.get("vanishes") for resource in _list_resources(packages)
+    )
     texts: dict[str, list[str]] = {}
     for statement in _merge_on_shared_lines(host):
         if "action" in statement:
@@ -2339,7 +2499,12 @@ def _collect_edits(
                 _Edit(
                     entry_nests["first_line"],
                     entry_nests["last_line"],
-                    write_entry_call_block(entry_nests, item["entry"], bound),
+                    write_entry_call_block(
+                        entry_nests,
+                        item["entry"],
+                        bound,
+                        tracks_vanishing=tracks_vanishing,
+                    ),
                     None,
                     None,
                     entry_nests.get("host_code", {}).get("access_label"),

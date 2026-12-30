@@ -12,6 +12,7 @@ from __future__ import annotations
 import copy
 import math
 import re
+from collections import ChainMap
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field, replace
@@ -29,19 +30,26 @@ from compiler.frontend.component_bindings import (
     find_component_access,
     find_references,
     find_source_scope,
+    is_owned_array,
 )
 from compiler.frontend.source_effects import Binding, Routine, SourceEffects
 from compiler.frontend.syntax import (
     KEYWORD_ARGUMENTS,
     find_parent_begun_by,
     find_part,
+    get_actual_value,
+    get_argument_list,
     get_first_line,
     get_item_span,
+    get_reference_name,
     get_result_name,
     kind_of,
+    list_actual_arguments,
     list_children,
+    list_reference_parts,
     parse_alone,
     parse_fortran,
+    read_base_name,
     require_part,
     walk_ancestors,
     walk_parent_pairs,
@@ -71,6 +79,7 @@ from compiler.scopes.liveness import (
     write_loop_control,
 )
 from compiler.scopes.numerical import (
+    ARRAY_INQUIRIES,
     DEFAULT_INTEGER,
     DEFAULT_LOGICAL,
     GUARD_KIND,
@@ -97,6 +106,7 @@ from compiler.scopes.region_rewrite import (
     write_type_spec,
 )
 from compiler.scopes.resident_records import EntryNestsRecord, ResourceRecord
+from compiler.scopes.resident_syntax import ARITHMETIC, GENERATED
 from compiler.scopes.segments import (
     GROUP_CONSTRUCTS,
     IF_BRANCHES,
@@ -116,6 +126,7 @@ from compiler.scopes.segments import (
 __all__ = [
     "EntryNestsExtraction",
     "ListChosenByHelper",
+    "OwnerChosenInside",
     "extract_entry_nests",
     "is_host_only",
 ]
@@ -1040,6 +1051,10 @@ class _Effects:
     # What the bodies name, by resource.
     used: dict[str, Binding]
 
+    # For each **Owned array** among them, by resource: the variables that
+    # select its element, by resource, such as ``l`` for ``phi(l)%arr``.
+    element_indices: dict[str, dict[str, Binding]]
+
     # The arrays they write, by resource, other than the private arrays.
     writes: set[str] = field(default_factory=lambda: set())
 
@@ -1122,32 +1137,49 @@ class ListChosenByHelper(CompilationError):
     """A helper chooses a list that the entry cannot bind once for all calls."""
 
 
-def _chooses_list(binding: Binding, reference: Base) -> bool:
+class OwnerChosenInside(CompilationError):
     """
-    Tell whether a reference names a **List** by subscripts other than integer
-    literals, such as ``points(p)%ip(k)%coef``.
+    The statements choose the element whose array they use themselves: a loop
+    of theirs goes from element to element.
+    """
 
-    An entry binds a list once, as the caller names it.
-    A **Helper** that names it by its own variables, such as the index that a
-    **Version** takes, uses another list at every call.
+
+def _chooses_element(binding: Binding, reference: Base) -> bool:
     """
-    if "list" not in _read_list(binding).attributes:
+    Tell whether a reference selects the element that holds a **List** or an
+    **Owned array** by subscripts other than integer literals, such as
+    ``points(p)%ip(k)%coef`` or ``phi(l)%arr(i, j)``.
+
+    An entry binds the list or the array once, as the caller names it.
+    A **Helper** that names it by its own variables, such as the index that a
+    **Version** takes, uses another one at every call.
+    """
+    is_list = "list" in _read_list(binding).attributes
+    if not is_list and not is_owned_array(binding):
         return False
 
-    table = reference.items[0]
-    return kind_of(table) != "Part_Ref" or any(
+    element, *_ = list_reference_parts(reference)
+    return kind_of(element) != "Part_Ref" or any(
         kind_of(subscript) != "Int_Literal_Constant"
-        for subscript in list_children(table.items[1])
+        for subscript in list_children(get_argument_list(element))
     )
+
+
+class _UsedVariables(NamedTuple):
+    """The variables that ``_collect_used`` collects (see ``_Effects``)."""
+
+    used: dict[str, Binding]
+    element_indices: dict[str, dict[str, Binding]]
 
 
 def _collect_used(
     analysis: SourceEffects,
     routine: Routine,
     bodies: Sequence[tuple[Routine, Base | None]],
-) -> dict[str, Binding]:
+) -> _UsedVariables:
     """
-    Collect what the bodies name, by resource.
+    Collect what the bodies name, by resource, and the indices that select the
+    owners of **Owned arrays**.
 
     The variables that are a helper's own are left out, and so is an array of
     derived type that is named only to ask for its extent. Raises an error for
@@ -1155,6 +1187,7 @@ def _collect_used(
     (``find_resource_identity_boundary``), and for an assumed-size array.
     """
     used: dict[str, Binding] = {}
+    element_indices: dict[str, dict[str, Binding]] = {}
     for owner, loop in bodies:
         own = (
             {id(binding) for binding in owner.scope.bindings.values()}
@@ -1171,11 +1204,29 @@ def _collect_used(
                 # helper's: the entry is not given them.
                 continue
 
-            if owner is not routine and _chooses_list(binding, reference):
+            if owner is not routine and _chooses_element(binding, reference):
+                if is_owned_array(binding):
+                    raise CompilationError(
+                        "a helper chooses which element owns the array it "
+                        "uses: " + binding.name
+                    )
+
                 raise ListChosenByHelper(
                     "a helper chooses the list it uses: "
                     + _read_list(binding).name
                 )
+
+            if is_owned_array(binding):
+                scope = find_source_scope(analysis, reference, owner.scope)
+                element, *_ = list_reference_parts(reference)
+                indices = element_indices.setdefault(binding.root, {})
+                for name in walk(get_argument_list(element), F.Name):
+                    index = analysis._find_binding(scope, name)
+
+                    # Binding the array has resolved the names.
+                    assert index is not None
+
+                    indices[index.root] = index
 
             if is_element_count(binding, reference):
                 # SIZE of an array of derived type is read from one of its
@@ -1198,7 +1249,39 @@ def _collect_used(
                 "an assumed-size array has no extent to keep on the device: "
                 + binding.name
             )
-    return used
+    return _UsedVariables(used, element_indices)
+
+
+def _check_owners(effects: _Effects) -> None:
+    """
+    Check that one binding covers each **Owned array** that the bodies use.
+
+    ``phi(l)%arr`` is bound as the array it is when the entry is called. The
+    bodies must leave ``l`` as it is: ``OwnerChosenInside`` is raised where they
+    do not. Nor may they use the ``arr`` of another element too:
+    ``phi(l)%arr`` and ``phi(m)%arr`` are one array where ``l`` equals ``m``,
+    and the indices are not compared.
+    """
+    # By component, such as ``levels::phi%arr``: the names of its arrays.
+    names_by_component: dict[str, list[str]] = {}
+    for root, indices in sorted(effects.element_indices.items()):
+        binding = effects.used[root]
+        if effects.scalar_writes & indices.keys():
+            raise OwnerChosenInside(
+                "the statements change which element owns the array they use: "
+                + binding.name
+            )
+
+        member = root.rsplit("%", 1)[1]
+        component = f"{binding.component_object.root}%{member}"
+        names_by_component.setdefault(component, []).append(binding.name)
+
+    for names in names_by_component.values():
+        if len(names) > 1:
+            raise CompilationError(
+                "the statements use the arrays of several elements: "
+                + ", ".join(names)
+            )
 
 
 def _record_write(
@@ -1425,10 +1508,15 @@ def _collect_effects(
         (helper, helper.execution) for helper in helpers.values()
     ]
     _admit(analysis, helpers, bodies)
+    variables = _collect_used(analysis, routine, bodies)
     effects = _Effects(
-        helpers, bodies, _collect_used(analysis, routine, bodies)
+        helpers,
+        bodies,
+        used=variables.used,
+        element_indices=variables.element_indices,
     )
     _collect_writes(analysis, routine, effects)
+    _check_owners(effects)
     _check_scalar_writes(routine, effects)
 
     # Private arrays that the entry nests only read can only be used if
@@ -1624,6 +1712,97 @@ def _find_result_roots(analysis: SourceEffects, routine: Routine) -> set[str]:
     return {binding.root} if binding is not None else set()
 
 
+def _is_plain_bound(
+    analysis: SourceEffects, routine: Routine, node: Base
+) -> bool:
+    """
+    Tell whether the host can read a loop bound again after the entry.
+
+    It can read integer literals, scalars, their arithmetic, MIN and MAX, and
+    inquiries about a whole array, such as ``min(n, ubound(phi(l)%arr, 1))``.
+    Anything else may read an array that the device has newer values of.
+    """
+
+    def is_plain(item: Base) -> bool:
+        return _is_plain_bound(analysis, routine, item)
+
+    kind = kind_of(node)
+    if kind == "Int_Literal_Constant":
+        return True
+
+    if kind == "Name":
+        # The export writes ``fort_fixed_1`` for an element of an array.
+        scope = find_source_scope(analysis, node, routine.scope)
+        binding = analysis._find_binding(scope, node)
+        return (
+            binding is not None
+            and not binding.rank
+            and not str(node).lower().startswith(GENERATED)
+        )
+
+    if kind in ARITHMETIC:
+        return all(
+            is_plain(item)
+            for item in list_children(node)
+            if isinstance(item, Base)
+        )
+
+    if kind != "Intrinsic_Function_Reference":
+        return False
+
+    name = get_reference_name(node)
+    if is_intrinsic_shadowed(analysis, routine, name):
+        return False
+
+    arguments = [get_actual_value(item) for item in list_actual_arguments(node)]
+    if name in {"min", "max"}:
+        return all(map(is_plain, arguments))
+    if name not in ARRAY_INQUIRIES:
+        return False
+
+    # The array, perhaps a component of an element that plain bounds select.
+    # The export writes ``fort_part_1`` for a part of one.
+    array, *others = arguments
+    *owners, whole = (
+        list_reference_parts(array) if kind_of(array) == "Data_Ref" else [array]
+    )
+    subscripts = [
+        item
+        for owner in owners
+        if kind_of(owner) == "Part_Ref"
+        for item in list_children(get_argument_list(owner))
+    ]
+    return (
+        kind_of(whole) == "Name"
+        and not read_base_name(array).startswith(GENERATED)
+        and all(map(is_plain, (*subscripts, *others)))
+    )
+
+
+def _check_final_bounds(
+    analysis: SourceEffects,
+    routine: Routine,
+    loops: Iterable[Base],
+    final_iterators: Iterable[str],
+) -> None:
+    """
+    Check that the host can run the loops that give DO variables their final
+    values, the lines ``final_iterators`` (see ``_is_plain_bound``).
+    """
+    written = {line.strip() for line in final_iterators}
+    for loop in loops:
+        for construct in walk(loop, F.Block_Nonlabel_Do_Construct):
+            name, bounds = read_loop_iterator(construct)
+            line = f"do {name} = {', '.join(map(str, bounds))}"
+            if line in written and not all(
+                _is_plain_bound(analysis, routine, bound) for bound in bounds
+            ):
+                raise CompilationError(
+                    "a bound read again after the entry is more than scalars "
+                    "and inquiries: " + line
+                )
+
+
 def _collect_privacy(
     analysis: SourceEffects,
     routine: Routine,
@@ -1700,6 +1879,10 @@ def _collect_privacy(
             | effects.writes
             | effects.written_private_arrays,
         )
+
+    # Nests over other arrays only have always read such bounds again.
+    if effects.element_indices:
+        _check_final_bounds(analysis, routine, loops, final_iterators)
 
     privacy = _Privacy(openmp_private, undefined, final_iterators)
     _check_private_arrays(
@@ -2412,8 +2595,10 @@ def extract_entry_nests(
 
     effects = _collect_effects(analysis, routine, loops)
     if check_storage is not None:
+        # The entry is not given the indices of the owners, but a write to
+        # their storage would change them.
         check_storage(
-            effects.used,
+            ChainMap(effects.used, *effects.element_indices.values()),
             effects.writes
             | effects.scalar_writes
             | effects.written_private_arrays,

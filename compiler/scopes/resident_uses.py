@@ -43,12 +43,17 @@ from compiler.frontend.component_bindings import (
     find_assumed_rank_scope,
     find_component_access,
     find_declaring_type,
+    find_element_array,
     find_member,
     find_source_scope,
+    follow_members,
     holds_unlisted_array,
+    is_fixed_index,
+    is_owned_array,
     list_array_components,
     list_type_hierarchy,
     may_call_component_assignment,
+    select_element,
 )
 from compiler.frontend.resolver import Declared, Origins, Unknown
 from compiler.frontend.source_effects import (
@@ -124,8 +129,6 @@ from compiler.scopes.resident_syntax import (
     DERIVED_TYPE,
     DO_STATEMENT,
     EXISTS,
-    GENERATED,
-    HOST_IMPORTS,
     LEAVING,
     OPAQUE,
     REENTRANT,
@@ -138,6 +141,7 @@ from compiler.scopes.resident_syntax import (
     collect_pointer_objects,
     find_allocation_test,
     is_dummy_resource,
+    is_hidden_in_block,
     list_subscripts_of,
     read_resource_owner,
     write_text_of,
@@ -425,6 +429,10 @@ class ArrayUses(NamedTuple):
     # of an element of an array of objects.
     indirect_allocation: bool = False
 
+    # Arrays of objects that the statements name only to select an element for
+    # the array that it holds, such as ``phi`` for ``phi(l)%arr``.
+    selected_from: frozenset[str] = frozenset()
+
     # Element fields of arrays copied with a whole object.
     copied_fields: frozenset[str] = frozenset()
 
@@ -478,6 +486,11 @@ class _ArrayUses:
 
         # A whole List passed in place to a Routine with Host access.
         self.handed_lists: set[int] = set()
+
+        # The names that only select an element for the array that it holds, by
+        # identity, and the arrays that other names use.
+        self.selecting: set[int] = set()
+        self.used_whole: set[str] = set()
 
         # A scalar overload can require the same argument in the caller.
         self.scalar_arguments: set[int] = set()
@@ -607,8 +620,7 @@ class _ArrayUses:
                 or owner.rank
                 or "pointer" not in owner.attributes
                 or kind_of(node).endswith("_Construct")
-                or alias in HOST_IMPORTS
-                or alias.startswith(GENERATED)
+                or is_hidden_in_block(alias)
             ):
                 self.calls.add(OPAQUE)
             else:
@@ -1302,29 +1314,17 @@ class _ArrayUses:
 
         first, *rest = list_reference_parts(reference)
         binding = self.find_binding(find_leading_name(first))
-        dtype = binding.dtype if binding is not None else None
-        scope = binding.declaring_scope if binding is not None else None
-        for part in rest:
-            member = (
-                find_member(
-                    self.analysis,
-                    scope or self.routine.scope,
-                    dtype,
-                    str(find_leading_name(part)).lower(),
-                )
-                if dtype is not None
-                else None
+        return binding is not None and any(
+            member is not None
+            and "pointer" in member.flags
+            and not member.dtype.startswith("character")
+            for member in follow_members(
+                self.analysis,
+                binding,
+                self.routine.scope,
+                (str(find_leading_name(part)).lower() for part in rest),
             )
-            if member is None:
-                return False
-
-            if "pointer" in member.flags and not member.dtype.startswith(
-                "character"
-            ):
-                return True
-
-            dtype, scope = member.dtype, member.scope
-        return False
+        )
 
     def _note_pointer(self, binding: Binding) -> None:
         """
@@ -1544,7 +1544,11 @@ class _ArrayUses:
 
     def _may_change_owner(self, node: Base, target: Base) -> bool:
         """Can the statement select a different object after Host access?"""
-        if kind_of(node).endswith("_Construct"):
+        # Host access to an ELSE IF comes before the conditions above it.
+        # One of them can change the index, or rule out an element that is not
+        # there.
+        kind = kind_of(node)
+        if kind.endswith("_Construct") or kind == "Else_If_Stmt":
             return True
 
         # An array constructor has a local index.
@@ -1592,6 +1596,9 @@ class _ArrayUses:
         by identity.
         """
         for ref in walk_nodes(node, Data_Ref):
+            scope = find_source_scope(self.analysis, ref, self.routine.scope)
+            if find_element_array(self.analysis, scope, ref) is not None:
+                self.selecting.add(id(find_leading_name(ref)))
             if id(ref) in inquired or id(ref) in self.moved:
                 continue
 
@@ -1716,12 +1723,10 @@ class _ArrayUses:
             # A caller can usually take the actual by name.
             # If a runtime import or generated local could hide a name
             # in the call, publish in a separate block instead.
-            if has_assumed_rank or calls_rank_dependent:
-                identifier = str(name).lower()
-                if identifier in HOST_IMPORTS or identifier.startswith(
-                    GENERATED
-                ):
-                    self.needs_rank_publication = True
+            if (
+                has_assumed_rank or calls_rank_dependent
+            ) and is_hidden_in_block(str(name)):
+                self.needs_rank_publication = True
 
             if has_assumed_rank:
                 owner = find_assumed_rank_scope(self.analysis, scope, name)
@@ -1757,6 +1762,8 @@ class _ArrayUses:
                 self.arrays[binding.root] = self.note_name_as_written(
                     binding, name
                 )
+                if id(name) not in self.selecting:
+                    self.used_whole.add(binding.root)
                 if id(name) not in self.passed:
                     self.elsewhere.add(binding.root)
                 elif id(name) in self.sectioned:
@@ -1811,6 +1818,16 @@ class _ArrayUses:
         self.note_components_in(node, inquired)
         self.note_names_in(node, inquired)
 
+    def _list_selected_from(self) -> set[str]:
+        """List the arrays that only names in ``selecting`` name."""
+        return {
+            root
+            for root, binding in self.arrays.items()
+            if DERIVED_TYPE.fullmatch(binding.dtype.lower())
+            and self.selecting
+            and root not in self.used_whole
+        }
+
     def build_uses(self) -> ArrayUses:
         named = set(self.arrays)
 
@@ -1827,6 +1844,7 @@ class _ArrayUses:
             needs_rank_publication=self.needs_rank_publication,
             uses_shared_storage=self.uses_shared_storage,
             indirect_allocation=self.indirect_allocation,
+            selected_from=frozenset(self._list_selected_from()),
             copied_fields=frozenset(self.copied_fields),
             captures_assumed_rank=self.captures_assumed_rank,
             before_release=tuple(self.before_release),
@@ -2457,18 +2475,8 @@ def _is_repeatable_index(
     analysis: SourceEffects, scope: Scope, index: Base
 ) -> bool:
     """Can Host access use this index again before the statement?"""
-    if kind_of(index) == "Int_Literal_Constant":
-        return True
-    if kind_of(index) != "Name":
-        return False
-
-    binding = analysis._find_binding(scope, index)
-    return (
-        binding is not None
-        and not binding.rank
-        and not binding.attributes & (ABSENT | {"volatile", "asynchronous"})
-        and str(index).lower() not in HOST_IMPORTS
-        and not str(index).lower().startswith(GENERATED)
+    return is_fixed_index(analysis, scope, index) and not is_hidden_in_block(
+        str(index)
     )
 
 
@@ -2478,9 +2486,10 @@ def find_host_component(
     """
     Resolve a component for Host access and calls that may copy it.
 
-    Beyond what an Entry can name, a host statement can ask for an array
-    of one element, pointer or allocatable object. Keep g(i)%s and g(j)%s
-    distinct so the runtime checks each allocation.
+    Beyond what an Entry can name, a host statement can ask for an array of
+    a pointer or allocatable object, and of an element of any array of
+    objects. Keep g(i)%s and g(j)%s distinct so the runtime checks each
+    allocation.
     """
     try:
         access = find_component_access(
@@ -2488,7 +2497,10 @@ def find_host_component(
         )
     except CompilationError:
         access = None
-    if access is not None:
+
+    # The block of Host access may hide the index of an Owned array, and names
+    # the owner as the statement does: such an array is resolved below.
+    if access is not None and not is_owned_array(access.binding):
         return _ComponentUse(
             access,
             whole_field=False,
@@ -2549,14 +2561,7 @@ def find_host_component(
             # A field of all elements needs no individual subscript.
             whole = _find_whole_field(analysis, scope, reference)
             return _ComponentUse(whole, whole_field=True) if whole else unsafe
-        name = str(part).lower()
-        scalar = replace(
-            current,
-            name=name,
-            root=current.root + name[len(str(find_leading_name(part))) :],
-            rank=0,
-            attributes=current.attributes - ABSENT,
-        )
+        scalar = select_element(current, part)
         member = str(find_leading_name(field)).lower()
         path.append(member)
         try:
@@ -2700,6 +2705,7 @@ class _OptionalArrayKeys(TypedDict, total=False):
     """
 
     section: bool
+    selected_from: bool
     object: str
     object_rank: int
     pointer: bool
@@ -2748,6 +2754,13 @@ def list_touched_arrays(
             **(
                 _OptionalArrayKeys(section=True)
                 if root in uses.sections and root not in uses.elsewhere
+                else _OptionalArrayKeys()
+            ),
+            # Its own storage is not used: the arrays that its elements hold
+            # stand elsewhere.
+            **(
+                _OptionalArrayKeys(selected_from=True)
+                if root in uses.selected_from
                 else _OptionalArrayKeys()
             ),
             # What must hold for the array to exist when the statements start:

@@ -10,13 +10,19 @@ and expression selectors deliberately retain an explicit source boundary.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Collection, Iterator
+from collections.abc import (
+    Callable,
+    Collection,
+    Iterable,
+    Iterator,
+    Sequence,
+)
 from copy import copy
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Literal, NamedTuple, overload
 
 from fparser.two import Fortran2003
-from fparser.two.utils import Base
+from fparser.two.utils import Base, walk
 
 from compiler.frontend.kind_imports import KindImports
 from compiler.frontend.kinds import NUMERIC_TYPES, PLAIN_TYPES
@@ -34,13 +40,16 @@ from compiler.frontend.syntax import (
     NodeOrSequence,
     find_entity_initializer,
     find_part,
+    get_argument_list,
     get_association_header,
+    get_designator,
     get_extended_type,
     get_intrinsic_type_spec,
     kind_of,
     list_associations,
     list_children,
     list_declared_names,
+    list_reference_parts,
     list_type_parameters,
     parse_alone,
     walk_variable_names,
@@ -57,21 +66,26 @@ __all__ = [
     "ComponentSchema",
     "Member",
     "bind_component",
+    "check_component_visible",
     "find_assumed_rank_reference",
     "find_assumed_rank_scope",
     "find_component_access",
     "find_declaring_schema",
     "find_declaring_type",
+    "find_element_array",
     "find_member",
     "find_references",
     "find_source_scope",
     "holds_unlisted_array",
+    "is_fixed_index",
+    "is_owned_array",
     "list_array_components",
     "list_type_hierarchy",
     "may_call_component_assignment",
     "register_associates",
     "register_types",
     "resolve_binding",
+    "select_element",
 ]
 
 # The types and kinds of the components that have fixed storage in an object.
@@ -277,6 +291,36 @@ def list_type_hierarchy(
         current = (
             resolve(current.scope, current.parent) if current.parent else None
         )
+
+
+def may_hold_allocations(
+    analysis: SourceEffects, scope: Scope, dtype: str
+) -> bool:
+    """
+    Tell whether an object, or one that it holds, may have an ALLOCATABLE
+    component.
+    """
+    resolve = analysis.derived_types.resolve
+    pending = [(scope, dtype)]
+    seen: set[int] = set()
+    while pending:
+        scope, dtype = pending.pop()
+        derived = _DERIVED.fullmatch(dtype.lower())
+        if derived is None:
+            continue
+        schema = resolve(scope, derived[2])
+        if schema is None or schema.reason or derived[1] == "class":
+            return True
+        for current in list_type_hierarchy(schema, resolve):
+            if id(current.node) in seen:
+                break
+            seen.add(id(current.node))
+            for member in current.members.values():
+                if "allocatable" in member.flags:
+                    return True
+                if "pointer" not in member.flags:
+                    pending.append((current.scope, str(member.dtype)))
+    return False
 
 
 def _read_derived_name(keyword: str, dtype: Base | str) -> str | None:
@@ -563,6 +607,61 @@ def is_parent_component(
         analysis, scope, _read_typename(dtype) or _read_classname(dtype), member
     )
     return found is not None and found.component is None
+
+
+def follow_members(
+    analysis: SourceEffects,
+    owner: Binding,
+    scope: Scope,
+    names: Iterable[str],
+) -> Iterator[Member | None]:
+    """
+    Find the components that ``owner%first%second`` goes through, in turn.
+
+    None, and nothing after it, where the sources do not say.
+    """
+    dtype, scope = owner.dtype, owner.declaring_scope or scope
+    for name in names:
+        member = find_member(analysis, scope, dtype, name)
+        yield member
+        if member is None:
+            return
+        dtype, scope = member.dtype, member.scope
+
+
+def names_several_objects(
+    analysis: SourceEffects,
+    scope: Scope,
+    owner: Binding,
+    parts: Sequence[Base],
+) -> bool:
+    """
+    Tell whether a component reference names one component of several objects,
+    as ``cells%x`` and ``cells(1:n)%x`` do for an array ``cells``.
+
+    ``parts`` are the parts of the reference to ``owner`` or its component.
+    """
+    names = [
+        str(
+            get_designator(part) if kind_of(part) == "Part_Ref" else part
+        ).lower()
+        for part in parts[1:-1]
+    ]
+    ranks = [
+        owner.rank,
+        *(
+            member.rank if member is not None else 0
+            for member in follow_members(analysis, owner, scope, names)
+        ),
+    ]
+    return any(
+        rank
+        and (
+            kind_of(part) == "Name"
+            or any(kind_of(item) == "Subscript_Triplet" for item in walk(part))
+        )
+        for part, rank in zip(parts[:-1], ranks, strict=False)
+    )
 
 
 def bind_component(
@@ -865,6 +964,209 @@ def _bind_list(
     )
 
 
+def check_component_visible(
+    analysis: SourceEffects, scope: Scope, component: Binding
+) -> None:
+    """
+    Check that a scope can name a component, such as ``phi(1)%arr``.
+
+    Raises an error where ``arr`` or its type is private and the scope is
+    outside the module that defines the type.
+    """
+    owner = component.component_object
+    member = component.root.rsplit("%", 1)[1]
+    found = _find_declaration(
+        analysis,
+        owner.declaring_scope or scope,
+        _read_typename(owner.dtype) or _read_classname(owner.dtype),
+        member,
+    )
+    if (
+        found is None
+        or found.component is None
+        or found.schema.hides(found.component, scope)
+    ):
+        raise CompilationError(
+            "source component is private in its defining module: " + member
+        )
+
+
+def is_owned_array(binding: Binding) -> bool:
+    """Tell whether a binding is an **Owned array**, such as ``phi(l)%arr``."""
+    return bool(binding.owner_subscripts)
+
+
+def is_fixed_index(analysis: SourceEffects, scope: Scope, index: Base) -> bool:
+    """
+    Tell whether a subscript keeps its value until a statement assigns it.
+
+    An integer literal does, and so does a scalar such as ``l`` that is no
+    pointer, volatile, asynchronous or possibly absent. A TARGET counts too:
+    a caller whose statements may write through a pointer has to rule it out.
+    """
+    if kind_of(index) == "Int_Literal_Constant":
+        return True
+    if kind_of(index) != "Name":
+        return False
+
+    binding = analysis._find_binding(scope, index)
+    return (
+        binding is not None
+        and not binding.rank
+        and not binding.attributes & _UNCERTAIN
+    )
+
+
+def select_element(objects: Binding, element: Base) -> Binding:
+    """
+    Bind one element of an array of objects, or the target of a pointer.
+
+    The subscripts become part of its names. For ``phi(l)`` and the binding of
+    ``phi`` in the module ``levels``, the resource is ``levels::phi(l)``.
+    """
+    name = str(element).lower()
+    base = (
+        get_designator(element) if kind_of(element) == "Part_Ref" else element
+    )
+    return replace(
+        objects,
+        name=name,
+        root=objects.root + name[len(str(base)) :],
+        rank=0,
+        attributes=objects.attributes - {"pointer", "allocatable", "optional"},
+    )
+
+
+class ElementArray(NamedTuple):
+    """An allocatable array of numbers that an element of ``objects`` holds."""
+
+    objects: Binding
+
+    # The name of the component, in lower case.
+    member: str
+
+
+def find_element_array(
+    analysis: SourceEffects, scope: Scope, node: Base
+) -> ElementArray | None:
+    """
+    Find the array component that ``phi(l + 1)%arr(i, j)`` names, whatever
+    selects the element.
+
+    None for a reference of any other form or to a component of any other kind.
+    """
+    parts = list_reference_parts(node) if kind_of(node) == "Data_Ref" else []
+    if len(parts) != 2 or kind_of(parts[0]) != "Part_Ref":
+        return None
+
+    element, last = parts
+    objects = analysis._find_binding(scope, get_designator(element))
+    if objects is None or not objects.rank:
+        return None
+
+    member = str(
+        get_designator(last) if kind_of(last) == "Part_Ref" else last
+    ).lower()
+    declared = find_member(
+        analysis, objects.declaring_scope or scope, objects.dtype, member
+    )
+    if (
+        declared is None
+        or "allocatable" not in declared.flags
+        or not declared.rank
+        or _DERIVED.fullmatch(declared.dtype)
+    ):
+        return None
+    return ElementArray(objects, member)
+
+
+def _read_owned_array(
+    analysis: SourceEffects, scope: Scope, node: Base
+) -> ComponentAccess | None:
+    """
+    Read what ``phi(l)%arr(i, j)`` accesses, where ``arr`` is an **Owned
+    array**.
+
+    It is bound like the array of a scalar object, with its own rank and
+    bounds. The subscripts of ``phi`` are part of the binding's names and its
+    ``owner_subscripts``: consumers see to it that ``l`` stays as it is and
+    that ``phi`` has the element.
+
+    Returns None for a component of any other kind.
+    """
+    found = find_element_array(analysis, scope, node)
+    if found is None:
+        return None
+
+    objects, member = found
+    element, last = list_reference_parts(node)
+    defining = objects.declaring_scope or scope
+
+    # Only named statements free or change the arrays of a module's variable.
+    # A caller may free those of a dummy argument, and hand it over twice.
+    # A pointer may name those of a TARGET where host code reads them.
+    if objects.attributes & (_UNSTEADY | {"pointer", "target"}) or not any(
+        objects.declaring_scope is module
+        for module in analysis.modules.values()
+    ):
+        raise CompilationError(
+            "source component object association or lifetime is uncertain: "
+            + objects.root
+        )
+
+    # The elements of a CLASS table may hold more than their declared type says,
+    # and SELECT TYPE gives the table's name to an object without a lifetime of
+    # its own.
+    if _read_typename(objects.dtype) is None:
+        raise CompilationError(
+            "source component type is unavailable or ambiguous: "
+            + str(objects.dtype)
+        )
+
+    # A write to an array of the Entry may change a TARGET too.
+    subscripts = list_children(get_argument_list(element))
+    if (
+        len(subscripts) != objects.rank
+        or not all(is_fixed_index(analysis, scope, item) for item in subscripts)
+        or any(
+            "target" in index.attributes
+            for index, _ in find_references(analysis, scope, subscripts)
+        )
+    ):
+        raise CompilationError(
+            "an owned array needs an owner selected by plain scalars or "
+            "integer literals: " + str(node)
+        )
+
+    owner = select_element(objects, element)
+    binding, _ = bind_component(
+        analysis,
+        defining,
+        owner,
+        member,
+        node,
+        consumer_scope=scope,
+        allocated=True,
+    )
+    binding.name = f"{owner.name}%{member}"
+    binding.component_object = objects
+    binding.owner_subscripts = tuple(str(item).lower() for item in subscripts)
+
+    indices = (
+        tuple(list_children(get_argument_list(last)))
+        if kind_of(last) == "Part_Ref"
+        else ()
+    )
+    if indices and len(indices) != binding.rank:
+        raise CompilationError(
+            "source component subscript rank differs from its declaration"
+        )
+
+    return ComponentAccess(
+        binding, replace(objects, rank=0), node, (member,), indices
+    )
+
+
 def _read_element_field(
     analysis: SourceEffects, scope: Scope, node: Base
 ) -> ComponentAccess:
@@ -1024,8 +1326,8 @@ def _read_component_access(
     if analysis._native_metadata and parts and kind_of(parts[0]) == "Part_Ref":
         return _read_native_element(analysis, scope, node)
 
-    # An **Element field**, or the **List** of a table element, is bound as one
-    # array.
+    # An **Element field**, the **List** of a table element or an **Owned
+    # array** is bound as one array.
     if (
         len(parts) in {2, 3}
         and all(kind_of(part) == "Part_Ref" for part in parts[:-1])
@@ -1045,6 +1347,12 @@ def _read_component_access(
                 return ComponentAccess(
                     whole, whole, node, (str(parts[1]).lower(),)
                 )
+
+        if len(parts) == 2:
+            owned = _read_owned_array(analysis, scope, node)
+            if owned is not None:
+                return owned
+
         return _read_element_field(analysis, scope, node)
 
     if len(parts) < 2 or kind_of(parts[0]) != "Name":

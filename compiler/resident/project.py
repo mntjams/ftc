@@ -101,6 +101,7 @@ from compiler.scopes.resident_records import (
     ListChoiceReason,
 )
 from compiler.scopes.resident_splice import (
+    binds_owned_arrays,
     collect_bound_fields,
     collect_bound_resources,
     may_be_kept,
@@ -422,9 +423,10 @@ class HostAudit:
         self.fields = collect_bound_fields(packages)
 
         # A component whose owner the caller cannot name may still be
-        # kept through a Dummy argument or a pointer.
+        # kept through a Dummy argument, a pointer or an index.
         # Direct field bindings are already checked against "inside".
-        self.indirect_allocation = any(
+        self.binds_owned_arrays = binds_owned_arrays(packages)
+        self.indirect_allocation = self.binds_owned_arrays or any(
             resource["rank"]
             and (
                 (
@@ -649,6 +651,16 @@ class HostAudit:
                 and item["resource"] in self.gathered_tables
             )
         }
+        # An array that only selects elements for their arrays is not used
+        # itself.
+        # Those have items of their own, or cannot be named.
+        if self.binds_owned_arrays:
+            items = {
+                root: item
+                for root, item in items.items()
+                if not item.get("selected_from")
+            }
+
         # A BLOCK bound may read an array that first becomes visible
         # inside the BLOCK.
         # Its Host access must precede the BLOCK.
