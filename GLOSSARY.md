@@ -158,9 +158,13 @@ _Avoid_: compiler type
 
 **Element field**:
 A component of the elements of an array of derived type, taken as one array, such as `points%dist` for the `dist` of
-each `points(i)`. On the GPU, an **Entry** has an array of derived type only as its element fields, each an array
-of its own.
+each `points(i)`. On the GPU, an **Entry** has an array of derived type only as its element fields and **Owned
+arrays**, each an array of its own.
 _Avoid_: component array (an array component of one object, such as `flow%u`)
+
+**Owned array**:
+An allocatable array of numbers that one element of an array of derived type holds, such as `phi(l)%arr`. The
+**Element field** `phi%n` spans all elements. Each element has an owned array of its own, with its own bounds.
 
 **List**:
 An allocatable or pointer array component of derived type that an element of a **Table** holds, such as `points(i)%ip`

@@ -220,7 +220,39 @@ The first occurrence at a site writes a diagnostic to standard error.
   the index is invariant and the array has no other use. Allocatable, pointer and optional arrays are excluded.
 - **Array components.** `current%energy(k)` can bind a fixed or allocatable numeric array of a scalar object,
   including through a polymorphic dummy whose declared type has the component.
-  This path excludes pointers and objects that are array elements.
+  This path excludes pointers.
+- **[Owned arrays](../GLOSSARY.md#fortran-source).** `phi(l)%arr(i,j)` can bind the allocatable numeric array of
+  element `l`, also through `associate (a => phi(l)%arr)`.
+  - `phi` must be a module variable of a `TYPE`, not a `CLASS`, without `TARGET`, `POINTER`, `VOLATILE` or
+    `ASYNCHRONOUS`. A caller could free the elements of a Dummy argument, and host code could read those of a
+    `TARGET` through a pointer that FTC does not follow.
+  - The sources must not hand on the allocation of any component named `arr`, or of `phi`: not as `FROM` of
+    `MOVE_ALLOC`, nor to an `ALLOCATABLE` Dummy argument without `INTENT(IN)`.
+  - Each index of `phi` must be an integer literal or a plain scalar without `TARGET` that the Nest leaves unchanged.
+    If a host loop changes `l`, its inner Nests can launch once per element.
+  - A Nest that uses this component of two elements, such as `phi(l)%arr` and `phi(m)%arr`, stays on the host.
+    FTC does not compare the indices, and both can be one array.
+  - The Nest stays on the host if Fortran could free another of its arrays unnoticed. Module and saved arrays are
+    fine unless the sources hand on their allocation as described above, or free them with the object that holds them
+    by passing one of its type to an `INTENT(OUT)` Dummy argument. Pointers are not. An
+    [automatic array that FTC converts](#scratch-storage) is saved. Any other local array needs a `DEALLOCATE` that
+    always follows its `ALLOCATE` in the same statement sequence, in a Selected or Followed routine without `RETURN`
+    or labels. For a Dummy argument, this applies to the arrays of all its callers. An expression such as `a + 1` or
+    a call that FTC cannot follow, such as one through a procedure pointer, keeps the Nest on the host.
+  - No variable, Helper or kind of your own that the Nest uses may have a name that the generated call needs, such as
+    `resident`, `c_int` or `fort_resident`. Kinds that come from `ISO_C_BINDING` are fine. Nor may the Routine see a
+    variable named like an intrinsic function that the call uses, such as `size` or `ubound`.
+  - A Nest that writes a `TARGET` array must not use any other `TARGET` variable, unless it binds it as an array too.
+  - If later code reads a `DO` variable, the bounds that decide its final value may use only integer literals,
+    plain scalar variables, their arithmetic, `MIN`, `MAX`, and `LBOUND`, `UBOUND` or `SIZE` of a whole array that
+    the Nest does not write. The value of a component or an array element could be newer on the device.
+  - The original loops run where `phi` is not allocated or has no element `l`, and where the Nest writes an
+    unallocated `phi(l)%arr`.
+  - `call restrict(phi(l)%arr, phi(l+1)%arr)` and `call restrict(phi(l), phi(l+1))` keep the epoch open, also in a
+    loop over `l`, but can bring all values back to the host first. A call that may change a level ends the epoch if
+    an Entry behind it binds an Element field of `phi`.
+  - Host code that reads a level again after an Entry in the same loop or condition changed one can end the epoch, as
+    [Host access](residency.md#host-access) describes. For this, all elements of `phi` count as one.
 
 ### Element fields and Lists
 
