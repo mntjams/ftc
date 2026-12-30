@@ -203,6 +203,41 @@ class TableField(TypedDict):
     exists: str
 
 
+# Storage that a call hands on: its name (see ``resident_storage``), the Routine
+# and the Dummy argument that gets it.
+type Pass = tuple[str, str, str]
+
+
+class LaterUses(TypedDict):
+    """
+    What the parts of host code do that may run after an Entry which the code
+    launches.
+    """
+
+    # The storage that they use themselves, and the Routines that they call.
+    uses: list[str]
+    calls: list[str]
+
+
+class LoopCalls(TypedDict):
+    """The calls in a loop, and what they hand on."""
+
+    calls: list[str]
+    passes: list[Pass]
+
+
+class RoutineStorage(TypedDict):
+    """What a Routine does with storage, for whoever calls it."""
+
+    arguments: list[str]
+    calls: list[str]
+    passes: list[Pass]
+
+    # For a Routine without Host access: what its statements use themselves.
+    uses: NotRequired[list[str]]
+    after_launch: NotRequired[LaterUses]
+
+
 class HostUses(TypedDict):
     """
     The arrays host code touches, its calls, and what the routines it calls may
@@ -215,6 +250,15 @@ class HostUses(TypedDict):
     through: NotRequired[list[TableField]]
     inside: NotRequired[list[str]]
     indirect_allocation: NotRequired[bool]
+
+    # For code with calls: the storage that it uses itself and what it hands
+    # on.
+    uses: NotRequired[list[str]]
+    passes: NotRequired[list[Pass]]
+    after_launch: NotRequired[LaterUses]
+
+    # For a DO WHILE, which reads its condition again after each iteration.
+    loop: NotRequired[LoopCalls]
     opaque: NotRequired[bool]
     reentrant: NotRequired[bool]
 

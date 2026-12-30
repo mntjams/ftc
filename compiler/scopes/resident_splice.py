@@ -28,6 +28,7 @@ from compiler.resident.editing import read_code, separate_statements
 from compiler.scopes.resident_records import list_field_names
 from compiler.scopes.resident_syntax import (
     CONSTRUCT_HEADERS,
+    DO_STATEMENT,
     GENERATED,
     HOST_C_IMPORTS,
     HOST_RUNTIME_IMPORT,
@@ -116,7 +117,7 @@ _ACCESSES = ("read", "write", "release")
 
 # The kinds of host statements that open a construct: their access goes before
 # it.
-_OPENING = frozenset({"group", *CONSTRUCT_HEADERS})
+_OPENING = frozenset({"group", DO_STATEMENT, *CONSTRUCT_HEADERS})
 
 # The file that says which sources were written in place of which.
 EDITS_FILE = "source-edits.json"

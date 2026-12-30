@@ -91,13 +91,23 @@ from compiler.scopes.resident_records import (
     make_rejection,
     mark_as_alternative,
 )
+from compiler.scopes.resident_storage import (
+    StorageUses,
+    collect_storage_uses,
+    list_nodes_after_launch,
+    may_launch,
+    overlaps,
+    write_storage_name,
+)
 from compiler.scopes.resident_syntax import (
     CONSTRUCT_HEADERS,
     DERIVED_TYPE,
     DO_CONSTRUCT,
+    DO_STATEMENT,
     EXISTS,
     OPAQUE,
     REENTRANT,
+    find_do_variable,
     make_module_alias,
     make_short_id,
     read_do_statement,
@@ -241,6 +251,15 @@ def group_entry_nests(
 
     if pending:
         yield mark(tuple(pending))
+
+
+def _repeats_condition(nodes: Sequence[Base]) -> bool:
+    """Tell whether host code is a DO statement that counts no variable."""
+    return (
+        len(nodes) == 1
+        and kind_of(nodes[0]) == DO_STATEMENT
+        and find_do_variable(nodes[0]) is None
+    )
 
 
 def make_host_statement_id(routine: str, text: str) -> str:
@@ -702,6 +721,9 @@ class _RoutineScan:
         ):
             found["indirect_allocation"] = True
 
+        if uses.calls or _repeats_condition(nodes):
+            self._add_storage(found, nodes)
+
         # A standalone CALL can launch an Entry and publish at the next
         # host statement.
         # An unsplit loop may read the result in the same span, before
@@ -740,6 +762,51 @@ class _RoutineScan:
         ):
             found["opaque"] = True
         return found
+
+    def _add_storage(self, found: HostCode, nodes: Sequence[Base]) -> None:
+        """
+        Say which storage host code uses and hands on, and what of it may be
+        used after a launch.
+        """
+
+        def collect(part: Sequence[Base]) -> StorageUses:
+            storage = collect_storage_uses(self.facts, self.routine, part)
+
+            # A namelist uses arrays that no reference names.
+            named = {*storage.uses, *(name for name, _, _ in storage.passes)}
+            uses = self._collect_array_uses(part)
+            arrays = map(write_storage_name, uses.arrays)
+            return storage._replace(
+                uses=storage.uses
+                | {array for array in arrays if not overlaps(array, named)}
+            )
+
+        def list_calls(part: Sequence[Base]) -> set[str]:
+            return self._collect_array_uses(part).calls
+
+        uses, passes = collect(nodes)
+        found["uses"], found["passes"] = sorted(uses), sorted(passes)
+        if _repeats_condition(nodes):
+            # Host code in the loop has records of its own.
+            loop = (get_parent(nodes[0]),)
+            found["loop"] = {
+                "calls": sorted(list_calls(loop)),
+                "passes": sorted(collect(loop).passes),
+            }
+
+        def launches(node: Base) -> bool:
+            """Follow Routines without Host access, which may launch too."""
+            calls = compute_closure(
+                sorted(list_calls((node,))), self._list_host_calls
+            )
+            return may_launch(calls, self.launching)
+
+        later = list_nodes_after_launch(nodes, launches)
+        if later:
+            found["after_launch"] = {
+                "uses": sorted(collect(later).uses),
+                "calls": sorted(list_calls(later)),
+            }
 
     def describe_host_code(
         self, nodes: Sequence[Base]

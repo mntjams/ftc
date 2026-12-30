@@ -178,6 +178,15 @@ HOST_C_IMPORTS = ("c_loc", "c_size_t")
 HOST_RUNTIME_IMPORT = "resident"
 HOST_IMPORTS = frozenset((*HOST_C_IMPORTS, HOST_RUNTIME_IMPORT))
 
+
+def is_hidden_in_block(name: str) -> bool:
+    """
+    Tell whether the block of a **Host access** hides a name of the routine,
+    such as ``resident`` or ``fort_level``.
+    """
+    return name.lower() in HOST_IMPORTS or name.lower().startswith(GENERATED)
+
+
 # The most characters a Fortran name may have.
 NAME_LENGTH = 63
 

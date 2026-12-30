@@ -13,7 +13,14 @@ build compiles for each original source and which entry directories to add;
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from collections.abc import (
+    Callable,
+    Collection,
+    Iterable,
+    Iterator,
+    Mapping,
+    Sequence,
+)
 from concurrent.futures import ProcessPoolExecutor
 from contextlib import nullcontext
 from dataclasses import dataclass, field, replace
@@ -30,6 +37,7 @@ from compiler.resident.array_statements import (
 )
 from compiler.resident.associations import expand_associations
 from compiler.resident.cache_forms import forward_scratch_arrays, join_strips
+from compiler.resident.call_effects import CallEffects
 from compiler.resident.change_summaries import (
     ChangeSummaries,
     summarize_changes,
@@ -100,9 +108,12 @@ from compiler.scopes.resident_splice import (
     splice_resident_entries,
 )
 from compiler.scopes.resident_syntax import (
+    DERIVED_TYPE,
     OPAQUE,
     UNRESOLVED,
     is_dummy_resource,
+    is_hidden_in_block,
+    read_resource_owner,
 )
 
 type _Edit = Callable[[dict[Path, str]], Mapping[Path, str]]
@@ -356,6 +367,19 @@ def _collect_launching(
     )
 
 
+def _list_host_code(
+    extracted: Mapping[str, Any], packages: Iterable[Mapping[str, Any]]
+) -> Iterator[Mapping[str, Any]]:
+    """
+    List the statements that the host runs, and the nests that stay there, as
+    far as it is known how they touch arrays.
+    """
+    yield from extracted.get("host_statements", ())
+    for package in packages:
+        yield from package.get("host_statements", ())
+        yield from (nest for nest in package["rejected"] if "arrays" in nest)
+
+
 class HostAudit:
     """
     The judgment on the host code of the routines that see to their own arrays.
@@ -435,12 +459,21 @@ class HostAudit:
         # stay on the device when the call returns, kept under the name the
         # callee gives it: whether the domain holds it is asked where host code
         # names it.
-        self.bound = self.bound | {
+        self.bound_whole = self.bound | {
             item["resource"]
-            for statement in extracted.get("host_statements", ())
-            if any(self.reaches(call) for call in statement["calls"])
-            for item in statement["arrays"]
+            for code in _list_host_code(extracted, packages)
+            if any(self.reaches(call) for call in code["calls"])
+            for item in code["arrays"]
             if item.get("handed")
+        }
+
+        # The same holds for one of which an entry behind the call gets a part.
+        # The block of a Host access could not name ``resident``.
+        self.effects = CallEffects(extracted.get("storage", {}), packages)
+        self.bound = self.bound_whole | {
+            name
+            for name in self.effects.list_kept()
+            if not is_hidden_in_block(read_resource_owner(name))
         }
 
     def _is_theirs(self, item: Mapping[str, Any], calls: Sequence[str]) -> bool:
@@ -541,6 +574,63 @@ class HostAudit:
                 )
         return found, opaque
 
+    def _is_only_given(
+        self, code: Mapping[str, Any], item: Mapping[str, Any]
+    ) -> bool:
+        """
+        Check whether all that happens to an array is that routines get parts
+        of it, here and wherever its values may stay on the device.
+
+        An Entry binds such a part, as in ``call fill(work(1), n)``, or gives
+        the values back first. A Routine without Host access must not use it.
+        """
+        receivers = self.effects.list_receivers(code, item["resource"])
+        return (
+            bool(receivers)
+            and not item.get("on_entry")
+            and not may_hold_kept(item, self.bound_whole)
+            and all(
+                routine in self.asking
+                or not self.effects.uses_dummy(routine, dummy)
+                for routine, dummy in receivers
+            )
+        )
+
+    def _may_meet_entry(
+        self, code: Mapping[str, Any], item: Mapping[str, Any]
+    ) -> bool:
+        """
+        Check whether an entry that host code launches may keep an array that
+        the code writes.
+
+        Of the arrays that calls only get in part, it is known which entries get
+        them.
+        """
+        return (
+            item.get("gathered", False)
+            or may_hold_kept(item, self.bound_whole)
+            or self.effects.binds(item["resource"], code)
+        )
+
+    def _hands_on_objects(
+        self, code: Mapping[str, Any], item: Mapping[str, Any]
+    ) -> bool:
+        """
+        Check whether host code only hands on objects of a table, to Routines
+        that ask for what they use of them.
+
+        They do not ask for a field that their entries bind for all elements of
+        the table.
+        """
+        receivers = self.effects.list_receivers(code, item["resource"])
+        return (
+            bool(receivers)
+            and DERIVED_TYPE.fullmatch(item["type"]) is not None
+            and item["resource"] not in self.gathered_tables
+            and all(routine in self.asking for routine, _ in receivers)
+            and not self.effects.binds_field_of(item["resource"], code)
+        )
+
     def find_need(self, code: Mapping[str, Any]) -> Need | None:
         """Find what a piece of host code needs; None where it needs nothing."""
         items = {
@@ -550,7 +640,10 @@ class HostAudit:
                 else {**item, "gathered": True}
             )
             for item in code["arrays"]
-            if may_hold_kept(item, self.bound)
+            if (
+                may_hold_kept(item, self.bound)
+                and not self._is_only_given(code, item)
+            )
             or (
                 item["access"] != "read"
                 and item["resource"] in self.gathered_tables
@@ -652,6 +745,7 @@ class HostAudit:
             # The known targets handle their own Host access when they run.
             return Need(arrays, PUBLISH, kept)
         rest = [item for item in kept if not self._is_theirs(item, calls)]
+        objects = [item for item in rest if self._hands_on_objects(code, item)]
         if (
             launches
             and arrays
@@ -660,12 +754,23 @@ class HostAudit:
                 or any(
                     item["access"] != "read" or item["resource"] in behind
                     for item in rest
+                    if item not in objects and self._may_meet_entry(code, item)
                 )
             )
         ):
             return Need(arrays, LEAVE, kept)
 
-        if opaque:
+        # A DO WHILE reads its condition again after the entries in its loop.
+        repeats = "loop" in code
+        condition = code.get("condition_uses")
+        if (launches or repeats) and self.effects.uses_after_change(
+            code,
+            in_branch=condition is not None
+            and self.find_need(condition) is None,
+        ):
+            return Need(arrays, LEAVE, kept)
+
+        if opaque or launches and objects:
             # What the code reaches is not all known, or cannot be named here:
             # every value comes back first.
             return Need(arrays, PUBLISH, kept)
@@ -680,7 +785,9 @@ class HostAudit:
 
         # A loop statement that reads an array while entries run in its loop
         # cannot be given it.
-        if code["kind"] == "Nonlabel_Do_Stmt":
+        if repeats and any(
+            may_hold_kept(item, self.bound_whole) for item in kept
+        ):
             return Need(arrays, LEAVE, kept)
 
         if launches:

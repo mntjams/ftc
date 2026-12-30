@@ -104,6 +104,8 @@ and invalidate the corresponding device values.
   Bounds and allocation inquiries do not read array values.
 - **Loops.** A loop around Entries can acquire arrays on each iteration. A host write followed by a device
   use can cost two transfers per iteration. Point loops and other wholly host loops acquire once for the loop.
+  If such a loop, or the condition of a `DO WHILE`, reads an array that an Entry in the loop changes, the epoch ends
+  before the loop. FTC does not notice this where the array is read through a pointer.
   Indexing a fixed stage table or selecting a whole field need not make a loop a point loop.
 
 ### Deallocation and finalization

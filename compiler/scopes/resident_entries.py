@@ -58,6 +58,7 @@ from compiler.scopes.resident_records import (
     list_field_names,
     make_rejection,
 )
+from compiler.scopes.resident_storage import describe_routines
 from compiler.scopes.resident_syntax import DO_CONSTRUCT, OPAQUE
 from compiler.scopes.resident_temporaries import _list_temporaries
 
@@ -540,6 +541,9 @@ def export_resident_entries(
         "followed": followed,
         "reaching": reaching,
         "callees": _list_callees_of(facts, asking),
+        "storage": describe_routines(
+            facts, {*asking, *host_routines}, asking, launching
+        ),
         "copies": copies,
         "forwarders": {
             name: {

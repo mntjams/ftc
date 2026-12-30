@@ -555,6 +555,16 @@ def find_member(
     )
 
 
+def is_parent_component(
+    analysis: SourceEffects, scope: Scope, dtype: str, member: str
+) -> bool:
+    """Tell whether a component is all that an object inherits: ``ext%base``."""
+    found = _find_declaration(
+        analysis, scope, _read_typename(dtype) or _read_classname(dtype), member
+    )
+    return found is not None and found.component is None
+
+
 def bind_component(
     analysis: SourceEffects,
     scope: Scope,
