@@ -13,7 +13,10 @@ program main
   c = 0
   do steps = 1, 4
     !$fort enter
-    call step(a, b, c)
+    call double_columns(b)
+    !$fort leave
+    !$fort enter
+    call add_rows(a, c)
     !$fort leave
   end do
   print '(3es24.16)', sum(a), sum(b), sum(c)

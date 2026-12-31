@@ -33,7 +33,9 @@ before the call whatever the array is. So it does before a call that hands a
 section.
 
 A value that no variable holds goes into a temporary of the call's own, since
-the domain would keep the address of a copy that ends with the call:
+the domain would keep the address of a copy that ends with the call. The stay
+goes on, since ELMM hands such values in its time loop, as in
+``call AddScalarAdvVector(..., scalar_probes%i, ...)``. The statement
 
     call divide(p, 2 * w)
 
