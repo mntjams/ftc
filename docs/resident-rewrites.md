@@ -43,10 +43,19 @@ See also [protected scalar arguments](residency.md#caller-owned-domains).
 
 `conditions` in an Entry report lists scalar tests for conditional independence, such as a halo copy
 whose sides coincide for a one-cell grid. Invariant expressions such as `mod(step, 2) + 1` can serve
-as parameters. A condition allowing only a single iteration of a Mapped loop is insufficient.
+as parameters. On a failed check the caller runs the original statements with Host access.
+
+FTC drops a condition that only small grids meet. It then maps fewer loops, uses an
+[OpenMP promise](#index-checks) for the promised loops alone or keeps the Nest on the host.
+
+- **A constant number of iterations.** A condition must not cap a Mapped loop at a constant, such as
+  `n <= 4` for `do i = 1, n` or `n <= 4*s` for `do i = 1, n, s`, unless the loop's own bounds already do.
+  So a condition on `n` can stay for `do i = 1, 2`.
+- **A single iteration.** A condition that leaves at most one is dropped even if the bounds are constant.
+
 Iterations are counted within one row: the counters of the loops around the Mapped loop stay fixed.
 For example, `n <= 2` leaves `do i = 1+mod(j+k,2), n, 2` at most one iteration in each row.
-On a failed check the caller runs the original statements with Host access.
+In `m /= 0 .or. n <= 3`, only the case `n <= 3` is dropped.
 
 ## Index checks
 
