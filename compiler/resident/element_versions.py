@@ -114,7 +114,7 @@ from typing import NamedTuple, NotRequired, TypedDict
 from fparser.two.Fortran2003 import Comment, Name
 from fparser.two.utils import Base, walk
 
-from compiler.frontend.arguments import map_actual_arguments
+from compiler.frontend.arguments import pair_arguments
 from compiler.frontend.resolver import read_imports
 from compiler.frontend.syntax import (
     find_parent_of_kind,
@@ -122,7 +122,6 @@ from compiler.frontend.syntax import (
     find_statement_of,
     get_assignment_target,
     get_header_binding,
-    get_literal_kind,
     get_parent,
     get_reference_name,
     get_result_name,
@@ -133,11 +132,12 @@ from compiler.frontend.syntax import (
     list_prefix_specs,
     walk_ancestors,
 )
+from compiler.ir.kinds import DEFAULT_KIND
 from compiler.resident.versions import (
     find_reason_against_version,
     write_version,
 )
-from compiler.source_analysis.associations import list_associate_names
+from compiler.source_analysis.associations import Scopes, list_associate_names
 from compiler.source_analysis.calls import find_reason_in_caller
 from compiler.source_analysis.editing import (
     OPENMP_ONLY_LINE,
@@ -170,6 +170,7 @@ from compiler.source_analysis.routines import (
     read_routine_name,
 )
 from compiler.source_analysis.syntax_queries import MANY_ASSIGNING
+from compiler.source_analysis.value_types import IntrinsicType, ValueTypes
 
 # The attributes that keep a dummy argument from standing for an element: the
 # version could not read the element where the routine reads the dummy.
@@ -349,64 +350,10 @@ class _Caller:
 
 def _fits_default_integer(index: Base, caller: _Caller) -> bool:
     """Recognize indices that INT can convert without narrowing."""
-    kind = kind_of(index)
-    if kind == "Name":
-        return _is_default_integer(str(index), caller.names)
-    if kind == "Int_Literal_Constant":
-        return get_literal_kind(index) is None
-    if kind == "Part_Ref":
-        name = get_reference_name(index)
-        declared = caller.names.find(name)
-        return (
-            declared is not None
-            and declared.bounds is not None
-            and normalize(declared.dtype) == "integer"
-        )
-    if kind == "Intrinsic_Function_Reference":
-        name = get_reference_name(index)
-        if caller.may_shadow(name):
-            return False
-
-        # An explicit KIND can be positional or a keyword, even when DIM
-        # is absent from an inquiry.
-        if name in {
-            "size",
-            "lbound",
-            "ubound",
-            "int",
-            "nint",
-            "floor",
-            "ceiling",
-        }:
-            dummies = (
-                ("array", "dim", "kind")
-                if name in {"size", "lbound", "ubound"}
-                else ("a", "kind")
-            )
-            arguments = map_actual_arguments(
-                dummies, list_actual_arguments(index)
-            )
-            return arguments is not None and "kind" not in arguments
-
-        return name in {"abs", "max", "min", "mod", "modulo", "sign"} and all(
-            _fits_default_integer(argument, caller)
-            for argument in list_actual_arguments(index)
-        )
-    if kind in {
-        "Parenthesis",
-        "Level_2_Unary_Expr",
-        "Level_2_Expr",
-        "Add_Operand",
-        "Mult_Operand",
-        "Array_Constructor",
-        "Ac_Value_List",
-    }:
-        return all(
-            _fits_default_integer(child, caller)
-            for child in list_children(index)
-            if isinstance(child, Base)
-        )
-    return False
+    types = ValueTypes(Scopes(caller.routine, caller.names))
+    return types.read_type(index).intrinsic == IntrinsicType(
+        "integer", DEFAULT_KIND
+    )
 
 
 class _Handing(NamedTuple):
@@ -974,7 +921,9 @@ def _list_handed_elements(
     Raises ``Unchanged`` where neither an index nor fields can be passed.
     """
     dummies = list_dummy_names(callee.node)
-    actuals = map_actual_arguments(dummies, list_actual_arguments(call))
+    actuals = pair_arguments(
+        dummies, list_actual_arguments(call)
+    ).find_matched()
     if actuals is None:
         return []
 

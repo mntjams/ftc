@@ -560,7 +560,7 @@ def export_resident_entries(
             item
             for name in selected_routines
             for item in _list_temporaries(
-                analysis, analysis.routines[name], exits.get(name, ())
+                facts, analysis.routines[name], exits.get(name, ())
             )
         ]
 

@@ -16,6 +16,7 @@ from typing import NamedTuple, NotRequired, TypedDict
 
 from fparser.two.utils import Base
 
+from compiler.frontend.dummies import Passing
 from compiler.frontend.kinds import KindScope, KindValue
 from compiler.frontend.resolver import (
     Declared,
@@ -111,6 +112,17 @@ class Binding:
     # The array whose element a scalar stands for while nests are exported (see
     # ``resident_values.replace_with_scalars``).
     element_of: Binding | None = field(default=None, repr=False, compare=False)
+
+    @property
+    def passing(self) -> Passing:
+        """How a call passes an argument to this **Dummy argument**."""
+        return Passing(
+            self.intent,
+            "value" in self.attributes,
+            "pointer" in self.attributes,
+            "allocatable" in self.attributes,
+            "optional" in self.attributes,
+        )
 
     def make_signature(self) -> BindingSignature:
         return BindingSignature(self.dtype, self.kind, self.rank)

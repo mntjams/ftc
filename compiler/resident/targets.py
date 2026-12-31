@@ -6,7 +6,7 @@ from typing import NamedTuple
 
 from fparser.two.utils import Base, walk
 
-from compiler.frontend.arguments import find_sole_actual, pair_actuals
+from compiler.frontend.arguments import find_sole_actual, pair_arguments
 from compiler.frontend.resolver import (
     Declared,
     Resolver,
@@ -64,12 +64,11 @@ from compiler.source_analysis.callees import (
     MissingBody,
     find_declared_interface,
     find_passed_dummy,
-    has_type_mismatch,
     list_calls,
     list_hidden_calls,
+    make_value_types,
     match_arguments,
     match_calls,
-    means_intrinsic,
     qualify_external,
     read_receiver_type_name,
     resolve_c_binding,
@@ -99,6 +98,11 @@ from compiler.source_analysis.routines import (
     read_header,
 )
 from compiler.source_analysis.source_types import ObjectType, SourceType
+from compiler.source_analysis.value_types import (
+    match_arguments_by_type,
+    means_intrinsic,
+    read_routine_types,
+)
 
 
 class TargetSource(NamedTuple):
@@ -754,7 +758,7 @@ class _Targets:
                 continue
             component = owner.derived.parent
             names = [component, *fields] if ancestor and component else fields
-            pairs = list(pair_actuals(names, actuals))
+            pairs = list(pair_arguments(names, actuals).actuals)
             if all(pair.dummy is not None for pair in pairs):
                 for value, name in pairs:
                     if name and (method := self.find_binding(key, name)):
@@ -966,14 +970,14 @@ class _Targets:
         arguments = match_arguments(call, signature.dummies, callee)
         if arguments is None or (
             overloaded
-            and has_type_mismatch(
+            and match_arguments_by_type(
                 arguments,
                 node,
-                scopes,
-                self.scopes[id(signature.scope)],
-                signature.dummies,
+                read_routine_types(self.scopes[id(signature.scope)]),
+                make_value_types(scopes, self.model.routines),
                 self.model.routines.types,
             )
+            is False
         ):
             return False
         self.forward(scopes, node, signature.scope, arguments)
@@ -1025,19 +1029,15 @@ class _Targets:
             > 1
         )
         if overloaded:
-            matches = [
-                match
-                for match in matches
-                if (candidate := self.model.scopes.get(match.callee.routine))
-                is None
-                or not has_type_mismatch(
+            taken = [
+                takes_arguments(
+                    match.callee.routine,
                     match.arguments,
                     node,
                     scopes,
-                    candidate.names,
-                    self.model.routines.dummy_names[match.callee.routine],
-                    self.model.routines.types,
+                    self.model.routines,
                 )
+                for match in matches
             ]
 
             # One specific routine of a generic interface can accept the
@@ -1045,15 +1045,9 @@ class _Targets:
             # Keep the remaining candidates if an exact match is unknown.
             matches = [
                 match
-                for match in matches
-                if takes_arguments(
-                    match.callee.routine,
-                    match.arguments,
-                    node,
-                    scopes,
-                    self.model.routines,
-                )
-            ] or matches
+                for match, takes in zip(matches, taken, strict=True)
+                if (takes if True in taken else takes is not False)
+            ]
         return _Candidates(matches, overloaded)
 
     def read_call(self, scopes: Scopes, node: Base, call: Call) -> None:

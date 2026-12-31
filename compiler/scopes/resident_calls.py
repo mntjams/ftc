@@ -16,11 +16,7 @@ from fparser.two.utils import Base
 
 from compiler.frontend.arguments import (
     MisplacedArgument,
-    match_actuals_to_dummies,
-)
-from compiler.frontend.call_bindings import (
-    has_separate_shape,
-    matches_generic_arguments,
+    pair_arguments,
 )
 from compiler.frontend.component_bindings import (
     find_member,
@@ -61,8 +57,11 @@ from compiler.source_analysis.callees import (
     list_calls,
     list_changed_dummies,
     list_hidden_calls,
+    match_calls,
     pair_call_arguments,
     resolve_name_at,
+    takes_arguments,
+    use_interface,
 )
 from compiler.source_analysis.calls import find_reason_in_caller
 from compiler.source_analysis.editing import OPENMP_ONLY_LINE
@@ -226,7 +225,7 @@ def _names_safe_callback(
     # the caller's array before the callee can ask for Host access.
     for argument in body.arguments:
         dummy = body.scope.bindings.get(argument)
-        if dummy is None or dummy.intent not in {"in", "inout"}:
+        if dummy is None or not dummy.passing.may_read():
             return False
 
     return (
@@ -275,9 +274,7 @@ def _is_scalar_input(
             callee is None
             or position >= len(callee.arguments)
             or may_change_actual(
-                facts,
-                callee,
-                callee.scope.bindings.get(callee.arguments[position]),
+                callee.scope.bindings.get(callee.arguments[position])
             )
         ):
             return False
@@ -304,10 +301,10 @@ def _passes_plain_arguments(
 
     dummies = list_dummy_names(interface)
     try:
-        paired = match_actuals_to_dummies(dummies, site.call.actuals)
+        paired = pair_arguments(dummies, site.call.actuals).require_matched()
     except MisplacedArgument:
         return False
-    changed = list_changed_dummies(interface, facts.get_call_model().modules)
+    changed = list_changed_dummies(interface)
     for dummy, value in paired.items():
         if kind_of(value) != "Name":
             return False
@@ -415,11 +412,7 @@ def calls_pure_scalar_function(
     result = get_result_name(require_header(target.scope.node))
     for item in (*target.arguments, result):
         binding = target.scope.bindings.get(item)
-        if (
-            binding is None
-            or binding.rank
-            or has_separate_shape(target.scope, item)
-        ):
+        if binding is None or binding.rank:
             return False
         if item == result and binding.dtype.startswith(("type", "class")):
             return False
@@ -438,43 +431,38 @@ def bind_actuals(
     actuals: Iterable[Base],
     target: Callee | None = None,
 ) -> Iterator[BoundActual]:
-    """Look up each actual argument's dummy binding, including unknown calls."""
+    """
+    Look up each actual argument's dummy binding, including unknown calls.
+
+    Where one argument is misplaced, no dummy is known.
+    """
     dummies = callee.arguments if callee is not None else ()
-    for value, name in pair_call_arguments(dummies, actuals, target):
+    pairing = pair_call_arguments(dummies, actuals, target)
+    for value, name in pairing.actuals:
         yield BoundActual(
             value,
             None
-            if callee is None or name is None
+            if callee is None or name is None or pairing.misplaced is not None
             else callee.scope.bindings.get(name),
         )
 
 
-def may_change_actual(
-    facts: ExportFacts, callee: Routine | None, dummy: Binding | None
-) -> bool:
+def may_change_actual(dummy: Binding | None) -> bool:
     """
     Tell whether a routine may change what a call gives a **Dummy argument**.
 
-    It may as ``callees.list_changed_dummies`` tells, and where the routine or
-    the dummy argument is not known.
+    It may as ``dummies.Passing`` tells, and where the dummy argument is
+    not known.
     """
-    if callee is None or dummy is None:
-        return True
-
-    node = callee.scope.node
-    return dummy.name in facts.answers(
-        "changed dummies",
-        (node,),
-        lambda: list_changed_dummies(node, facts.get_call_model().modules),
-    )
+    return dummy is None or dummy.passing.may_change()
 
 
 def list_writable_actuals(
-    facts: ExportFacts, callee: Routine | None, actuals: Iterable[Base]
+    callee: Routine | None, actuals: Iterable[Base]
 ) -> Iterator[Base]:
     """Yield actual arguments the callee may change, including unknown calls."""
     for actual in bind_actuals(callee, actuals):
-        if may_change_actual(facts, callee, actual.dummy):
+        if may_change_actual(actual.dummy):
             yield actual.value
 
 
@@ -569,7 +557,7 @@ def _collect_given(facts: ExportFacts) -> dict[DummyRoutine, Callees]:
                 dummies = model.routines.dummy_names[target.routine]
                 for value, dummy in pair_call_arguments(
                     dummies, site.call.actuals, target
-                ):
+                ).actuals:
                     if dummy is None or kind_of(value) != "Name":
                         continue
                     given = resolve_name_at(
@@ -687,7 +675,14 @@ def _resolve_site_arguments(
         ):
             # Every dummy that forwards to this one is complete as well, and
             # its targets are among these.
-            found = given[key]._replace(dummies=(), unresolved=None)
+            # The call's keywords are those of the interface that it declares.
+            interface = _find_callback_interface_node(facts, routine, site)
+            assert interface is not None
+            found = use_interface(
+                given[key]._replace(dummies=(), unresolved=None),
+                list_dummy_names(interface),
+                facts.get_call_model().routines,
+            )
         else:
             found = join_callees(
                 [
@@ -704,15 +699,18 @@ def _resolve_site_arguments(
         and call.receiver is None
         and len(found.routines) > 1
     ):
-        scope = find_source_scope(facts.analysis, site.node, routine.scope)
+        model = facts.get_call_model()
         matches = tuple(
-            target
-            for target in found.routines
-            if (callee := find_routine(facts.analysis, target.routine)) is None
-            or target.interface_dummies is not None
-            or matches_generic_arguments(
-                facts.analysis, scope, callee, call.actuals
+            match.callee
+            for match in match_calls(call, model.routines)
+            if takes_arguments(
+                match.callee.routine,
+                match.arguments,
+                site.node,
+                model.scopes[routine.qualified],
+                model.routines,
             )
+            is not False
         )
         if matches:
             found = found._replace(routines=matches)
@@ -750,6 +748,29 @@ def list_call_sites(
     elif sites:
         nodes = {id(node) for node in walk_nodes(part)}
         yield from (site for site in sites if id(site.node) in nodes)
+
+
+def find_called_routine(
+    facts: ExportFacts, routine: Routine, call: Base
+) -> Routine | None:
+    """
+    Find the one routine that a CALL statement of ``routine`` runs.
+
+    None where it may run several or one that the sources do not show.
+    """
+    found = [
+        site.call.callees
+        for site in list_call_sites(facts, routine, call)
+        if site.node is call
+    ]
+    if (
+        len(found) != 1
+        or found[0].reason is not None
+        or found[0].outside
+        or len(found[0].routines) != 1
+    ):
+        return None
+    return find_routine(facts.analysis, found[0].routines[0].routine)
 
 
 def list_sites(facts: ExportFacts, name: str) -> Iterable[CallSite]:

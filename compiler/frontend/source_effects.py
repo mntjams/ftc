@@ -67,6 +67,7 @@ from compiler.frontend.syntax import (
     list_written_in,
     read_attribute_statements,
     read_entity_name,
+    read_intent,
     require_header,
     require_part,
 )
@@ -901,11 +902,7 @@ class SourceEffects:
         flags = frozenset(str(a).split("(")[0].lower() for a in attrs)
         dimension = find_dimension(attrs)
         intent = next(
-            (
-                str(a.items[1]).lower()
-                for a in attrs
-                if kind_of(a) == "Intent_Attr_Spec"
-            ),
+            (read_intent(a) for a in attrs if kind_of(a) == "Intent_Attr_Spec"),
             None,
         )
         for entity in entities.items:

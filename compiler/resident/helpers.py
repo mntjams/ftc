@@ -107,11 +107,11 @@ from typing import Literal, NamedTuple, NotRequired, TypedDict
 from fparser.two import Fortran2003
 from fparser.two.utils import Base, walk
 
-from compiler.frontend.arguments import map_actual_arguments
+from compiler.frontend.arguments import pair_arguments
+from compiler.frontend.dummies import read_passing
 from compiler.frontend.resolver import (
     Declared,
     Resolver,
-    list_specification_statements,
 )
 from compiler.frontend.syntax import (
     find_parent_begun_by,
@@ -196,7 +196,6 @@ from compiler.source_analysis.routines import (
     read_entity_name,
     read_header,
     read_line_span,
-    read_separate_attributes,
 )
 
 from .element_versions import (
@@ -383,7 +382,7 @@ def _copy(
     It is that for calls that leave out ``absent`` and give ``undecided``, which
     may be absent all the same: those dummies stay optional.
     """
-    decided = _list_optional_names(scope.node) - undecided
+    decided = _list_optional_dummies(scope.node) - undecided
 
     def prune(dummies: str) -> str:
         return ", ".join(
@@ -1668,21 +1667,11 @@ class _Reference(NamedTuple):
         return {**record, "version": version}
 
 
-def _list_optional_names(node: Base) -> set[str]:
-    """
-    List the names that a scope declares OPTIONAL, in their type declaration or
-    in a statement for the attribute alone.
-    """
+def _list_optional_dummies(node: Base) -> set[str]:
+    """List the OPTIONAL **Dummy arguments** of a routine."""
     return {
-        read_entity_name(entity)
-        for declaration in list_type_declarations(node)
-        if "OPTIONAL" in map(str.upper, declaration.attributes)
-        for entity in declaration.entities
-    }.union(
-        read_separate_attributes(
-            list_specification_statements(node), {"Optional_Stmt"}
-        )
-    )
+        name for name, given in read_passing(node).items() if given.is_optional
+    }
 
 
 class _Given(NamedTuple):
@@ -1801,7 +1790,7 @@ class _GivingCall(NamedTuple):
             may_be_unset=found.name in scope.allocatables | scope.pointers
             and not self._is_kept(found, lookup),
             is_optional=found.node is not None
-            and found.name in _list_optional_names(found.node),
+            and found.name in _list_optional_dummies(found.node),
         )
 
     def _is_kept(self, found: Declared, lookup: VisibleNames) -> bool:
@@ -1832,11 +1821,11 @@ def _read_optional_reference(
     dummy.
     """
     dummies = list_dummy_argument_names(read_header(callee.node))
-    optional = _list_optional_names(callee.node) & set(dummies)
+    optional = _list_optional_dummies(callee.node)
     if not optional:
         return None
 
-    given = map_actual_arguments(dummies, list_actual_arguments(call))
+    given = pair_arguments(dummies, list_actual_arguments(call)).find_matched()
     if given is None:
         return None
 

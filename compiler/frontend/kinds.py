@@ -13,7 +13,7 @@ from typing import NamedTuple
 
 from fparser.two.utils import Base
 
-from compiler.frontend.arguments import find_sole_actual, map_actual_arguments
+from compiler.frontend.arguments import find_sole_actual, pair_arguments
 from compiler.frontend.resolver import (
     UNKNOWN,
     Declared,
@@ -445,7 +445,9 @@ class ConstantEvaluator:
                 str(node).lower(), chain, location, active
             )
         if kind == "Int_Literal_Constant":
-            digits, _ = node.items
+            digits, selector = node.items
+            if selector is not None:
+                self.require_integer_kind(selector, chain, location, active)
             return int(digits)
         if kind == "Parenthesis":
             return self.evaluate(node.items[1], chain, location, active)
@@ -557,7 +559,9 @@ class ConstantEvaluator:
             return -1
 
         if name == "selected_real_kind":
-            actuals = map_actual_arguments(("p", "r"), list_children(arguments))
+            actuals = pair_arguments(
+                ("p", "r"), list_children(arguments)
+            ).find_matched()
             if not actuals:
                 return None
 

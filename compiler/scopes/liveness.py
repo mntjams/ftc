@@ -585,12 +585,13 @@ def _collect_reads_and_sets(
                     if kind_of(actual) == "Name"
                     else None
                 )
-                if binding.intent != "out" or kind_of(actual) != "Name":
+                intent = binding.passing
+                if intent.may_read() or kind_of(actual) != "Name":
                     # An element or a section that the call defines still reads
                     # its subscripts.
                     expose(_collect_reads(analysis, routine, actual), node)
 
-                if binding.intent in {"out", "inout"} and target:
+                if intent.is_stated() and intent.may_change() and target:
                     outputs.add(target.root)
             defined |= outputs
         elif kind == "If_Construct":

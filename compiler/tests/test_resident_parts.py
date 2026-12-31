@@ -194,6 +194,7 @@ def test_part_handed_on_is_one_plane_and_not_planes_array_of_indices_names(
     from fparser.two.utils import walk
 
     from compiler.frontend.source_effects import SourceEffects
+    from compiler.scopes.resident_facts import ExportFacts
     from compiler.scopes.resident_parts import is_whole_part
 
     source = tmp_path / "planes.f90"
@@ -218,10 +219,11 @@ def test_part_handed_on_is_one_plane_and_not_planes_array_of_indices_names(
             """)
     )
     analysis = SourceEffects([source])
+    facts = ExportFacts(analysis)
     routine = analysis.routines["planes::s"]
     binding = analysis._find_binding(routine.scope, "a")
     handed = [
-        is_whole_part(analysis, routine.scope, binding, walk(call, Part_Ref)[0])
+        is_whole_part(facts, routine, binding, walk(call, Part_Ref)[0])
         for call in walk(routine.execution, Call_Stmt)
     ]
 

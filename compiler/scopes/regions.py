@@ -1299,9 +1299,13 @@ def _collect_call_writes(
     """
     Record in ``effects`` what a call of a helper sets.
 
-    The call sets the actual argument of each dummy argument that is not
-    INTENT(IN). ``owner`` is the routine that holds the call. Raises an error
-    for a dummy argument without an INTENT.
+    The call sets the actual argument of each dummy argument that it may
+    change (see ``dummies.Passing``). ``owner`` is the routine that holds
+    the call.
+
+    Raises an error for a dummy argument with neither INTENT nor VALUE. The
+    numerical compiler takes a scalar one for INTENT(IN), which would not match
+    what the routine may do.
     """
     helper, actuals = resolve_helper_actuals(analysis, owner, call)
 
@@ -1309,12 +1313,12 @@ def _collect_call_writes(
     assert helper is not None
     for dummy, actual in zip(helper.arguments, actuals, strict=True):
         declared = helper.scope.bindings.get(dummy)
-        if declared is None or declared.intent not in {"in", "out", "inout"}:
+        if declared is None or not declared.passing.is_stated():
             raise CompilationError(
                 "inline numerical helper requires explicit formal intents"
             )
 
-        if declared.intent == "in":
+        if not declared.passing.may_change():
             continue
 
         name = actual.items[0] if kind_of(actual) == "Part_Ref" else actual

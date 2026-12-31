@@ -1670,14 +1670,28 @@ def test_array_expression_selects_defined_assignment(
         "sum(matrix, .not. logical(.false.))",
         "maxloc(idx, sum([1]))",
         "maxloc(reshape(idx, [2]), dim=1)",
-        "sum(reshape(idx, [2, idx(1:0)]), dim=1) - 1",
-        "sum(reshape(idx, [2, sum(reshape(idx, [2, 0]), dim=1)]), dim=1) - 1",
         "sum(reshape(idx, [1,2]), reshape(idx, [1,2]) > 0) - 1",
         "minloc(idx, 1)",
         "findloc(idx, 1, 1)",
     ],
 )
 def test_scalar_subscript_keeps_intrinsic_assignment(tmp_path, index):
+    statement = f"obj = values({index})"
+    host = prepare_array_assignment(tmp_path, statement)
+    caller, _ = split_add_to(host)
+    check_access_before(caller, statement, "obj%c", release)
+
+
+@pytest.mark.parametrize(
+    "index",
+    [
+        "sum(reshape(idx, [2, idx(1:0)]), dim=1) - 1",
+        "sum(reshape(idx, [2, sum(reshape(idx, [2, 0]), dim=1)]), dim=1) - 1",
+    ],
+)
+def test_subscript_of_unknown_rank_may_select_defined_assignment(
+    tmp_path, index
+):
     statement = f"obj = values({index})"
     host = prepare_array_assignment(tmp_path, statement)
     caller, _ = split_add_to(host)
@@ -1707,7 +1721,7 @@ def test_declared_intrinsic_bound_selects_scalar(tmp_path, index):
         tmp_path, statement, declare_intrinsics=True
     )
     caller = host.split("subroutineassign()")[1].split("endsubroutine")[0]
-    check_access_before(caller, statement, "obj%c", take)
+    check_access_before(caller, statement, "obj%c", release)
 
 
 class PointerRead(NamedTuple):

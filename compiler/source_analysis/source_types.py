@@ -217,14 +217,66 @@ class SourceTypes:
             definition, lookup
         )
 
-    def may_extend(self, definition: Base, parent: Base) -> bool:
-        """Keep a CLASS candidate if the actual type has an unknown ancestor."""
-        found = self._types.get(id(definition))
+    def get_type(self, definition: Base) -> SourceType | None:
+        """Get the type that a definition defines, if these hold it."""
+        return self._types.get(id(definition))
+
+    def has_ancestor(self, definition: Base, ancestor: int) -> bool | None:
+        """
+        Tell whether a type is another one or extends it, at any depth.
+
+        ``ancestor`` is the identity of the other one's definition.
+        Returns None where the type has an unknown ancestor.
+        """
+        found = self.get_type(definition)
         if found is None:
+            return None
+        if any(
+            id(each.derived.definition) == ancestor
+            for each in found.list_chain()
+        ):
             return True
-        return found.extends_unknown() or any(
-            each.derived.definition is parent for each in found.list_chain()
-        )
+        return None if found.extends_unknown() else False
+
+    def may_assign_parts(
+        self, definition: Base, assigning: Collection[int]
+    ) -> bool:
+        """
+        Tell whether intrinsic assignment of an object may call the defined
+        assignment of its parent or of a component, at any depth.
+
+        ``assigning`` are the identities of the definitions with a binding for
+        assignment.
+        """
+        if not assigning:
+            return False
+
+        whole = self.get_type(definition)
+        if whole is None:
+            return True
+
+        pending = whole.list_chain()
+        seen: set[SourceType] = set()
+        while pending:
+            current = pending.pop()
+            if current in seen:
+                continue
+            seen.add(current)
+            if current is not whole and (
+                id(current.derived.definition) in assigning
+            ):
+                return True
+            for declared in current.derived.components.values():
+                if (
+                    DERIVED_TYPE.fullmatch(normalize(declared.dtype)) is None
+                    or "pointer" in declared.attributes
+                ):
+                    continue
+                part = self.read_object_type(declared.dtype, current.lookup)
+                if part is None:
+                    return True
+                pending += part.type.list_chain()
+        return False
 
     def read_object_type(
         self, type_spec: str, lookup: VisibleNames

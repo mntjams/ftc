@@ -20,8 +20,7 @@ from fparser.two.Fortran2003 import (
 )
 from fparser.two.utils import Base, walk
 
-from compiler.frontend.call_bindings import resolve_original_call
-from compiler.frontend.source_effects import Routine, SourceEffects
+from compiler.frontend.source_effects import Routine
 from compiler.frontend.syntax import (
     find_index_of,
     get_keyword,
@@ -30,8 +29,8 @@ from compiler.frontend.syntax import (
     list_actual_arguments,
     list_children,
 )
-from compiler.ir import CompilationError
-from compiler.scopes.resident_calls import bind_actuals
+from compiler.scopes.resident_calls import bind_actuals, find_called_routine
+from compiler.scopes.resident_facts import ExportFacts
 from compiler.scopes.resident_records import Temporary
 from compiler.source_analysis.reach import compute_closure
 from compiler.source_analysis.segments import read_statement_span
@@ -135,7 +134,7 @@ def _are_paired(
 
 
 def _list_temporaries(
-    analysis: SourceEffects,
+    facts: ExportFacts,
     routine: Routine,
     exits: Collection[int] = (),
 ) -> list[Temporary]:
@@ -247,9 +246,8 @@ def _list_temporaries(
                 id(item) for item in list_children(reference.items[1])[:1]
             )
     for call in walk(execution, Call_Stmt):
-        try:
-            callee = resolve_original_call(analysis, routine.scope, call)
-        except CompilationError:
+        callee = find_called_routine(facts, routine, call)
+        if callee is None:
             continue
 
         # Only an ordinary positional argument permits lent storage.

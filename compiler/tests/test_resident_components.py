@@ -240,7 +240,10 @@ def prepare_solver_init(tmp_path, source, entries=1):
     return read_routine_text(text, "init")
 
 
-@pytest.mark.parametrize("type_spec", ["integer", "integer(kind=4)"])
+@pytest.mark.parametrize(
+    "type_spec",
+    ["integer", "integer(kind=4)", "integer(c_int)", "integer(c_int32_t)"],
+)
 def test_host_reads_component_written_through_dummy_argument(
     tmp_path, type_spec
 ):
@@ -257,7 +260,7 @@ def test_host_reads_component_written_through_dummy_argument(
 
 @pytest.mark.parametrize(
     "type_spec",
-    ["integer(c_int)", "integer(c_int32_t)", "integer(kind(c_int))"],
+    ["integer(kind(c_int))", "integer(max(4, c_int))"],
 )
 def test_unknown_component_kind_ends_stay_before_entry(tmp_path, type_spec):
     solver = write_solver(type_spec)
@@ -291,10 +294,10 @@ def test_host_changes_component_before_entry_reads_dummy_argument(
 
 
 @pytest.mark.parametrize(
-    "type_spec", ["integer(c_int32_t)", "integer(kind(c_int))"]
+    "type_spec", ["integer(c_int32_t)", "integer(max(4, c_int))"]
 )
 def test_unknown_dummy_kind_keeps_loop_on_host(tmp_path, type_spec):
-    solver = write_solver(type_spec, dummy="integer(c_int)")
+    solver = write_solver(type_spec, dummy="integer(kind(c_int))")
 
     routine = prepare_solver_init(tmp_path, solver, entries=0)
 
@@ -326,7 +329,7 @@ def write_reentering_solver(type_spec, *, indirect=False):
 def test_untracked_component_stays_on_host_when_callee_opens_stay(
     tmp_path, indirect
 ):
-    solver = write_reentering_solver("integer(c_int)", indirect=indirect)
+    solver = write_reentering_solver("integer(kind(c_int))", indirect=indirect)
 
     prepare_solver_init(tmp_path, solver, entries=0)
 
@@ -356,13 +359,13 @@ def write_activating_solver(type_spec, call):
 def test_entry_stays_on_host_when_function_can_reopen_stay_before_call(
     tmp_path, call
 ):
-    solver = write_activating_solver("integer(c_int)", call)
+    solver = write_activating_solver("integer(kind(c_int))", call)
 
     prepare_solver_init(tmp_path, solver, entries=0)
 
 
 def test_opening_stay_in_untracked_call_preserves_unrelated_entry(tmp_path):
-    solver = write_reentering_solver("integer(c_int)")
+    solver = write_reentering_solver("integer(kind(c_int))")
     other = write_solver("integer").replace("fft_dp", "tracked")
 
     prepared, text = prepare_sources(
@@ -378,7 +381,7 @@ def test_opening_stay_in_untracked_call_preserves_unrelated_entry(tmp_path):
     assert "untracked component" in rejected["reason"]
 
 
-def write_forwarding_solver(type_spec="integer(c_int)"):
+def write_forwarding_solver(type_spec="integer(kind(c_int))"):
     """Pass the array through an assumed-shape Dummy argument."""
     forward = dedent("""\
         subroutine forward(a)
@@ -393,7 +396,9 @@ def write_forwarding_solver(type_spec="integer(c_int)"):
     )
 
 
-def write_shaped_solver(shape, type_spec="integer(c_int)", *, implicit=False):
+def write_shaped_solver(
+    shape, type_spec="integer(kind(c_int))", *, implicit=False
+):
     """Give the Dummy argument its shape in a separate statement."""
     typing = "implicit integer(a)" if implicit else "integer :: a"
     declaration = dedent(f"""\
@@ -404,7 +409,7 @@ def write_shaped_solver(shape, type_spec="integer(c_int)", *, implicit=False):
     )
 
 
-def write_polymorphic_solver(type_spec="integer(c_int)"):
+def write_polymorphic_solver(type_spec="integer(kind(c_int))"):
     """Forward an unlimited polymorphic array after SELECT TYPE."""
     forward = dedent("""\
         select type(x => a)
@@ -494,7 +499,7 @@ def write_pure_reader_solver():
         end function
         """)
     return (
-        write_solver("integer(c_int)")
+        write_solver("integer(kind(c_int))")
         .replace("  subroutine init", readers + "  subroutine init")
         .replace("v = sum(d%bcs(1:2))", "v = read_component(read_values, d)")
     )
@@ -540,7 +545,7 @@ def write_callback_solver(*, hidden=False):
         !$fort enter
         v = read_values(twice, d%bcs)""")
     return (
-        write_solver("integer(c_int)")
+        write_solver("integer(kind(c_int))")
         .replace("  subroutine init", functions + "  subroutine init")
         .replace("call write_values(d%bcs)", call)
     )
@@ -594,7 +599,7 @@ def write_section_solver():
         associate (part => d%bcs(1:4))
           call write_values(part)
         end associate""")
-    return write_solver("integer(c_int)").replace(
+    return write_solver("integer(kind(c_int))").replace(
         "call write_values(d%bcs)", alias
     )
 
@@ -607,7 +612,7 @@ def write_solver_with_second_type():
         end type
         type(known) :: other
         """)
-    return write_solver("integer(c_int)").replace(
+    return write_solver("integer(kind(c_int))").replace(
         "contains", known + "contains"
     )
 
@@ -635,7 +640,7 @@ def write_block_solver(*, imported=False):
             module extra
               use iso_c_binding, only: c_int
               type data
-                integer(c_int) :: bcs(6)
+                integer(kind(c_int)) :: bcs(6)
               end type
               type(data) :: obj
             end module
@@ -686,7 +691,8 @@ def write_indirect_solver(type_spec):
 
 
 @pytest.mark.parametrize(
-    ("type_spec", "ends_stay"), [("integer(c_int)", True), ("integer", False)]
+    ("type_spec", "ends_stay"),
+    [("integer(kind(c_int))", True), ("integer", False)],
 )
 def test_indirect_entry_ends_stay_only_for_unknown_component_kind(
     tmp_path, type_spec, ends_stay
@@ -704,7 +710,7 @@ def write_parent_solver():
         type, extends(parent) :: solver
         end type""")
     return (
-        write_indirect_solver("integer(c_int)")
+        write_indirect_solver("integer(kind(c_int))")
         .replace("type solver", "type parent")
         .replace("end type", types)
         .replace("call q(d%bcs)", "call q(d%parent%bcs)")
@@ -723,7 +729,7 @@ def write_labelled_solver():
         integer i
         do 11 i = 1, 2
         11 call write_values(d%bcs)""")
-    return write_solver("integer(c_int)").replace(
+    return write_solver("integer(kind(c_int))").replace(
         "call write_values(d%bcs)", loop
     )
 
@@ -747,7 +753,7 @@ def write_update_solver(call):
         end function
         """)
     return (
-        write_solver("integer(c_int)")
+        write_solver("integer(kind(c_int))")
         .replace("call write_values(d%bcs)", call)
         .replace("  subroutine init", update + "  subroutine init")
     )
@@ -787,7 +793,7 @@ class CallbackCase(NamedTuple):
 # The callback may have another target even when write_values is known.
 # Publish tracked components before every call form, including section aliases.
 # An untracked component still ends the Stay.
-COMPONENT_LAUNCHES = {"integer": 1, "integer(c_int)": 0}
+COMPONENT_LAUNCHES = {"integer": 1, "integer(kind(c_int))": 0}
 
 CALLBACK_CALLS = {
     "positional": "call q({x}, 1)",
@@ -799,7 +805,7 @@ CALLBACK_ARRAYS = {"whole": "d%bcs", "section": "d%bcs(:)"}
 CUDA_CALLBACKS = [
     CallbackCase("integer", "positional", "section", "direct"),
     CallbackCase("integer", "positional", "whole", "alias"),
-    CallbackCase("integer(c_int)", "keyword", "section", "alias"),
+    CallbackCase("integer(kind(c_int))", "keyword", "section", "alias"),
     CallbackCase("integer", "mixed", "section", "alias"),
 ]
 CALLBACKS = PairwiseCases(
@@ -816,9 +822,9 @@ CALLBACKS = PairwiseCases(
         CallbackCase("integer", "positional", "whole", "direct"),
         CallbackCase("integer", "keyword", "whole", "direct"),
         CallbackCase("integer", "mixed", "whole", "direct"),
-        CallbackCase("integer(c_int)", "positional", "whole", "direct"),
-        CallbackCase("integer(c_int)", "keyword", "whole", "direct"),
-        CallbackCase("integer(c_int)", "mixed", "whole", "direct"),
+        CallbackCase("integer(kind(c_int))", "positional", "whole", "direct"),
+        CallbackCase("integer(kind(c_int))", "keyword", "whole", "direct"),
+        CallbackCase("integer(kind(c_int))", "mixed", "whole", "direct"),
         *CUDA_CALLBACKS,
     ],
     exhaustive_env="FORT_TEST_CALLBACK_EXHAUSTIVE",
@@ -974,7 +980,7 @@ def test_component_subscript_is_not_call_to_same_named_entry(tmp_path):
           integer :: write_values(6) = 1
         end type""")
     solver = (
-        write_solver("integer(c_int)")
+        write_solver("integer(kind(c_int))")
         .replace("end type", component)
         .replace("call write_values(d%bcs)", "v = sum(d%write_values(d%bcs))")
     )
@@ -1162,7 +1168,7 @@ def test_block_import_hides_same_named_module_routine(tmp_path):
         end subroutine
         """)
     solver = (
-        write_solver("integer(c_int)")
+        write_solver("integer(kind(c_int))")
         .replace("call write_values(d%bcs)", calls)
         .replace("end module", other + "end module")
     )
@@ -1193,7 +1199,7 @@ def write_while_solver():
         end function
         """)
     return (
-        write_solver("integer(c_int)")
+        write_solver("integer(kind(c_int))")
         .replace("call write_values(d%bcs)", loop)
         .replace("end module", update + "end module")
     )
@@ -1315,7 +1321,7 @@ def test_imported_function_outside_module_can_forward_component(
           q = 0
         end function
         """)
-    solver = write_solver("integer(c_int)")
+    solver = write_solver("integer(kind(c_int))")
     if block:
         other = dedent("""\
             integer function update(a)
@@ -1357,7 +1363,7 @@ def write_imported_subroutine_solver():
         end subroutine
         """)
     return (
-        write_solver("integer(c_int)")
+        write_solver("integer(kind(c_int))")
         .replace("module fft_dp", api)
         .replace("call write_values(d%bcs)", "call update(d%bcs)")
         + external
@@ -1441,7 +1447,7 @@ def write_pointed_solver(type_spec, argument="p"):
 
 
 @pytest.mark.parametrize("argument", ["p", "p(:)"])
-@pytest.mark.parametrize("type_spec", ["integer(c_int)", "integer"])
+@pytest.mark.parametrize("type_spec", ["integer(kind(c_int))", "integer"])
 def test_pointer_keeps_host_access_to_its_target(tmp_path, type_spec, argument):
     routine = prepare_solver_init(
         tmp_path, write_pointed_solver(type_spec, argument)
@@ -1460,7 +1466,7 @@ def write_bound_solver(label='"foo"', *, declared=False):
         interface
           subroutine r(a) bind(c, name={label})
             import c_int
-            integer(c_int) :: a(6)
+            integer(kind(c_int)) :: a(6)
           end subroutine
         end interface
         call r(d%bcs)""")
@@ -1469,7 +1475,7 @@ def write_bound_solver(label='"foo"', *, declared=False):
             interface
               subroutine sig(a) bind(c)
                 import c_int
-                integer(c_int) :: a(6)
+                integer(kind(c_int)) :: a(6)
               end subroutine
             end interface
             procedure(sig), bind(c, name={label}) :: r
@@ -1477,12 +1483,14 @@ def write_bound_solver(label='"foo"', *, declared=False):
     external = dedent("""\
         subroutine q(a) bind(c, name="foo")
           use fft_dp, only: write_values, c_int
-          integer(c_int) :: a(6)
+          integer(kind(c_int)) :: a(6)
           call write_values(a)
         end subroutine
         """)
     return (
-        write_solver("integer(c_int)").replace("call write_values(d%bcs)", call)
+        write_solver("integer(kind(c_int))").replace(
+            "call write_values(d%bcs)", call
+        )
         + external
     )
 
@@ -1532,7 +1540,7 @@ def write_assigning_solver(statement):
             a = increment(1)
           end subroutine""")
     return (
-        write_solver("integer(c_int)")
+        write_solver("integer(kind(c_int))")
         .replace("contains", definition)
         .replace("call write_values(d%bcs)", statement)
     )
@@ -1583,7 +1591,9 @@ READ_ASSOCIATED_COMPONENT = dedent("""\
     end associate""")
 
 
-def write_reading_solver(statement, type_spec="integer(c_int)", *, loop=False):
+def write_reading_solver(
+    statement, type_spec="integer(kind(c_int))", *, loop=False
+):
     """Read the same component before and after a host write."""
     if loop:
         reads = dedent(f"""\
@@ -1678,7 +1688,7 @@ def test_defined_operation_can_hand_component_to_reader(tmp_path, statement):
     assert "resident%end_epoch()" in second[second.index("d%bcs(1) = 2") :]
 
 
-@pytest.mark.parametrize("type_spec", ["integer", "integer(c_int)"])
+@pytest.mark.parametrize("type_spec", ["integer", "integer(kind(c_int))"])
 def test_parenthesized_selector_ends_stay_before_component_read(
     tmp_path, type_spec
 ):
@@ -1779,7 +1789,7 @@ def test_generic_keywords_follow_interface_instead_of_external_body(tmp_path):
         end subroutine
         """)
     solver = (
-        write_solver("integer(c_int)").replace(
+        write_solver("integer(kind(c_int))").replace(
             "call write_values(d%bcs)", api + "call update(values=v, x=d%bcs)"
         )
         + external

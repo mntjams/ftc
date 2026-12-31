@@ -5,14 +5,17 @@ from textwrap import dedent, indent
 import pytest
 from fparser.two.Fortran2003 import Call_Stmt
 
-from compiler.frontend.call_bindings import OriginalActualType
 from compiler.frontend.syntax import (
     list_actual_arguments,
     parse_fortran,
     walk_nodes,
 )
-from compiler.source_analysis.callees import OperandRank, OperandRanks
 from compiler.source_analysis.change_summaries import read_call_model
+from compiler.source_analysis.value_types import (
+    OperandRank,
+    ValueType,
+    ValueTypes,
+)
 
 
 def infer_rank(
@@ -33,11 +36,11 @@ def infer_rank(
     (call,) = walk_nodes(tree, Call_Stmt)
     (value,) = list_actual_arguments(call)
 
-    def find_source_type(operand):
+    def find_result(operand):
         return result_type if operand is value else None
 
-    ranks = OperandRanks(model.scopes["$external::step"], find_source_type)
-    return ranks.infer_rank(value)
+    values = ValueTypes(model.scopes["$external::step"], find_result)
+    return values.infer_rank(value)
 
 
 @pytest.mark.parametrize(
@@ -146,7 +149,7 @@ def test_defined_addition_can_return_scalar_for_vector_operand():
     assert infer_rank("b + v", declarations=declarations) == OperandRank(
         0, exact=False
     )
-    scalar = OriginalActualType("type(box)", kind=None, rank=0)
+    scalar = ValueType(rank=0)
     assert infer_rank(
         "b + v", declarations=declarations, result_type=scalar
     ) == OperandRank(0)

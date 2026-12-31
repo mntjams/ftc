@@ -28,7 +28,8 @@ from functools import cached_property
 from itertools import dropwhile
 from typing import Literal, NamedTuple
 
-from fparser.two.utils import Base, walk
+from fparser.two.Fortran2003 import Expr
+from fparser.two.utils import Base, NoMatchError, walk
 
 from compiler.frontend.kinds import ConstantEvaluator
 from compiler.frontend.resolver import (
@@ -73,6 +74,7 @@ from compiler.frontend.syntax import (
     list_parts,
     list_prefix_specs,
     list_procedure_statement_names,
+    parse_alone,
     read_generic_binding,
     read_specific_binding,
     require_part,
@@ -1031,6 +1033,20 @@ class Modules:
             self._redefining[key] = redefinitions
         return self._redefining[key]
 
+    def read_redefinitions_at(
+        self, routine: Routine, at: Base
+    ) -> Redefinitions:
+        """
+        Read what may call, at a node of ``routine``, a routine that no name
+        shows, also by the BLOCK constructs around the node.
+        """
+        redefinitions = self.read_redefinitions(routine)
+        for block in routine.list_blocks_at(at):
+            redefinitions = redefinitions.join(
+                self.read_redefinitions_in(block)
+            )
+        return redefinitions
+
     def read_redefinitions_in(self, block: Base) -> Redefinitions:
         """
         Read what may call, in a BLOCK construct, a routine that no name shows,
@@ -1330,6 +1346,17 @@ class VisibleNames:
     def find_meaning(self, name: str) -> Resolution:
         """Find what this name means here."""
         return self.modules.resolver.find_meaning(self.list_scopes(), name)
+
+    def find_constant_value(self, text: str) -> int | None:
+        """
+        Find the value of an INTEGER constant expression here, None where it
+        has none or the sources do not show it.
+        """
+        try:
+            expression = parse_alone(Expr, text)
+        except NoMatchError:
+            return None
+        return self.modules.constants.find_value(expression, self.list_scopes())
 
     def find_origins(
         self, name: str, *, type_name: bool = False

@@ -1000,13 +1000,13 @@ def check_one_entry(prepared, routine, array):
     "declared",
     [
         # No private array can have these bounds.
-        "integer rows\nparameter (rows = 41)\nreal(8) :: f(rows)",
-        "integer, parameter :: rows = 41_8\nreal(8) :: f(rows)",
-        "integer, parameter :: rows = 7**2\nreal(8), dimension(rows) :: f",
         "real(8), dimension(max(41, 2)) :: f",
         # These it could have, but not in loops that run to `n`.
         "real(8) :: f(5 * kind(1.0d0) + 1)",
         "integer, parameter :: rows = 40 + 1\nreal(8) :: f(rows)",
+        "integer, parameter :: rows = 7**2\nreal(8) :: f(rows)",
+        "integer, parameter :: rows = 41_8\nreal(8) :: f(rows)",
+        "integer rows\nparameter (rows = 41)\nreal(8) :: f(rows)",
     ],
 )
 def test_array_of_constant_size_that_loops_share_is_kept(tmp_path, declared):

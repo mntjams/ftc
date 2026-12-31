@@ -389,6 +389,7 @@ def test_arrays_that_share_statements_through_others_are_lent_together_or_not_at
     tmp_path,
 ):
     from compiler.frontend.source_effects import SourceEffects
+    from compiler.scopes.resident_facts import ExportFacts
     from compiler.scopes.resident_temporaries import _list_temporaries
 
     # a shares its ALLOCATE with b, b its DEALLOCATE with c, and c is written
@@ -413,8 +414,9 @@ def test_arrays_that_share_statements_through_others_are_lent_together_or_not_at
             end module
             """)
     )
-    analysis = SourceEffects([source])
-    assert _list_temporaries(analysis, analysis.routines["chain::work"]) == []
+    facts = ExportFacts(SourceEffects([source]))
+    routine = facts.analysis.routines["chain::work"]
+    assert _list_temporaries(facts, routine) == []
 
 
 def test_repeated_component_call_can_end_epoch_while_old_is_allocated(tmp_path):
@@ -435,7 +437,10 @@ def test_repeated_component_call_can_end_epoch_while_old_is_allocated(tmp_path):
 
     result, text = prepare_sources(
         tmp_path,
-        {"solver.f90": write_solver("integer(c_int)"), SOURCE.name: source},
+        {
+            "solver.f90": write_solver("integer(kind(c_int))"),
+            SOURCE.name: source,
+        },
         ("smooth::twice", "fft_dp::write_values"),
     ).select_source(SOURCE.name)
 
@@ -588,9 +593,9 @@ def write_smooth_with_binding():
     """Give the function and its interface different Fortran names."""
     interface = dedent("""\
         interface
-          integer(c_int) function r(x) bind(c, name="foo")
+          integer(kind(c_int)) function r(x) bind(c, name="foo")
             import c_int
-            integer(c_int) :: x
+            integer(kind(c_int)) :: x
           end function
         end interface""")
     return (
@@ -718,7 +723,10 @@ def test_function_can_end_epoch_but_array_element_cannot(
 ):
     result, text = prepare_sources(
         tmp_path,
-        {"solver.f90": write_solver("integer(c_int)"), SOURCE.name: source},
+        {
+            "solver.f90": write_solver("integer(kind(c_int))"),
+            SOURCE.name: source,
+        },
         ("smooth::*", "fft_dp::write_values"),
     ).select_source(SOURCE.name)
 
@@ -792,7 +800,7 @@ def test_defined_io_may_end_epoch_before_deallocation(tmp_path, call, after):
     result, text = prepare_sources(
         tmp_path,
         {
-            "solver.f90": write_solver("integer(c_int)"),
+            "solver.f90": write_solver("integer(kind(c_int))"),
             SOURCE.name: write_smooth_with_io(call, after=after),
         },
         ("smooth::*", "fft_dp::write_values"),

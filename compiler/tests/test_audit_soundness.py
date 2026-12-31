@@ -17,7 +17,6 @@ from compiler.analysis import ParallelizationError, build_execution_plan
 from compiler.driver.options import CompilerOptions
 from compiler.emission.common.c_family import render_expression
 from compiler.emission.cuda.scoped import ScopedEmission, generate_scoped
-from compiler.frontend.call_bindings import resolve_original_call
 from compiler.frontend.component_bindings import (
     find_source_scope,
     register_associates,
@@ -53,7 +52,9 @@ from compiler.resident.inlining import inline_calls
 from compiler.resident.reductions import lower_reductions
 from compiler.resident.specialize import specialize
 from compiler.scheduling import schedule_plan
+from compiler.scopes.resident_calls import find_called_routine
 from compiler.scopes.resident_entries import export_resident_entries
+from compiler.scopes.resident_facts import ExportFacts
 from compiler.source_analysis.change_summaries import summarize_changes
 from compiler.source_analysis.editing import Edit, rename_in_lines
 from compiler.source_analysis.named_constants import (
@@ -415,14 +416,9 @@ def test_unsupported_associate_alias_hides_routine_of_same_name(
     assert se._list_candidates(routine.scope, "take") == ["m::take"]
 
 
-def test_associate_alias_of_component_is_refused_as_call_actual(
-    tmp_path: Path,
-):
+def test_associate_alias_leaves_called_routine_known(tmp_path: Path):
     """
-    Check that the alias of a component is refused like the alias of a
-    variable, not with a crash.
-
-    An alias is no declared binding.
+    An alias is no declared variable, but the name alone decides the call.
     """
     p = tmp_path / "assoc.f90"
     p.write_text(
@@ -448,12 +444,14 @@ def test_associate_alias_of_component_is_refused_as_call_actual(
             """)
     )
     se = SourceEffects([p])
+    facts = ExportFacts(se)
     for call in walk(se.routines["m::s"].execution, Call_Stmt):
         scope = find_source_scope(se, call, None)
         assert scope is not None
         assert scope.qualified == "m::s$associate:0"
-        with pytest.raises(CompilationError, match="exact declared binding"):
-            resolve_original_call(se, scope, call)
+        called = find_called_routine(facts, se.routines["m::s"], call)
+        assert called is not None
+        assert called.qualified == "m::take"
 
 
 def test_kind_parameter_is_one_of_nearest_scope_that_declares_it(
