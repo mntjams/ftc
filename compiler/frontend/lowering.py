@@ -18,6 +18,7 @@ from typing import Any, ClassVar, NamedTuple, TypeGuard
 from fparser.two.Fortran2003 import Program
 from fparser.two.utils import Base, FortranSyntaxError
 
+from compiler.analysis.semantics import validate_block
 from compiler.frontend.arguments import (
     MisplacedArgument,
     find_sole_actual,
@@ -3185,8 +3186,6 @@ class _Lowerer:
                     else ()
                 )
         if output_symbols:
-            from compiler.analysis.semantics import validate_block
-
             defined = validate_block(
                 body,
                 set(self.symbols) - output_symbols,

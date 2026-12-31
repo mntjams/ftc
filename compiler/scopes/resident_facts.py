@@ -29,12 +29,14 @@ from compiler.frontend.syntax import (
     parse_fortran,
 )
 from compiler.frontend.uses import read_use_statement
+from compiler.source_analysis.associations import Scopes
 from compiler.source_analysis.callees import (
     INTRINSIC,
     Call,
     Callees,
     DummyRoutine,
 )
+from compiler.source_analysis.change_summaries import CallModel, read_call_model
 from compiler.source_analysis.names import list_specific_names
 from compiler.source_analysis.syntax_queries import (
     DERIVED_TYPE,
@@ -44,8 +46,6 @@ from compiler.source_analysis.syntax_queries import (
 if TYPE_CHECKING:
     from compiler.frontend.source_effects import Binding, Routine
     from compiler.scopes.resident_addresses import AddressProof
-    from compiler.source_analysis.associations import Scopes
-    from compiler.source_analysis.change_summaries import CallModel
 
 
 class CallSite(NamedTuple):
@@ -166,8 +166,6 @@ class ExportFacts:
 
     def get_call_model(self) -> CallModel:
         """Read the scopes and call targets of the prepared sources once."""
-        from compiler.source_analysis.change_summaries import read_call_model
-
         if self._model is not None:
             return self._model
         texts, trees = self.analysis.texts, self.analysis.trees
