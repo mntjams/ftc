@@ -84,6 +84,7 @@ It cannot override a proven conflict.
 `ORDERED`, `REDUCTION`, `ATOMIC` and `CRITICAL` can require ordering.
 With `num_threads(1)`, one thread runs the iterations in order, so there is no promise.
 Called Routines and their callees must have source bodies free of OpenMP for this promise to apply.
+A call that FTC can't resolve by a plain name, such as a type-bound one, ends the promise too.
 
 ## Reductions
 
