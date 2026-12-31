@@ -11,12 +11,12 @@ import pytest
 from fparser.two.utils import walk
 
 from compiler.frontend.syntax import kind_of, parse_fortran
-from compiler.resident.callees import Callees, resolve_call
 from compiler.resident.change_summaries import (
     read_call_model,
     summarize_changes,
 )
 from compiler.scopes.resident_entries import export_resident_entries
+from compiler.source_analysis.callees import Callees, resolve_call
 from compiler.source_analysis.names import Variable
 from compiler.tests.resident_application_support import (
     prepare_sources,

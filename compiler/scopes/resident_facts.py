@@ -29,7 +29,7 @@ from compiler.frontend.syntax import (
     parse_fortran,
 )
 from compiler.frontend.uses import read_use_statement
-from compiler.resident.callees import (
+from compiler.source_analysis.callees import (
     INTRINSIC,
     Call,
     Callees,

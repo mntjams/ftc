@@ -84,13 +84,6 @@ from compiler.frontend.syntax import (
     walk_nodes,
 )
 from compiler.ir import CompilationError
-from compiler.resident.callees import (
-    INTRINSIC,
-    INTRINSIC_ROUTINES,
-    Callee,
-    OperandRanks,
-    means_intrinsic,
-)
 from compiler.scopes.numerical import find_known_access
 from compiler.scopes.resident_addresses import (
     AddressedObject,
@@ -118,6 +111,13 @@ from compiler.source_analysis.associate_names import (
     find_leading_name,
     find_stand_in,
     means_same_ahead,
+)
+from compiler.source_analysis.callees import (
+    INTRINSIC,
+    INTRINSIC_ROUTINES,
+    Callee,
+    OperandRanks,
+    means_intrinsic,
 )
 from compiler.source_analysis.names import (
     Variable,

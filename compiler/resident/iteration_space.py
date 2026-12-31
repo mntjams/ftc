@@ -22,8 +22,8 @@ from compiler.frontend.syntax import (
     list_operands,
     unwrap_parentheses,
 )
-from compiler.resident.callees import means_intrinsic
 from compiler.source_analysis.associations import Scopes
+from compiler.source_analysis.callees import means_intrinsic
 from compiler.source_analysis.names import Unchanged, list_subscripts
 from compiler.source_analysis.routines import Loop, normalize
 

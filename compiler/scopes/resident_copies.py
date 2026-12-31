@@ -73,11 +73,6 @@ from compiler.frontend.syntax import (
     unwrap_parentheses,
     walk_ancestors,
 )
-from compiler.resident.callees import (
-    OPERATIONS,
-    OperandRanks,
-    pair_call_arguments,
-)
 from compiler.scopes.resident_calls import (
     calls_pure_scalar_function,
     find_expression_call,
@@ -93,6 +88,11 @@ from compiler.source_analysis.associate_names import (
     find_associated_array,
     find_leading_name,
     follow_selectors,
+)
+from compiler.source_analysis.callees import (
+    OPERATIONS,
+    OperandRanks,
+    pair_call_arguments,
 )
 from compiler.source_analysis.names import CALL_REFERENCES
 from compiler.source_analysis.reach import compute_closure

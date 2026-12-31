@@ -91,6 +91,7 @@ from compiler.frontend.syntax import (
 )
 from compiler.frontend.uses import read_use_statement
 from compiler.source_analysis.associations import Scopes
+from compiler.source_analysis.callees import assigns_plain_values
 from compiler.source_analysis.editing import (
     CHARACTER_LITERAL,
     INDENT,
@@ -127,7 +128,6 @@ from compiler.source_analysis.syntax_queries import (
     is_whole_axis,
 )
 
-from .callees import assigns_plain_values
 from .component_names import NamedComponents, name_components
 from .forms import Form, parse_strict_form
 from .repeated_reads import check_repeated_reads

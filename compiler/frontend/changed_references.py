@@ -8,7 +8,8 @@ decides what the names mean and what a change of them entails.
 The references leave out what a statement changes in two other ways:
 
 - by a call, as a CALL statement or a function reference, which changes what
-  its routine does (see ``compiler.resident.callees.list_changed_dummies``);
+  its routine does
+  (see ``compiler.source_analysis.callees.list_changed_dummies``);
 - by a READ of a namelist group, which changes the group's objects
   (see ``compiler.source_analysis.names.Names.list_namelist_objects``).
 """

@@ -43,15 +43,6 @@ from compiler.frontend.syntax import (
     unwrap_parentheses,
     walk_ancestors,
 )
-from compiler.resident.callees import (
-    INTRINSIC,
-    Callee,
-    OutsideCode,
-    is_block_local,
-    may_mean_intrinsic,
-    read_receiver_type_name,
-    resolve_name_in,
-)
 from compiler.scopes.resident_calls import (
     find_declared_type,
     find_routine,
@@ -61,6 +52,15 @@ from compiler.scopes.resident_calls import (
 )
 from compiler.scopes.resident_facts import CallSite, ExportFacts
 from compiler.source_analysis.associations import Scopes
+from compiler.source_analysis.callees import (
+    INTRINSIC,
+    Callee,
+    OutsideCode,
+    is_block_local,
+    may_mean_intrinsic,
+    read_receiver_type_name,
+    resolve_name_in,
+)
 from compiler.source_analysis.editing import (
     OPENMP_ONLY_LINE,
     read_code,

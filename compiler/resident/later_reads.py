@@ -32,8 +32,8 @@ from compiler.frontend.syntax import (
     require_part,
     walk_variable_names,
 )
-from compiler.resident.callees import may_run_defined_assignment
 from compiler.source_analysis.associations import Scopes
+from compiler.source_analysis.callees import may_run_defined_assignment
 from compiler.source_analysis.names import Names, Reach
 from compiler.source_analysis.routines import list_names_in
 

@@ -45,7 +45,23 @@ from compiler.frontend.syntax import (
     read_base_name,
     walk_ancestors,
 )
-from compiler.resident.callees import (
+from compiler.resident.change_summaries import (
+    CallModel,
+    list_explicit_calls,
+    read_call_model,
+)
+from compiler.resident.storage import (
+    collect_dummy_names,
+    collect_dummy_targets,
+    read_scope_span,
+)
+from compiler.scopes.resident_splice import ARRAY_BINDINGS
+from compiler.source_analysis.associations import (
+    Change,
+    ReceiverExpression,
+    Scopes,
+)
+from compiler.source_analysis.callees import (
     INTRINSIC,
     Call,
     Callee,
@@ -63,22 +79,6 @@ from compiler.resident.callees import (
     read_receiver_type_name,
     resolve_c_binding,
     takes_arguments,
-)
-from compiler.resident.change_summaries import (
-    CallModel,
-    list_explicit_calls,
-    read_call_model,
-)
-from compiler.resident.storage import (
-    collect_dummy_names,
-    collect_dummy_targets,
-    read_scope_span,
-)
-from compiler.scopes.resident_splice import ARRAY_BINDINGS
-from compiler.source_analysis.associations import (
-    Change,
-    ReceiverExpression,
-    Scopes,
 )
 from compiler.source_analysis.names import (
     DEFINED_OPERATIONS,

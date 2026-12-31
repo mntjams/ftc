@@ -65,7 +65,15 @@ from compiler.frontend.syntax import (
     walk_variable_names,
 )
 from compiler.frontend.uses import read_use_statement
-from compiler.resident.callees import (
+from compiler.scopes.resident_calls import (
+    hides_statement,
+    list_call_sites,
+    list_sites,
+)
+from compiler.scopes.resident_facts import CallSite, ExportFacts
+from compiler.scopes.resident_handed_routines import read_routine_address
+from compiler.source_analysis.associations import Scopes
+from compiler.source_analysis.callees import (
     INTRINSIC,
     INTRINSIC_ROUTINES,
     TRANSFERRING,
@@ -77,14 +85,6 @@ from compiler.resident.callees import (
     resolve_c_binding,
     resolve_name_in,
 )
-from compiler.scopes.resident_calls import (
-    hides_statement,
-    list_call_sites,
-    list_sites,
-)
-from compiler.scopes.resident_facts import CallSite, ExportFacts
-from compiler.scopes.resident_handed_routines import read_routine_address
-from compiler.source_analysis.associations import Scopes
 from compiler.source_analysis.names import (
     DERIVED_TYPE,
     ELEMENTWISE_OPERATIONS,

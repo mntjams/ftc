@@ -84,7 +84,14 @@ from compiler.frontend.syntax import (
     read_implicit_types,
     walk_nodes,
 )
-from compiler.resident.callees import (
+from compiler.resident.directives import read_active_variable
+from compiler.source_analysis.associations import (
+    Change,
+    Scopes,
+    calls_function,
+    list_changed_names,
+)
+from compiler.source_analysis.callees import (
     DESCRIBED_OUTSIDE,
     INTRINSIC,
     INTRINSIC_ROUTINES,
@@ -108,13 +115,6 @@ from compiler.resident.callees import (
     resolve_end,
     resolve_name_at,
     takes_arguments,
-)
-from compiler.resident.directives import read_active_variable
-from compiler.source_analysis.associations import (
-    Change,
-    Scopes,
-    calls_function,
-    list_changed_names,
 )
 from compiler.source_analysis.editing import (
     OPENMP_ONLY_LINE,

@@ -24,9 +24,6 @@ from compiler.frontend.syntax import (
     walk_ancestors,
 )
 from compiler.ir import CompilationError
-from compiler.resident.callees import (
-    list_defined_io_sites,
-)
 from compiler.scopes.resident_addresses import (
     bind_objects,
     list_other_references,
@@ -57,6 +54,9 @@ from compiler.scopes.resident_uses import (
     collect_array_uses,
     list_addressed_fields,
     list_fields_inside,
+)
+from compiler.source_analysis.callees import (
+    list_defined_io_sites,
 )
 from compiler.source_analysis.reach import compute_closure, invert_edges
 from compiler.source_analysis.segments import (

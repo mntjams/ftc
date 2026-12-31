@@ -11,8 +11,8 @@ from compiler.frontend.syntax import (
     parse_fortran,
     walk_nodes,
 )
-from compiler.resident.callees import OperandRank, OperandRanks
 from compiler.resident.change_summaries import read_call_model
+from compiler.source_analysis.callees import OperandRank, OperandRanks
 
 
 def infer_rank(
