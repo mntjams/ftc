@@ -89,7 +89,6 @@ from compiler.frontend.syntax import (
     parse_fortran,
     walk_ancestors,
 )
-from compiler.scopes.resident_copies import find_exit_statement
 from compiler.scopes.resident_export import _CUT, _QUOTED_LENGTH
 from compiler.source_analysis.callees import OPERATIONS
 from compiler.source_analysis.editing import (
@@ -109,6 +108,7 @@ from compiler.source_analysis.routines import (
     read_separate_attributes,
 )
 from compiler.source_analysis.syntax_queries import (
+    find_exit_statement,
     normalize_text_of,
     write_text_of,
 )

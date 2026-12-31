@@ -28,12 +28,14 @@ from compiler.frontend.syntax import (
     collect_other_names,
     find_do_counter,
     find_part,
+    find_statement_of,
     get_allocation_object,
     get_argument_list,
     get_assignment_target,
     get_construct_name,
     get_designator,
     get_left_construct_name,
+    get_parent,
     get_reference_name,
     kind_of,
     list_actual_arguments,
@@ -553,3 +555,36 @@ def collect_inquired_arguments(
         )
         if dummy is not None
     }
+
+
+# The statements that stand inside a construct after its first: what goes before
+# them goes before the construct.
+_INSIDE = frozenset(
+    {
+        "Else_If_Stmt",
+        "Else_Stmt",
+        "End_If_Stmt",
+        "Case_Stmt",
+        "End_Select_Stmt",
+        "End_Do_Stmt",
+        "Masked_Elsewhere_Stmt",
+        "Elsewhere_Stmt",
+        "End_Where_Stmt",
+        "Type_Guard_Stmt",
+    }
+)
+
+
+def find_exit_statement(node: Base) -> Base:
+    """Find the statement before which the call ends the stay."""
+    statement = find_statement_of(node)
+    if kind_of(statement) in _INSIDE:
+        statement = get_parent(statement)
+
+    for above in walk_ancestors(statement):
+        if kind_of(above) in {"Where_Construct", "Forall_Construct"}:
+            statement = above
+
+    if getattr(statement, "item", None) is None:
+        return list_children(statement)[0]
+    return statement

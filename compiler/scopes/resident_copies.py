@@ -66,12 +66,10 @@ from compiler.frontend.syntax import (
     get_result_name,
     is_declared_pure,
     kind_of,
-    list_children,
     list_reference_parts,
     parse_alone,
     require_header,
     unwrap_parentheses,
-    walk_ancestors,
 )
 from compiler.scopes.resident_calls import (
     calls_pure_scalar_function,
@@ -98,6 +96,7 @@ from compiler.source_analysis.names import CALL_REFERENCES
 from compiler.source_analysis.reach import compute_closure
 from compiler.source_analysis.syntax_queries import (
     OPAQUE,
+    find_exit_statement,
     is_whole_axis,
     list_subscripts_of,
     normalize_text_of,
@@ -107,39 +106,6 @@ from compiler.source_analysis.syntax_queries import (
 # The types of the arrays a call points at, and of the values it copies into a
 # temporary of its own, declared as ``type(kind(array))``.
 _COPIED_TYPES = frozenset({"real", "integer", "logical", "complex"})
-
-
-# The statements that stand inside a construct after its first: what goes before
-# them goes before the construct.
-_INSIDE = frozenset(
-    {
-        "Else_If_Stmt",
-        "Else_Stmt",
-        "End_If_Stmt",
-        "Case_Stmt",
-        "End_Select_Stmt",
-        "End_Do_Stmt",
-        "Masked_Elsewhere_Stmt",
-        "Elsewhere_Stmt",
-        "End_Where_Stmt",
-        "Type_Guard_Stmt",
-    }
-)
-
-
-def find_exit_statement(node: Base) -> Base:
-    """Find the statement before which the call ends the stay."""
-    statement = find_statement_of(node)
-    if kind_of(statement) in _INSIDE:
-        statement = get_parent(statement)
-
-    for above in walk_ancestors(statement):
-        if kind_of(above) in {"Where_Construct", "Forall_Construct"}:
-            statement = above
-
-    if getattr(statement, "item", None) is None:
-        return list_children(statement)[0]
-    return statement
 
 
 class CopiedArgument(TypedDict):

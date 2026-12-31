@@ -137,6 +137,7 @@ from compiler.frontend.syntax import (
 )
 from compiler.frontend.uses import read_use_statement
 from compiler.ir.integers import INTEGER_MAX, INTEGER_MIN, write_integer
+from compiler.ir.intrinsics import ARRAY_INQUIRIES
 from compiler.resident.elements import (
     ELEMENT_OPERATIONS,
     list_element_places,
@@ -144,7 +145,6 @@ from compiler.resident.elements import (
 )
 from compiler.resident.iteration_space import Row, are_disjoint, describe_row
 from compiler.resident.switches import write_switch, write_switch_test
-from compiler.scopes.numerical import ARRAY_INQUIRIES
 from compiler.source_analysis.associations import Scopes
 from compiler.source_analysis.change_summaries import (
     FunctionSummaries,
