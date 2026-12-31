@@ -50,7 +50,7 @@ class Case(NamedTuple):
     declarations: str = ""
     routines: str = ""
 
-    # Further program units.
+    # Further program units, in a file of their own.
     units: str = ""
 
 
@@ -108,13 +108,14 @@ def write_source(case: Case) -> str:
     for old, new in case.edits:
         assert source.count(old) == 1, old
         source = source.replace(old, new)
-    return source + case.units
+    return source
 
 
 def prepare_case(tmp_path, case, *routines):
-    return prepare_sources(
-        tmp_path, {"m.f90": write_source(case)}, ("m::step", *routines)
-    )
+    sources = {"m.f90": write_source(case)}
+    if case.units:
+        sources["units.f90"] = case.units
+    return prepare_sources(tmp_path, sources, ("m::step", *routines))
 
 
 def list_accesses(prepared, routine="m::step"):

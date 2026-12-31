@@ -49,14 +49,14 @@ class Case(NamedTuple):
     declarations: str = ""
     routines: str = ""
 
-    # Further program units.
+    # Further program units, in a file of their own.
     units: str = ""
 
     edits: tuple[Edit, ...] = ()
 
 
 def write_work(case: Case) -> str:
-    """Write the module of a case and its further program units."""
+    """Write the module of a case."""
 
     source = WORK.read_text()
     for old, new in (
@@ -73,7 +73,7 @@ def write_work(case: Case) -> str:
     ):
         assert source.count(old) == 1, old
         source = source.replace(old, new)
-    return source + case.units
+    return source
 
 
 def write_sources(case: Case) -> dict[str, Path | str]:
@@ -82,6 +82,7 @@ def write_sources(case: Case) -> dict[str, Path | str]:
         "saves.f90": SAVES,
         "others.f90": OTHERS,
         "work.f90": write_work(case),
+        **({"units.f90": case.units} if case.units else {}),
     }
 
 

@@ -1658,7 +1658,7 @@ def test_check_comes_before_release(tmp_path):
     assert "arrays::end_allocatable" in checked
     for name in checked:
         routine = read_routine_text(
-            texts["arrays.f90"], name.removeprefix("arrays::")
+            texts["arrays.f90"], name.rpartition("::")[2]
         )
         assert routine.index(CHECK) < routine.index("resident%")
 
