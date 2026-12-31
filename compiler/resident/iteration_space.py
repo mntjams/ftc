@@ -24,7 +24,7 @@ from compiler.frontend.syntax import (
 )
 from compiler.resident.associations import Scopes
 from compiler.resident.callees import means_intrinsic
-from compiler.resident.names import Unchanged, list_subscripts
+from compiler.source_analysis.names import Unchanged, list_subscripts
 from compiler.source_analysis.routines import Loop, normalize
 
 

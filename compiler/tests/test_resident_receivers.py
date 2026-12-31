@@ -16,8 +16,8 @@ from compiler.resident.change_summaries import (
     read_call_model,
     summarize_changes,
 )
-from compiler.resident.names import Variable
 from compiler.scopes.resident_entries import export_resident_entries
+from compiler.source_analysis.names import Variable
 from compiler.tests.resident_application_support import (
     prepare_sources,
     read_routine_text,

@@ -14,7 +14,7 @@ from compiler.frontend.syntax import (
     walk_ancestors,
 )
 from compiler.resident.associations import list_associate_names
-from compiler.resident.names import read_scope_name
+from compiler.source_analysis.names import read_scope_name
 from compiler.source_analysis.routines import (
     Routine,
     find_local_candidate,

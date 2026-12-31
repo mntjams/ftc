@@ -147,16 +147,6 @@ from compiler.frontend.syntax import (
 from compiler.ir import CompilationError, FileLine, SourceLocation
 from compiler.ir.intrinsics import ARRAY_INQUIRIES
 from compiler.resident.calls import ModuleRoutines, find_called
-from compiler.resident.names import (
-    CALL_REFERENCES,
-    DEFINED_OPERATIONS,
-    Modules,
-    Names,
-    Unchanged,
-    list_kind_names,
-    list_subscripts,
-    read_path,
-)
 from compiler.resident.storage import write_allocation_lines
 from compiler.resident.switches import (
     write_switch,
@@ -183,6 +173,16 @@ from compiler.source_analysis.editing import (
     read_indent,
 )
 from compiler.source_analysis.line_maps import GivenLines
+from compiler.source_analysis.names import (
+    CALL_REFERENCES,
+    DEFINED_OPERATIONS,
+    Modules,
+    Names,
+    Unchanged,
+    list_kind_names,
+    list_subscripts,
+    read_path,
+)
 from compiler.source_analysis.reach import walk_closure
 from compiler.source_analysis.routines import (
     INPUT_OUTPUT_STATEMENTS,

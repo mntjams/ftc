@@ -116,7 +116,11 @@ from compiler.resident.callees import (
     takes_arguments,
 )
 from compiler.resident.directives import read_active_variable
-from compiler.resident.names import (
+from compiler.source_analysis.editing import (
+    OPENMP_ONLY_LINE,
+    uncomment_openmp_lines,
+)
+from compiler.source_analysis.names import (
     DEFINED_OPERATIONS,
     Modules,
     Names,
@@ -125,10 +129,6 @@ from compiler.resident.names import (
     VisibleNames,
     list_entry_specifications,
     read_generic_specs,
-)
-from compiler.source_analysis.editing import (
-    OPENMP_ONLY_LINE,
-    uncomment_openmp_lines,
 )
 from compiler.source_analysis.openmp_directives import read_directive
 from compiler.source_analysis.reach import walk_closure

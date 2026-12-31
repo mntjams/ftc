@@ -70,7 +70,13 @@ from compiler.resident.change_summaries import (
     list_explicit_calls,
     read_call_model,
 )
-from compiler.resident.names import (
+from compiler.resident.storage import (
+    collect_dummy_names,
+    collect_dummy_targets,
+    read_scope_span,
+)
+from compiler.scopes.resident_splice import ARRAY_BINDINGS
+from compiler.source_analysis.names import (
     DEFINED_OPERATIONS,
     DerivedType,
     Names,
@@ -81,13 +87,6 @@ from compiler.resident.names import (
     list_path_parts,
     read_derived_type_name,
 )
-from compiler.resident.source_types import ObjectType, SourceType
-from compiler.resident.storage import (
-    collect_dummy_names,
-    collect_dummy_targets,
-    read_scope_span,
-)
-from compiler.scopes.resident_splice import ARRAY_BINDINGS
 from compiler.source_analysis.routines import (
     Routine,
     list_dummy_names,
@@ -95,6 +94,7 @@ from compiler.source_analysis.routines import (
     normalize,
     read_header,
 )
+from compiler.source_analysis.source_types import ObjectType, SourceType
 
 
 class TargetSource(NamedTuple):

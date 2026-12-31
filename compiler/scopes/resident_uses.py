@@ -91,11 +91,6 @@ from compiler.resident.callees import (
     OperandRanks,
     means_intrinsic,
 )
-from compiler.resident.names import (
-    Variable,
-    is_interoperable_pointer,
-    list_entry_specifications,
-)
 from compiler.scopes.numerical import find_known_access
 from compiler.scopes.resident_addresses import (
     AddressedObject,
@@ -123,6 +118,11 @@ from compiler.source_analysis.associate_names import (
     find_leading_name,
     find_stand_in,
     means_same_ahead,
+)
+from compiler.source_analysis.names import (
+    Variable,
+    is_interoperable_pointer,
+    list_entry_specifications,
 )
 from compiler.source_analysis.routines import (
     list_type_declarations,

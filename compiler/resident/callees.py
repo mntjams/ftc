@@ -103,7 +103,7 @@ from compiler.resident.associations import (
     find_dim_argument,
     is_implied_do_index,
 )
-from compiler.resident.names import (
+from compiler.source_analysis.names import (
     ASSIGNMENT,
     DEFINED_OPERATIONS,
     DERIVED_TYPE,
@@ -124,12 +124,6 @@ from compiler.resident.names import (
     read_generic_specs,
     read_path,
 )
-from compiler.resident.source_types import (
-    ObjectType,
-    SourceTypes,
-    TypeBinding,
-    read_source_types,
-)
 from compiler.source_analysis.openmp_directives import read_directive
 from compiler.source_analysis.routines import (
     Declaration,
@@ -145,6 +139,12 @@ from compiler.source_analysis.routines import (
     read_entity_name,
     read_header,
     read_routine_name,
+)
+from compiler.source_analysis.source_types import (
+    ObjectType,
+    SourceTypes,
+    TypeBinding,
+    read_source_types,
 )
 
 if TYPE_CHECKING:

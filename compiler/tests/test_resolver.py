@@ -17,7 +17,7 @@ from compiler.frontend.source_effects import SourceEffects
 from compiler.frontend.syntax import parse_fortran, parse_fortran_once
 from compiler.resident.associations import Scopes
 from compiler.resident.named_constants import collect_integer_constants
-from compiler.resident.names import Modules, Names, Variable
+from compiler.source_analysis.names import Modules, Names, Variable
 from compiler.source_analysis.routines import Routine, list_routines
 from compiler.tests.resident_application_support import (
     prepare_sources,

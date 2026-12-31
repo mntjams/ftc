@@ -29,17 +29,16 @@ from compiler.frontend.syntax import (
 )
 from compiler.ir.intrinsics import MODEL_INQUIRIES
 from compiler.source_analysis.editing import Numbered, Prefix
-from compiler.source_analysis.routines import (
-    Declaration,
-    collapse_blanks,
-    normalize,
-)
-
-from .names import (
+from compiler.source_analysis.names import (
     Located,
     Names,
     Unchanged,
     read_path,
+)
+from compiler.source_analysis.routines import (
+    Declaration,
+    collapse_blanks,
+    normalize,
 )
 
 

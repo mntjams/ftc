@@ -35,7 +35,7 @@ from compiler.resident.callees import (
     Callees,
     DummyRoutine,
 )
-from compiler.resident.names import list_specific_names
+from compiler.source_analysis.names import list_specific_names
 from compiler.source_analysis.syntax_queries import (
     DERIVED_TYPE,
     read_resource_owner,

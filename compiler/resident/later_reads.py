@@ -34,7 +34,7 @@ from compiler.frontend.syntax import (
 )
 from compiler.resident.associations import Scopes
 from compiler.resident.callees import may_run_defined_assignment
-from compiler.resident.names import Names, Reach
+from compiler.source_analysis.names import Names, Reach
 from compiler.source_analysis.routines import list_names_in
 
 

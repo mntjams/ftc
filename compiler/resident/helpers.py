@@ -155,6 +155,17 @@ from compiler.source_analysis.editing import (
     uncomment_openmp_line,
 )
 from compiler.source_analysis.line_maps import GivenLines
+from compiler.source_analysis.names import (
+    ALWAYS_CALLING,
+    ELEMENTAL,
+    Modules,
+    Names,
+    Unchanged,
+    VisibleNames,
+    list_path_parts,
+    list_subscripts,
+    read_path,
+)
 from compiler.source_analysis.reach import compute_closure
 from compiler.source_analysis.routines import (
     LOOP,
@@ -193,17 +204,6 @@ from .element_versions import (
     HandedElement,
     version_element_calls,
     write_element_version,
-)
-from .names import (
-    ALWAYS_CALLING,
-    ELEMENTAL,
-    Modules,
-    Names,
-    Unchanged,
-    VisibleNames,
-    list_path_parts,
-    list_subscripts,
-    read_path,
 )
 from .specialize import Decider, Folder
 from .versions import (

@@ -31,7 +31,7 @@ from compiler.frontend.syntax import (
 )
 from compiler.ir import CompilationError, FileLine, SourceLocation
 from compiler.resident.associations import Scopes
-from compiler.resident.names import Unchanged
+from compiler.source_analysis.names import Unchanged
 from compiler.source_analysis.routines import Loop, list_names_in, normalize
 
 # How deep the least and the greatest of forms are opened to compare two forms.

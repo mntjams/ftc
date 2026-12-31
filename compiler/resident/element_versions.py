@@ -135,12 +135,6 @@ from compiler.frontend.syntax import (
 )
 from compiler.resident.associations import list_associate_names
 from compiler.resident.calls import find_reason_in_caller
-from compiler.resident.names import (
-    Names,
-    Unchanged,
-    list_path_parts,
-    list_subscripts,
-)
 from compiler.resident.versions import (
     find_reason_against_version,
     write_version,
@@ -155,6 +149,12 @@ from compiler.source_analysis.editing import (
     read_code,
     read_indent,
     rename_in_lines,
+)
+from compiler.source_analysis.names import (
+    Names,
+    Unchanged,
+    list_path_parts,
+    list_subscripts,
 )
 from compiler.source_analysis.openmp_directives import read_directive
 from compiler.source_analysis.routines import (

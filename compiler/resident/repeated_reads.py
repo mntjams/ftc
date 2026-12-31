@@ -31,6 +31,16 @@ from compiler.frontend.syntax import (
     parse_fortran_once,
     walk_ancestors,
 )
+from compiler.source_analysis.names import (
+    ALWAYS_CALLING,
+    CALL_REFERENCES,
+    Named,
+    Names,
+    Reach,
+    Unchanged,
+    list_path_parts,
+    read_path,
+)
 from compiler.source_analysis.routines import (
     collapse_blanks,
     collect_escaping_names,
@@ -49,16 +59,6 @@ from compiler.source_analysis.syntax_queries import (
 )
 
 from .associations import Change, Scopes, calls_function
-from .names import (
-    ALWAYS_CALLING,
-    CALL_REFERENCES,
-    Named,
-    Names,
-    Reach,
-    Unchanged,
-    list_path_parts,
-    read_path,
-)
 
 
 class _Read(NamedTuple):

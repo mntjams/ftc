@@ -37,8 +37,6 @@ from compiler.frontend.syntax import (
     list_reference_parts,
 )
 from compiler.resident.associations import Scopes, TypedPath
-from compiler.resident.names import CALL_REFERENCES, DEFINED_OPERATIONS
-from compiler.resident.source_types import SourceType
 from compiler.scopes.numerical import find_known_access
 from compiler.scopes.resident_addresses import (
     Reached,
@@ -48,8 +46,10 @@ from compiler.scopes.resident_addresses import (
 )
 from compiler.scopes.resident_calls import list_sites
 from compiler.scopes.resident_facts import ExportFacts
+from compiler.source_analysis.names import CALL_REFERENCES, DEFINED_OPERATIONS
 from compiler.source_analysis.reach import compute_closure
 from compiler.source_analysis.segments import IF_PARTS
+from compiler.source_analysis.source_types import SourceType
 from compiler.source_analysis.syntax_queries import (
     DERIVED_TYPE,
     DO_CONSTRUCT,

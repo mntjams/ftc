@@ -78,13 +78,6 @@ from compiler.resident.callees import (
     resolve_c_binding,
     resolve_name_in,
 )
-from compiler.resident.names import (
-    DERIVED_TYPE,
-    ELEMENTWISE_OPERATIONS,
-    VisibleNames,
-    is_interoperable_pointer,
-)
-from compiler.resident.source_types import SourceType
 from compiler.scopes.resident_calls import (
     hides_statement,
     list_call_sites,
@@ -92,6 +85,12 @@ from compiler.scopes.resident_calls import (
 )
 from compiler.scopes.resident_facts import CallSite, ExportFacts
 from compiler.scopes.resident_handed_routines import read_routine_address
+from compiler.source_analysis.names import (
+    DERIVED_TYPE,
+    ELEMENTWISE_OPERATIONS,
+    VisibleNames,
+    is_interoperable_pointer,
+)
 from compiler.source_analysis.reach import compute_closure, walk_closure
 from compiler.source_analysis.routines import (
     Declaration,
@@ -99,6 +98,7 @@ from compiler.source_analysis.routines import (
     list_interface_bodies,
     normalize,
 )
+from compiler.source_analysis.source_types import SourceType
 
 # How the parser reads a reference with arguments.
 # A keyword argument makes one look like a constructor of a type.

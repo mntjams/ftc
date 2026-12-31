@@ -115,6 +115,15 @@ from compiler.source_analysis.editing import (
     uncomment_openmp_lines,
     wrap_statement,
 )
+from compiler.source_analysis.names import (
+    ELEMENTAL,
+    Modules,
+    Names,
+    Reach,
+    Unchanged,
+    Variable,
+    list_subscripts,
+)
 from compiler.source_analysis.routines import (
     LOOP,
     NEST_STATEMENTS,
@@ -153,15 +162,6 @@ from .change_summaries import (
     summarize_changes,
 )
 from .forms import counts_by_one
-from .names import (
-    ELEMENTAL,
-    Modules,
-    Names,
-    Reach,
-    Unchanged,
-    Variable,
-    list_subscripts,
-)
 
 # The intrinsic functions that ask an array for its bounds or its size and read
 # none of its elements.

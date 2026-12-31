@@ -78,7 +78,6 @@ from compiler.resident.callees import (
     OperandRanks,
     pair_call_arguments,
 )
-from compiler.resident.names import CALL_REFERENCES
 from compiler.scopes.resident_calls import (
     calls_pure_scalar_function,
     find_expression_call,
@@ -95,6 +94,7 @@ from compiler.source_analysis.associate_names import (
     find_leading_name,
     follow_selectors,
 )
+from compiler.source_analysis.names import CALL_REFERENCES
 from compiler.source_analysis.reach import compute_closure
 from compiler.source_analysis.syntax_queries import (
     OPAQUE,

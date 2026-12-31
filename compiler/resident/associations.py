@@ -115,7 +115,14 @@ from compiler.frontend.syntax import (
     walk_parent_pairs,
     walk_variable_names,
 )
-from compiler.resident.names import (
+from compiler.source_analysis.editing import (
+    Edit,
+    apply_edits,
+    change_outside_literals,
+    mask_source,
+    shares_lines,
+)
+from compiler.source_analysis.names import (
     ALWAYS_CALLING,
     ELEMENTAL,
     ELEMENTWISE_OPERATIONS,
@@ -128,13 +135,6 @@ from compiler.resident.names import (
     list_path_parts,
     list_subscripts,
     read_path,
-)
-from compiler.source_analysis.editing import (
-    Edit,
-    apply_edits,
-    change_outside_literals,
-    mask_source,
-    shares_lines,
 )
 from compiler.source_analysis.routines import (
     LOOP,

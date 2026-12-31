@@ -103,6 +103,13 @@ from compiler.source_analysis.editing import (
     uncomment_openmp_line,
     uncomment_openmp_lines,
 )
+from compiler.source_analysis.names import (
+    Modules,
+    Names,
+    Unchanged,
+    Variable,
+    list_subscripts,
+)
 from compiler.source_analysis.routines import (
     Declaration,
     Loop,
@@ -147,7 +154,6 @@ from .change_summaries import (
     summarize_changes,
 )
 from .configure import serialize_openmp
-from .names import Modules, Names, Unchanged, Variable, list_subscripts
 from .specialize import Conditions, Folder
 
 # A name in the bounds of an array or in the selector of a type spec: a

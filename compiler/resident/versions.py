@@ -42,7 +42,6 @@ from compiler.frontend.syntax import (
     list_written_in,
     parse_fortran_once,
 )
-from compiler.resident.names import Unchanged, keeps_values
 from compiler.source_analysis.editing import (
     INDENT,
     Code,
@@ -53,6 +52,7 @@ from compiler.source_analysis.editing import (
     restore_openmp_lines,
     uncomment_openmp_line,
 )
+from compiler.source_analysis.names import Unchanged, keeps_values
 from compiler.source_analysis.routines import (
     Routine,
     TypeDeclaration,

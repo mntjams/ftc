@@ -20,7 +20,7 @@ from compiler.resident.change_summaries import (
     list_own_statements,
     summarize_changes,
 )
-from compiler.resident.names import Modules, Names, Variable
+from compiler.source_analysis.names import Modules, Names, Variable
 from compiler.source_analysis.routines import list_routines
 from compiler.tests.source_paths import RESIDENT
 

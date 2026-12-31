@@ -54,12 +54,6 @@ from compiler.resident.change_summaries import (
     list_own_statements,
 )
 from compiler.resident.named_constants import IntegerConstants
-from compiler.resident.names import (
-    Names,
-    Variable,
-    list_path_parts,
-    read_path,
-)
 from compiler.source_analysis.editing import (
     INTEGER_LITERAL,
     OPENMP_ONLY_LINE,
@@ -69,6 +63,12 @@ from compiler.source_analysis.editing import (
     shares_lines,
     uncomment_openmp_line,
     uncomment_openmp_lines,
+)
+from compiler.source_analysis.names import (
+    Names,
+    Variable,
+    list_path_parts,
+    read_path,
 )
 from compiler.source_analysis.openmp_directives import read_directive
 from compiler.source_analysis.routines import (

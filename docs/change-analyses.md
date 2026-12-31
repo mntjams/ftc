@@ -17,7 +17,7 @@ Call these in order.
 | Question | API | Scope |
 | --- | --- | --- |
 | What does a name denote? | `frontend.source_effects.SourceEffects` | All sources at selection and export. Unresolved names have no binding. |
-| Which names alias? | `resident.names.Names.find_entity` | A Routine and its hosts. Local and host variables share `module=None`. |
+| Which names alias? | `source_analysis.names.Names.find_entity` | A Routine and its hosts. Local and host variables share `module=None`. |
 | Where was a variable declared? | `Names.find_variable` | Preserves the declaring scope |
 | Which references does a statement change? | `frontend.changed_references.list_changed_references` | Syntax only. Each comes with its kind: store, allocate, deallocate or associate. Nothing for what a called Routine changes or the objects of a namelist group. |
 | Which values can later statements read before they set them? | `frontend.control_flow.ControlFlow` | One Routine's statements, along loops, branches, `EXIT` and `CYCLE`. The caller describes each statement. Any other statement gives an unknown answer. |
@@ -127,7 +127,7 @@ directly while another passes a pointer to a Routine.
 
 ### Which bindings can a Receiver run?
 
-`resident.source_types` knows each derived type by its definition, so types renamed on `USE` and
+`source_analysis.source_types` knows each derived type by its definition, so types renamed on `USE` and
 types of one name in two scopes stay apart. Keywords then filter the bindings that remain.
 
 | Receiver | Bindings |

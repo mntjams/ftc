@@ -95,6 +95,13 @@ from compiler.source_analysis.editing import (
     shares_lines,
     wrap_statement,
 )
+from compiler.source_analysis.names import (
+    Modules,
+    Named,
+    Names,
+    Unchanged,
+    list_subscripts,
+)
 from compiler.source_analysis.routines import (
     LOOP,
     NEST_STATEMENTS,
@@ -132,7 +139,6 @@ from .forms import (
     parse_expression,
     read_form,
 )
-from .names import Modules, Named, Names, Unchanged, list_subscripts
 from .reductions import find_marker_before
 
 # How many scalars deep a subscript is followed to the statements that give them

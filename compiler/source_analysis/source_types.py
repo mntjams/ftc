@@ -22,7 +22,7 @@ from compiler.frontend.syntax import (
     read_generic_binding,
     read_specific_binding,
 )
-from compiler.resident.names import (
+from compiler.source_analysis.names import (
     DERIVED_TYPE,
     DerivedType,
     VisibleNames,

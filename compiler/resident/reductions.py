@@ -151,15 +151,6 @@ from compiler.resident.elements import (
 )
 from compiler.resident.iteration_space import Row, are_disjoint, describe_row
 from compiler.resident.later_reads import LaterReads, find_carried
-from compiler.resident.names import (
-    ELEMENTAL,
-    Entity,
-    Modules,
-    Names,
-    Unchanged,
-    compute_once,
-    list_subscripts,
-)
 from compiler.resident.switches import write_switch, write_switch_test
 from compiler.scopes.numerical import ARRAY_INQUIRIES
 from compiler.source_analysis.editing import (
@@ -180,6 +171,15 @@ from compiler.source_analysis.editing import (
     split_comment,
 )
 from compiler.source_analysis.line_maps import GivenLines
+from compiler.source_analysis.names import (
+    ELEMENTAL,
+    Entity,
+    Modules,
+    Names,
+    Unchanged,
+    compute_once,
+    list_subscripts,
+)
 from compiler.source_analysis.routines import (
     LOOP,
     NEST_STATEMENTS,

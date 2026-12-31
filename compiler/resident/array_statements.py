@@ -101,6 +101,14 @@ from compiler.source_analysis.editing import (
     shares_lines,
     wrap_statement,
 )
+from compiler.source_analysis.names import (
+    ELEMENTAL,
+    ELEMENTWISE_OPERATIONS,
+    Modules,
+    Names,
+    Unchanged,
+    list_subscripts,
+)
 from compiler.source_analysis.routines import (
     LOOP,
     Kept,
@@ -122,14 +130,6 @@ from .associations import Scopes
 from .callees import assigns_plain_values
 from .component_names import NamedComponents, name_components
 from .forms import Form, parse_strict_form
-from .names import (
-    ELEMENTAL,
-    ELEMENTWISE_OPERATIONS,
-    Modules,
-    Names,
-    Unchanged,
-    list_subscripts,
-)
 from .repeated_reads import check_repeated_reads
 from .specialize import Decider
 

@@ -12,7 +12,7 @@ from fparser.two.utils import walk
 
 from compiler.frontend.resolver import UNKNOWN, Declared
 from compiler.frontend.syntax import parse_fortran
-from compiler.resident.names import (
+from compiler.source_analysis.names import (
     Entity,
     Located,
     Modules,
