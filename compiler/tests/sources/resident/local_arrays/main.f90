@@ -55,6 +55,8 @@ program main
       call keep_saved(p, w)
     case ('free_array')
       call free_array(p, w)
+    case ('free_in_one_line')
+      call free_in_one_line(p, w)
     case ('free_paired')
       call free_paired(p, w)
     end select

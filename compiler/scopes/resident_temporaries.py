@@ -98,6 +98,13 @@ def _are_paired(
     if not allocations or len(allocations) != len(deallocations):
         return False
 
+    # The action of a one-line IF stands alone and has no source lines.
+    if any(
+        kind_of(get_parent(item)) == "If_Stmt"
+        for item in (*allocations, *deallocations)
+    ):
+        return False
+
     ordered = sorted(
         [*allocations, *deallocations],
         key=lambda item: read_statement_span(item)[0],

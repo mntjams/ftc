@@ -48,6 +48,7 @@ ENDINGS = [
     Ending("return_after_read", "end subroutine"),
     #
     Ending("free_array", "deallocate"),
+    Ending("free_in_one_line", "deallocate", launches=2),
     #
     # Storage that outlasts the call, or that the domain lends.
     Ending("keep_saved", None, launches=2),
@@ -123,7 +124,7 @@ def test_release_takes_no_arrays_from_device(prepared):
     assert {finding["text"] for finding in releases} == {
         *("CONTAINS", "DEALLOCATE(other)", "DEALLOCATE(v)", "END BLOCK"),
         *("END BLOCK part", "END SUBROUTINE", "EXIT", "IF (early) RETURN"),
-        "RETURN",
+        *("IF (early) DEALLOCATE(v)", "RETURN"),
     }
     assert collect_statements(releases) == {}
 

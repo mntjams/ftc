@@ -256,6 +256,20 @@ contains
     call divide(p, v)
     deallocate(v)
   end subroutine
+  subroutine free_in_one_line(p, w)
+    real(8), intent(inout) :: p(:)
+    real(8), intent(in) :: w(:)
+    real(8), allocatable :: v(:, :, :)
+    integer :: i
+    allocate(v(size(w), 1, 1))
+    do i = 1, size(w)
+      v(i, 1, 1) = 2 * w(i)
+    end do
+    do i = 1, size(p)
+      p(i) = p(i) / v(i, 1, 1)
+    end do
+    if (early) deallocate(v)
+  end subroutine
   subroutine free_paired(p, w)
     real(8), intent(inout) :: p(:)
     real(8), intent(in) :: w(:)

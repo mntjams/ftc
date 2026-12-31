@@ -344,6 +344,15 @@ do i = 1, n
     )
     assert not are_paired("allocate(a(n,n,n))\n")
 
+    # The action of a one-line IF has no source lines of its own.
+    assert not are_paired("allocate(a(n,n,n))\nif (n > 1) deallocate(a)\n")
+    assert not are_paired(
+        dedent("""\
+            if (n > 1) allocate(a(n,n,n))
+            if (n > 1) deallocate(a)
+            """)
+    )
+
 
 def test_arrays_that_share_statements_through_others_are_lent_together_or_not_at_all(
     tmp_path,
