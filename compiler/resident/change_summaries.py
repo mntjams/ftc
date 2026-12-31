@@ -84,7 +84,6 @@ from compiler.frontend.syntax import (
     read_implicit_types,
     walk_nodes,
 )
-from compiler.resident.directives import read_active_variable
 from compiler.source_analysis.associations import (
     Change,
     Scopes,
@@ -132,6 +131,7 @@ from compiler.source_analysis.names import (
 )
 from compiler.source_analysis.openmp_directives import read_directive
 from compiler.source_analysis.reach import walk_closure
+from compiler.source_analysis.residency_directives import read_active_variable
 from compiler.source_analysis.routines import (
     INPUT_OUTPUT_STATEMENTS,
     Routine,
