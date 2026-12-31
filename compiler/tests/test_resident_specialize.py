@@ -20,8 +20,8 @@ from compiler.resident.named_constants import (
 from compiler.resident.project import (
     Assumption,
 )
-from compiler.resident.routines import list_routines
 from compiler.resident.specialize import read_body_span, specialize
+from compiler.source_analysis.routines import list_routines
 from compiler.tests.resident_application_support import (
     prepare_sources,
     require_fortran,

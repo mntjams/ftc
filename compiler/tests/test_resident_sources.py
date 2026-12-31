@@ -17,11 +17,11 @@ from compiler.resident.anchors import (
     parse_fortran,
 )
 from compiler.resident.configure import configure_sources
-from compiler.resident.routines import Selected
 from compiler.scopes.resident_entries import (
     compile_resident_entry,
     export_resident_entries,
 )
+from compiler.source_analysis.routines import Selected
 from compiler.source_analysis.syntax_queries import (
     DO_STATEMENT,
     collect_assigned_names,

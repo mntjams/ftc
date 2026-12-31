@@ -56,11 +56,11 @@ from compiler.resident.named_constants import (
     collect_integer_constants,
 )
 from compiler.resident.reductions import lower_reductions
-from compiler.resident.routines import list_routines, read_declarations
 from compiler.resident.specialize import specialize
 from compiler.scheduling import schedule_plan
 from compiler.scopes.resident_entries import export_resident_entries
 from compiler.source_analysis.editing import Edit, rename_in_lines
+from compiler.source_analysis.routines import list_routines, read_declarations
 from compiler.tests.frontend_support import lower_source
 from compiler.tests.ir_support import narrow
 from compiler.transforms.fusion import optimize_function

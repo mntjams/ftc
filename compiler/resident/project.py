@@ -59,11 +59,6 @@ from compiler.resident.reductions import (
     write_original_marker,
 )
 from compiler.resident.refusals import list_refused_forms
-from compiler.resident.routines import (
-    Selected,
-    collect_unit_names,
-    list_routines,
-)
 from compiler.resident.specialize import specialize
 from compiler.resident.storage import (
     keep_automatic_arrays,
@@ -108,6 +103,11 @@ from compiler.source_analysis.line_maps import (
     trace_changes,
 )
 from compiler.source_analysis.reach import compute_closure, invert_edges
+from compiler.source_analysis.routines import (
+    Selected,
+    collect_unit_names,
+    list_routines,
+)
 from compiler.source_analysis.syntax_queries import (
     OPAQUE,
     UNRESOLVED,

@@ -86,7 +86,24 @@ from compiler.frontend.syntax import (
 )
 from compiler.ir.intrinsics import ARRAY_INQUIRIES
 from compiler.resident.named_constants import NO_CONSTANTS, IntegerConstants
-from compiler.resident.routines import (
+from compiler.source_analysis.editing import (
+    INTEGER_LITERAL,
+    NAME_NUMBER_OR_OPERATOR,
+    OPENMP_ONLY_LINE,
+    Code,
+    Edit,
+    Numbered,
+    Prefix,
+    compile_name_pattern,
+    find_top_level_parts,
+    read_code,
+    read_comment,
+    read_indent,
+    shares_lines,
+    uncomment_openmp_line,
+    uncomment_openmp_lines,
+)
+from compiler.source_analysis.routines import (
     Declaration,
     Loop,
     Rewrite,
@@ -106,23 +123,6 @@ from compiler.resident.routines import (
     read_constant_bounds,
     read_declarations,
     read_line_span,
-)
-from compiler.source_analysis.editing import (
-    INTEGER_LITERAL,
-    NAME_NUMBER_OR_OPERATOR,
-    OPENMP_ONLY_LINE,
-    Code,
-    Edit,
-    Numbered,
-    Prefix,
-    compile_name_pattern,
-    find_top_level_parts,
-    read_code,
-    read_comment,
-    read_indent,
-    shares_lines,
-    uncomment_openmp_line,
-    uncomment_openmp_lines,
 )
 from compiler.source_analysis.segments import read_private_names
 from compiler.source_analysis.syntax_queries import (

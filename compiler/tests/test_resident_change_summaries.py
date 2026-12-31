@@ -21,7 +21,7 @@ from compiler.resident.change_summaries import (
     summarize_changes,
 )
 from compiler.resident.names import Modules, Names, Variable
-from compiler.resident.routines import list_routines
+from compiler.source_analysis.routines import list_routines
 from compiler.tests.source_paths import RESIDENT
 
 ROOT = Path(__file__).resolve().parents[2]

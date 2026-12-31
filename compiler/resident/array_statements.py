@@ -90,18 +90,6 @@ from compiler.frontend.syntax import (
     walk_parent_pairs,
 )
 from compiler.frontend.uses import read_use_statement
-from compiler.resident.routines import (
-    LOOP,
-    Kept,
-    Loop,
-    Place,
-    Rewrite,
-    RoutinePatterns,
-    collapse_blanks,
-    list_referenced_names,
-    normalize,
-    read_line_span,
-)
 from compiler.source_analysis.editing import (
     CHARACTER_LITERAL,
     INDENT,
@@ -112,6 +100,18 @@ from compiler.source_analysis.editing import (
     rename_in_lines,
     shares_lines,
     wrap_statement,
+)
+from compiler.source_analysis.routines import (
+    LOOP,
+    Kept,
+    Loop,
+    Place,
+    Rewrite,
+    RoutinePatterns,
+    collapse_blanks,
+    list_referenced_names,
+    normalize,
+    read_line_span,
 )
 from compiler.source_analysis.syntax_queries import (
     MANY_ASSIGNING,

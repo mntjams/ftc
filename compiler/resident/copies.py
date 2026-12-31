@@ -90,13 +90,6 @@ from compiler.frontend.syntax import (
     walk_ancestors,
 )
 from compiler.resident.callees import OPERATIONS
-from compiler.resident.routines import (
-    Routine,
-    list_routines,
-    list_type_declarations,
-    read_entity_name,
-    read_separate_attributes,
-)
 from compiler.scopes.resident_copies import find_exit_statement
 from compiler.scopes.resident_export import _CUT, _QUOTED_LENGTH
 from compiler.source_analysis.editing import (
@@ -107,6 +100,13 @@ from compiler.source_analysis.editing import (
     read_indent,
     shares_lines,
     wrap_statement,
+)
+from compiler.source_analysis.routines import (
+    Routine,
+    list_routines,
+    list_type_declarations,
+    read_entity_name,
+    read_separate_attributes,
 )
 from compiler.source_analysis.syntax_queries import (
     normalize_text_of,

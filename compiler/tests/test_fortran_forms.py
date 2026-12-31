@@ -9,7 +9,7 @@ from compiler.frontend import lower_file
 from compiler.frontend.source_effects import SourceEffects
 from compiler.frontend.syntax import parse_fortran
 from compiler.ir import CompilationError
-from compiler.resident.routines import list_routines, read_declarations
+from compiler.source_analysis.routines import list_routines, read_declarations
 from compiler.tests.frontend_support import write_module
 from compiler.tests.resident_application_support import (
     check_prepared_fortran,

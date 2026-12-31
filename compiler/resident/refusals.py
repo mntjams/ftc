@@ -30,12 +30,12 @@ from fparser.two.utils import FortranSyntaxError
 from compiler.frontend.accepted_forms import Refusal, find_refusals
 from compiler.ir import CompilationError, FileLine
 from compiler.resident.configure import parse_configured, preprocess
-from compiler.resident.routines import list_routines
 from compiler.source_analysis.editing import (
     normalize_line_ends,
     replace_openmp_sentinels,
 )
 from compiler.source_analysis.line_maps import LineMap
+from compiler.source_analysis.routines import list_routines
 
 # How only fixed form starts a line that OpenMP reads: ``C$OMP`` or ``C$ 10``.
 _FIXED_SENTINEL = re.compile(r"(?i)[c*]\$(?:omp|[\s\d])")

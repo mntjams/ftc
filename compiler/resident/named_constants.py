@@ -47,7 +47,8 @@ from compiler.frontend.syntax import (
     list_enumerators,
 )
 from compiler.ir import CompilationError, FileLine, SourceLocation
-from compiler.resident.routines import (
+from compiler.source_analysis.editing import INTEGER_LITERAL
+from compiler.source_analysis.routines import (
     Routine,
     find_entity_bounds,
     find_entity_initializer,
@@ -55,7 +56,6 @@ from compiler.resident.routines import (
     list_type_declarations,
     read_entity_name,
 )
-from compiler.source_analysis.editing import INTEGER_LITERAL
 
 # The value of each name that a scope declares by a type declaration: that of
 # an integer named constant whose value is an integer literal, else None.

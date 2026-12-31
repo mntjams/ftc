@@ -28,8 +28,12 @@ from compiler.frontend.syntax import (
     walk_ancestors,
 )
 from compiler.ir.intrinsics import MODEL_INQUIRIES
-from compiler.resident.routines import Declaration, collapse_blanks, normalize
 from compiler.source_analysis.editing import Numbered, Prefix
+from compiler.source_analysis.routines import (
+    Declaration,
+    collapse_blanks,
+    normalize,
+)
 
 from .names import (
     Located,

@@ -112,7 +112,7 @@ FTC rejects the old keys. Keep the values and change the keys in each table.
 
 Prepare the application again in a fresh directory, including any baseline used for comparison.
 Read `entry_nests.routine` in `packages.json` and `routine` in host access and rewrite records.
-Python callers import `Routine` and `list_routines` from `compiler.resident.routines`.
+Python callers import `Routine` and `list_routines` from `compiler.source_analysis.routines`.
 Fortran `PROCEDURE` statements stay unchanged.
 
 ### Inspect a preparation

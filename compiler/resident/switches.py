@@ -21,7 +21,7 @@ from typing import NamedTuple
 from fparser.two.utils import walk
 
 from compiler.frontend.syntax import kind_of, parse_fortran, require_part
-from compiler.resident.routines import normalize, read_line_span
+from compiler.source_analysis.routines import normalize, read_line_span
 
 
 class SwitchBranches(NamedTuple):

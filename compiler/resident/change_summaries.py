@@ -126,7 +126,13 @@ from compiler.resident.names import (
     list_entry_specifications,
     read_generic_specs,
 )
-from compiler.resident.routines import (
+from compiler.source_analysis.editing import (
+    OPENMP_ONLY_LINE,
+    uncomment_openmp_lines,
+)
+from compiler.source_analysis.openmp_directives import read_directive
+from compiler.source_analysis.reach import walk_closure
+from compiler.source_analysis.routines import (
     INPUT_OUTPUT_STATEMENTS,
     Routine,
     collapse_blanks,
@@ -136,12 +142,6 @@ from compiler.resident.routines import (
     list_routines,
     map_modules,
 )
-from compiler.source_analysis.editing import (
-    OPENMP_ONLY_LINE,
-    uncomment_openmp_lines,
-)
-from compiler.source_analysis.openmp_directives import read_directive
-from compiler.source_analysis.reach import walk_closure
 
 # The statements that the summary recognizes: those whose changes
 # ``associations.list_changed_names`` lists, and those that change nothing.

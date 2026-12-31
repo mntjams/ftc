@@ -24,16 +24,6 @@ from compiler.frontend.syntax import (
 )
 from compiler.resident.array_statements import _allocates
 from compiler.resident.cache_forms import _has_value
-from compiler.resident.routines import (
-    LOOP,
-    Loop,
-    collapse_blanks,
-    declare,
-    find_local_candidate,
-    list_routines,
-    read_declarations,
-    read_separate_attributes,
-)
 from compiler.source_analysis.editing import (
     Code,
     Edit,
@@ -52,6 +42,16 @@ from compiler.source_analysis.editing import (
     rename_in_lines,
     separate_statements,
     shares_lines,
+)
+from compiler.source_analysis.routines import (
+    LOOP,
+    Loop,
+    collapse_blanks,
+    declare,
+    find_local_candidate,
+    list_routines,
+    read_declarations,
+    read_separate_attributes,
 )
 from compiler.source_analysis.syntax_queries import write_text_of
 

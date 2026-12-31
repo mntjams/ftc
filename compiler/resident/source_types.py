@@ -28,7 +28,7 @@ from compiler.resident.names import (
     VisibleNames,
     read_derived_type,
 )
-from compiler.resident.routines import normalize
+from compiler.source_analysis.routines import normalize
 
 
 # Compared by identity: each binding statement is one binding.

@@ -160,7 +160,27 @@ from compiler.resident.names import (
     compute_once,
     list_subscripts,
 )
-from compiler.resident.routines import (
+from compiler.resident.switches import write_switch, write_switch_test
+from compiler.scopes.numerical import ARRAY_INQUIRIES
+from compiler.source_analysis.editing import (
+    INDENT,
+    OPENMP_ONLY_LINE,
+    Code,
+    Edit,
+    Numbered,
+    Prefix,
+    apply_edits,
+    compile_name_pattern,
+    find_closing_parenthesis,
+    make_margin,
+    read_code,
+    read_comment,
+    read_indent,
+    rename_in_lines,
+    split_comment,
+)
+from compiler.source_analysis.line_maps import GivenLines
+from compiler.source_analysis.routines import (
     LOOP,
     NEST_STATEMENTS,
     SMALL_ARRAY_ELEMENTS,
@@ -186,26 +206,6 @@ from compiler.resident.routines import (
     read_header,
     read_line_span,
 )
-from compiler.resident.switches import write_switch, write_switch_test
-from compiler.scopes.numerical import ARRAY_INQUIRIES
-from compiler.source_analysis.editing import (
-    INDENT,
-    OPENMP_ONLY_LINE,
-    Code,
-    Edit,
-    Numbered,
-    Prefix,
-    apply_edits,
-    compile_name_pattern,
-    find_closing_parenthesis,
-    make_margin,
-    read_code,
-    read_comment,
-    read_indent,
-    rename_in_lines,
-    split_comment,
-)
-from compiler.source_analysis.line_maps import GivenLines
 from compiler.source_analysis.segments import (
     ALONE,
     IF_PARTS,

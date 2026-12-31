@@ -31,7 +31,7 @@ from compiler.frontend.syntax import (
     parse_fortran_once,
     walk_ancestors,
 )
-from compiler.resident.routines import (
+from compiler.source_analysis.routines import (
     collapse_blanks,
     collect_escaping_names,
     is_module,

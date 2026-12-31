@@ -139,7 +139,24 @@ from compiler.resident.elements import (
     rewrite_element,
 )
 from compiler.resident.named_constants import collect_constant_names
-from compiler.resident.routines import (
+from compiler.source_analysis.editing import (
+    INDENT,
+    Code,
+    Edit,
+    Numbered,
+    Prefix,
+    apply_edits,
+    change_outside_literals,
+    compile_name_pattern,
+    find_free_name,
+    read_code,
+    read_indent,
+    restore_openmp_lines,
+    uncomment_openmp_line,
+)
+from compiler.source_analysis.line_maps import GivenLines
+from compiler.source_analysis.reach import compute_closure
+from compiler.source_analysis.routines import (
     LOOP,
     SMALL_ARRAY_ELEMENTS,
     Loop,
@@ -163,23 +180,6 @@ from compiler.resident.routines import (
     read_line_span,
     read_separate_attributes,
 )
-from compiler.source_analysis.editing import (
-    INDENT,
-    Code,
-    Edit,
-    Numbered,
-    Prefix,
-    apply_edits,
-    change_outside_literals,
-    compile_name_pattern,
-    find_free_name,
-    read_code,
-    read_indent,
-    restore_openmp_lines,
-    uncomment_openmp_line,
-)
-from compiler.source_analysis.line_maps import GivenLines
-from compiler.source_analysis.reach import compute_closure
 
 from .associations import Scopes, write_out_association
 from .calls import (

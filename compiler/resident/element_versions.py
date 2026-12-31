@@ -141,18 +141,6 @@ from compiler.resident.names import (
     list_path_parts,
     list_subscripts,
 )
-from compiler.resident.routines import (
-    Declaration,
-    Routine,
-    TypeDeclaration,
-    is_derived_array_of_rank_one,
-    list_dummy_names,
-    normalize,
-    read_called_name,
-    read_header,
-    read_line_span,
-    read_routine_name,
-)
 from compiler.resident.versions import (
     find_reason_against_version,
     write_version,
@@ -169,6 +157,18 @@ from compiler.source_analysis.editing import (
     rename_in_lines,
 )
 from compiler.source_analysis.openmp_directives import read_directive
+from compiler.source_analysis.routines import (
+    Declaration,
+    Routine,
+    TypeDeclaration,
+    is_derived_array_of_rank_one,
+    list_dummy_names,
+    normalize,
+    read_called_name,
+    read_header,
+    read_line_span,
+    read_routine_name,
+)
 from compiler.source_analysis.syntax_queries import MANY_ASSIGNING
 
 # The attributes that keep a dummy argument from standing for an element: the

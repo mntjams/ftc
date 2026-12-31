@@ -22,7 +22,7 @@ from compiler.resident.names import (
     Variable,
     read_scope_name,
 )
-from compiler.resident.routines import Declaration, list_routines
+from compiler.source_analysis.routines import Declaration, list_routines
 from compiler.tests.ir_support import narrow
 from compiler.tests.source_paths import RESIDENT
 

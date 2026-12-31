@@ -96,10 +96,6 @@ from compiler.resident.names import (
     is_interoperable_pointer,
     list_entry_specifications,
 )
-from compiler.resident.routines import (
-    list_type_declarations,
-    read_entity_name,
-)
 from compiler.scopes.numerical import find_known_access
 from compiler.scopes.resident_addresses import (
     AddressedObject,
@@ -127,6 +123,10 @@ from compiler.source_analysis.associate_names import (
     find_leading_name,
     find_stand_in,
     means_same_ahead,
+)
+from compiler.source_analysis.routines import (
+    list_type_declarations,
+    read_entity_name,
 )
 from compiler.source_analysis.syntax_queries import (
     ABSENT,

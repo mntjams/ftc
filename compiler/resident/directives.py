@@ -60,12 +60,12 @@ from compiler.frontend.syntax import (
     get_source_line,
     parse_fortran,
 )
-from compiler.resident.routines import (
+from compiler.scopes.resident_followed import Stays
+from compiler.scopes.resident_splice import write_observe_field
+from compiler.source_analysis.routines import (
     list_routines,
     read_line_span,
 )
-from compiler.scopes.resident_followed import Stays
-from compiler.scopes.resident_splice import write_observe_field
 from compiler.source_analysis.segments import FORT_LINE, parse_license
 
 # An array as a directive names it: a variable or a component of one, such as

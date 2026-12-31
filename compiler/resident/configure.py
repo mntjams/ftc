@@ -33,13 +33,6 @@ from compiler.frontend.syntax import (
 )
 from compiler.ir import CompilationError, FileLine, SourceLocation
 from compiler.resident.files import Identity, make_distinct_name, read_identity
-from compiler.resident.routines import (
-    RoutinePatterns,
-    Selected,
-    list_routines,
-    read_header,
-    read_line_span,
-)
 from compiler.source_analysis.editing import (
     normalize_line_ends,
     read_code,
@@ -52,6 +45,13 @@ from compiler.source_analysis.line_maps import (
     carry_line_map,
     follow_line_map,
     trace_changes,
+)
+from compiler.source_analysis.routines import (
+    RoutinePatterns,
+    Selected,
+    list_routines,
+    read_header,
+    read_line_span,
 )
 from compiler.source_analysis.segments import (
     format_license,

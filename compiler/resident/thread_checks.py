@@ -18,12 +18,12 @@ from compiler.frontend.syntax import (
     kind_of,
     parse_fortran,
 )
-from compiler.resident.routines import (
+from compiler.source_analysis.editing import Edit, apply_edits
+from compiler.source_analysis.routines import (
     insert_at_start,
     list_routines,
     read_header,
 )
-from compiler.source_analysis.editing import Edit, apply_edits
 
 
 def _read_statements(routine: Base) -> list[str]:

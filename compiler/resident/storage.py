@@ -57,7 +57,15 @@ from compiler.frontend.syntax import (
 )
 from compiler.ir.intrinsics import ARRAY_INQUIRIES, MODEL_INQUIRIES
 from compiler.resident.named_constants import NO_CONSTANTS, IntegerConstants
-from compiler.resident.routines import (
+from compiler.source_analysis.associate_names import find_leading_name
+from compiler.source_analysis.editing import (
+    OPENMP_ONLY_LINE,
+    Edit,
+    apply_edits,
+    read_indent,
+    wrap_statement,
+)
+from compiler.source_analysis.routines import (
     LOOP,
     DeclaredAxis,
     Place,
@@ -83,14 +91,6 @@ from compiler.resident.routines import (
     read_line_span,
     read_routine_name,
     read_separate_attributes,
-)
-from compiler.source_analysis.associate_names import find_leading_name
-from compiler.source_analysis.editing import (
-    OPENMP_ONLY_LINE,
-    Edit,
-    apply_edits,
-    read_indent,
-    wrap_statement,
 )
 from compiler.source_analysis.segments import read_private_names
 from compiler.source_analysis.syntax_queries import FUNCTION_NAMES

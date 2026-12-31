@@ -60,13 +60,6 @@ from compiler.resident.names import (
     list_path_parts,
     read_path,
 )
-from compiler.resident.routines import (
-    LOOP,
-    Routine,
-    collapse_blanks,
-    list_routines,
-    normalize,
-)
 from compiler.source_analysis.editing import (
     INTEGER_LITERAL,
     OPENMP_ONLY_LINE,
@@ -78,6 +71,13 @@ from compiler.source_analysis.editing import (
     uncomment_openmp_lines,
 )
 from compiler.source_analysis.openmp_directives import read_directive
+from compiler.source_analysis.routines import (
+    LOOP,
+    Routine,
+    collapse_blanks,
+    list_routines,
+    normalize,
+)
 from compiler.source_analysis.segments import read_statement_span
 
 # Every comparison of two known integers is decided, not only the equalities a

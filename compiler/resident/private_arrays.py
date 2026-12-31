@@ -100,7 +100,22 @@ from compiler.frontend.syntax import (
     list_written_in,
     walk_ancestors,
 )
-from compiler.resident.routines import (
+from compiler.source_analysis.editing import (
+    INDENT,
+    Code,
+    Edit,
+    Numbered,
+    Prefix,
+    compile_name_pattern,
+    find_called_before,
+    find_top_level_parts,
+    read_comment,
+    read_indent,
+    shares_lines,
+    uncomment_openmp_lines,
+    wrap_statement,
+)
+from compiler.source_analysis.routines import (
     LOOP,
     NEST_STATEMENTS,
     DeclaredAxis,
@@ -117,21 +132,6 @@ from compiler.resident.routines import (
     read_declarations,
     read_header_margin,
     read_line_span,
-)
-from compiler.source_analysis.editing import (
-    INDENT,
-    Code,
-    Edit,
-    Numbered,
-    Prefix,
-    compile_name_pattern,
-    find_called_before,
-    find_top_level_parts,
-    read_comment,
-    read_indent,
-    shares_lines,
-    uncomment_openmp_lines,
-    wrap_statement,
 )
 from compiler.source_analysis.segments import (
     PRIVATE_MARKER,

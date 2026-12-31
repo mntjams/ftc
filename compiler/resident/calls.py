@@ -15,7 +15,7 @@ from compiler.frontend.syntax import (
 )
 from compiler.resident.associations import list_associate_names
 from compiler.resident.names import read_scope_name
-from compiler.resident.routines import (
+from compiler.source_analysis.routines import (
     Routine,
     find_local_candidate,
     list_accepted_routines,

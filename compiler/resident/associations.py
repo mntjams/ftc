@@ -129,7 +129,14 @@ from compiler.resident.names import (
     list_subscripts,
     read_path,
 )
-from compiler.resident.routines import (
+from compiler.source_analysis.editing import (
+    Edit,
+    apply_edits,
+    change_outside_literals,
+    mask_source,
+    shares_lines,
+)
+from compiler.source_analysis.routines import (
     LOOP,
     Declaration,
     Routine,
@@ -139,13 +146,6 @@ from compiler.resident.routines import (
     list_names_in,
     normalize,
     read_line_span,
-)
-from compiler.source_analysis.editing import (
-    Edit,
-    apply_edits,
-    change_outside_literals,
-    mask_source,
-    shares_lines,
 )
 
 # The statements that may call a routine: a CALL statement, and an input or

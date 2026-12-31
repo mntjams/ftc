@@ -17,7 +17,7 @@ from compiler.resident.array_statements import (
     lower_section_operations,
 )
 from compiler.resident.names import Modules, Names
-from compiler.resident.routines import list_routines
+from compiler.source_analysis.routines import list_routines
 from compiler.tests.resident_application_support import (
     build_programs,
     count_launches,

@@ -157,25 +157,6 @@ from compiler.resident.names import (
     list_subscripts,
     read_path,
 )
-from compiler.resident.routines import (
-    INPUT_OUTPUT_STATEMENTS,
-    LOOP,
-    Declaration,
-    Rewrite,
-    Routine,
-    RoutinePatterns,
-    collapse_blanks,
-    find_declarations_end,
-    is_derived_array_of_rank_one,
-    list_dummy_names,
-    list_names_in,
-    list_routines,
-    normalize,
-    read_declarations,
-    read_header,
-    read_header_margin,
-    read_line_span,
-)
 from compiler.resident.storage import write_allocation_lines
 from compiler.resident.switches import (
     write_switch,
@@ -203,6 +184,25 @@ from compiler.source_analysis.editing import (
 )
 from compiler.source_analysis.line_maps import GivenLines
 from compiler.source_analysis.reach import walk_closure
+from compiler.source_analysis.routines import (
+    INPUT_OUTPUT_STATEMENTS,
+    LOOP,
+    Declaration,
+    Rewrite,
+    Routine,
+    RoutinePatterns,
+    collapse_blanks,
+    find_declarations_end,
+    is_derived_array_of_rank_one,
+    list_dummy_names,
+    list_names_in,
+    list_routines,
+    normalize,
+    read_declarations,
+    read_header,
+    read_header_margin,
+    read_line_span,
+)
 from compiler.source_analysis.syntax_queries import (
     DO_STATEMENT,
     collect_assigned_names,

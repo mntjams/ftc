@@ -81,13 +81,6 @@ from compiler.resident.names import (
     list_path_parts,
     read_derived_type_name,
 )
-from compiler.resident.routines import (
-    Routine,
-    list_dummy_names,
-    list_interface_bodies,
-    normalize,
-    read_header,
-)
 from compiler.resident.source_types import ObjectType, SourceType
 from compiler.resident.storage import (
     collect_dummy_names,
@@ -95,6 +88,13 @@ from compiler.resident.storage import (
     read_scope_span,
 )
 from compiler.scopes.resident_splice import ARRAY_BINDINGS
+from compiler.source_analysis.routines import (
+    Routine,
+    list_dummy_names,
+    list_interface_bodies,
+    normalize,
+    read_header,
+)
 
 
 class TargetSource(NamedTuple):

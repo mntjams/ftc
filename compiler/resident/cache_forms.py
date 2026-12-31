@@ -88,7 +88,14 @@ from compiler.frontend.syntax import (
     walk_ancestors,
     walk_parent_pairs,
 )
-from compiler.resident.routines import (
+from compiler.source_analysis.editing import (
+    Edit,
+    read_comment,
+    read_indent,
+    shares_lines,
+    wrap_statement,
+)
+from compiler.source_analysis.routines import (
     LOOP,
     NEST_STATEMENTS,
     Loop,
@@ -99,13 +106,6 @@ from compiler.resident.routines import (
     list_names_in,
     normalize,
     read_line_span,
-)
-from compiler.source_analysis.editing import (
-    Edit,
-    read_comment,
-    read_indent,
-    shares_lines,
-    wrap_statement,
 )
 from compiler.source_analysis.segments import (
     PRIVATE_MARKER,

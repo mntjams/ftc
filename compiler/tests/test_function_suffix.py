@@ -30,9 +30,9 @@ from compiler.frontend.syntax import (
 from compiler.ir import CompilationError
 from compiler.resident.helpers import prepare_helpers
 from compiler.resident.reductions import lower_reductions
-from compiler.resident.routines import collect_escaping_names
 from compiler.scopes.regions import extract_entry_nests
 from compiler.scopes.resident_facts import ExportFacts
+from compiler.source_analysis.routines import collect_escaping_names
 
 pytestmark = pytest.mark.usefixtures("parse_anew")
 
