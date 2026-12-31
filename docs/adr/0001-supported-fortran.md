@@ -14,7 +14,8 @@ everything else with a reason and a line, before it rewrites anything.
 | `EQUIVALENCE` among a Routine's own local variables | Accepted, since ELMM's byte swapping needs it. A Nest that uses such storage stays on the host. |
 
 No ELMM or CDU description takes in a source with a form of the first four rows. The test programs of PoisFFT
-and the device Poisson solver have statement functions, and modules in their own files, but no description uses them.
+and the device Poisson solver have statement functions and keep modules in the file of the main program,
+but no description uses them.
 A line that only OpenMP compiles, such as `!$ goto 10`, counts like any other, since every build of prepared
 sources uses OpenMP.
 

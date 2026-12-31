@@ -8,6 +8,7 @@ from fparser.two.utils import Base, walk
 
 from compiler.frontend.arguments import find_sole_actual, pair_actuals
 from compiler.frontend.resolver import (
+    Declared,
     Resolver,
     list_scope_statements,
     list_specification_statements,
@@ -75,6 +76,7 @@ from compiler.resident.names import (
     Names,
     ScopedName,
     VisibleNames,
+    declaration_keeps_value,
     list_entry_specifications,
     list_path_parts,
     read_derived_type_name,
@@ -187,8 +189,9 @@ class _Targets:
         self.imports = Resolver(model.modules.find_module)
         self.required: dict[ScopedName, _Binding] = {}
 
-        # Own arrays whose address generated code takes.
-        self.addressed: set[ScopedName] = set()
+        # Own arrays whose address generated code takes, and whether the
+        # domain forgets all that it knows by these addresses in time.
+        self.addressed: dict[ScopedName, bool] = {}
         self.dummies: dict[int, set[str]] = {}
         self.eligible: dict[int, set[str]] = {}
         self.external_interfaces: dict[str, Base] = {}
@@ -848,15 +851,18 @@ class _Targets:
     ) -> ScopedName | None:
         """Follow a section or an associate name to its dummy argument."""
         found = self.find_variable(scopes, value, at)
-        return found if found and self.is_dummy(found) else None
-
-    def is_dummy(self, variable: ScopedName) -> bool:
-        return variable.name in self.dummies.get(variable.scope, ())
+        if found is None or found.name not in self.dummies.get(
+            id(found.node), ()
+        ):
+            return None
+        return ScopedName(id(found.node), found.name)
 
     def find_variable(
         self, scopes: Scopes, value: Base, at: Base
-    ) -> ScopedName | None:
-        """Follow a section or an associate name to its variable."""
+    ) -> Declared | None:
+        """
+        Follow a section or an associate name to a variable that is no module's.
+        """
         if kind_of(value) not in {"Name", "Part_Ref", "Data_Ref"}:
             return None
         if scopes.goes_through_pointer_component(value, at):
@@ -866,9 +872,7 @@ class _Targets:
             return None
 
         found = scopes.find_declaration(reference.name, reference.at)
-        if found is None or found.node is None:
-            return None
-        return ScopedName(id(found.node), found.name)
+        return None if found is None or found.node is None else found
 
     def forward(
         self,
@@ -898,27 +902,47 @@ class _Targets:
 
     def require_address(self, scopes: Scopes, value: Base, node: Base) -> None:
         """Require TARGET for the array that generated code gives C_LOC."""
-        variable = self.find_variable(scopes, value, node)
-        if variable is None:
-            return
-        if self.is_dummy(variable):
+        if self.find_dummy(scopes, value, node):
             self.require(scopes, value, node)
-        elif not self.is_result(variable):
-            self.addressed.add(variable)
+            return
 
-    def is_result(self, variable: ScopedName) -> bool:
-        """
-        Tell whether a variable is the result of its function.
+        found = self.find_variable(scopes, value, node)
+        if found is not None and found.node is not None:
+            variable = ScopedName(id(found.node), found.name)
+            self.addressed[variable] = self.addressed.get(
+                variable, True
+            ) and self.is_forgotten_in_time(found.node, found.name, value)
 
-        The domain never forgets its copy of one, so the program could crash.
-        Without TARGET, the build stops instead (#563).
+    def is_forgotten_in_time(
+        self, scope: Base, name: str, address: Base
+    ) -> bool:
         """
-        lookup = self.scopes.get(variable.scope)
-        header = None if lookup is None else find_header(lookup.innermost)
-        return (
+        Tell whether the domain forgets an own array before its storage ends.
+
+        ``resident_lifetimes`` leaves out function results, arrays that a
+        separate SAVE statement may or may not keep, and lists of elements,
+        such as ``points(1)%ip(1)%coef``.
+        With TARGET, such a program could use freed storage.
+        Without it, the build stops (#563).
+        """
+        names = self.model.modules.read_scope(scope)
+        declared = names.declarations.get(name)
+        if declared is not None and declaration_keeps_value(
+            declared, query="variable"
+        ):
+            return True
+
+        header = find_header(scope)
+        is_result = (
             header is not None
             and kind_of(header) == "Function_Stmt"
-            and get_result_name(header) == variable.name
+            and get_result_name(header) == name
+        )
+        _, *components = list_path_parts(address)
+        return (
+            names.find_one_call_local(name) is not None
+            and not is_result
+            and all(kind_of(part) == "Name" for part in components)
         )
 
     def forward_interface(
@@ -1196,7 +1220,8 @@ class _Targets:
     ) -> None:
         """Keep both sets of edges when OpenMP changes name resolution."""
         self.required.update(other.required)
-        self.addressed.update(other.addressed)
+        for variable, forgotten in other.addressed.items():
+            self.addressed[variable] = forgotten
         self.conflicts.update(other.conflicts)
         for key, edges in other.edges.items():
             self.edges[key].update(edges)
@@ -1251,8 +1276,9 @@ class _Targets:
     def collect(self, locate: Callable[[Base], str]) -> dict[int, set[str]]:
         pending = deque(self.required)
         required: dict[int, set[str]] = defaultdict(set)
-        for variable in self.addressed:
-            required[variable.scope].add(variable.name)
+        for variable, forgotten in self.addressed.items():
+            if forgotten:
+                required[variable.scope].add(variable.name)
         while pending:
             dummy = pending.popleft()
             if conflict := self.conflicts.get(dummy):

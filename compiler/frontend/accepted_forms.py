@@ -296,7 +296,8 @@ def _list_modules_beside_program(tree: Base) -> Iterator[Refusal]:
     """
     List the modules of a source that holds the main program too.
 
-    A resident build compiles the main program apart from the modules.
+    The native and the GPU executable each compile that file, so both would
+    write the same module file.
     """
     units = list_children(tree)
     if not any(kind_of(unit) == "Main_Program" for unit in units):

@@ -910,6 +910,29 @@ def test_matching_routines_match_their_callback_interfaces(tmp_path):
     assert "TARGET :: b(3)" in client
 
 
+# `work` is an Entry over objects that `step` declares.
+OWN_OBJECTS = dedent("""\
+    module m
+    implicit none
+    type point
+    real(8) :: x = 1
+    end type
+    type table
+    type(point), allocatable :: points(:)
+    end type
+    contains
+    subroutine work(points)
+    type(point), intent(inout) :: points(:)
+    integer :: i
+    do i = 1, size(points)
+      points(i)%x = 2 * points(i)%x
+    end do
+    end subroutine
+    {step}
+    end module
+    """)
+
+
 @pytest.mark.parametrize(
     "declaration",
     [
@@ -918,32 +941,59 @@ def test_matching_routines_match_their_callback_interfaces(tmp_path):
     ],
 )
 def test_own_objects_need_target_only_for_their_address(tmp_path, declaration):
-    text = dedent("""\
-        module m
-        implicit none
-        type point
-        real(8) :: x = 1
-        end type
-        contains
-        subroutine work(points)
-        type(point), intent(inout) :: points(:)
-        integer :: i
-        do i = 1, size(points)
-          points(i)%x = 2 * points(i)%x
-        end do
-        end subroutine
+    step = dedent(f"""\
         subroutine step()
         {declaration}
         call work(bound)
         print *, bound(1)%x, idle(1)%x
         end subroutine
-        end module
-        """).format(declaration=declaration)
-    project, texts = prepare_sources(tmp_path, {"m.f90": text}, ("m::*",))
+        """)
+    project, texts = prepare_sources(
+        tmp_path, {"m.f90": OWN_OBJECTS.format(step=step)}, ("m::*",)
+    )
 
     assert re.search(r"TARGET :: bound\b", texts["m.f90"])
     assert not re.search(r"TARGET ::.*idle", texts["m.f90"])
     check_syntax(tmp_path, texts, project["entries"])
+
+
+# Routines whose objects the domain still knows after their storage ended.
+FORGOTTEN_LATE = {
+    "result": dedent("""\
+        function step() result(bound)
+        type(point) :: bound(4)
+        call work(bound)
+        print *, bound(1)%x
+        end function
+        """),
+    "separate save": dedent("""\
+        subroutine step()
+        type(point) :: bound(4)
+        integer :: calls
+        save calls
+        call work(bound)
+        print *, bound(1)%x
+        end subroutine
+        """),
+    "list": dedent("""\
+        subroutine step()
+        type(table) :: bound(4)
+        allocate(bound(1)%points(4))
+        call work(bound(1)%points)
+        print *, bound(1)%points(1)%x
+        end subroutine
+        """),
+}
+
+
+@pytest.mark.parametrize("step", FORGOTTEN_LATE.values(), ids=FORGOTTEN_LATE)
+def test_objects_that_domain_forgets_too_late_get_no_target(tmp_path, step):
+    # Without TARGET, the build stops instead of using freed storage.
+    text = OWN_OBJECTS.format(step=step)
+    _, texts = prepare_sources(tmp_path, {"m.f90": text}, ("m::*",))
+
+    assert "c_loc(bound(" in texts["m.f90"]
+    assert not re.search(r"TARGET ::.*bound", texts["m.f90"])
 
 
 def test_address_of_pointer_component_does_not_bind_parent_array(tmp_path):
