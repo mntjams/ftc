@@ -17,6 +17,7 @@ from textwrap import dedent
 import pytest
 
 from compiler.tests.resident_application_support import (
+    check_prepared_fortran,
     prepare_sources,
     require_fortran,
 )
@@ -206,6 +207,48 @@ def test_field_keeps_array_name_used_by_routine(tmp_path):
         in fallback
     )
     assert "all_points" not in fallback
+
+
+@pytest.mark.parametrize(
+    "type_spec",
+    [
+        "character(3)",
+        "character(*)",
+        "character(kind=c_char)",
+        "character(3), allocatable",
+        "character(3), pointer",
+    ],
+)
+def test_domain_is_not_asked_about_characters(tmp_path, type_spec):
+    source = dedent(f"""\
+        module work
+          use iso_c_binding, only: c_char
+          implicit none
+        contains
+          subroutine step(a, words, counts)
+            real(8), intent(inout) :: a(:)
+            {type_spec}, intent(inout) :: words(:)
+            integer, intent(inout) :: counts(:)
+            integer :: i
+            do i = 1, size(a)
+              a(i) = 2 * a(i)
+            end do
+            words(1) = 'n'
+            counts(1) = 3
+            print *, words
+          end subroutine
+        end module
+        """)
+    prepared, texts = prepare_sources(
+        tmp_path, {"work.f90": source}, ("work::step",)
+    )
+
+    assert "%held(words)" not in texts["work.f90"]
+    assert [
+        (item["text"], item["arrays"], item["access"])
+        for item in prepared["audit"]
+    ] == [("counts(1) = 3", ["counts"], "arrays")]
+    check_prepared_fortran(tmp_path, prepared)
 
 
 def test_prepared_source_compiles(objects, tmp_path):

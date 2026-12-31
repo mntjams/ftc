@@ -100,6 +100,32 @@ LEAVING = dedent("""\
     end module
     """)
 
+# GNU Fortran stops with an internal error if the domain is asked about `words`.
+CHARACTERS = dedent("""\
+    module work
+      implicit none
+      integer :: n
+      character(3) :: words(2) = 'old'
+    contains
+      subroutine step(a, b, idx)
+        real(8), contiguous, intent(inout) :: a(:), b(:)
+        integer, contiguous, intent(in) :: idx(:)
+        call name_step(a, words)
+        b(idx(1)) = a(1)
+      end subroutine
+      subroutine name_step(a, words)
+        real(8), intent(inout) :: a(:)
+        character(3), intent(inout) :: words(:)
+        integer :: i
+        do i = 1, size(a)
+          a(i) = 0.5d0 * a(i)
+        end do
+        print *, words
+        words(1) = 'new'
+      end subroutine
+    end module
+    """)
+
 MAIN = dedent("""\
     program main
       use work
@@ -156,6 +182,7 @@ CASES = {
         "print '(2es24.16)', sum(pts%x), sum(pts%w)",
     ),
     "leaving": Case(LEAVING, "", ""),
+    "characters": Case(CHARACTERS, "", ""),
 }
 
 
@@ -169,7 +196,7 @@ def test_host_code_between_entries_takes_what_it_touches(
         resident_builder,
         {"work.f90": work},
         {"main": MAIN.replace("{setup}", setup).replace("{report}", report)},
-        ("work::step",),
+        ("work::*",),
     )
     assert not any(
         "publish" in Path(row["resident"]).read_text()
