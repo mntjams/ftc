@@ -398,13 +398,19 @@ class SourceEffects:
         paths: Iterable[Path],
         *,
         program_roots: tuple[str, ...] = (),
+        shares_trees: bool = False,
     ):
         """
         Analyse the sources at ``paths``.
 
         ``program_roots`` names the main programs (``$program::name``) whose
         bodies are analysed as routines.
+
+        With ``shares_trees``, the passes can read the trees afterwards without
+        parsing the sources again. Directives then stay where fparser puts them
+        (see ``_attach_execution_directives``).
         """
+        self._shares_trees = shares_trees
         self.depth_limit, self.routine_limit, self.operation_limit = (
             _DEPTH,
             1,
@@ -524,7 +530,7 @@ class SourceEffects:
         program_nodes: list[tuple[Path, Base]] = []
         source_nodes = 0
         for filename in inputs.paths:
-            tree = inputs.parse(filename)
+            tree = inputs.parse(filename, shared=self._shares_trees)
             self.trees.append(tree)
             self._refusals.update(find_refusals(tree).routines)
             for node in list_children(tree):
@@ -612,7 +618,8 @@ class SourceEffects:
         ``source_kind`` says which of these a subroutine is; a function says it
         for itself.
         """
-        _attach_execution_directives(node)
+        if not self._shares_trees:
+            _attach_execution_directives(node)
         function = kind_of(node) == "Function_Subprogram"
         stmt = require_header(node)
         name = get_routine_name(stmt)
@@ -703,7 +710,8 @@ class SourceEffects:
         if ending.items[1] is not None and str(ending.items[1]).lower() != name:
             return
 
-        _attach_execution_directives(node)
+        if not self._shares_trees:
+            _attach_execution_directives(node)
         qualified = f"{_PROGRAM}::{name}"
         if qualified in self.routines or qualified in self.functions:
             raise CompilationError(

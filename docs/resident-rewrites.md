@@ -221,6 +221,7 @@ also as the action of a one-line `IF`.
   Strip joining respects OpenMP `collapse` and requires strip indices used only in bounds.
 - Automatic array conversion takes bounds after the name or from a `DIMENSION` attribute. It excludes arrays that
   a directive makes private and Routines that call or name themselves or are `RECURSIVE`, `PURE` or `ELEMENTAL`.
+  It also excludes [Threaded routines](residency.md#threads).
   Constant bounds that FTC can evaluate leave the array private if it has a `DIMENSION` attribute or is
   `DOUBLE PRECISION`. Other arrays must also name nothing but constants with literal values: given
   `faces = layers + 1`, `real :: f(faces)` is converted.

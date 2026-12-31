@@ -200,6 +200,34 @@ ROUTINE_FORMS = {
 }
 
 
+FIXED = """\
+      subroutine scale(x, n)
+      integer n, i
+      real*8 x(n)
+{line}
+      do 10 i = 1, n
+        x(i) = 2*x(i)
+ 10   continue
+      end
+"""
+
+
+@pytest.mark.parametrize(
+    "line", ["C$OMP PARALLEL DO", "*$omp simd", "c$    n = 1", "C$ 20 n = 1"]
+)
+def test_openmp_line_of_fixed_form_stops_preparation(tmp_path, line):
+    with pytest.raises(ValueError, match=r"scale.f:4: .* starts with C\$ or"):
+        prepare_sources(tmp_path, {"scale.f": FIXED.format(line=line)}, ())
+
+
+@pytest.mark.parametrize("line", ["!$OMP PARALLEL DO", "C$Id: scale.f$"])
+def test_other_line_of_fixed_form_is_accepted(tmp_path, line):
+    prepared, _ = prepare_sources(
+        tmp_path, {"scale.f": FIXED.format(line=line)}, ()
+    )
+    assert prepared["refused"] == []
+
+
 @pytest.mark.parametrize("form", SOURCE_FORMS.values(), ids=SOURCE_FORMS)
 def test_form_stops_preparation_at_its_line(tmp_path, form):
     place = re.escape(f"flow.f90:{form.find_line()}: ")
@@ -514,7 +542,20 @@ def test_refused_routines_between_entries_match_native(
     check_queue_modes(binaries, "main", tmp_path, launches=9)
 
 
-def test_stay_in_refused_routine_stops_preparation(tmp_path):
+# Threads that run `flow::other`.
+RUNNING = dedent("""\
+    subroutine share(x)
+      use flow
+      real(8), intent(inout) :: x(:)
+      !$omp parallel
+      call other(x, 1)
+      !$omp end parallel
+    end subroutine
+    """)
+
+
+@pytest.mark.parametrize("caller", ["", RUNNING])
+def test_stay_in_refused_routine_stops_preparation(tmp_path, caller):
     form = Form(
         "a branch to a label",
         "goto",
@@ -526,7 +567,9 @@ def test_stay_in_refused_routine_stops_preparation(tmp_path):
         CompilationError, match=r"a stay may be open in flow::other"
     ):
         prepare_sources(
-            tmp_path, {"flow.f90": form.write_source()}, ("flow::advance",)
+            tmp_path,
+            {"flow.f90": form.write_source() + caller},
+            ("flow::advance",),
         )
 
 

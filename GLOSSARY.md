@@ -38,6 +38,11 @@ A **Routine** in which the compiler looks for **Nests** and tries to turn them i
 The application's TOML description selects it for a resident build.
 _Avoid_: selected procedure, marked routine
 
+**Threaded routine**:
+A **Routine** that several threads may run at once, since an OpenMP construct that stays in the prepared sources may
+call it, directly or through other **Routines**. It stays on the host, even if the description selects it.
+_Avoid_: parallel routine
+
 **Followed routine**:
 A **Routine** that a **Selected routine** reaches by calls and that names arrays it does not own, or reaches one that
 does. Its statements get **Host access** of their own where they stand, as those of a **Selected routine** do; a call

@@ -24,6 +24,7 @@ from fparser.two.utils import Base, walk
 
 from compiler.frontend.changed_references import list_reassociated_objects
 from compiler.frontend.component_bindings import find_source_scope
+from compiler.frontend.resolver import Declared
 from compiler.frontend.source_effects import Routine, Scope
 from compiler.frontend.syntax import (
     find_header,
@@ -47,6 +48,7 @@ from compiler.resident.callees import (
     INTRINSIC,
     Callee,
     OutsideCode,
+    is_block_local,
     may_mean_intrinsic,
     read_receiver_type_name,
     resolve_name_in,
@@ -302,7 +304,12 @@ def _read_named_routine(
         return set()
     targets = {target.routine for target in given.routines}
     if given.reason:
-        targets.update(list_given_routines(facts, lookup.qualified, name))
+        # An internal Routine may name a Dummy argument of its host.
+        # No BLOCK declares one.
+        found = lookup.find_meaning(name)
+        if isinstance(found, Declared) and not is_block_local(found):
+            holder = lookup.read_scope_name(found)
+            targets.update(list_given_routines(facts, holder, name))
         targets.add(REENTRANT)
     return targets
 

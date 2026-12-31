@@ -108,6 +108,7 @@ from compiler.resident.routines import (
     Loop,
     Rewrite,
     Routine,
+    RoutinePatterns,
     Selected,
     collapse_blanks,
     find_do_variable,
@@ -1464,7 +1465,7 @@ def _check_names_keep_meaning(
 
 def inline_calls(
     text: str,
-    callers: Iterable[str],
+    callers: RoutinePatterns,
     callees: Iterable[str],
     constants: IntegerConstants = NO_CONSTANTS,
     others: Sequence[str] = (),

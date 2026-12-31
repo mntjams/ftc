@@ -13,6 +13,7 @@ from fparser.two.utils import FortranSyntaxError
 
 from compiler.frontend.syntax import (
     open_file_reader,
+    parse_fortran,
     run_parser,
     take_fortran_tree,
 )
@@ -48,9 +49,10 @@ class SourceInputs:
                 "original analysis source is unavailable"
             ) from error
 
-    def parse(self, path: Path) -> Program:
+    def parse(self, path: Path, *, shared: bool = False) -> Program:
         """
-        Parse a source into a tree that is the analysis's own: it may change it.
+        Parse a source into a tree that is the analysis's own: it may change it,
+        unless it asks for the ``shared`` one, which the passes read.
 
         The parser consumes the exact bytes already hashed. A free-form
         source is read as the passes read their texts, and the tree their
@@ -61,7 +63,7 @@ class SourceInputs:
         text = self.texts[str(path)]
         try:
             if path.suffix.lower() in _FREE_FORM:
-                return take_fortran_tree(text)
+                return (parse_fortran if shared else take_fortran_tree)(text)
 
             return run_parser(lambda: _open_file_reader(text, path))
         except FortranSyntaxError as error:

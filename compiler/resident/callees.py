@@ -896,7 +896,8 @@ class SourceRoutines(NamedTuple):
     labels: Mapping[str, tuple[str, ...]] = {}
 
     # The routines that a procedure pointer points to as its declaration
-    # makes it, ``procedure(f), pointer :: pp => f``.
+    # makes it, ``procedure(f), pointer :: pp => f`` or
+    # ``type(solver) :: s = solver(f)``.
     # **Outside code** that is handed the pointer may call them.
     pointer_targets: frozenset[str] = frozenset()
 
@@ -1126,16 +1127,22 @@ def _read_derived_types(
             kind = kind_of(item)
             if kind == "Proc_Component_Def_Stmt":
                 pointer_components.update(list_declared_names(item))
-            elif kind == "Proc_Decl":
-                target = get_initial_target(item)
-                if kind_of(target) == "Name":
-                    pointer_targets.update(
-                        callee.routine
-                        for callee in _resolve_name(
-                            str(target).lower(), lookup, known
-                        ).routines
-                        if not callee.routine.startswith(INTRINSIC)
-                    )
+            elif kind in {"Proc_Decl", "Part_Ref", "Structure_Constructor"}:
+                # ``solver(f)`` may parse as an array element.
+                given = (
+                    [get_initial_target(item)]
+                    if kind == "Proc_Decl"
+                    else map(get_actual_value, list_actual_arguments(item))
+                )
+                pointer_targets.update(
+                    callee.routine
+                    for target in given
+                    if kind_of(target) == "Name"
+                    for callee in _resolve_name(
+                        str(target).lower(), lookup, known
+                    ).routines
+                    if not callee.routine.startswith(INTRINSIC)
+                )
             elif kind == "Interface_Block":
                 for spec in read_generic_specs(
                     str(require_part(item, "Interface_Stmt"))

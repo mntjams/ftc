@@ -43,7 +43,9 @@ from compiler.resident.files import Identity, make_distinct_name, read_identity
 from compiler.resident.routines import (
     RoutinePatterns,
     Selected,
+    list_routines,
     read_header,
+    read_line_span,
 )
 from compiler.scopes.line_maps import (
     LineMap,
@@ -244,6 +246,8 @@ def configure_sources(
     accumulation order, and a PARALLEL DO that promises independent iterations
     leaves ``!$fort independent`` at the end of its DO statement (see
     ``serialize_openmp``). Every statement, branch and expression stays.
+    A routine that ``routines`` excludes keeps its directives, even inside a
+    host that loses its own.
 
     Returns the record of originals, prepared copies and removed directives.
     """
@@ -291,7 +295,8 @@ def configure_sources(
             line_map = follow_line_map(normalized, output.line_map, text)
         lines = text.splitlines(keepends=True)
         removed: list[dict[str, int | str]] = []
-        for scope in selected.select_from(parse_configured(text, line_map)):
+        tree = parse_configured(text, line_map)
+        for scope in selected.select_from(tree):
             first, last = (
                 get_item_span(read_header(scope.node))[0],
                 get_item_span(scope.node.content[-1])[1],
@@ -307,6 +312,22 @@ def configure_sources(
                     lines, first - 1, last, ends=ends, free=free
                 )
             ]
+
+        written = text.splitlines(keepends=True)
+        for scope in list_routines(tree):
+            first, last = read_line_span(scope.node)
+            if scope.qualified in selected.excluded:
+                lines[first - 1 : last] = written[first - 1 : last]
+
+            # An internal routine comes after its host.
+            for item in removed:
+                if first <= int(item["line"]) <= last:
+                    item["routine"] = scope.qualified
+        removed = [
+            item
+            for item in removed
+            if item["directive"] != lines[int(item["line"]) - 1].rstrip()
+        ]
 
         target = directory / make_distinct_name(source)
         target.write_text("".join(lines))

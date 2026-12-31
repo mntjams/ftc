@@ -4,10 +4,10 @@ module fort_resident_domain
   use, intrinsic :: iso_c_binding
   use, intrinsic :: iso_fortran_env, only: error_unit
   use fort_scoped_memory
-  !$ use omp_lib, only: omp_get_max_threads, omp_set_num_threads
+  !$ use omp_lib, only: omp_get_max_threads, omp_in_parallel, omp_set_num_threads
   implicit none
   private
-  public :: resident_domain, resident_require
+  public :: resident_domain, resident_require, resident_require_one_thread
 
   ! How a registration answers storage that cannot be kept as it is asked for: see register_storage.
   integer, parameter :: binding_strict=0, binding_probe=1, binding_tolerant=2
@@ -162,6 +162,20 @@ contains
       call explain()
       error stop 'resident execution failure'
     endif
+  end subroutine
+
+  ! Stops the program where a selected routine is called in an active OpenMP parallel construct.
+  ! All calls share the arrays the routine keeps and the domain, which take no turns between threads.
+  subroutine resident_require_one_thread(routine)
+    character(*), intent(in) :: routine
+    !$ if (omp_in_parallel()) then
+    !$omp critical (fort_resident_one_thread)
+    !$   write(error_unit,'(a)') routine//' is selected for the device, but was called in an OpenMP parallel construct. '// &
+    !$     'Select the routine with that construct too, or do not select '//routine//'.'
+    !$   flush(error_unit)
+    !$   error stop 'resident execution failure'
+    !$omp end critical (fort_resident_one_thread)
+    !$ endif
   end subroutine
 
   ! What the runtime said about its last failure on this thread.

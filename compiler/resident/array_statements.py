@@ -1056,6 +1056,23 @@ def _list_assignments(nodes: Iterable[Base]) -> Iterator[_Assignment]:
                 yield _Assignment(find_statement_of(inner), condition, inner)
 
 
+def _get_target(statement: Base) -> Base:
+    """Get what an assignment or the one in a WHERE statement assigns."""
+    if kind_of(statement) == "Where_Stmt":
+        statement = get_conditional_statement(statement)
+    return get_assignment_target(statement)
+
+
+def list_array_assignments(execution: Base, names: Names) -> Iterator[Base]:
+    """
+    List the statements that ``lower_array_statements`` may write as nests:
+    those outside loops that assign an array the sources declare.
+    """
+    for node, _, statement in _list_assignments(list_children(execution)):
+        if _find_assigned_array(_get_target(statement), names) is not None:
+            yield node
+
+
 def _explain_missing_loops(statement: Base, top: Base) -> str | None:
     """
     Explain why no loop can replace a statement in a WHERE or FORALL below
@@ -1129,11 +1146,7 @@ def lower_array_statements(
                 if condition is not None
                 else _indent_deeper(lines[first - 1 : last])
             )
-            target = (
-                statement.items[1].items[0]
-                if kind_of(statement) == "Where_Stmt"
-                else statement.items[0]
-            )
+            target = _get_target(statement)
 
             kept = _explain_missing_loops(statement, execution)
             if kept is not None:

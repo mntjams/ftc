@@ -16,6 +16,7 @@ not read a source.
 from __future__ import annotations
 
 import argparse
+import re
 import subprocess
 import sys
 from collections.abc import Iterator, Sequence
@@ -35,6 +36,9 @@ from compiler.resident.editing import (
 )
 from compiler.resident.routines import list_routines
 from compiler.scopes.line_maps import LineMap
+
+# How only fixed form starts a line that OpenMP reads: ``C$OMP`` or ``C$ 10``.
+_FIXED_SENTINEL = re.compile(r"(?i)[c*]\$(?:omp|[\s\d])")
 
 SUFFIXES = frozenset({".f90", ".f95", ".f03", ".f08", ".f18"})
 
@@ -57,8 +61,15 @@ def list_refused_forms(text: str, line_map: LineMap) -> Iterator[RefusedForm]:
     List the forms of a preprocessed source that are not accepted.
 
     The text comes from ``replace_openmp_sentinels``: a line that only OpenMP
-    compiles, such as ``!$ goto 10``, is one like any other.
+    compiles, such as ``!$ goto 10``, is one like any other. A line of fixed
+    form that starts with ``C$`` is not, so it stops the preparation.
     """
+    for index, line in enumerate(text.splitlines()):
+        if _FIXED_SENTINEL.match(line):
+            form = "an OpenMP line that starts with C$ or *$ in place of !$"
+            yield RefusedForm(form, line_map[index], None)
+            break
+
     tree = parse_configured(text, line_map)
     source, routines = find_refusals(tree)
     found: list[tuple[Refusal, str | None]] = [
