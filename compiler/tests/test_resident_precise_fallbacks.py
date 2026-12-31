@@ -210,24 +210,39 @@ def test_field_keeps_array_name_used_by_routine(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "type_spec",
+    ("words", "access"),
     [
-        "character(3)",
-        "character(*)",
-        "character(kind=c_char)",
-        "character(3), allocatable",
-        "character(3), pointer",
+        ("character(3) :: words(:)", None),
+        ("character(width) :: words(:)", None),
+        ("character :: words(:)*3", None),
+        ("character(3), allocatable :: words(:)", None),
+        ("character(3), pointer :: words(:)", None),
+        #
+        # GNU Fortran compiles the question for these lengths only.
+        ("character(*) :: words(:)", "arrays"),
+        ("character(:), allocatable :: words(:)", "arrays"),
+        #
+        # The bytes of any array may be handed on as single characters.
+        ("character(kind=c_char) :: words(:)", "publish"),
+        ("character(3) :: words(:)*1", "publish"),
+        ("character(size(a)) :: words(:)", "publish"),
+        #
+        # Such a dummy argument also takes them three by three.
+        ("character(3) :: words(2)", "publish"),
     ],
 )
-def test_domain_is_not_asked_about_characters(tmp_path, type_spec):
+def test_characters_get_access_only_if_they_may_be_bytes_of_array(
+    tmp_path, words, access
+):
     source = dedent(f"""\
         module work
           use iso_c_binding, only: c_char
           implicit none
+          integer, parameter :: width = 3
         contains
           subroutine step(a, words, counts)
             real(8), intent(inout) :: a(:)
-            {type_spec}, intent(inout) :: words(:)
+            {words}
             integer, intent(inout) :: counts(:)
             integer :: i
             do i = 1, size(a)
@@ -235,7 +250,6 @@ def test_domain_is_not_asked_about_characters(tmp_path, type_spec):
             end do
             words(1) = 'n'
             counts(1) = 3
-            print *, words
           end subroutine
         end module
         """)
@@ -243,11 +257,11 @@ def test_domain_is_not_asked_about_characters(tmp_path, type_spec):
         tmp_path, {"work.f90": source}, ("work::step",)
     )
 
-    assert "%held(words)" not in texts["work.f90"]
-    assert [
-        (item["text"], item["arrays"], item["access"])
-        for item in prepared["audit"]
-    ] == [("counts(1) = 3", ["counts"], "arrays")]
+    assert {item["text"]: item["access"] for item in prepared["audit"]} == {
+        "counts(1) = 3": "arrays",
+        **({"words(1) = 'n'": access} if access else {}),
+    }
+    assert ("%held(words)" in texts["work.f90"]) == (access == "arrays")
     check_prepared_fortran(tmp_path, prepared)
 
 

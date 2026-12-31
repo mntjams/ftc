@@ -653,6 +653,11 @@ class HostAudit:
             )
             or not self.fields.isdisjoint(code.get("inside", ()))
             or not self.element_fields.isdisjoint(code.get("addressed", ()))
+            or any(
+                item.get("characters") == "bytes"
+                and not self._is_theirs(item, code["calls"])
+                for item in items.values()
+            )
         )
         forgets = self._leaves_ended_arrays(code["calls"])
 

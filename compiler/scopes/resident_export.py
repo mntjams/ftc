@@ -115,6 +115,7 @@ from compiler.scopes.resident_uses import (
     build_statement_form,
     can_name_resource,
     check_lists_as_bound,
+    classify_characters,
     collect_array_uses,
     collect_structure_fields,
     find_arrays_to_preserve,
@@ -567,6 +568,9 @@ class _RoutineScan:
             item["object_rank"] = binding.component_object.rank
         if is_askable_pointer(owner, self.facts.assigned_pointers):
             item["pointer"] = True
+        characters = classify_characters(binding)
+        if characters is not None:
+            item["characters"] = characters
 
         if root in arrays:
             item["name"] = arrays[root].name

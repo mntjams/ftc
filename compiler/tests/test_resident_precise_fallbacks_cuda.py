@@ -19,6 +19,7 @@ import pytest
 
 from compiler.tests.resident_application_support import (
     build_programs,
+    check_queue_modes,
     count_events,
     count_launches,
     run_program,
@@ -217,3 +218,70 @@ def test_host_code_between_entries_takes_what_it_touches(
         # Nothing is let go between the steps: the arrays keep their device
         # storage.
         assert count_events(short, "allocate") == count_events(long, "allocate")
+
+
+# The characters are the bytes of `x`, which an Entry keeps.
+BYTES = dedent("""\
+    module work
+      use iso_c_binding, only: c_char
+      implicit none
+    contains
+      subroutine double(x)
+        real(8), intent(inout) :: x(:)
+        integer :: i
+        do i = 1, size(x)
+          x(i) = 2 * x(i)
+        end do
+      end subroutine
+      subroutine show_single(y, bytes)
+        real(8), intent(inout) :: y(:)
+        character(kind=c_char), intent(inout) :: bytes(:)
+        call double(y)
+        print *, transfer(bytes(1:8), 1d0)
+        bytes(9:16) = transfer(5d0, bytes(9:16))
+      end subroutine
+      subroutine show_assumed(y, bytes)
+        real(8), intent(inout) :: y(:)
+        character(*), intent(in) :: bytes(:)
+        call double(y)
+        print *, transfer(bytes(1:8), 1d0)
+      end subroutine
+    end module
+    """)
+BYTES_MAIN = dedent("""\
+    program main
+      use iso_c_binding
+      use work
+      implicit none
+      real(8), target :: x(16)
+      real(8) :: y(16)
+      character(kind=c_char), pointer :: bytes(:)
+      integer :: round
+      x = 1
+      y = 1
+      call c_f_pointer(c_loc(x), bytes, [128])
+      !$fort enter
+      do round = 1, 3
+        call double(x)
+        call show_single(y, bytes)
+        call double(x)
+        call show_assumed(y, bytes)
+      end do
+      !$fort leave
+      print *, x(1), x(2), x(16), y(1)
+      !$fort close
+    end program
+    """)
+
+
+def test_characters_that_are_bytes_of_array_keep_its_values(
+    tmp_path, resident_builder
+):
+    _, binaries = build_programs(
+        tmp_path,
+        resident_builder,
+        {"work.f90": BYTES},
+        {"main": BYTES_MAIN},
+        ("work::*",),
+    )
+    check_queue_modes(binaries, "main", tmp_path, launches=4 * 3)

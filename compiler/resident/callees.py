@@ -44,8 +44,7 @@ from compiler.frontend.syntax import (
     INTRINSIC_FUNCTIONS,
     HeaderBinding,
     declares_routine_pointers,
-    find_character_length,
-    find_entity_length,
+    find_declared_length,
     find_header,
     find_part,
     find_result_type_spec,
@@ -1281,15 +1280,8 @@ def _find_label_value(owner: Base, name: str) -> _CharacterValue | None:
         for entity in declaration.entities:
             if read_entity_name(entity) != name:
                 continue
-            length = find_entity_length(entity)
-            if length is None:
-                spec = require_part(
-                    declaration.statement, "Intrinsic_Type_Spec"
-                )
-                selector = find_character_length(spec)
-                declared = "1" if selector is None else str(selector)
-            else:
-                declared = str(length)
+            length = find_declared_length(declaration.statement, entity)
+            declared = "1" if length is None else str(length)
             initial = find_entity_initializer(entity)
             if initial is None:
                 for statement in list_specification_statements(owner):

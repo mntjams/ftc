@@ -2304,6 +2304,19 @@ def find_character_length(spec: Base) -> Base | None:
     return selector.items[0]
 
 
+def find_declared_length(statement: Base, entity: Base) -> Base | None:
+    """
+    Find the length that a type declaration gives one of its CHARACTER entities.
+
+    3 for ``label`` and 5 for ``name`` in ``character(5) :: label*3, name``.
+    Returns None for the default of one.
+    """
+    length = find_entity_length(entity)
+    if length is not None:
+        return length
+    return find_character_length(require_part(statement, "Intrinsic_Type_Spec"))
+
+
 def find_kind_selector(spec: Base) -> Base | None:
     """
     Find the expression that selects the kind of an ``Intrinsic_Type_Spec``.

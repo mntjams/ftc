@@ -1557,9 +1557,7 @@ def may_hold_kept(item: Mapping[str, Any], bound: Collection[str]) -> bool:
     allocation of that component whenever Entries can keep arrays. The same
     holds for the arrays of an object that a call hands over by its address.
     """
-    # No entry keeps characters.
-    # GNU Fortran stops with an internal error at ``held`` for most of them.
-    if str(item["type"]).lower().startswith("character"):
+    if item.get("characters") == "text":
         return False
 
     return (

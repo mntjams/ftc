@@ -60,6 +60,7 @@ from compiler.frontend.source_effects import (
 from compiler.frontend.source_scopes import ComponentSchema
 from compiler.frontend.syntax import (
     collect_other_names,
+    find_declared_length,
     find_parent_begun_by,
     find_parent_of_kind,
     find_parent_past,
@@ -95,6 +96,10 @@ from compiler.resident.names import (
     is_interoperable_pointer,
     list_entry_specifications,
 )
+from compiler.resident.routines import (
+    list_type_declarations,
+    read_entity_name,
+)
 from compiler.scopes.associate_names import (
     StandIn,
     find_leading_name,
@@ -119,6 +124,7 @@ from compiler.scopes.resident_facts import CallSite, ExportFacts
 from compiler.scopes.resident_parts import is_one_index, is_whole_part
 from compiler.scopes.resident_records import (
     ArrayItem,
+    CharacterUse,
     StatementForm,
     TableField,
 )
@@ -1979,6 +1985,52 @@ def may_point_at_kept(
     )
 
 
+def classify_characters(binding: Binding) -> CharacterUse | None:
+    """
+    Tell what an array of characters may hold of the values that entries keep.
+
+    C_F_POINTER makes single characters of the bytes of any array, and a call
+    can hand them on. A dummy argument of assumed or deferred shape takes only
+    characters of its own length, so one of another length holds text.
+
+    Returns None where the domain can be asked. GNU Fortran compiles the
+    question for ``character(*)`` and ``character(:)`` only.
+    """
+    scope = binding.declaring_scope
+    if (
+        scope is None
+        or not binding.dtype.startswith("character")
+        or not is_dummy_resource(binding.root)
+        or "%" in binding.root
+    ):
+        return None
+
+    name = binding.root.rsplit("::", 1)[-1]
+    lengths = [
+        find_declared_length(declaration.statement, entity)
+        for declaration in list_type_declarations(scope.node)
+        for entity in declaration.entities
+        if read_entity_name(entity) == name
+    ]
+    if not lengths:
+        # An IMPLICIT statement gives the type.
+        return "bytes"
+
+    (length,) = lengths
+    if str(length).strip("()") in {"*", ":"}:
+        return None
+
+    try:
+        single = length is None or scope.evaluate_constant(length) == 1
+    except CompilationError:
+        return "bytes"
+    takes_own_length = all(
+        kind_of(axis) in {"Assumed_Shape_Spec", "Deferred_Shape_Spec"}
+        for axis in binding.shape_nodes
+    )
+    return "text" if takes_own_length and not single else "bytes"
+
+
 def is_askable_pointer(binding: Binding, assigned: Collection[str]) -> bool:
     """
     Tell whether a pointer may point at values that entries keep, and can be
@@ -2787,6 +2839,7 @@ class _OptionalArrayKeys(TypedDict, total=False):
     pointer: bool
     addressed: bool
     owner_checks: list[str]
+    characters: CharacterUse
 
 
 def list_touched_arrays(
@@ -2873,6 +2926,11 @@ def list_touched_arrays(
             **(
                 _OptionalArrayKeys(addressed=True)
                 if root in uses.addressed
+                else _OptionalArrayKeys()
+            ),
+            **(
+                _OptionalArrayKeys(characters=characters)
+                if (characters := classify_characters(binding))
                 else _OptionalArrayKeys()
             ),
             "access": "release"

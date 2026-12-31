@@ -9,7 +9,7 @@ types say which keys a record has and who adds them.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from typing import Any, NotRequired, TypedDict, TypeGuard
+from typing import Any, Literal, NotRequired, TypedDict, TypeGuard
 
 from compiler.frontend.source_effects import BindingRecord
 
@@ -140,6 +140,14 @@ class StatementForm(TypedDict):
     allocation_test: NotRequired[str]
 
 
+# What characters that the domain can't be asked about may hold of the values
+# that entries keep.
+# Is either:
+# - ``text`` - none of them
+# - ``bytes`` - the bytes of any array
+CharacterUse = Literal["text", "bytes"]
+
+
 class ArrayItem(TypedDict):
     """
     An array that host code touches, with what must hold for it to exist and how
@@ -193,6 +201,10 @@ class ArrayItem(TypedDict):
 
     # A private array, or one that a local name hides: the block cannot name it.
     unnameable: NotRequired[bool]
+
+    # A CHARACTER Dummy argument that the domain can't be asked about (see
+    # ``resident_uses.classify_characters``).
+    characters: NotRequired[CharacterUse]
 
 
 class TableField(TypedDict):

@@ -101,6 +101,9 @@ and invalidate the corresponding device values.
 - **Scope.** Selected and Followed routines get per-statement access. Other host code running during an
   epoch may need explicit directives. A directive immediately before a statement takes responsibility for it.
   Bounds and allocation inquiries do not read array values.
+- **Characters.** Entries keep none. But `c_f_pointer` can make a `CHARACTER` Dummy array the bytes of a kept
+  array, if it has length one or explicit shape, or FTC can't evaluate its length. A statement that uses
+  such an array publishes.
 - **Loops.** A loop around Entries can acquire arrays on each iteration. A host write followed by a device
   use can cost two transfers per iteration. Point loops and other wholly host loops acquire once for the loop.
   Indexing a fixed stage table or selecting a whole field need not make a loop a point loop.
