@@ -58,7 +58,7 @@ from compiler.resident.reductions import (
     lower_element_sums,
     lower_iteration_sums,
     lower_reductions,
-    lower_scattered_sums,
+    split_scattered_sums,
     write_original_marker,
 )
 from compiler.resident.refusals import list_refused_forms
@@ -1922,7 +1922,7 @@ def rewrite_sources(sources: _Sources, selection: Selection) -> _Rewrites:
             "scattered_sums",
             apply_to_each(
                 partial(
-                    lower_scattered_sums,
+                    split_scattered_sums,
                     unordered=unordered,
                     split_sources=split_sources,
                 )

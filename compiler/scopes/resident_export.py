@@ -179,7 +179,7 @@ _DIRECTIVE_NAME = re.compile(r"\(\s*([a-z_]\w*)", re.IGNORECASE)
 def _is_about_added(directive: Base) -> bool:
     """
     Tell whether a residency directive names only what the compiler added, as
-    ``!$fort release(fort_sct1_p1)`` does.
+    ``!$fort release(fort_red1_p1)`` does.
     """
     names = _DIRECTIVE_NAME.findall(str(directive))
     return bool(names) and all(

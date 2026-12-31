@@ -169,7 +169,6 @@ from compiler.resident.elements import (
 from compiler.resident.iteration_space import Row, are_disjoint, describe_row
 from compiler.resident.later_reads import LaterReads, find_carried
 from compiler.resident.names import (
-    ALWAYS_CALLING,
     ELEMENTAL,
     Entity,
     Modules,
@@ -762,7 +761,7 @@ def _collect_private_scalars(
     innermost: tuple[Base, str],
     private: Collection[str],
     *,
-    accumulated: Collection[str] = (),
+    accumulated: Collection[str],
 ) -> dict[str, str] | str:
     """
     Collect the scalars that a rewritten nest computes in copies of its own.
@@ -1028,7 +1027,7 @@ class _Slots:
     tag: _Tag
     loops: Sequence[Counting]
     temporaries: Mapping[str, str]
-    varying: Row | None = None
+    varying: Row | None
 
     def name_copies(self) -> dict[str, str]:
         """Name each slot's loop variables and private scalars."""
@@ -1603,17 +1602,11 @@ def _list_routines(
 
 class ElementSums(Place):
     """
-    A nest that sums into elements of ``arrays``, whose sums it now takes in
-    parts: one outer iteration at a time, or, at elements that its values
-    choose, into copies of the arrays first.
+    A nest that sums into elements of ``arrays``, whose sums it now takes one
+    outer iteration at a time.
     """
 
     arrays: list[str]
-
-    # The nests that took its place, one for each subscript tuple, where it
-    # added to elements through several tuples and was split instead (see
-    # ``_split_scattered_additions``).
-    split: NotRequired[int]
 
 
 def _adds_to(statement: Base, name: str) -> bool:
@@ -1971,56 +1964,6 @@ def lower_element_sums(
                 {**routine.read_place(first), "arrays": sorted(found)}
             )
     return rewrite.write_result(), records
-
-
-# How many slots share the iterations of a nest that sums into elements its
-# values choose (see ``lower_scattered_sums``), and how many elements an array
-# of it has at most: the copies of a larger one would take more than 8 MiB (of
-# reals of eight bytes).
-SCATTER_SLOTS = 256
-SCATTER_ELEMENTS = 4096
-
-
-class _Target(NamedTuple):
-    """
-    An array that a nest sums into at elements its values choose: the type spec
-    of its elements, how many sums the nest has of it, and whether it is
-    allocatable.
-    """
-
-    dtype: str
-    sums: int
-    allocatable: bool
-
-
-class _Scattered(NamedTuple):
-    """
-    A nest that sums into arrays at elements that its values choose: its prefix
-    loops, the lines of the body of the innermost, the arrays by their names as
-    the nest writes them (``a``, ``object%a``), and the scalars it assigns, each
-    with its type spec.
-    """
-
-    loops: list[Counting]
-    body: tuple[int, int]
-    arrays: dict[str, _Target]
-    temporaries: dict[str, str]
-
-
-def _read_element_path(target: Base) -> list[str] | None:
-    """
-    Read the names of the array whose element ``target`` is, outermost first.
-
-    For ``a(s)`` they are ``a`` alone, for ``object%a(s)`` ``object`` and
-    ``a``. None for any other target.
-    """
-    *path, last = target.items if kind_of(target) == "Data_Ref" else [target]
-    if (
-        any(kind_of(part) != "Name" for part in path)
-        or kind_of(last) != "Part_Ref"
-    ):
-        return None
-    return [str(part).lower() for part in (*path, last.items[0])]
 
 
 def _is_chosen(subscript: Base, computed: Collection[str]) -> bool:
@@ -2416,309 +2359,6 @@ def _has_one_name_per_written_variable(nest: Base, names: Names) -> bool:
     return not any(
         len(group) > 1 and group & written for group in named.values()
     )
-
-
-def _is_data_only(nest: Base, names: Names) -> bool:
-    """
-    Tell whether ``nest`` calls no routine but intrinsic ones, so that nothing
-    it calls reaches what it sums into.
-
-    It calls none where each of its references with subscripts or components
-    is to an element or a component of a variable that the routine sees, and it
-    has no defined operation.
-    """
-    for node in walk(nest):
-        kind = kind_of(node)
-        if kind in ALWAYS_CALLING:
-            return False
-
-        if (
-            kind == "Data_Ref" and names.locate_reference(node) is None
-        ) or names.is_call(node):
-            return False
-    return True
-
-
-def _find_scattered_sums(
-    nest: Base,
-    routine: _Routine,
-    operators: Mapping[str, str],
-    private: Collection[str],
-) -> _Scattered | None:
-    """
-    Find what a nest sums into elements that its values choose.
-
-    None for any other nest.
-
-    The nest holds assignments, IF and DO alone, calls no routine but intrinsic
-    ones (see ``_is_data_only``), and its prefix loops count with default
-    integers. Each array that it assigns elements of is a variable, or an array
-    component of one object that is neither an array nor allocatable, of rank
-    one, of a size that it knows (no assumed size), and of REAL or default
-    INTEGER elements. Neither the array nor the object is a pointer, a target,
-    asynchronous or optional, and the nest names them only as
-    ``a(s) = a(s) + x``, ``a(s) = x + a(s)`` or ``a(s) = a(s) - x``; the
-    subscript of at least one of them is a value of the nest's: it names a
-    scalar the nest computes (``k = points(l)%zk``) or reads an element
-    (``a(idx(i))``). Every other scalar the nest assigns is its own for one
-    iteration (see ``_collect_private_scalars``). The directive names each array
-    with ``+`` (``operators``), unless ``routine.unordered`` says that the order
-    of the routine's sums is free.
-    """
-    names = routine.names
-    scan = _scan(nest)
-    if scan.reason is not None:
-        return None
-
-    sums: dict[str, list[Base]] = {}
-    scalars: set[str] = set()
-    for node in scan.assignments:
-        target = node.items[0]
-        if kind_of(target) == "Name":
-            scalars.add(str(target).lower())
-            continue
-
-        path = _read_element_path(target)
-        if path is None:
-            return None
-
-        sums.setdefault("%".join(path), []).append(node)
-
-    loops, innermost = _list_prefix_loops(nest, scan.assigned)
-    variables = {loop.variable for loop in loops}
-    if not sums or not loops or variables & scalars:
-        return None
-
-    # The form of the sums first; what the names stand for, which may take
-    # reading other sources, after.
-    computed = scan.assigned - variables
-    mentions: Counter[str] = Counter()
-    chosen = False
-    for array, statements in sums.items():
-        holder = array.split("%")[0]
-        elements = [
-            list_subscripts(
-                node.items[0] if holder == array else node.items[0].items[-1]
-            )
-            for node in statements
-        ]
-        if any(
-            len(subscripts) != 1
-            or kind_of(subscripts[0]) == "Subscript_Triplet"
-            for subscripts in elements
-        ) or not all(_adds_to(statement, holder) for statement in statements):
-            return None
-
-        chosen = chosen or any(
-            _is_chosen(subscripts[0], computed) for subscripts in elements
-        )
-        mentions[holder] += 2 * len(statements)
-
-    # Every mention of an array, or of the object that holds it, is one of its
-    # sums.
-    counts = Counter(list_names_in(nest))
-    if not chosen or any(
-        counts[name] != count for name, count in mentions.items()
-    ):
-        return None
-
-    for variable in variables:
-        # The rewrite counts with default integers, as the loops do.
-        declared = names.find_host_declaration(variable, nest)
-        if declared is None or _classify_type(declared.dtype) != "integer":
-            return None
-
-    arrays: dict[str, _Target] = {}
-    for array, statements in sums.items():
-        path = array.split("%")
-        located, holder = names.locate_component(path), names.locate(path[0])
-        if (
-            located is None
-            or holder is None
-            or located.declaration.bounds is None
-            or "*" in located.declaration.bounds
-            or located.declaration.rank != 1
-            or _NOT_PLAIN.search(
-                f"{located.declaration.attributes} "
-                f"{holder.declaration.attributes}"
-            )
-            or len(path) > 1
-            and (
-                holder.declaration.bounds is not None
-                or "allocatable" in holder.declaration.attributes
-            )
-        ):
-            return None
-
-        module, declaration = located
-        if (
-            _classify_type(declaration.dtype) not in {"real", "integer"}
-            or names.find_changed_kind(
-                Fortran2003.Intrinsic_Type_Spec(declaration.dtype),
-                module,
-                variable=path[0] if len(path) == 1 else None,
-            )
-            is not None
-            or not routine.unordered
-            and not (len(path) == 1 and operators.get(array) == "+")
-        ):
-            return None
-
-        arrays[array] = _Target(
-            declaration.dtype,
-            len(statements),
-            "allocatable" in declaration.attributes,
-        )
-
-    if not _is_data_only(nest, names):
-        return None
-
-    temporaries = _collect_private_scalars(
-        nest,
-        routine,
-        scalars,
-        (innermost, loops[-1].variable),
-        private,
-    )
-    if isinstance(temporaries, str):
-        return None
-
-    body = (
-        read_line_span(Loop(innermost).statement)[1] + 1,
-        read_line_span(Loop(innermost).end)[0] - 1,
-    )
-    return _Scattered(loops, body, arrays, temporaries)
-
-
-def _rewrite_with_slot(
-    lines: Sequence[str], array: str, copy: str, slot: str
-) -> tuple[list[str], int]:
-    """
-    Write each element of ``array`` in ``lines`` as an element of its copy in a
-    slot: ``a(s)`` and ``object%a(s)`` become ``copy(s, slot)``.
-
-    Returns the new lines and how many elements there were.
-    """
-    pattern = re.compile(
-        r"(?i)(?<![\w%])"
-        + r"\s*%\s*".join(map(re.escape, array.split("%")))
-        + r"\s*\("
-    )
-    return _rewrite_references(
-        lines, pattern, lambda _reference, held: f"{copy}({held}, {slot})"
-    )
-
-
-def _sum_in_copies(
-    nest: Base, found: _Scattered, tag: _Tag, lines: Sequence[str]
-) -> _Summed | None:
-    """
-    Write the lines that take the place of a nest that sums into elements its
-    values choose (see ``lower_scattered_sums``).
-
-    Returns them with their declarations; None where an element is written
-    over several lines. ``tag`` begins the names they introduce.
-    """
-    first, last = read_line_span(nest)
-    original = lines[first - 1 : last]
-    indent = read_indent(original[0])
-    slots = _Slots(tag, found.loops, found.temporaries)
-    partials = {
-        array: tag.name_partial(index)
-        for index, array in enumerate(found.arrays, 1)
-    }
-
-    body = rename_in_lines(
-        lines[found.body[0] - 1 : found.body[1]], slots.name_copies()
-    )
-    for array, partial in partials.items():
-        body, replaced = _rewrite_with_slot(body, array, partial, f"{tag}slot")
-        if replaced != 2 * found.arrays[array].sums:
-            return None
-
-    declarations = [
-        f"logical :: {tag}on",
-        f"{_WIDE} :: {tag}wide",
-        f"integer :: {tag}slot, {tag}t, {tag}o, {tag}e, {tag}total, {tag}used",
-        *slots.write_declarations(),
-        *(
-            f"{found.arrays[array].dtype}, allocatable, save :: {partial}(:, :)"
-            for array, partial in partials.items()
-        ),
-    ]
-
-    text = _put(
-        indent,
-        0,
-        [
-            *slots.write_bounds(),
-            slots.write_count(),
-            # One default integer counts the iterations, and the copies of an
-            # array are a few MiB at most.
-            # The bounds of an array are asked for only where the nest runs and
-            # the array is allocated.
-            tag.write_on_test(),
-            *(
-                f"if ({tag}on) {tag}on = allocated({array})"
-                for array in partials
-                if found.arrays[array].allocatable
-            ),
-            f"if ({tag}on) {tag}on = "
-            + " .and. ".join(
-                f"size({array}) <= {SCATTER_ELEMENTS}" for array in partials
-            ),
-            f"if ({tag}on) then",
-            f"  {tag}total = int({tag}wide)",
-            f"  {tag}used = min({SCATTER_SLOTS}, {tag}total)",
-        ],
-    )
-
-    for array, partial in partials.items():
-        text += _put(
-            indent,
-            1,
-            write_allocation_lines(
-                partial,
-                f"lbound({partial}, 1) > lbound({array}, 1) .or. ubound({partial}, 1) < ubound({array}, 1)",
-                f"lbound({array}, 1):ubound({array}, 1), {SCATTER_SLOTS}",
-            ),
-        )
-        text += _put(
-            indent,
-            1,
-            dedent(f"""\
-                do {tag}slot = 1, {tag}used
-                  do {tag}e = lbound({array}, 1), ubound({array}, 1)
-                    {partial}({tag}e, {tag}slot) = 0
-                  end do
-                end do
-                """).splitlines(),
-        )
-
-    # Each slot takes every SCATTER_SLOTS-th iteration of all the loops, in
-    # their order.
-    text += slots.write_loop(indent + INDENT, f"{tag}used", SCATTER_SLOTS, body)
-
-    for array, partial in partials.items():
-        text += _put(
-            indent,
-            1,
-            dedent(f"""\
-                do {tag}e = lbound({array}, 1), ubound({array}, 1)
-                  do {tag}slot = 1, {tag}used
-                    {array}({tag}e) = {array}({tag}e) + {partial}({tag}e, {tag}slot)
-                  end do
-                end do
-                """).splitlines(),
-        )
-
-    text += _put(indent, 0, slots.write_final_variables())
-    text += [
-        *_put(indent, 0, ["else"]),
-        *original,
-        *_put(indent, 0, ["end if"]),
-    ]
-    return _Summed(text, declarations)
 
 
 def _has_name_or_label(statement: Base) -> bool:
@@ -3271,61 +2911,35 @@ def _split_scattered_additions(
     )
 
 
-def lower_scattered_sums(
+class ScatteredSums(Place):
+    """
+    A nest that added to elements of ``arrays`` through several subscript
+    tuples, and the number of nests that took its place, one for each tuple.
+    """
+
+    arrays: list[str]
+    split: int
+
+
+def split_scattered_sums(
     text: str,
     routines: RoutinePatterns,
     *,
     unordered: RoutinePatterns = (),
     sources: Sequence[str] = (),
     split_sources: SplitSources | None = None,
-) -> tuple[str, list[ElementSums]]:
+) -> tuple[str, list[ScatteredSums]]:
     """
-    Let the nests of the selected routines that sum into elements that their
-    values choose sum into copies.
+    Split the nests of the selected routines that add to elements their values
+    choose through several subscript tuples into one nest for each tuple.
 
-    A nest such as::
-
-        do l = 1, size(points)
-          k = points(l)%zk
-          profile(k) = profile(k) + points(l)%flux * dz(k)
-        end do
-
-    sums into an element that a value it computes chooses, which several
-    iterations may share: as an entry, it would run its iterations one
-    after another. Where the order of the sums is free, it becomes::
-
-        allocate a copy of profile for each of up to SCATTER_SLOTS slots
-        set the copies to zero
-        ! each slot takes every SCATTER_SLOTS-th iteration
-        do slot = 1, used
-          do t = slot, iterations, SCATTER_SLOTS
-            l = 1 + (t - 1)
-            k = points(l)%zk
-            copies(k, slot) = copies(k, slot) + points(l)%flux * dz(k)
-          end do
-        end do
-        do e = lbound(profile, 1), ubound(profile, 1)
-          ! the copies of an element, slot after slot
-          do slot = 1, used
-            profile(e) = profile(e) + copies(e, slot)
-          end do
-        end do
-
-    whose nests run their outer loops at once. The copies are an
-    allocatable array that the routine saves, allocated anew only when the array
-    leaves its bounds. The order of each sum is fixed, the same on the host and
-    on the device: by slot, and within a slot in the order of the source. It is
-    not the source's order, so a sum is taken only where a
-    ``!$fort reduction(+: profile)`` directive (or an OpenMP clause) says the
+    See ``_split_scattered_additions`` for an example and
+    ``_divide_scattered_additions`` for the nests taken.
+    The split adds the terms in another order than the source. It is made only
+    where a ``!$fort reduction(+: q)`` directive (or an OpenMP clause) says the
     order is free, or in the routines ``unordered`` names, whose sums the
-    description leaves in any order, for a nest in no loop. An array that is not
-    allocated, or has more than ``SCATTER_ELEMENTS`` elements, keeps the nest as
-    it is, which runs then; so does a nest of no iterations. See
-    ``_find_scattered_sums`` for the nests taken.
+    description leaves in any order, for a nest in no loop.
 
-    A nest that this does not take, and that adds to elements through several
-    subscript tuples where the order of its sums is free in the same way, is
-    split into one nest for each tuple (see ``_split_scattered_additions``).
     ``routines`` and ``unordered`` are ``module::name`` values or globs, as
     in a selection; ``sources`` the texts of the project's other sources, for
     what the names of a module stand for.
@@ -3341,8 +2955,7 @@ def lower_scattered_sums(
         return text, []
 
     lines = rewrite.lines
-    records: list[ElementSums] = []
-    numbers = Numbered(Prefix.SCATTERED_SUMS)
+    records: list[ScatteredSums] = []
     if split_sources is None:
         split_sources = SplitSources([text, *sources])
     for routine in _list_routines(
@@ -3357,54 +2970,25 @@ def lower_scattered_sums(
             if not candidate.is_plain(lines):
                 continue
 
-            nest = candidate.nest
-            found = _find_scattered_sums(
-                nest,
-                routine,
-                candidate.operators,
-                candidate.private,
-            )
-            written = (
-                _sum_in_copies(
-                    nest,
-                    found,
-                    _Tag(f"{Prefix.SCATTERED_SUMS}{numbers.next}_"),
-                    lines,
-                )
-                if found is not None
-                else None
-            )
-            if found is None or written is None:
-                parts = _divide_scattered_additions(nest, calls)
-                if parts is None or not all(
-                    routine.unordered
-                    or candidate.operators.get(part.array) == "+"
-                    for part in parts
-                ):
-                    continue
-
-                rewrite.edits.append(
-                    Edit(
-                        candidate.first,
-                        candidate.last,
-                        _split_scattered_additions(nest, parts, lines),
-                    )
-                )
-                records.append(
-                    {
-                        **routine.read_place(candidate.first),
-                        "arrays": sorted({part.array for part in parts}),
-                        "split": len(parts),
-                    }
-                )
+            parts = _divide_scattered_additions(candidate.nest, calls)
+            if parts is None or not all(
+                routine.unordered or candidate.operators.get(part.array) == "+"
+                for part in parts
+            ):
                 continue
 
-            numbers.take()
-            routine.replace(candidate, written)
+            rewrite.edits.append(
+                Edit(
+                    candidate.first,
+                    candidate.last,
+                    _split_scattered_additions(candidate.nest, parts, lines),
+                )
+            )
             records.append(
                 {
                     **routine.read_place(candidate.first),
-                    "arrays": sorted(found.arrays),
+                    "arrays": sorted({part.array for part in parts}),
+                    "split": len(parts),
                 }
             )
     return rewrite.write_result(), records
