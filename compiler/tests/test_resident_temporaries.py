@@ -201,6 +201,37 @@ def test_exit_through_calls_only_prevents_lending_while_allocated(tmp_path):
 
 
 @pytest.mark.parametrize(
+    ("attribute", "lent"), [("", False), (", contiguous", True)]
+)
+def test_call_that_may_hand_copy_prevents_lending_while_allocated(
+    tmp_path, attribute, lent
+):
+    # Where x is not contiguous, the epoch ends before the call of double.
+    routines = dedent(f"""\
+        subroutine relay(x)
+        real(8), intent(inout){attribute} :: x(:,:,:)
+        call double(x)
+        end subroutine
+        subroutine double(x)
+        real(8), contiguous, intent(inout) :: x(:,:,:)
+        integer :: i
+        do i = 1, n
+        x(i,1,1) = 2*x(i,1,1)
+        enddo
+        end subroutine
+        end module
+        """)
+    source = write_smooth("call relay(a)").replace("end module", routines)
+    result, text = prepare_sources(
+        tmp_path,
+        {SOURCE.name: source},
+        ("smooth::twice", "smooth::relay", "smooth::double"),
+    ).select_source(SOURCE.name)
+    assert bool(result["temporaries"]) is lent
+    assert ("resident%end_epoch()" in text) is not lent
+
+
+@pytest.mark.parametrize(
     ("argument", "lent"), [("old", True), ("x=old", False)]
 )
 def test_only_positional_call_allows_lent_storage(tmp_path, argument, lent):

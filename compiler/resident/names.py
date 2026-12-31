@@ -1966,18 +1966,6 @@ class Names(VisibleNames):
         found = self._find_declared(name.lower())
         return None if found is None else Entity(found.module, found.name)
 
-    def locate_reference(self, reference: Base) -> Located | None:
-        """
-        Locate what a reference to a component selects, ``objects(i)%a`` as
-        much as ``object%a``, as ``locate_component`` does.
-
-        Returns None where the reference selects no data component the types
-        show: a routine bound to a type, or a part that is neither a name nor
-        one with subscripts.
-        """
-        path = read_path(reference)
-        return None if path is None else self.locate_component(path)
-
     def find_module_type(self, dummy: str) -> DerivedType | None:
         """Find the type of a dummy if the routine's own module defines it."""
         declared = self.locate(dummy)
@@ -2249,7 +2237,7 @@ class Names(VisibleNames):
         ``real :: f`` may declare the type of an external function, so ``f(x)``
         is a call then too.
         A part after ``%``, as ``f(x)`` of ``o%f(x)``, is none: what it selects
-        is a component (see ``locate_reference``).
+        is a component (see ``locate_component``).
         """
         return (
             kind_of(node) == "Part_Ref"

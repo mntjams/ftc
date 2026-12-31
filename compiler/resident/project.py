@@ -37,7 +37,6 @@ from compiler.resident.change_summaries import (
     summarize_changes,
 )
 from compiler.resident.configure import configure_sources
-from compiler.resident.constant_arrays import fold_constant_arrays
 from compiler.resident.copies import CopyWriter
 from compiler.resident.directives import expand_directives, find_stay_holders
 from compiler.resident.editing import (
@@ -60,7 +59,7 @@ from compiler.resident.reductions import (
     lower_element_sums,
     lower_iteration_sums,
     lower_reductions,
-    lower_scattered_sums,
+    split_scattered_sums,
     write_original_marker,
 )
 from compiler.resident.refusals import list_refused_forms
@@ -226,7 +225,6 @@ class _PassReport(TypedDict):
     iteration_sums: list[dict[str, Any]]
     element_accumulators: list[dict[str, Any]]
     private_arrays: list[dict[str, Any]]
-    constant_arrays: list[dict[str, Any]]
     gathered_lists: list[dict[str, Any]]
     strips: list[dict[str, Any]]
     automatic: list[dict[str, Any]]
@@ -1934,7 +1932,6 @@ def rewrite_sources(sources: _Sources, selection: Selection) -> _Rewrites:
             ),
             ("tag", "fields", "tables"),
         ),
-        _Pass("constant_arrays", apply_to_each(fold_constant_arrays)),
         _Pass("section_operations", apply_to_each(lower_section_operations)),
         _Pass(
             "array_statements",
@@ -1969,7 +1966,7 @@ def rewrite_sources(sources: _Sources, selection: Selection) -> _Rewrites:
             "scattered_sums",
             apply_to_each(
                 partial(
-                    lower_scattered_sums,
+                    split_scattered_sums,
                     unordered=unordered,
                     split_sources=split_sources,
                 )
@@ -2110,9 +2107,6 @@ def prepare(
       gathered copies of and whether that nest ``compiled``, and with the
       ``reason`` it reads them as they are where it does not (see
       ``compiler.resident.list_gathers``);
-    - ``constant_arrays``: the arrays that every assignment gives one constant,
-      each read as that ``constant`` or with the ``reason`` it stays (see
-      ``compiler.resident.constant_arrays``);
     - ``strips``: the nests whose loops over strips were joined with the loops
       over a strip's points (see ``compiler.resident.cache_forms``);
     - ``automatic``: the automatic arrays that now live from call to call (see
@@ -2121,9 +2115,9 @@ def prepare(
       in each call, whose storage the domain lends instead (see
       ``storage.lend_storage``);
     - ``copies``: the calls that would hand a routine that sees to its arrays a
-      copy, each with the test of contiguity it runs and the temporaries it
-      manages otherwise, or the end of the stay on the device before it (see
-      ``compiler.resident.copies``).
+      copy, each with the ``temporaries`` it manages for values, or why the stay
+      on the device ends before it (``leave``) and the test of contiguity by
+      which it lasts (see ``compiler.resident.copies``).
     """
     directory = directory.resolve()
     directory.mkdir(parents=True, exist_ok=False)

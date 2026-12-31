@@ -112,10 +112,6 @@ class Prefix:
     # The partial sums of a nest that sums into elements.
     ELEMENT_SUMS = "fort_sum"
 
-    # All that the rewrite of a nest declares which sums into elements that its
-    # values choose.
-    SCATTERED_SUMS = "fort_sct"
-
     # The sums of the iterations of a loop.
     ITERATION_SUMS = "fort_acc"
 

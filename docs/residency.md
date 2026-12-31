@@ -329,24 +329,25 @@ conflict if the interface needs a new `TARGET`. A literal label makes the match 
 
 A noncontiguous actual passed to a `CONTIGUOUS`, explicit-shape or assumed-size dummy may be packed.
 An implicit temporary can hide current device values and leave a registration after its storage is freed.
-Check `copies` for `tested` or `untested` calls. An audit finding with `unless` applies when its test fails.
+Check `copies` for calls with `leave`, before which the epoch ends. It lasts if there is a `tested` condition
+and it holds, as the audit finding's `unless` says.
 
 1. For a whole array, FTC tests `is_contiguous` where needed. A contiguous pointer or target passes
-   through a `CONTIGUOUS` pointer.
-2. Otherwise FTC can refresh the array, pack into an allocatable temporary, call the Routine,
-   refresh and copy back the result, then unregister the temporary before deallocation.
-   A pointer's original target remains available for Copy-back.
-3. For sections, a simply contiguous slice of a contiguous array needs no copy. Read-only sections may
-   use a managed temporary. A section that an Entry-bearing callee may change can end the epoch.
-   So can an Element field such as `points%x`, which any dummy array takes through a copy.
-4. Where no temporary is possible, the epoch ends on test failure or before an untestable call.
-   Examples include function references, optional dummies, components and types outside REAL,
-   INTEGER, LOGICAL and COMPLEX.
-5. A value such as `[first, w(1:n)]`, `2 * w` or `(w)` ends with the call. If the callee may run an Entry,
-   FTC keeps the value in a managed temporary. If FTC cannot tell its rank, or if it is the result of a function
-   as in `call divide(p, add(v, w))`, the epoch ends before the call. The target of a pointer that a function
-   returns lasts, so it goes to the callee as it stands.
-6. Some arguments get neither a temporary nor an end of the epoch, so a later copy at the same address can get
+   through a `CONTIGUOUS` pointer. Otherwise the epoch ends before the call.
+2. Before a call with a whole array that FTC cannot test, the epoch always ends. Examples include optional
+   dummies, arrays without `TARGET` or `POINTER` and types outside REAL, INTEGER, LOGICAL and COMPLEX.
+3. A simply contiguous slice of a contiguous array needs no copy. With any other section, the epoch ends
+   if the callee may run an Entry.
+4. A value such as `[first, w(1:n)]`, `2 * w` or `(w)` ends with the call. So does the copy that any dummy
+   array takes of an Element field such as `points%x`. If the callee may run an Entry, FTC keeps the value in
+   a managed temporary and unregisters it before deallocation.
+   The epoch ends instead if
+   - the callee may change the Element field;
+   - FTC cannot tell the rank of the value;
+   - a function reference takes the value, as in `s = total(2 * w)`;
+   - the value is the result of a function, as in `call divide(p, add(v, w))`. The target of a pointer that a
+     function returns lasts, so it goes to the callee as it stands.
+5. Some arguments get neither a temporary nor an end of the epoch, so a later copy at the same address can get
    their values. Assign such a value to a local array or object first.
    - `z%re`, and `w(k)` with an index array `k` for a dummy such as `v(:)`
    - an associate name of a value, a section or an Element field, as in `associate (v => 2 * w)`

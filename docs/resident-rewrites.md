@@ -135,11 +135,13 @@ Later trips of outer loops count as well. Without the clause, the Nest also stay
 | `element_accumulators` | `flux(west) = flux(west) + u(0,j,k)` uses one scalar when every iteration picks the same element. |
 | `element_sums` | `profile(k) = profile(k) + flux` in loops over `k,j,i` can use partial sums per outer iteration and fold them in fixed order. |
 | `iteration_sums` | Per-level initialization, accumulation in at least two loops, then use. REAL sums require `reorder_sums`. |
-| `scattered_sums` | Several points can add to `profile(points(l)%zk)` via bounded copies and a fixed-order fold. Requires reordering permission. |
+| `scattered_sums` | A Nest that adds to both `q(k)` and `q(k+1)` for `k = points(l)%zk` becomes one Nest for each. Requires reordering permission. |
 | `listed` in `reductions` | Host loops select Lists such as `faces(i,j)%points`. Independent bounds allow one combined transfer in source order. |
 | `kept` in `reductions` | A one-element array holds the final fold and updates such as `mean = mean / count` for later Nests. |
 
-Scattered sums keep the original path for empty loops and unallocated or oversized arrays.
+A sum such as `hist(cell(i)) = hist(cell(i)) + 1` runs on the GPU only if its [Index check](#index-checks)
+finds a different element for each iteration.
+
 Dependent List bounds may require one transfer per List.
 
 `element_sums` requires at least two nested rectangular loops.
@@ -165,7 +167,6 @@ Other host uses acquire the value at the statement.
 | `section_operations` | Runtime sections and reductions become loops in array order. See `loops` or `reason`. |
 | `private_arrays` | Runtime-sized OpenMP scratch arrays expand per iteration or are forwarded from earlier assignments. |
 | `automatic` | Eligible REAL automatic arrays become saved allocatables, released and reallocated when bounds change. |
-| `constant_arrays` | Replace element reads of a local allocatable INTEGER or LOGICAL array filled with one constant. Whole-array uses or other writes prevent removal. |
 | `strips` | Cache-blocked loops can merge into one traversal. A dynamic strip step must be positive. |
 
 ### Sections and overlap

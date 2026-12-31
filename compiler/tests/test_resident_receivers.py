@@ -511,8 +511,8 @@ def test_overriding_writer_controls_access_of_polymorphic_receiver(
 
 def test_consumers_agree_on_targets_of_receiver(tmp_path):
     # Both bindings of fill use a module array.
-    # The one of plane has a Nest and needs a contiguous array, which
-    # frame_save may have to copy.
+    # The one of plane has a Nest and needs a contiguous array, which the one
+    # that frame_save hands on may not be.
     source = FRAMES.read_text()
     caller = read_routine_text(source, "frame_save")
     for old, new in (
@@ -561,8 +561,7 @@ def test_consumers_agree_on_targets_of_receiver(tmp_path):
     assert summary.changed_dummies == {"self"}
     assert summary.variables == {Variable("frames", "seen")}
 
-    # Reading a is all that the call does to it.
+    # Only the call of plane_fill asks for a contiguous array.
     caller = read_routine_text(text, "frame_save")
-    assert "resident%observe(resident%held(a))" in caller
-    assert "resident%end_epoch()" not in caller
-    assert "a = fort_copy1" not in caller
+    assert caller.count("if (is_contiguous(a)) then") == 1
+    assert "call self % fill(fort_contig1)" in caller

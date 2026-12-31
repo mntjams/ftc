@@ -277,7 +277,7 @@ ALONE = "!$fort alone"
 ALONE_MARKER = re.compile(r"!\$fort\s+alone\b", re.IGNORECASE)
 
 
-def is_loop_marker(line: str) -> bool:
+def _is_loop_marker(line: str) -> bool:
     """Match a loop marker for independence, private names or separation."""
     return bool(
         re.match(r"(?i)\s*!\$fort\s+(?:private|independent|alone)\b", line)
@@ -292,7 +292,7 @@ def is_residency_directive(node: Base) -> bool:
     ``independent``, say nothing of it, and neither does ``alone``.
     """
     text = str(node).lstrip().lower()
-    return text.startswith("!$fort") and not is_loop_marker(text)
+    return text.startswith("!$fort") and not _is_loop_marker(text)
 
 
 def group_nodes(nodes: Sequence[Base]) -> list[Group]:
