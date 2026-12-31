@@ -149,7 +149,6 @@ def test_preparation_reports_passes_in_public_order(box):
         "iteration_sums",
         "element_accumulators",
         "private_arrays",
-        "constant_arrays",
         "gathered_lists",
         "strips",
         "automatic",

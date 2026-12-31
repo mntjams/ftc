@@ -160,7 +160,6 @@ Other host uses acquire the value at the statement.
 | `section_operations` | Runtime sections and reductions become loops in array order. See `loops` or `reason`. |
 | `private_arrays` | Runtime-sized OpenMP scratch arrays expand per iteration or are forwarded from earlier assignments. |
 | `automatic` | Eligible REAL automatic arrays become saved allocatables, released and reallocated when bounds change. |
-| `constant_arrays` | Replace element reads of a local allocatable INTEGER or LOGICAL array filled with one constant. Whole-array uses or other writes prevent removal. |
 | `strips` | Cache-blocked loops can merge into one traversal. A dynamic strip step must be positive. |
 
 ### Sections and overlap

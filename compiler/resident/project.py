@@ -36,7 +36,6 @@ from compiler.resident.change_summaries import (
     summarize_changes,
 )
 from compiler.resident.configure import configure_sources
-from compiler.resident.constant_arrays import fold_constant_arrays
 from compiler.resident.copies import CopyWriter
 from compiler.resident.directives import expand_directives, find_stay_holders
 from compiler.resident.editing import (
@@ -222,7 +221,6 @@ class _PassReport(TypedDict):
     iteration_sums: list[dict[str, Any]]
     element_accumulators: list[dict[str, Any]]
     private_arrays: list[dict[str, Any]]
-    constant_arrays: list[dict[str, Any]]
     gathered_lists: list[dict[str, Any]]
     strips: list[dict[str, Any]]
     automatic: list[dict[str, Any]]
@@ -1890,7 +1888,6 @@ def rewrite_sources(sources: _Sources, selection: Selection) -> _Rewrites:
             ),
             ("tag", "fields", "tables"),
         ),
-        _Pass("constant_arrays", apply_to_each(fold_constant_arrays)),
         _Pass("section_operations", apply_to_each(lower_section_operations)),
         _Pass(
             "array_statements",
@@ -2045,9 +2042,6 @@ def prepare(
       gathered copies of and whether that nest ``compiled``, and with the
       ``reason`` it reads them as they are where it does not (see
       ``compiler.resident.list_gathers``);
-    - ``constant_arrays``: the arrays that every assignment gives one constant,
-      each read as that ``constant`` or with the ``reason`` it stays (see
-      ``compiler.resident.constant_arrays``);
     - ``strips``: the nests whose loops over strips were joined with the loops
       over a strip's points (see ``compiler.resident.cache_forms``);
     - ``automatic``: the automatic arrays that now live from call to call (see

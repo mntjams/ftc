@@ -2019,7 +2019,7 @@ def may_run_defined_assignment(statement: Base, scopes: Scopes) -> bool:
     )
 
 
-def may_run_redefined_operator(node: Base, scopes: Scopes) -> bool:
+def _may_run_redefined_operator(node: Base, scopes: Scopes) -> bool:
     """
     Tell whether a node is an operation of an intrinsic operator that may run a
     function.
@@ -2043,7 +2043,7 @@ def assigns_plain_values(assignment: Base, scopes: Scopes) -> bool:
     assignments, for whole arrays too. False where a type is not known.
     """
     if any(
-        may_run_redefined_operator(node, scopes) for node in walk(assignment)
+        _may_run_redefined_operator(node, scopes) for node in walk(assignment)
     ):
         return False
 
