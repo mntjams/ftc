@@ -12,7 +12,6 @@ from textwrap import dedent, indent
 import pytest
 
 from compiler.frontend.syntax import parse_fortran
-from compiler.resident.change_summaries import summarize_changes
 from compiler.resident.named_constants import (
     NO_CONSTANTS,
     collect_integer_constants,
@@ -21,6 +20,7 @@ from compiler.resident.project import (
     Assumption,
 )
 from compiler.resident.specialize import read_body_span, specialize
+from compiler.source_analysis.change_summaries import summarize_changes
 from compiler.source_analysis.routines import list_routines
 from compiler.tests.resident_application_support import (
     prepare_sources,

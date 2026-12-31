@@ -45,11 +45,6 @@ from compiler.frontend.syntax import (
     read_base_name,
     walk_ancestors,
 )
-from compiler.resident.change_summaries import (
-    CallModel,
-    list_explicit_calls,
-    read_call_model,
-)
 from compiler.resident.storage import (
     collect_dummy_names,
     collect_dummy_targets,
@@ -79,6 +74,11 @@ from compiler.source_analysis.callees import (
     read_receiver_type_name,
     resolve_c_binding,
     takes_arguments,
+)
+from compiler.source_analysis.change_summaries import (
+    CallModel,
+    list_explicit_calls,
+    read_call_model,
 )
 from compiler.source_analysis.names import (
     DEFINED_OPERATIONS,

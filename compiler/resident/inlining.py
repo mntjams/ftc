@@ -93,6 +93,15 @@ from compiler.source_analysis.associations import (
     list_changed_names,
 )
 from compiler.source_analysis.calls import find_reason_in_caller
+from compiler.source_analysis.change_summaries import (
+    ChangeSummaries,
+    FollowedChanges,
+    find_variable_at,
+    list_explicit_calls,
+    list_referenced_variables,
+    may_change_variable,
+    summarize_changes,
+)
 from compiler.source_analysis.editing import (
     INTEGER_LITERAL,
     NAME_NUMBER_OR_OPERATOR,
@@ -144,15 +153,6 @@ from compiler.source_analysis.syntax_queries import (
     is_whole_axis,
 )
 
-from .change_summaries import (
-    ChangeSummaries,
-    FollowedChanges,
-    find_variable_at,
-    list_explicit_calls,
-    list_referenced_variables,
-    may_change_variable,
-    summarize_changes,
-)
 from .configure import serialize_openmp
 from .specialize import Conditions, Folder
 

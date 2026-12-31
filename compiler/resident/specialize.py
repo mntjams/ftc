@@ -42,17 +42,17 @@ from compiler.frontend.syntax import (
     parse_fortran,
     parse_fortran_once,
 )
-from compiler.resident.change_summaries import (
-    ChangeStep,
-    ChangeSummaries,
-    FollowedChanges,
-    list_own_statements,
-)
 from compiler.resident.named_constants import IntegerConstants
 from compiler.source_analysis.associations import (
     Scopes,
     calls_function,
     list_given_names,
+)
+from compiler.source_analysis.change_summaries import (
+    ChangeStep,
+    ChangeSummaries,
+    FollowedChanges,
+    list_own_statements,
 )
 from compiler.source_analysis.editing import (
     INTEGER_LITERAL,

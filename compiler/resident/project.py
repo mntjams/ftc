@@ -31,10 +31,6 @@ from compiler.resident.array_statements import (
     lower_section_operations,
 )
 from compiler.resident.cache_forms import forward_scratch_arrays, join_strips
-from compiler.resident.change_summaries import (
-    ChangeSummaries,
-    summarize_changes,
-)
 from compiler.resident.configure import configure_sources
 from compiler.resident.copies import CopyWriter
 from compiler.resident.directives import expand_directives, find_stay_holders
@@ -92,6 +88,10 @@ from compiler.scopes.resident_splice import (
     splice_resident_entries,
 )
 from compiler.source_analysis.associations import expand_associations
+from compiler.source_analysis.change_summaries import (
+    ChangeSummaries,
+    summarize_changes,
+)
 from compiler.source_analysis.editing import (
     replace_openmp_sentinels,
     uncomment_openmp_lines,

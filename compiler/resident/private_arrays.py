@@ -105,6 +105,13 @@ from compiler.source_analysis.associations import (
     Scopes,
     list_changed_names,
 )
+from compiler.source_analysis.change_summaries import (
+    ChangeSummaries,
+    find_variable_at,
+    list_explicit_calls,
+    list_referenced_variables,
+    summarize_changes,
+)
 from compiler.source_analysis.editing import (
     INDENT,
     Code,
@@ -158,13 +165,6 @@ from compiler.source_analysis.syntax_queries import (
 )
 
 from .array_statements import guard_loops, write_nest
-from .change_summaries import (
-    ChangeSummaries,
-    find_variable_at,
-    list_explicit_calls,
-    list_referenced_variables,
-    summarize_changes,
-)
 from .forms import counts_by_one
 
 # The intrinsic functions that ask an array for its bounds or its size and read

@@ -137,22 +137,21 @@ from compiler.frontend.syntax import (
 )
 from compiler.frontend.uses import read_use_statement
 from compiler.ir.integers import INTEGER_MAX, INTEGER_MIN, write_integer
-from compiler.resident.change_summaries import (
-    FunctionSummaries,
-    list_explicit_calls,
-    list_own_statements,
-    may_access_exposed_storage,
-)
 from compiler.resident.elements import (
     ELEMENT_OPERATIONS,
     list_element_places,
     rewrite_element,
 )
 from compiler.resident.iteration_space import Row, are_disjoint, describe_row
-from compiler.resident.later_reads import LaterReads, find_carried
 from compiler.resident.switches import write_switch, write_switch_test
 from compiler.scopes.numerical import ARRAY_INQUIRIES
 from compiler.source_analysis.associations import Scopes
+from compiler.source_analysis.change_summaries import (
+    FunctionSummaries,
+    list_explicit_calls,
+    list_own_statements,
+    may_access_exposed_storage,
+)
 from compiler.source_analysis.editing import (
     INDENT,
     OPENMP_ONLY_LINE,
@@ -170,6 +169,7 @@ from compiler.source_analysis.editing import (
     rename_in_lines,
     split_comment,
 )
+from compiler.source_analysis.later_reads import LaterReads, find_carried
 from compiler.source_analysis.line_maps import GivenLines
 from compiler.source_analysis.names import (
     ELEMENTAL,

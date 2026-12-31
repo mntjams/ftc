@@ -21,7 +21,7 @@ Call these in order.
 | Where was a variable declared? | `Names.find_variable` | Preserves the declaring scope |
 | Which references does a statement change? | `frontend.changed_references.list_changed_references` | Syntax only. Each comes with its kind: store, allocate, deallocate or associate. Nothing for what a called Routine changes or the objects of a namelist group. |
 | Which values can later statements read before they set them? | `frontend.control_flow.ControlFlow` | One Routine's statements, along loops, branches, `EXIT` and `CYCLE`. The caller describes each statement. Any other statement gives an unknown answer. |
-| Can later statements read what a reduction leaves in a scalar? | `resident.later_reads.LaterReads` | One Routine's own scalars, by name. Ask `may_be_hidden` first for reads that no name shows. |
+| Can later statements read what a reduction leaves in a scalar? | `source_analysis.later_reads.LaterReads` | One Routine's own scalars, by name. Ask `may_be_hidden` first for reads that no name shows. |
 | Can later statements read what an Entry keeps to itself? | `scopes.liveness.collect_later_reads` | One Routine's scalars and private arrays. An unknown answer counts as a read, and so does a variable that an internal Routine names, whatever calls that Routine, or that `DATA` or a statement of its `BLOCK` such as `SAVE` keeps until the next call. A CALL of a generic name reads all that it names and sets nothing. Raises for a CALL whose arguments do not fit the Routine that FTC finds: by a generic name anywhere in the Routine, by another name only where it may follow the Nests. |
 | Can an assignment call a Routine? | `source_analysis.callees.may_run_defined_assignment` | Interfaces of `assignment(=)` that the statement sees. The result of a source function counts as unknown. |
 | Which names can change? | `source_analysis.associations.list_changed_names` | Names as written, each with its reference. Adds namelist `READ` objects and every name in a `CALL`. |
@@ -85,7 +85,7 @@ A namelist group makes the statement `publish` where:
 ## Changes across Routines
 
 [Specialization and private array expansion](resident-rewrites.md) use
-`resident.change_summaries.summarize_changes` once per preparation.
+`source_analysis.change_summaries.summarize_changes` once per preparation.
 Before splitting scattered sums and reductions, both passes share a fresh
 `FunctionSummaries` index of the rewritten sources, including Versions and the
 selection's Outside code. It follows calls on demand. A call into Outside code
