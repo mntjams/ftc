@@ -53,11 +53,6 @@ from compiler.resident.callees import (
     read_receiver_type_name,
     resolve_name_in,
 )
-from compiler.resident.editing import (
-    OPENMP_ONLY_LINE,
-    read_code,
-    uncomment_openmp_line,
-)
 from compiler.resident.names import VisibleNames, read_path
 from compiler.scopes.resident_calls import (
     find_declared_type,
@@ -68,6 +63,11 @@ from compiler.scopes.resident_calls import (
 )
 from compiler.scopes.resident_facts import CallSite, ExportFacts
 from compiler.scopes.resident_syntax import DO_CONSTRUCT, REENTRANT
+from compiler.source_analysis.editing import (
+    OPENMP_ONLY_LINE,
+    read_code,
+    uncomment_openmp_line,
+)
 
 _C_FUNLOC = Callee(INTRINSIC + "c_funloc")
 

@@ -14,8 +14,8 @@ import pytest
 
 from compiler.resident.configure import configure_sources
 from compiler.resident.directives import expand_directives
-from compiler.resident.editing import rename_in_lines
 from compiler.resident.reductions import DIRECT, FINAL, SLOTS, lower_reductions
+from compiler.source_analysis.editing import rename_in_lines
 from compiler.source_analysis.segments import parse_license, write_license_line
 from compiler.tests.resident_application_support import (
     find_fortran_compiler,

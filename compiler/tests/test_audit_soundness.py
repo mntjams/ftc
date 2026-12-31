@@ -46,7 +46,6 @@ from compiler.resident.build import (
     write_cmake_path,
 )
 from compiler.resident.change_summaries import summarize_changes
-from compiler.resident.editing import Edit, rename_in_lines
 from compiler.resident.helpers import (
     _replace_element_pointer,
     _rewrite_select_case,
@@ -61,6 +60,7 @@ from compiler.resident.routines import list_routines, read_declarations
 from compiler.resident.specialize import specialize
 from compiler.scheduling import schedule_plan
 from compiler.scopes.resident_entries import export_resident_entries
+from compiler.source_analysis.editing import Edit, rename_in_lines
 from compiler.tests.frontend_support import lower_source
 from compiler.tests.ir_support import narrow
 from compiler.transforms.fusion import optimize_function

@@ -20,7 +20,7 @@ from compiler.frontend.syntax import (
     get_item_span,
     get_routine_name,
 )
-from compiler.resident.editing import (
+from compiler.source_analysis.editing import (
     CHARACTER_LITERAL,
     LITERAL_OR_COMMENT,
     NAME_NUMBER_OR_OPERATOR,

@@ -90,17 +90,6 @@ from compiler.frontend.syntax import (
     walk_parent_pairs,
 )
 from compiler.frontend.uses import read_use_statement
-from compiler.resident.editing import (
-    CHARACTER_LITERAL,
-    INDENT,
-    Edit,
-    Numbered,
-    Prefix,
-    read_indent,
-    rename_in_lines,
-    shares_lines,
-    wrap_statement,
-)
 from compiler.resident.routines import (
     LOOP,
     Kept,
@@ -116,6 +105,17 @@ from compiler.resident.routines import (
 from compiler.scopes.resident_syntax import (
     MANY_ASSIGNING,
     is_whole_axis,
+)
+from compiler.source_analysis.editing import (
+    CHARACTER_LITERAL,
+    INDENT,
+    Edit,
+    Numbered,
+    Prefix,
+    read_indent,
+    rename_in_lines,
+    shares_lines,
+    wrap_statement,
 )
 
 from .associations import Scopes

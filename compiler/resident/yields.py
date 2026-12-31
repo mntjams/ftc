@@ -30,8 +30,8 @@ from pathlib import PurePath
 from types import MappingProxyType
 from typing import Any, Literal, NamedTuple, TypedDict
 
-from compiler.resident.editing import Prefix
 from compiler.resident.files import read_copied_name
+from compiler.source_analysis.editing import Prefix
 
 
 class HostExit(TypedDict):

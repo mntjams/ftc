@@ -133,21 +133,6 @@ from compiler.frontend.syntax import (
     parse_fortran_once,
     walk_ancestors,
 )
-from compiler.resident.editing import (
-    INDENT,
-    Code,
-    Edit,
-    Numbered,
-    Prefix,
-    apply_edits,
-    change_outside_literals,
-    compile_name_pattern,
-    find_free_name,
-    read_code,
-    read_indent,
-    restore_openmp_lines,
-    uncomment_openmp_line,
-)
 from compiler.resident.elements import (
     ELEMENT_OPERATIONS,
     list_element_places,
@@ -177,6 +162,21 @@ from compiler.resident.routines import (
     read_header,
     read_line_span,
     read_separate_attributes,
+)
+from compiler.source_analysis.editing import (
+    INDENT,
+    Code,
+    Edit,
+    Numbered,
+    Prefix,
+    apply_edits,
+    change_outside_literals,
+    compile_name_pattern,
+    find_free_name,
+    read_code,
+    read_indent,
+    restore_openmp_lines,
+    uncomment_openmp_line,
 )
 from compiler.source_analysis.line_maps import GivenLines
 from compiler.source_analysis.reach import compute_closure

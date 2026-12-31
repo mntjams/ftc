@@ -8,7 +8,7 @@ from textwrap import dedent
 import pytest
 
 from compiler.ir import FileLine
-from compiler.resident.editing import Edit, apply_edits
+from compiler.source_analysis.editing import Edit, apply_edits
 from compiler.source_analysis.line_maps import (
     carry_line_map,
     follow_line_map,

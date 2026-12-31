@@ -147,18 +147,6 @@ from compiler.frontend.syntax import (
 from compiler.ir import CompilationError, FileLine, SourceLocation
 from compiler.ir.intrinsics import ARRAY_INQUIRIES
 from compiler.resident.calls import ModuleRoutines, find_called
-from compiler.resident.editing import (
-    Code,
-    Edit,
-    Numbered,
-    Prefix,
-    apply_edits,
-    compile_name_pattern,
-    find_closing_parenthesis,
-    find_free_name,
-    find_top_level_parts,
-    read_indent,
-)
 from compiler.resident.names import (
     CALL_REFERENCES,
     DEFINED_OPERATIONS,
@@ -202,6 +190,18 @@ from compiler.resident.versions import (
     write_version,
 )
 from compiler.scopes.resident_syntax import DO_STATEMENT, collect_assigned_names
+from compiler.source_analysis.editing import (
+    Code,
+    Edit,
+    Numbered,
+    Prefix,
+    apply_edits,
+    compile_name_pattern,
+    find_closing_parenthesis,
+    find_free_name,
+    find_top_level_parts,
+    read_indent,
+)
 from compiler.source_analysis.line_maps import GivenLines
 from compiler.source_analysis.reach import walk_closure
 

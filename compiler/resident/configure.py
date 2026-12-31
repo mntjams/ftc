@@ -32,13 +32,6 @@ from compiler.frontend.syntax import (
     require_part,
 )
 from compiler.ir import CompilationError, FileLine, SourceLocation
-from compiler.resident.editing import (
-    normalize_line_ends,
-    read_code,
-    replace_openmp_sentinels,
-    separate_statements,
-    split_comment,
-)
 from compiler.resident.files import Identity, make_distinct_name, read_identity
 from compiler.resident.routines import (
     RoutinePatterns,
@@ -46,6 +39,13 @@ from compiler.resident.routines import (
     list_routines,
     read_header,
     read_line_span,
+)
+from compiler.source_analysis.editing import (
+    normalize_line_ends,
+    read_code,
+    replace_openmp_sentinels,
+    separate_statements,
+    split_comment,
 )
 from compiler.source_analysis.line_maps import (
     LineMap,

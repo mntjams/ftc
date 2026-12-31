@@ -53,16 +53,6 @@ from compiler.resident.change_summaries import (
     FollowedChanges,
     list_own_statements,
 )
-from compiler.resident.editing import (
-    INTEGER_LITERAL,
-    OPENMP_ONLY_LINE,
-    Edit,
-    apply_edits,
-    read_indent,
-    shares_lines,
-    uncomment_openmp_line,
-    uncomment_openmp_lines,
-)
 from compiler.resident.named_constants import IntegerConstants
 from compiler.resident.names import (
     Names,
@@ -76,6 +66,16 @@ from compiler.resident.routines import (
     collapse_blanks,
     list_routines,
     normalize,
+)
+from compiler.source_analysis.editing import (
+    INTEGER_LITERAL,
+    OPENMP_ONLY_LINE,
+    Edit,
+    apply_edits,
+    read_indent,
+    shares_lines,
+    uncomment_openmp_line,
+    uncomment_openmp_lines,
 )
 from compiler.source_analysis.openmp_directives import read_directive
 from compiler.source_analysis.segments import read_statement_span

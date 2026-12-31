@@ -39,10 +39,6 @@ from compiler.resident.change_summaries import (
 from compiler.resident.configure import configure_sources
 from compiler.resident.copies import CopyWriter
 from compiler.resident.directives import expand_directives, find_stay_holders
-from compiler.resident.editing import (
-    replace_openmp_sentinels,
-    uncomment_openmp_lines,
-)
 from compiler.resident.files import make_distinct_name, write_record
 from compiler.resident.helpers import prepare_helpers_across
 from compiler.resident.inlining import InlineRecord, inline_calls
@@ -105,6 +101,10 @@ from compiler.scopes.resident_syntax import (
     OPAQUE,
     UNRESOLVED,
     is_dummy_resource,
+)
+from compiler.source_analysis.editing import (
+    replace_openmp_sentinels,
+    uncomment_openmp_lines,
 )
 from compiler.source_analysis.line_maps import (
     LineMap,

@@ -24,7 +24,18 @@ from compiler.frontend.syntax import (
 )
 from compiler.resident.array_statements import _allocates
 from compiler.resident.cache_forms import _has_value
-from compiler.resident.editing import (
+from compiler.resident.routines import (
+    LOOP,
+    Loop,
+    collapse_blanks,
+    declare,
+    find_local_candidate,
+    list_routines,
+    read_declarations,
+    read_separate_attributes,
+)
+from compiler.scopes.resident_syntax import write_text_of
+from compiler.source_analysis.editing import (
     Code,
     Edit,
     Numbered,
@@ -43,17 +54,6 @@ from compiler.resident.editing import (
     separate_statements,
     shares_lines,
 )
-from compiler.resident.routines import (
-    LOOP,
-    Loop,
-    collapse_blanks,
-    declare,
-    find_local_candidate,
-    list_routines,
-    read_declarations,
-    read_separate_attributes,
-)
-from compiler.scopes.resident_syntax import write_text_of
 
 SOURCE = dedent("""\
     module m
@@ -532,7 +532,7 @@ def test_tree_is_shared_until_one_takes_it_for_itself():
 
 
 def test_lines_end_in_line_feed_alone():
-    from compiler.resident.editing import normalize_line_ends
+    from compiler.source_analysis.editing import normalize_line_ends
 
     assert (
         normalize_line_ends("a = 1\r\nb = 2\rc = 3\x0c\n")

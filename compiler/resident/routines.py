@@ -55,7 +55,9 @@ from compiler.frontend.syntax import (
 from compiler.frontend.syntax import (
     read_entity_name as read_entity_name,
 )
-from compiler.resident.editing import (
+from compiler.scopes.resident_syntax import find_do_variable as find_do_variable
+from compiler.scopes.resident_syntax import write_text_of
+from compiler.source_analysis.editing import (
     INTEGER_LITERAL,
     Edit,
     apply_edits,
@@ -64,8 +66,6 @@ from compiler.resident.editing import (
     mask_source,
     wrap_statement,
 )
-from compiler.scopes.resident_syntax import find_do_variable as find_do_variable
-from compiler.scopes.resident_syntax import write_text_of
 
 
 class Place(TypedDict):

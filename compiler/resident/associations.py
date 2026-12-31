@@ -115,13 +115,6 @@ from compiler.frontend.syntax import (
     walk_parent_pairs,
     walk_variable_names,
 )
-from compiler.resident.editing import (
-    Edit,
-    apply_edits,
-    change_outside_literals,
-    mask_source,
-    shares_lines,
-)
 from compiler.resident.names import (
     ALWAYS_CALLING,
     ELEMENTAL,
@@ -146,6 +139,13 @@ from compiler.resident.routines import (
     list_names_in,
     normalize,
     read_line_span,
+)
+from compiler.source_analysis.editing import (
+    Edit,
+    apply_edits,
+    change_outside_literals,
+    mask_source,
+    shares_lines,
 )
 
 # The statements that may call a routine: a CALL statement, and an input or

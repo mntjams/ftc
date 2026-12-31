@@ -42,7 +42,15 @@ from compiler.frontend.syntax import (
     list_written_in,
     parse_fortran_once,
 )
-from compiler.resident.editing import (
+from compiler.resident.names import Unchanged, keeps_values
+from compiler.resident.routines import (
+    Routine,
+    TypeDeclaration,
+    find_line_span,
+    read_header,
+    read_line_span,
+)
+from compiler.source_analysis.editing import (
     INDENT,
     Code,
     Edit,
@@ -51,14 +59,6 @@ from compiler.resident.editing import (
     rename_in_lines,
     restore_openmp_lines,
     uncomment_openmp_line,
-)
-from compiler.resident.names import Unchanged, keeps_values
-from compiler.resident.routines import (
-    Routine,
-    TypeDeclaration,
-    find_line_span,
-    read_header,
-    read_line_span,
 )
 
 

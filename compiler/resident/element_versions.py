@@ -135,17 +135,6 @@ from compiler.frontend.syntax import (
 )
 from compiler.resident.associations import list_associate_names
 from compiler.resident.calls import find_reason_in_caller
-from compiler.resident.editing import (
-    OPENMP_ONLY_LINE,
-    Code,
-    Edit,
-    compile_name_pattern,
-    find_closing_parenthesis,
-    find_top_level_parts,
-    read_code,
-    read_indent,
-    rename_in_lines,
-)
 from compiler.resident.names import (
     Names,
     Unchanged,
@@ -169,6 +158,17 @@ from compiler.resident.versions import (
     write_version,
 )
 from compiler.scopes.resident_syntax import MANY_ASSIGNING
+from compiler.source_analysis.editing import (
+    OPENMP_ONLY_LINE,
+    Code,
+    Edit,
+    compile_name_pattern,
+    find_closing_parenthesis,
+    find_top_level_parts,
+    read_code,
+    read_indent,
+    rename_in_lines,
+)
 from compiler.source_analysis.openmp_directives import read_directive
 
 # The attributes that keep a dummy argument from standing for an element: the

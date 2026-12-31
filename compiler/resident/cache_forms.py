@@ -88,13 +88,6 @@ from compiler.frontend.syntax import (
     walk_ancestors,
     walk_parent_pairs,
 )
-from compiler.resident.editing import (
-    Edit,
-    read_comment,
-    read_indent,
-    shares_lines,
-    wrap_statement,
-)
 from compiler.resident.routines import (
     LOOP,
     NEST_STATEMENTS,
@@ -111,6 +104,13 @@ from compiler.scopes.resident_syntax import (
     collect_assigned_names,
     find_target_base,
     leaves_inner_construct,
+)
+from compiler.source_analysis.editing import (
+    Edit,
+    read_comment,
+    read_indent,
+    shares_lines,
+    wrap_statement,
 )
 from compiler.source_analysis.segments import (
     PRIVATE_MARKER,

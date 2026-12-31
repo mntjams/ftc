@@ -144,23 +144,6 @@ from compiler.resident.change_summaries import (
     list_own_statements,
     may_access_exposed_storage,
 )
-from compiler.resident.editing import (
-    INDENT,
-    OPENMP_ONLY_LINE,
-    Code,
-    Edit,
-    Numbered,
-    Prefix,
-    apply_edits,
-    compile_name_pattern,
-    find_closing_parenthesis,
-    make_margin,
-    read_code,
-    read_comment,
-    read_indent,
-    rename_in_lines,
-    split_comment,
-)
 from compiler.resident.elements import (
     ELEMENT_OPERATIONS,
     list_element_places,
@@ -211,6 +194,23 @@ from compiler.scopes.resident_syntax import (
     collect_assigned_names,
     collect_inquired_arguments,
     find_target_base,
+)
+from compiler.source_analysis.editing import (
+    INDENT,
+    OPENMP_ONLY_LINE,
+    Code,
+    Edit,
+    Numbered,
+    Prefix,
+    apply_edits,
+    compile_name_pattern,
+    find_closing_parenthesis,
+    make_margin,
+    read_code,
+    read_comment,
+    read_indent,
+    rename_in_lines,
+    split_comment,
 )
 from compiler.source_analysis.line_maps import GivenLines
 from compiler.source_analysis.segments import (

@@ -322,13 +322,6 @@ from compiler.resident.directives import (
     expand_directives,
     locate_directives,
 )
-from compiler.resident.editing import (
-    CHARACTER_LITERAL,
-    compile_name_pattern,
-    find_top_level_parts,
-    read_code,
-    read_indent,
-)
 from compiler.resident.files import Identity, read_identity, write_record
 from compiler.resident.project import (
     PACKAGES,
@@ -344,6 +337,13 @@ from compiler.resident.yields import (
     Yield,
     collect_entry_sequential,
     compute_yield,
+)
+from compiler.source_analysis.editing import (
+    CHARACTER_LITERAL,
+    compile_name_pattern,
+    find_top_level_parts,
+    read_code,
+    read_indent,
 )
 from compiler.source_analysis.segments import parse_license, write_license_line
 

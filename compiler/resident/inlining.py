@@ -85,23 +85,6 @@ from compiler.frontend.syntax import (
     walk_ancestors,
 )
 from compiler.ir.intrinsics import ARRAY_INQUIRIES
-from compiler.resident.editing import (
-    INTEGER_LITERAL,
-    NAME_NUMBER_OR_OPERATOR,
-    OPENMP_ONLY_LINE,
-    Code,
-    Edit,
-    Numbered,
-    Prefix,
-    compile_name_pattern,
-    find_top_level_parts,
-    read_code,
-    read_comment,
-    read_indent,
-    shares_lines,
-    uncomment_openmp_line,
-    uncomment_openmp_lines,
-)
 from compiler.resident.named_constants import NO_CONSTANTS, IntegerConstants
 from compiler.resident.routines import (
     Declaration,
@@ -127,6 +110,23 @@ from compiler.resident.routines import (
 from compiler.scopes.resident_syntax import (
     collect_inquired_arguments,
     is_whole_axis,
+)
+from compiler.source_analysis.editing import (
+    INTEGER_LITERAL,
+    NAME_NUMBER_OR_OPERATOR,
+    OPENMP_ONLY_LINE,
+    Code,
+    Edit,
+    Numbered,
+    Prefix,
+    compile_name_pattern,
+    find_top_level_parts,
+    read_code,
+    read_comment,
+    read_indent,
+    shares_lines,
+    uncomment_openmp_line,
+    uncomment_openmp_lines,
 )
 from compiler.source_analysis.segments import read_private_names
 

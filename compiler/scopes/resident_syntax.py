@@ -45,7 +45,7 @@ from compiler.frontend.syntax import (
     walk_nodes,
 )
 from compiler.ir.intrinsics import ARRAY_INQUIRIES, INTRINSICS
-from compiler.resident.editing import LITERAL_OR_COMMENT
+from compiler.source_analysis.editing import LITERAL_OR_COMMENT
 
 DO_CONSTRUCT = "Block_Nonlabel_Do_Construct"
 DO_STATEMENT = "Nonlabel_Do_Stmt"

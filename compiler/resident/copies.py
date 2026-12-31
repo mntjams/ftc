@@ -90,15 +90,6 @@ from compiler.frontend.syntax import (
     walk_ancestors,
 )
 from compiler.resident.callees import OPERATIONS
-from compiler.resident.editing import (
-    Edit,
-    Numbered,
-    Prefix,
-    apply_edits,
-    read_indent,
-    shares_lines,
-    wrap_statement,
-)
 from compiler.resident.routines import (
     Routine,
     list_routines,
@@ -109,6 +100,15 @@ from compiler.resident.routines import (
 from compiler.scopes.resident_copies import find_exit_statement
 from compiler.scopes.resident_export import _CUT, _QUOTED_LENGTH
 from compiler.scopes.resident_syntax import normalize_text_of, write_text_of
+from compiler.source_analysis.editing import (
+    Edit,
+    Numbered,
+    Prefix,
+    apply_edits,
+    read_indent,
+    shares_lines,
+    wrap_statement,
+)
 
 if TYPE_CHECKING:
     from compiler.resident.project import AuditFinding

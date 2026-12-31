@@ -56,13 +56,6 @@ from compiler.frontend.syntax import (
     walk_nodes,
 )
 from compiler.ir.intrinsics import ARRAY_INQUIRIES, MODEL_INQUIRIES
-from compiler.resident.editing import (
-    OPENMP_ONLY_LINE,
-    Edit,
-    apply_edits,
-    read_indent,
-    wrap_statement,
-)
 from compiler.resident.named_constants import NO_CONSTANTS, IntegerConstants
 from compiler.resident.routines import (
     LOOP,
@@ -93,6 +86,13 @@ from compiler.resident.routines import (
 )
 from compiler.scopes.associate_names import find_leading_name
 from compiler.scopes.resident_syntax import FUNCTION_NAMES
+from compiler.source_analysis.editing import (
+    OPENMP_ONLY_LINE,
+    Edit,
+    apply_edits,
+    read_indent,
+    wrap_statement,
+)
 from compiler.source_analysis.segments import read_private_names
 
 
