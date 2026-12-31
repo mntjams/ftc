@@ -49,7 +49,7 @@ elements it also assigns, so a statement is rewritten only when
 
 Anything else stays as it is, with the reason in the record. So does an array
 assignment in a WHERE construct or in a FORALL, where Fortran allows no loop.
-An assignment has no record where ``_find_assigned_array`` finds no array in
+An assignment has no record where ``find_assigned_array`` finds no array in
 its target.
 """
 
@@ -59,7 +59,6 @@ import re
 from collections.abc import (
     Collection,
     Iterable,
-    Iterator,
     Mapping,
     Sequence,
 )
@@ -72,12 +71,8 @@ from fparser.two.utils import Base, walk
 from compiler.frontend.arguments import map_actual_arguments
 from compiler.frontend.syntax import (
     collect_other_names,
-    find_parent_of_kind,
-    find_statement_of,
     get_assignment_target,
     get_assignment_value,
-    get_condition,
-    get_conditional_statement,
     get_literal_kind,
     get_reference_name,
     kind_of,
@@ -90,6 +85,12 @@ from compiler.frontend.syntax import (
     walk_parent_pairs,
 )
 from compiler.frontend.uses import read_use_statement
+from compiler.source_analysis.array_assignments import (
+    find_assigned_array,
+    get_target,
+    list_assignments,
+    list_outside_nests,
+)
 from compiler.source_analysis.associations import Scopes
 from compiler.source_analysis.callees import assigns_plain_values
 from compiler.source_analysis.editing import (
@@ -115,7 +116,6 @@ from compiler.source_analysis.repeated_reads import check_repeated_reads
 from compiler.source_analysis.routines import (
     LOOP,
     Kept,
-    Loop,
     Place,
     Rewrite,
     RoutinePatterns,
@@ -403,34 +403,6 @@ def _write_position(variable: str, target: _Section, source: _Section) -> str:
     return f"({source.first}) + {steps} * ({source.step or 1})"
 
 
-def _find_assigned_array(target: Base, names: Names) -> str | None:
-    """
-    Find the lower-case name of the array that ``target`` assigns.
-
-    It is ``a`` for the whole array ``a`` and for a section such as
-    ``A(1:n, j)``.
-    Returns None for
-
-    * a scalar, an element or a component;
-    * a vector subscript without a section, as in ``a(list)``;
-    * an array that the sources do not declare with all its attributes (see
-      ``Names.is_array``);
-    * working storage of the routine (see ``Names.is_private``).
-    """
-    kind = kind_of(target)
-    if kind == "Part_Ref":
-        if not any(
-            kind_of(item) == "Subscript_Triplet"
-            for item in list_subscripts(target)
-        ):
-            return None
-    elif kind != "Name":
-        return None
-
-    name = str(target).lower() if kind == "Name" else get_reference_name(target)
-    return name if names.is_array(name) and not names.is_private(name) else None
-
-
 def write_nest(
     statement: Base,
     names: Names,
@@ -480,7 +452,7 @@ def write_nest(
     of the assigned array runs where the two sections share no element (see
     ``_write_apart_condition``).
 
-    Returns None when ``_find_assigned_array`` finds no array that the
+    Returns None when ``find_assigned_array`` finds no array that the
     statement assigns.
     Raises ``Unchanged``, with the reason, for an array assignment that a nest
     would not repeat exactly.
@@ -493,7 +465,7 @@ def write_nest(
         mask, statement = statement.items
 
     target, _, value = statement.items
-    name = _find_assigned_array(target, names)
+    name = find_assigned_array(target, names)
     if name is None:
         return None
 
@@ -1000,79 +972,6 @@ def _read_arguments(call: Base, keywords: Sequence[str]) -> dict[str, Base]:
     return found
 
 
-class _Assignment(NamedTuple):
-    """An assignment that stands in no nest, see ``_list_assignments``."""
-
-    # The statement as it stands in the source: the assignment, or the one-line
-    # WHERE, FORALL or IF that holds it.
-    node: Base
-
-    # The condition of the one-line IF, or None.
-    condition: Base | None
-
-    # The assignment or the WHERE statement itself.
-    statement: Base
-
-
-def _list_outside_nests(nodes: Iterable[Base]) -> Iterator[Base]:
-    """
-    List the statements and constructs that stand in no nest.
-
-    Those are the ones outside every loop, in IF branches too, and those in the
-    body of a loop that holds a nest beside other statements. Other constructs,
-    such as WHERE, are listed whole.
-    """
-    for node in nodes:
-        if kind_of(node) == "If_Construct":
-            yield from _list_outside_nests(node.content)
-        elif (loop := Loop.match(node)) is None:
-            yield node
-        elif loop.runs_around_nests():
-            yield from _list_outside_nests(node.content)
-
-
-def _list_assignments(nodes: Iterable[Base]) -> Iterator[_Assignment]:
-    """
-    List the assignments that stand in no nest (see ``_list_outside_nests``).
-
-    A loop that holds a nest beside other statements runs around nests, and an
-    array assignment in its body is one more of them.
-    Those in WHERE constructs, FORALL constructs and FORALL statements are
-    listed too.
-    """
-    for node in _list_outside_nests(nodes):
-        condition, statement = (
-            (get_condition(node), get_conditional_statement(node))
-            if kind_of(node) == "If_Stmt"
-            else (None, node)
-        )
-        kind = kind_of(statement)
-        if kind in {"Assignment_Stmt", "Where_Stmt"}:
-            yield _Assignment(node, condition, statement)
-        elif kind in {"Where_Construct", "Forall_Construct", "Forall_Stmt"}:
-            for assignment in walk(statement, Fortran2003.Assignment_Stmt):
-                masked = find_parent_of_kind(assignment, "Where_Stmt")
-                inner = assignment if masked is None else masked
-                yield _Assignment(find_statement_of(inner), condition, inner)
-
-
-def _get_target(statement: Base) -> Base:
-    """Get what an assignment or the one in a WHERE statement assigns."""
-    if kind_of(statement) == "Where_Stmt":
-        statement = get_conditional_statement(statement)
-    return get_assignment_target(statement)
-
-
-def list_array_assignments(execution: Base, names: Names) -> Iterator[Base]:
-    """
-    List the statements that ``lower_array_statements`` may write as nests:
-    those outside loops that assign an array the sources declare.
-    """
-    for node, _, statement in _list_assignments(list_children(execution)):
-        if _find_assigned_array(_get_target(statement), names) is not None:
-            yield node
-
-
 def _explain_missing_loops(statement: Base, top: Base) -> str | None:
     """
     Explain why no loop can replace a statement in a WHERE or FORALL below
@@ -1132,7 +1031,7 @@ def lower_array_statements(
         names = Names(scope, modules)
         own = {array for routine, array in shaped if routine == scope.qualified}
         added: list[str] = []
-        for node, condition, statement in _list_assignments(execution.content):
+        for node, condition, statement in list_assignments(execution.content):
             first, last = read_line_span(node)
             record: Place = {"routine": scope.qualified, "line": first}
             indent = read_indent(lines[first - 1])
@@ -1146,11 +1045,11 @@ def lower_array_statements(
                 if condition is not None
                 else _indent_deeper(lines[first - 1 : last])
             )
-            target = _get_target(statement)
+            target = get_target(statement)
 
             kept = _explain_missing_loops(statement, execution)
             if kept is not None:
-                assigned = _find_assigned_array(target, names)
+                assigned = find_assigned_array(target, names)
                 nested = _is_in_nest(node, execution)
                 if assigned is not None and not _is_section_operation(
                     node, names, nested
@@ -2196,7 +2095,7 @@ def lower_section_operations(
         # Those in WHERE and FORALL constructs are kept apart.
         outside: set[int] = set()
         in_constructs: set[int] = set()
-        for item in _list_outside_nests(execution.content):
+        for item in list_outside_nests(execution.content):
             if kind_of(item) in MANY_ASSIGNING:
                 in_constructs.update(id(inner) for inner in walk(item))
             else:
