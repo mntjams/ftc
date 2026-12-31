@@ -85,7 +85,6 @@ from compiler.frontend.syntax import (
     walk_ancestors,
 )
 from compiler.ir.intrinsics import ARRAY_INQUIRIES
-from compiler.resident.named_constants import NO_CONSTANTS, IntegerConstants
 from compiler.source_analysis.associations import (
     Change,
     Scopes,
@@ -118,6 +117,10 @@ from compiler.source_analysis.editing import (
     shares_lines,
     uncomment_openmp_line,
     uncomment_openmp_lines,
+)
+from compiler.source_analysis.named_constants import (
+    NO_CONSTANTS,
+    IntegerConstants,
 )
 from compiler.source_analysis.names import (
     Modules,

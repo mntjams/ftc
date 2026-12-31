@@ -11,8 +11,8 @@ import pytest
 from compiler.frontend.source_effects import SourceEffects
 from compiler.frontend.syntax import list_children, parse_fortran
 from compiler.ir import CompilationError
-from compiler.resident.named_constants import collect_integer_constants
 from compiler.scopes.numerical import evaluate_constant_bounds
+from compiler.source_analysis.named_constants import collect_integer_constants
 from compiler.source_analysis.routines import (
     find_entity_bounds,
     list_routines,

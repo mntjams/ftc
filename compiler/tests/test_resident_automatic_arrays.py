@@ -15,8 +15,8 @@ from compiler.resident.helpers import (
     prepare_helpers,
     prepare_helpers_across,
 )
-from compiler.resident.named_constants import collect_integer_constants
 from compiler.resident.storage import keep_automatic_arrays
+from compiler.source_analysis.named_constants import collect_integer_constants
 from compiler.tests.pairwise_support import PairwiseCases
 from compiler.tests.resident_application_support import (
     prepare_sources,

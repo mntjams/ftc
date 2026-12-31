@@ -50,16 +50,16 @@ from compiler.resident.helpers import (
     _rewrite_select_case,
 )
 from compiler.resident.inlining import inline_calls
-from compiler.resident.named_constants import (
-    NO_CONSTANTS,
-    collect_integer_constants,
-)
 from compiler.resident.reductions import lower_reductions
 from compiler.resident.specialize import specialize
 from compiler.scheduling import schedule_plan
 from compiler.scopes.resident_entries import export_resident_entries
 from compiler.source_analysis.change_summaries import summarize_changes
 from compiler.source_analysis.editing import Edit, rename_in_lines
+from compiler.source_analysis.named_constants import (
+    NO_CONSTANTS,
+    collect_integer_constants,
+)
 from compiler.source_analysis.routines import list_routines, read_declarations
 from compiler.tests.frontend_support import lower_source
 from compiler.tests.ir_support import narrow

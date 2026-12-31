@@ -38,10 +38,6 @@ from compiler.resident.files import make_distinct_name, write_record
 from compiler.resident.helpers import prepare_helpers_across
 from compiler.resident.inlining import InlineRecord, inline_calls
 from compiler.resident.list_gathers import gather_lists, guard_list_gathers
-from compiler.resident.named_constants import (
-    IntegerConstants,
-    collect_integer_constants,
-)
 from compiler.resident.private_arrays import expand_private_arrays
 from compiler.resident.reductions import (
     LOWERED_NESTS,
@@ -101,6 +97,10 @@ from compiler.source_analysis.line_maps import (
     Locate,
     follow_line_map,
     trace_changes,
+)
+from compiler.source_analysis.named_constants import (
+    IntegerConstants,
+    collect_integer_constants,
 )
 from compiler.source_analysis.reach import compute_closure, invert_edges
 from compiler.source_analysis.routines import (

@@ -138,7 +138,6 @@ from compiler.resident.elements import (
     list_element_places,
     rewrite_element,
 )
-from compiler.resident.named_constants import collect_constant_names
 from compiler.source_analysis.associations import Scopes, write_out_association
 from compiler.source_analysis.calls import (
     ModuleDefinition,
@@ -162,6 +161,7 @@ from compiler.source_analysis.editing import (
     uncomment_openmp_line,
 )
 from compiler.source_analysis.line_maps import GivenLines
+from compiler.source_analysis.named_constants import collect_constant_names
 from compiler.source_analysis.names import (
     ALWAYS_CALLING,
     ELEMENTAL,

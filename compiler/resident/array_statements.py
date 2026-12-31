@@ -111,6 +111,7 @@ from compiler.source_analysis.names import (
     Unchanged,
     list_subscripts,
 )
+from compiler.source_analysis.repeated_reads import check_repeated_reads
 from compiler.source_analysis.routines import (
     LOOP,
     Kept,
@@ -130,7 +131,6 @@ from compiler.source_analysis.syntax_queries import (
 
 from .component_names import NamedComponents, name_components
 from .forms import Form, parse_strict_form
-from .repeated_reads import check_repeated_reads
 from .specialize import Decider
 
 

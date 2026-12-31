@@ -42,7 +42,6 @@ from compiler.frontend.syntax import (
     parse_fortran,
     parse_fortran_once,
 )
-from compiler.resident.named_constants import IntegerConstants
 from compiler.source_analysis.associations import (
     Scopes,
     calls_function,
@@ -64,6 +63,7 @@ from compiler.source_analysis.editing import (
     uncomment_openmp_line,
     uncomment_openmp_lines,
 )
+from compiler.source_analysis.named_constants import IntegerConstants
 from compiler.source_analysis.names import (
     Names,
     Variable,
