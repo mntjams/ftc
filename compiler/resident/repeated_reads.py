@@ -31,6 +31,7 @@ from compiler.frontend.syntax import (
     parse_fortran_once,
     walk_ancestors,
 )
+from compiler.source_analysis.associations import Change, Scopes, calls_function
 from compiler.source_analysis.names import (
     ALWAYS_CALLING,
     CALL_REFERENCES,
@@ -57,8 +58,6 @@ from compiler.source_analysis.syntax_queries import (
     may_share_storage,
     read_storage_family,
 )
-
-from .associations import Change, Scopes, calls_function
 
 
 class _Read(NamedTuple):

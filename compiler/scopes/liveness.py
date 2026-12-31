@@ -37,7 +37,6 @@ from compiler.frontend.syntax import (
     walk_nodes,
 )
 from compiler.ir import CompilationError
-from compiler.resident.associations import Scopes
 from compiler.resident.callees import may_run_defined_assignment
 from compiler.scopes.helper_closure import (
     find_helper_of,
@@ -45,6 +44,7 @@ from compiler.scopes.helper_closure import (
 )
 from compiler.scopes.resident_calls import list_scope_nodes
 from compiler.source_analysis.associate_names import find_selected_variable
+from compiler.source_analysis.associations import Scopes
 from compiler.source_analysis.segments import (
     IF_PARTS,
     list_loop_body,

@@ -84,12 +84,6 @@ from compiler.frontend.syntax import (
     read_implicit_types,
     walk_nodes,
 )
-from compiler.resident.associations import (
-    Change,
-    Scopes,
-    calls_function,
-    list_changed_names,
-)
 from compiler.resident.callees import (
     DESCRIBED_OUTSIDE,
     INTRINSIC,
@@ -116,6 +110,12 @@ from compiler.resident.callees import (
     takes_arguments,
 )
 from compiler.resident.directives import read_active_variable
+from compiler.source_analysis.associations import (
+    Change,
+    Scopes,
+    calls_function,
+    list_changed_names,
+)
 from compiler.source_analysis.editing import (
     OPENMP_ONLY_LINE,
     uncomment_openmp_lines,

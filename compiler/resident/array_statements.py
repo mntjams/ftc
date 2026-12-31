@@ -90,6 +90,7 @@ from compiler.frontend.syntax import (
     walk_parent_pairs,
 )
 from compiler.frontend.uses import read_use_statement
+from compiler.source_analysis.associations import Scopes
 from compiler.source_analysis.editing import (
     CHARACTER_LITERAL,
     INDENT,
@@ -126,7 +127,6 @@ from compiler.source_analysis.syntax_queries import (
     is_whole_axis,
 )
 
-from .associations import Scopes
 from .callees import assigns_plain_values
 from .component_names import NamedComponents, name_components
 from .forms import Form, parse_strict_form

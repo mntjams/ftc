@@ -13,7 +13,7 @@ from compiler.frontend.syntax import (
     parse_fortran,
     walk_ancestors,
 )
-from compiler.resident.associations import list_associate_names
+from compiler.source_analysis.associations import list_associate_names
 from compiler.source_analysis.names import read_scope_name
 from compiler.source_analysis.routines import (
     Routine,

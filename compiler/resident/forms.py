@@ -30,7 +30,7 @@ from compiler.frontend.syntax import (
     unwrap_parentheses,
 )
 from compiler.ir import CompilationError, FileLine, SourceLocation
-from compiler.resident.associations import Scopes
+from compiler.source_analysis.associations import Scopes
 from compiler.source_analysis.names import Unchanged
 from compiler.source_analysis.routines import Loop, list_names_in, normalize
 

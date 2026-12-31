@@ -100,6 +100,11 @@ from compiler.frontend.syntax import (
     list_written_in,
     walk_ancestors,
 )
+from compiler.source_analysis.associations import (
+    Change,
+    Scopes,
+    list_changed_names,
+)
 from compiler.source_analysis.editing import (
     INDENT,
     Code,
@@ -153,7 +158,6 @@ from compiler.source_analysis.syntax_queries import (
 )
 
 from .array_statements import guard_loops, write_nest
-from .associations import Change, Scopes, list_changed_names
 from .change_summaries import (
     ChangeSummaries,
     find_variable_at,

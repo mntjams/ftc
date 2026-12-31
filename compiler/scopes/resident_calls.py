@@ -48,7 +48,6 @@ from compiler.frontend.syntax import (
     require_header,
     walk_nodes,
 )
-from compiler.resident.associations import calls_function
 from compiler.resident.callees import (
     Call,
     Callee,
@@ -62,9 +61,10 @@ from compiler.resident.callees import (
     pair_call_arguments,
     resolve_name_at,
 )
-from compiler.resident.calls import find_reason_in_caller
 from compiler.scopes.resident_facts import CallSite, ExportFacts
 from compiler.scopes.resident_records import CallbackTest
+from compiler.source_analysis.associations import calls_function
+from compiler.source_analysis.calls import find_reason_in_caller
 from compiler.source_analysis.editing import OPENMP_ONLY_LINE
 from compiler.source_analysis.names import VisibleNames
 from compiler.source_analysis.reach import compute_closure

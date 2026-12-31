@@ -47,7 +47,6 @@ from compiler.frontend.syntax import (
 )
 from compiler.ir import CompilationError, FileLine, SourceLocation
 from compiler.ir.integers import INTEGER_MAX, fits_integer
-from compiler.resident.associations import Scopes
 from compiler.scopes.constant_parameters import (
     ConstantParameters,
     outline_constants,
@@ -93,6 +92,7 @@ from compiler.scopes.region_rewrite import (
     write_type_spec,
 )
 from compiler.scopes.resident_records import EntryNestsRecord, ResourceRecord
+from compiler.source_analysis.associations import Scopes
 from compiler.source_analysis.line_maps import (
     LineMap,
     carry_line_map,

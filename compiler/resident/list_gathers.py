@@ -146,7 +146,6 @@ from compiler.frontend.syntax import (
 )
 from compiler.ir import CompilationError, FileLine, SourceLocation
 from compiler.ir.intrinsics import ARRAY_INQUIRIES
-from compiler.resident.calls import ModuleRoutines, find_called
 from compiler.resident.storage import write_allocation_lines
 from compiler.resident.switches import (
     write_switch,
@@ -160,6 +159,7 @@ from compiler.resident.versions import (
     find_reason_against_version,
     write_version,
 )
+from compiler.source_analysis.calls import ModuleRoutines, find_called
 from compiler.source_analysis.editing import (
     Code,
     Edit,

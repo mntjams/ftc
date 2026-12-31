@@ -133,12 +133,12 @@ from compiler.frontend.syntax import (
     list_prefix_specs,
     walk_ancestors,
 )
-from compiler.resident.associations import list_associate_names
-from compiler.resident.calls import find_reason_in_caller
 from compiler.resident.versions import (
     find_reason_against_version,
     write_version,
 )
+from compiler.source_analysis.associations import list_associate_names
+from compiler.source_analysis.calls import find_reason_in_caller
 from compiler.source_analysis.editing import (
     OPENMP_ONLY_LINE,
     Code,

@@ -6,7 +6,6 @@ from fparser.two.utils import Base, walk
 
 from compiler.frontend.arguments import pair_actuals
 from compiler.frontend.syntax import unwrap_parentheses
-from compiler.resident.associations import Scopes
 from compiler.resident.callees import read_outside_call
 from compiler.scopes.resident_calls import (
     list_called,
@@ -22,6 +21,7 @@ from compiler.scopes.resident_handed_routines import (
     read_routine_address,
     read_routine_argument,
 )
+from compiler.source_analysis.associations import Scopes
 from compiler.source_analysis.reach import compute_closure
 from compiler.source_analysis.syntax_queries import REENTRANT
 

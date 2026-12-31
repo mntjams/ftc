@@ -139,6 +139,13 @@ from compiler.resident.elements import (
     rewrite_element,
 )
 from compiler.resident.named_constants import collect_constant_names
+from compiler.source_analysis.associations import Scopes, write_out_association
+from compiler.source_analysis.calls import (
+    ModuleDefinition,
+    ModuleRoutines,
+    find_called,
+    find_reason_in_caller,
+)
 from compiler.source_analysis.editing import (
     INDENT,
     Code,
@@ -192,13 +199,6 @@ from compiler.source_analysis.routines import (
     read_separate_attributes,
 )
 
-from .associations import Scopes, write_out_association
-from .calls import (
-    ModuleDefinition,
-    ModuleRoutines,
-    find_called,
-    find_reason_in_caller,
-)
 from .element_versions import (
     ElementVersionRecord,
     HandedElement,

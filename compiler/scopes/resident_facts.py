@@ -43,9 +43,9 @@ from compiler.source_analysis.syntax_queries import (
 
 if TYPE_CHECKING:
     from compiler.frontend.source_effects import Binding, Routine
-    from compiler.resident.associations import Scopes
     from compiler.resident.change_summaries import CallModel
     from compiler.scopes.resident_addresses import AddressProof
+    from compiler.source_analysis.associations import Scopes
 
 
 class CallSite(NamedTuple):

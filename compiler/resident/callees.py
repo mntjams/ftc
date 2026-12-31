@@ -94,7 +94,7 @@ from compiler.frontend.uses import OPENMP_MODULE, read_use_statement
 from compiler.ir import CompilationError, FileLine, SourceLocation
 from compiler.ir.intrinsics import INTRINSICS
 from compiler.ir.kinds import CHARACTER_KIND, DEFAULT_KIND, DOUBLE_KIND
-from compiler.resident.associations import (
+from compiler.source_analysis.associations import (
     BOUND_INTRINSICS,
     ELEMENTAL_INTRINSICS,
     SELECTOR_REDUCTIONS,

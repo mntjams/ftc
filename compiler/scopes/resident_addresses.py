@@ -65,7 +65,6 @@ from compiler.frontend.syntax import (
     walk_variable_names,
 )
 from compiler.frontend.uses import read_use_statement
-from compiler.resident.associations import Scopes
 from compiler.resident.callees import (
     INTRINSIC,
     INTRINSIC_ROUTINES,
@@ -85,6 +84,7 @@ from compiler.scopes.resident_calls import (
 )
 from compiler.scopes.resident_facts import CallSite, ExportFacts
 from compiler.scopes.resident_handed_routines import read_routine_address
+from compiler.source_analysis.associations import Scopes
 from compiler.source_analysis.names import (
     DERIVED_TYPE,
     ELEMENTWISE_OPERATIONS,

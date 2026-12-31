@@ -13,13 +13,13 @@ import pytest
 from fparser.two.utils import walk
 
 from compiler.frontend.syntax import kind_of, parse_fortran
-from compiler.resident.associations import Scopes
 from compiler.resident.change_summaries import (
     Reason,
     ReasonKind,
     list_own_statements,
     summarize_changes,
 )
+from compiler.source_analysis.associations import Scopes
 from compiler.source_analysis.names import Modules, Names, Variable
 from compiler.source_analysis.routines import list_routines
 from compiler.tests.source_paths import RESIDENT

@@ -24,7 +24,7 @@ Call these in order.
 | Can later statements read what a reduction leaves in a scalar? | `resident.later_reads.LaterReads` | One Routine's own scalars, by name. Ask `may_be_hidden` first for reads that no name shows. |
 | Can later statements read what an Entry keeps to itself? | `scopes.liveness.collect_later_reads` | One Routine's scalars and private arrays. An unknown answer counts as a read, and so does a variable that an internal Routine names, whatever calls that Routine, or that `DATA` or a statement of its `BLOCK` such as `SAVE` keeps until the next call. A CALL of a generic name reads all that it names and sets nothing. Raises for a CALL whose arguments do not fit the Routine that FTC finds: by a generic name anywhere in the Routine, by another name only where it may follow the Nests. |
 | Can an assignment call a Routine? | `resident.callees.may_run_defined_assignment` | Interfaces of `assignment(=)` that the statement sees. The result of a source function counts as unknown. |
-| Which names can change? | `resident.associations.list_changed_names` | Names as written, each with its reference. Adds namelist `READ` objects and every name in a `CALL`. |
+| Which names can change? | `source_analysis.associations.list_changed_names` | Names as written, each with its reference. Adds namelist `READ` objects and every name in a `CALL`. |
 | Through which Dummy arguments can a call change its Actual arguments? | `resident.callees.list_changed_dummies` | A Routine or interface body. A Dummy argument with attributes in a separate statement counts. |
 
 - **Reach** — `Names.find_reach` may return `CALLS` or `ANYTHING` without following calls.

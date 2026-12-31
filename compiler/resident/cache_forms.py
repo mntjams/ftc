@@ -88,6 +88,7 @@ from compiler.frontend.syntax import (
     walk_ancestors,
     walk_parent_pairs,
 )
+from compiler.source_analysis.associations import Scopes, calls_function
 from compiler.source_analysis.editing import (
     Edit,
     read_comment,
@@ -126,7 +127,6 @@ from compiler.source_analysis.syntax_queries import (
     leaves_inner_construct,
 )
 
-from .associations import Scopes, calls_function
 from .callees import means_intrinsic
 from .forms import (
     Form,

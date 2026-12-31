@@ -43,7 +43,6 @@ from compiler.frontend.syntax import (
     unwrap_parentheses,
     walk_ancestors,
 )
-from compiler.resident.associations import Scopes
 from compiler.resident.callees import (
     INTRINSIC,
     Callee,
@@ -61,6 +60,7 @@ from compiler.scopes.resident_calls import (
     list_sites_at,
 )
 from compiler.scopes.resident_facts import CallSite, ExportFacts
+from compiler.source_analysis.associations import Scopes
 from compiler.source_analysis.editing import (
     OPENMP_ONLY_LINE,
     read_code,

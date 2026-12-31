@@ -86,6 +86,13 @@ from compiler.frontend.syntax import (
 )
 from compiler.ir.intrinsics import ARRAY_INQUIRIES
 from compiler.resident.named_constants import NO_CONSTANTS, IntegerConstants
+from compiler.source_analysis.associations import (
+    Change,
+    Scopes,
+    list_associate_names,
+    list_changed_names,
+)
+from compiler.source_analysis.calls import find_reason_in_caller
 from compiler.source_analysis.editing import (
     INTEGER_LITERAL,
     NAME_NUMBER_OR_OPERATOR,
@@ -137,13 +144,6 @@ from compiler.source_analysis.syntax_queries import (
     is_whole_axis,
 )
 
-from .associations import (
-    Change,
-    Scopes,
-    list_associate_names,
-    list_changed_names,
-)
-from .calls import find_reason_in_caller
 from .change_summaries import (
     ChangeSummaries,
     FollowedChanges,

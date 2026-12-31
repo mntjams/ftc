@@ -45,7 +45,6 @@ from compiler.frontend.syntax import (
     read_base_name,
     walk_ancestors,
 )
-from compiler.resident.associations import Change, ReceiverExpression, Scopes
 from compiler.resident.callees import (
     INTRINSIC,
     Call,
@@ -76,6 +75,11 @@ from compiler.resident.storage import (
     read_scope_span,
 )
 from compiler.scopes.resident_splice import ARRAY_BINDINGS
+from compiler.source_analysis.associations import (
+    Change,
+    ReceiverExpression,
+    Scopes,
+)
 from compiler.source_analysis.names import (
     DEFINED_OPERATIONS,
     DerivedType,

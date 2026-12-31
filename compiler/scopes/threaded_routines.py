@@ -36,7 +36,6 @@ from compiler.frontend.syntax import (
     list_reference_parts,
     list_written_in,
 )
-from compiler.resident.associations import Scopes
 from compiler.resident.callees import (
     Callees,
     SourceRoutines,
@@ -51,6 +50,7 @@ from compiler.scopes.resident_handed_routines import (
     list_handed_routines,
     read_routine_argument,
 )
+from compiler.source_analysis.associations import Scopes
 from compiler.source_analysis.names import read_generic_specs
 from compiler.source_analysis.reach import compute_closure
 from compiler.source_analysis.routines import list_routines, read_line_span
