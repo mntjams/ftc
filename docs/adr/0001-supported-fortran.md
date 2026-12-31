@@ -7,14 +7,14 @@ everything else with a reason and a line, before it rewrites anything.
 
 | Form | What happens |
 | --- | --- |
-| `FINAL` binding, submodule, `INCLUDE` line or main program without a `PROGRAM` statement | Preparation stops. |
+| `FINAL` binding, submodule, `INCLUDE` line, main program without a `PROGRAM` statement or module in the file of the main program | Preparation stops. |
 | `COMMON`, `EQUIVALENCE`, `VOLATILE` or a coarray outside every Routine | Preparation stops, since nothing tells which Routines the form affects. |
-| `ENTRY`, `GOTO` or another branch to a label, `COMMON`, `VOLATILE`, coarray, assumed rank or statement function | The Routine can't be selected, followed or used as a Helper. A call to it is an Opaque call. |
+| `ENTRY`, `GOTO` or another branch to a label, `COMMON`, `VOLATILE`, coarray, assumed rank, statement function or `DATA` after an executable statement | The Routine can't be selected, followed or used as a Helper. A call to it is an Opaque call. |
 | Code that FTC can't parse, such as `do concurrent (i = 1:n) shared(a)` | Preparation stops. |
 | `EQUIVALENCE` among a Routine's own local variables | Accepted, since ELMM's byte swapping needs it. A Nest that uses such storage stays on the host. |
 
 No ELMM or CDU description takes in a source with a form of the first four rows. The test programs of PoisFFT
-and the device Poisson solver have statement functions, but no description uses them.
+and the device Poisson solver have statement functions, and modules in their own files, but no description uses them.
 A line that only OpenMP compiles, such as `!$ goto 10`, counts like any other, since every build of prepared
 sources uses OpenMP.
 

@@ -9,7 +9,7 @@ thought of. ``docs/adr/0001-supported-fortran.md`` gives the reasons.
 from __future__ import annotations
 
 import weakref
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from typing import NamedTuple
 
 from fparser.two.utils import Base, walk
@@ -29,6 +29,8 @@ from compiler.frontend.syntax import (
     get_array_specs,
     get_assignment_target,
     get_item_span,
+    get_module_name,
+    get_parent,
     get_reference_name,
     get_specifier,
     kind_of,
@@ -132,6 +134,7 @@ _INCLUDE = "an INCLUDE line"
 _COMMON = "COMMON"
 _ENTRY = "an ENTRY statement"
 _FINAL = "a FINAL binding"
+_LATE_DATA = "DATA after an executable statement"
 _RANK = "assumed rank"
 _STATEMENT_FUNCTION = "a statement function"
 _UNCLEAR_FUNCTION = (
@@ -224,7 +227,7 @@ def find_refusals(tree: Base) -> Refusals:
 
 def _read_refusals(tree: Base) -> Refusals:
     """Read all of a tree once (see ``find_refusals``)."""
-    source: list[Refusal] = []
+    source = list(_list_modules_beside_program(tree))
     routines: dict[int, Refusal] = {}
 
     # Each routine after the one it stands in, or None.
@@ -289,10 +292,34 @@ def _read_refusals(tree: Base) -> Refusals:
     )
 
 
+def _list_modules_beside_program(tree: Base) -> Iterator[Refusal]:
+    """
+    List the modules of a source that holds the main program too.
+
+    A resident build compiles the main program apart from the modules.
+    """
+    units = list_children(tree)
+    if not any(kind_of(unit) == "Main_Program" for unit in units):
+        return
+
+    for unit in units:
+        if kind_of(unit) == "Module":
+            yield Refusal(
+                f"module {get_module_name(unit)} in the file of the main"
+                " program (give it a file of its own)",
+                _read_first_line(unit),
+            )
+
+
 def _name_refused_form(node: Base, kind: str) -> str | None:
     """Name the form that a node is, or None where it is accepted."""
     if kind in REFUSED:
         return REFUSED[kind]
+    if (
+        kind == "Data_Stmt"
+        and kind_of(get_parent(node)) != "Specification_Part"
+    ):
+        return _LATE_DATA
     if _is_module_prefix(node):
         return _SEPARATE
     if kind == "Attr_Spec" and str(node).upper() == _VOLATILE:
