@@ -79,7 +79,6 @@ from compiler.frontend.syntax import (
     walk_ancestors,
 )
 from compiler.frontend.uses import UseStatement, read_use_statement
-from compiler.resident.openmp_directives import list_threadprivate_names
 from compiler.resident.routines import (
     Declaration,
     Routine,
@@ -95,6 +94,7 @@ from compiler.resident.routines import (
     read_routine_name,
     read_separate_attributes,
 )
+from compiler.source_analysis.openmp_directives import list_threadprivate_names
 
 # Intrinsic functions whose result for arrays is the function of each element.
 ELEMENTAL = frozenset(

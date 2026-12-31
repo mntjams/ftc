@@ -56,7 +56,6 @@ from compiler.scopes.helper_closure import (
     is_same_named,
     resolve_helper_actuals,
 )
-from compiler.scopes.line_maps import map_printed_lines
 from compiler.scopes.numerical import (
     ARRAY_INQUIRIES,
     DEFAULT_INTEGER,
@@ -69,6 +68,7 @@ from compiler.scopes.numerical import (
 )
 from compiler.scopes.resident_syntax import is_whole_axis
 from compiler.scopes.section_operations import expand_full_sections
+from compiler.source_analysis.line_maps import map_printed_lines
 
 # How the flags are named that stand for stored LOGICAL words in calls.
 # A number follows, such as ``fort_region_flag_0``.

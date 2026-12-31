@@ -44,7 +44,6 @@ from compiler.ir import CompilationError
 from compiler.resident.array_statements import list_array_assignments
 from compiler.resident.editing import shares_lines
 from compiler.scopes.numerical import find_known_access
-from compiler.scopes.reach import compute_closure
 from compiler.scopes.region_context import collect_preceding
 from compiler.scopes.regions import (
     IncomingScalarReads,
@@ -138,7 +137,8 @@ from compiler.scopes.resident_values import (
     is_readable_scalar,
     replace_with_scalars,
 )
-from compiler.scopes.segments import (
+from compiler.source_analysis.reach import compute_closure
+from compiler.source_analysis.segments import (
     ALONE_MARKER,
     Group,
     Spans,

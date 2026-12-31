@@ -46,7 +46,7 @@ from compiler.scopes.resident_syntax import (
     list_subscripts_of,
     write_text_of,
 )
-from compiler.scopes.segments import list_loop_body, read_directive
+from compiler.source_analysis.segments import list_loop_body, read_directive
 
 # The directive by which the body of a loop says of itself that it is host code.
 _HOST_DIRECTIVE = ["!$fort", "host"]

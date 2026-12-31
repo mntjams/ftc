@@ -27,7 +27,6 @@ from compiler.ir import CompilationError
 from compiler.resident.callees import (
     list_defined_io_sites,
 )
-from compiler.scopes.reach import compute_closure, invert_edges
 from compiler.scopes.resident_addresses import (
     bind_objects,
     list_other_references,
@@ -67,7 +66,8 @@ from compiler.scopes.resident_uses import (
     list_addressed_fields,
     list_fields_inside,
 )
-from compiler.scopes.segments import (
+from compiler.source_analysis.reach import compute_closure, invert_edges
+from compiler.source_analysis.segments import (
     group_nodes,
     read_directive,
     read_statement_span,

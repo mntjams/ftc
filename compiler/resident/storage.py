@@ -93,7 +93,7 @@ from compiler.resident.routines import (
 )
 from compiler.scopes.associate_names import find_leading_name
 from compiler.scopes.resident_syntax import FUNCTION_NAMES
-from compiler.scopes.segments import read_private_names
+from compiler.source_analysis.segments import read_private_names
 
 
 class KeptArray(Place):

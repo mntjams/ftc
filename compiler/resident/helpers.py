@@ -178,8 +178,8 @@ from compiler.resident.routines import (
     read_line_span,
     read_separate_attributes,
 )
-from compiler.scopes.line_maps import GivenLines
-from compiler.scopes.reach import compute_closure
+from compiler.source_analysis.line_maps import GivenLines
+from compiler.source_analysis.reach import compute_closure
 
 from .associations import Scopes, write_out_association
 from .calls import (

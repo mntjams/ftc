@@ -128,7 +128,7 @@ from compiler.scopes.resident_syntax import (
     collect_inquired_arguments,
     is_whole_axis,
 )
-from compiler.scopes.segments import read_private_names
+from compiler.source_analysis.segments import read_private_names
 
 from .associations import (
     Change,

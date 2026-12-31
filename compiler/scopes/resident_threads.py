@@ -40,7 +40,6 @@ from compiler.resident.associations import Scopes, TypedPath
 from compiler.resident.names import CALL_REFERENCES, DEFINED_OPERATIONS
 from compiler.resident.source_types import SourceType
 from compiler.scopes.numerical import find_known_access
-from compiler.scopes.reach import compute_closure
 from compiler.scopes.resident_addresses import (
     Reached,
     follow_use,
@@ -56,7 +55,8 @@ from compiler.scopes.resident_syntax import (
     LEAVING,
     list_subscripts_of,
 )
-from compiler.scopes.segments import IF_PARTS
+from compiler.source_analysis.reach import compute_closure
+from compiler.source_analysis.segments import IF_PARTS
 
 # The subscripts in a resource such as ``m::faces(i, j)%points%flux``.
 _SUBSCRIPTS = re.compile(r"\([^()]*\)")

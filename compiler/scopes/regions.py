@@ -60,11 +60,6 @@ from compiler.scopes.helper_closure import (
     read_helper_lower,
     resolve_helper_actuals,
 )
-from compiler.scopes.line_maps import (
-    LineMap,
-    carry_line_map,
-    map_printed_lines,
-)
 from compiler.scopes.liveness import (
     collect_later_reads,
     collect_upward_reads,
@@ -98,7 +93,12 @@ from compiler.scopes.region_rewrite import (
     write_type_spec,
 )
 from compiler.scopes.resident_records import EntryNestsRecord, ResourceRecord
-from compiler.scopes.segments import (
+from compiler.source_analysis.line_maps import (
+    LineMap,
+    carry_line_map,
+    map_printed_lines,
+)
+from compiler.source_analysis.segments import (
     GROUP_CONSTRUCTS,
     IF_BRANCHES,
     INDEPENDENT_MARKER,

@@ -134,7 +134,7 @@ from compiler.resident.routines import (
     read_line_span,
 )
 from compiler.scopes.resident_syntax import MANY_ASSIGNING, is_whole_axis
-from compiler.scopes.segments import (
+from compiler.source_analysis.segments import (
     PRIVATE_MARKER,
     read_private_names,
     write_private_marker,

@@ -45,7 +45,7 @@ from compiler.scopes.helper_closure import (
     resolve_helper_actuals,
 )
 from compiler.scopes.resident_calls import list_scope_nodes
-from compiler.scopes.segments import (
+from compiler.source_analysis.segments import (
     IF_PARTS,
     list_loop_body,
     read_loop_iterator,

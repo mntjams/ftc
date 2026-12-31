@@ -152,7 +152,6 @@ from compiler.resident.names import (
     list_path_parts,
     list_subscripts,
 )
-from compiler.resident.openmp_directives import read_directive
 from compiler.resident.routines import (
     Declaration,
     Routine,
@@ -170,6 +169,7 @@ from compiler.resident.versions import (
     write_version,
 )
 from compiler.scopes.resident_syntax import MANY_ASSIGNING
+from compiler.source_analysis.openmp_directives import read_directive
 
 # The attributes that keep a dummy argument from standing for an element: the
 # version could not read the element where the routine reads the dummy.

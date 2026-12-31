@@ -35,7 +35,7 @@ from compiler.resident.editing import (
     replace_openmp_sentinels,
 )
 from compiler.resident.routines import list_routines
-from compiler.scopes.line_maps import LineMap
+from compiler.source_analysis.line_maps import LineMap
 
 # How only fixed form starts a line that OpenMP reads: ``C$OMP`` or ``C$ 10``.
 _FIXED_SENTINEL = re.compile(r"(?i)[c*]\$(?:omp|[\s\d])")

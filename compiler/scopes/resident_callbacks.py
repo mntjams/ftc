@@ -8,7 +8,6 @@ from compiler.frontend.arguments import pair_actuals
 from compiler.frontend.syntax import unwrap_parentheses
 from compiler.resident.associations import Scopes
 from compiler.resident.callees import read_outside_call
-from compiler.scopes.reach import compute_closure
 from compiler.scopes.resident_calls import (
     list_called,
     list_sites,
@@ -24,6 +23,7 @@ from compiler.scopes.resident_handed_routines import (
     read_routine_argument,
 )
 from compiler.scopes.resident_syntax import REENTRANT
+from compiler.source_analysis.reach import compute_closure
 
 
 def _read_callbacks(

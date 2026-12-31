@@ -70,7 +70,6 @@ from compiler.resident.names import (
     list_path_parts,
     read_path,
 )
-from compiler.resident.openmp_directives import read_directive
 from compiler.resident.routines import (
     LOOP,
     Routine,
@@ -78,7 +77,8 @@ from compiler.resident.routines import (
     list_routines,
     normalize,
 )
-from compiler.scopes.segments import read_statement_span
+from compiler.source_analysis.openmp_directives import read_directive
+from compiler.source_analysis.segments import read_statement_span
 
 # Every comparison of two known integers is decided, not only the equalities a
 # condition may state.

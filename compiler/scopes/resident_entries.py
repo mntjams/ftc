@@ -22,7 +22,6 @@ from compiler.frontend.source_effects import SourceEffects
 from compiler.frontend.syntax import is_declared_pure, kind_of, walk_ancestors
 from compiler.ir import CompilationError
 from compiler.resident.editing import replace_openmp_sentinels
-from compiler.scopes.reach import compute_closure
 from compiler.scopes.resident_addresses import get_address_proof
 from compiler.scopes.resident_callbacks import collect_callbacks
 from compiler.scopes.resident_calls import (
@@ -68,6 +67,7 @@ from compiler.scopes.threaded_routines import (
     ThreadedRoutines,
     find_threaded_routines,
 )
+from compiler.source_analysis.reach import compute_closure
 
 __all__ = [
     "compile_resident_entries",

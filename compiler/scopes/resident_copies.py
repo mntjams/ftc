@@ -84,7 +84,6 @@ from compiler.scopes.associate_names import (
     find_leading_name,
     follow_selectors,
 )
-from compiler.scopes.reach import compute_closure
 from compiler.scopes.resident_calls import (
     calls_pure_scalar_function,
     find_expression_call,
@@ -103,6 +102,7 @@ from compiler.scopes.resident_syntax import (
     write_text_of,
 )
 from compiler.scopes.resident_uses import _takes_sections, find_host_component
+from compiler.source_analysis.reach import compute_closure
 
 # The types of the arrays a call points at, and of the values it copies into a
 # temporary of its own, declared as ``type(kind(array))``.

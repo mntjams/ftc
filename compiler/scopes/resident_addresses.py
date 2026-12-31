@@ -91,7 +91,6 @@ from compiler.resident.routines import (
     normalize,
 )
 from compiler.resident.source_types import SourceType
-from compiler.scopes.reach import compute_closure, walk_closure
 from compiler.scopes.resident_calls import (
     hides_statement,
     list_call_sites,
@@ -99,6 +98,7 @@ from compiler.scopes.resident_calls import (
 )
 from compiler.scopes.resident_facts import CallSite, ExportFacts
 from compiler.scopes.resident_handed_routines import read_routine_address
+from compiler.source_analysis.reach import compute_closure, walk_closure
 
 # How the parser reads a reference with arguments.
 # A keyword argument makes one look like a constructor of a type.

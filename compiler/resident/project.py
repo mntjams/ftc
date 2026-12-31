@@ -81,13 +81,6 @@ from compiler.resident.switches import (
 )
 from compiler.resident.targets import TargetSource, find_required_targets
 from compiler.resident.thread_checks import write_thread_checks
-from compiler.scopes.line_maps import (
-    LineMap,
-    Locate,
-    follow_line_map,
-    trace_changes,
-)
-from compiler.scopes.reach import compute_closure, invert_edges
 from compiler.scopes.resident_entries import (
     compile_resident_entries,
     export_resident_entries,
@@ -113,6 +106,13 @@ from compiler.scopes.resident_syntax import (
     UNRESOLVED,
     is_dummy_resource,
 )
+from compiler.source_analysis.line_maps import (
+    LineMap,
+    Locate,
+    follow_line_map,
+    trace_changes,
+)
+from compiler.source_analysis.reach import compute_closure, invert_edges
 
 type _Edit = Callable[[dict[Path, str]], Mapping[Path, str]]
 

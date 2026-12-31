@@ -44,7 +44,6 @@ from compiler.resident.callees import (
 )
 from compiler.resident.names import read_generic_specs
 from compiler.resident.routines import list_routines, read_line_span
-from compiler.scopes.reach import compute_closure
 from compiler.scopes.resident_calls import (
     list_direct_sites,
     list_given_routines,
@@ -55,6 +54,7 @@ from compiler.scopes.resident_handed_routines import (
     read_routine_argument,
 )
 from compiler.scopes.resident_syntax import REENTRANT, is_do_construct
+from compiler.source_analysis.reach import compute_closure
 
 # The words of each directive known to start no threads, up to its first
 # clause with arguments.

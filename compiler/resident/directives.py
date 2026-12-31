@@ -66,7 +66,7 @@ from compiler.resident.routines import (
 )
 from compiler.scopes.resident_followed import Stays
 from compiler.scopes.resident_splice import write_observe_field
-from compiler.scopes.segments import FORT_LINE, parse_license
+from compiler.source_analysis.segments import FORT_LINE, parse_license
 
 # An array as a directive names it: a variable or a component of one, such as
 # ``u`` or ``state%u``.

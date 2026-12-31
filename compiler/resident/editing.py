@@ -25,7 +25,7 @@ from collections.abc import (
 from difflib import SequenceMatcher
 from typing import NamedTuple
 
-from compiler.scopes.line_maps import is_tracing, note_change
+from compiler.source_analysis.line_maps import is_tracing, note_change
 
 # What a statement is indented by inside the construct or the routine that holds
 # it.

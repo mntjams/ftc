@@ -112,7 +112,7 @@ from compiler.scopes.resident_syntax import (
     find_target_base,
     leaves_inner_construct,
 )
-from compiler.scopes.segments import (
+from compiler.source_analysis.segments import (
     PRIVATE_MARKER,
     count_collapsed_loops,
     read_private_names,

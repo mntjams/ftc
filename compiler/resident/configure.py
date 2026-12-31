@@ -47,13 +47,13 @@ from compiler.resident.routines import (
     read_header,
     read_line_span,
 )
-from compiler.scopes.line_maps import (
+from compiler.source_analysis.line_maps import (
     LineMap,
     carry_line_map,
     follow_line_map,
     trace_changes,
 )
-from compiler.scopes.segments import (
+from compiler.source_analysis.segments import (
     format_license,
     parse_license,
     read_collapse,

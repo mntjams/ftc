@@ -1,6 +1,6 @@
 """Call order and early exit in searches through **Routines**."""
 
-from compiler.scopes.reach import compute_closure, walk_closure
+from compiler.source_analysis.reach import compute_closure, walk_closure
 
 
 def test_last_seed_and_last_callee_come_first_even_in_cycle():

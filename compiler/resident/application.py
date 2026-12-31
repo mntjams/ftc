@@ -345,7 +345,7 @@ from compiler.resident.yields import (
     collect_entry_sequential,
     compute_yield,
 )
-from compiler.scopes.segments import parse_license, write_license_line
+from compiler.source_analysis.segments import parse_license, write_license_line
 
 # Where an edit puts what it brings, relative to its place.
 _ACTIONS = {"before", "after", "replace"}

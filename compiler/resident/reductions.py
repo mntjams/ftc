@@ -204,7 +204,6 @@ from compiler.resident.routines import (
     read_line_span,
 )
 from compiler.resident.switches import write_switch, write_switch_test
-from compiler.scopes.line_maps import GivenLines
 from compiler.scopes.numerical import ARRAY_INQUIRIES
 from compiler.scopes.resident_syntax import (
     DO_CONSTRUCT,
@@ -213,7 +212,8 @@ from compiler.scopes.resident_syntax import (
     collect_inquired_arguments,
     find_target_base,
 )
-from compiler.scopes.segments import (
+from compiler.source_analysis.line_maps import GivenLines
+from compiler.source_analysis.segments import (
     ALONE,
     IF_PARTS,
     REDUCTION_LINE,

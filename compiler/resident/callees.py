@@ -124,7 +124,6 @@ from compiler.resident.names import (
     read_generic_specs,
     read_path,
 )
-from compiler.resident.openmp_directives import read_directive
 from compiler.resident.routines import (
     Declaration,
     collapse_blanks,
@@ -146,6 +145,7 @@ from compiler.resident.source_types import (
     TypeBinding,
     read_source_types,
 )
+from compiler.source_analysis.openmp_directives import read_directive
 
 if TYPE_CHECKING:
     from compiler.frontend.call_bindings import OriginalActualType

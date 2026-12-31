@@ -201,9 +201,9 @@ from compiler.resident.versions import (
     find_reason_against_version,
     write_version,
 )
-from compiler.scopes.line_maps import GivenLines
-from compiler.scopes.reach import walk_closure
 from compiler.scopes.resident_syntax import DO_STATEMENT, collect_assigned_names
+from compiler.source_analysis.line_maps import GivenLines
+from compiler.source_analysis.reach import walk_closure
 
 
 class GatheredTable(TypedDict):

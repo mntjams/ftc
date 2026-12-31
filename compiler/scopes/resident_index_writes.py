@@ -84,7 +84,7 @@ from compiler.scopes.resident_syntax import (
     write_text_of,
 )
 from compiler.scopes.resident_uses import collect_structure_fields
-from compiler.scopes.segments import list_loop_body
+from compiler.source_analysis.segments import list_loop_body
 
 
 class _Accesses(TypedDict):
