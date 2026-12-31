@@ -50,7 +50,6 @@ from compiler.frontend.syntax import (
 )
 from compiler.scopes.resident_facts import CallSite, ExportFacts
 from compiler.scopes.resident_records import CallbackTest
-from compiler.source_analysis.associations import calls_function
 from compiler.source_analysis.callees import (
     Call,
     Callee,
@@ -69,6 +68,7 @@ from compiler.source_analysis.editing import OPENMP_ONLY_LINE
 from compiler.source_analysis.names import VisibleNames
 from compiler.source_analysis.reach import compute_closure
 from compiler.source_analysis.routines import list_dummy_names, normalize
+from compiler.source_analysis.statement_effects import is_explicit_call
 from compiler.source_analysis.syntax_queries import (
     DERIVED_TYPE,
     SPECIFICATION_EXPRESSIONS,
@@ -484,7 +484,7 @@ def list_sites_at(facts: ExportFacts, name: str, node: Base) -> list[CallSite]:
     scopes = model.scopes[name]
     kind = kind_of(node)
     calls: list[Call] = []
-    if kind == "Call_Stmt" or calls_function(node, node, scopes):
+    if is_explicit_call(node, scopes):
         calls.extend(list_calls(node, scopes, model.routines))
     if kind.endswith("_Stmt") or kind in SPECIFICATION_EXPRESSIONS:
         calls.extend(

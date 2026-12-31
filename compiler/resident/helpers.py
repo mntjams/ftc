@@ -173,7 +173,6 @@ from compiler.source_analysis.editing import (
 from compiler.source_analysis.line_maps import GivenLines
 from compiler.source_analysis.named_constants import collect_constant_names
 from compiler.source_analysis.names import (
-    ALWAYS_CALLING,
     ELEMENTAL,
     Modules,
     Names,
@@ -200,13 +199,16 @@ from compiler.source_analysis.routines import (
     list_dummy_names,
     list_routines,
     list_type_declarations,
-    read_called_name,
     read_constant_bounds,
     read_declarations,
     read_entity_name,
     read_header,
     read_line_span,
     read_separate_attributes,
+)
+from compiler.source_analysis.statement_effects import (
+    read_call_kind,
+    read_called_name,
 )
 from compiler.source_analysis.syntax_queries import is_do_construct
 
@@ -1711,8 +1713,6 @@ class _GivingCall(NamedTuple):
         unless the dummy argument is an allocatable or a pointer too, as
         ``takes_unset`` tells.
         Where the sources do not show what ``actual`` is, it may.
-        An operator such as ``+`` counts as intrinsic: one that an interface
-        extends to give a null pointer is not found.
         """
         # With the keyword of a function, as in f(a=d%x), fparser reads d%x so.
         if kind_of(actual) == "Proc_Component_Ref":
@@ -1721,7 +1721,7 @@ class _GivingCall(NamedTuple):
         if kind_of(actual) not in {"Name", "Part_Ref", "Data_Ref"}:
             # NULL() and the result of a function may point at nothing.
             return not takes_unset and (
-                kind_of(actual) in ALWAYS_CALLING
+                read_call_kind(actual, self.scopes) is not None
                 or (
                     kind_of(actual) == "Intrinsic_Function_Reference"
                     and get_reference_name(actual) == "null"

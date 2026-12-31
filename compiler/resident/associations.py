@@ -70,6 +70,7 @@ from fparser.two.Fortran2003 import (
 from fparser.two.utils import Base, walk
 
 from compiler.frontend.changed_references import (
+    ChangeKind,
     list_reassociated_objects,
 )
 from compiler.frontend.control_flow import UnknownPart, list_jumps
@@ -88,9 +89,7 @@ from compiler.frontend.syntax import (
 )
 from compiler.source_analysis.associations import (
     Scopes,
-    calls_function,
     list_associate_names,
-    list_changed_names,
     list_construct_associations,
     list_loop_variables,
 )
@@ -116,13 +115,7 @@ from compiler.source_analysis.routines import (
     list_names_in,
     read_line_span,
 )
-
-# The statements that may call a routine: a CALL statement, and an input or
-# output statement, which may call one that a derived type gives for its input
-# or output.
-_CALLING_STATEMENTS = frozenset(
-    {"Call_Stmt", "Read_Stmt", "Write_Stmt", "Print_Stmt"}
-)
+from compiler.source_analysis.statement_effects import describe, may_call
 
 
 class AssociationRecord(TypedDict, total=False):
@@ -313,7 +306,7 @@ def _find_reason_to_keep(
     subscripted: set[str] = set()
     bases: set[str] = set()
     for name, selector in associations:
-        if _may_call_function(selector, construct, scopes):
+        if may_call(selector, scopes):
             return f"the selector of {name} may call a function: {collapse_blanks(selector)}"
 
         if not scopes.is_variable(selector, construct):
@@ -335,29 +328,19 @@ def _find_reason_to_keep(
 
     # What a statement changes through an associate name, it changes in the
     # variable the selector starts from.
-    # A function may change what a reference to it names, as a call does, but
-    # for the variables of the loops around the construct.
+    # Nothing that it hands on may change the variables of the loops around the
+    # construct.
     counting = list_loop_variables(construct, scopes.routine.node)
     for statement in _list_body(construct):
-        changes = list_changed_names(statement, scopes)
-        unknown = changes.describe_unknown_groups()
-        if unknown is not None:
-            return f"the construct {unknown}"
+        changes = describe(statement, scopes).changes
+        if isinstance(changes, UnknownPart):
+            return f"the construct {changes.reason}"
 
-        changed = (
-            changes.objects
-            | {
-                scopes.resolve(name, at, construct)
-                for name, at in changes.named
-            }
-            | {
-                scopes.resolve(name, node, construct)
-                for node in walk(statement)
-                if calls_function(node, node, scopes)
-                for name in list_names_in(node)
-                if name not in counting
-            }
-        )
+        changed = {
+            scopes.resolve(name, at, construct)
+            for name, at, kind in changes
+            if kind is not ChangeKind.HAND or name not in counting
+        }
         if changed & subscripted:
             return f"the construct changes {', '.join(sorted(changed & subscripted))}, which a selector's subscripts read"
 
@@ -381,7 +364,7 @@ def _find_reason_to_keep(
         if scopes.may_go_through_pointer(read_path(selector) or [], construct)
     )
     calls = (Reach.CALLS in reach.values() or bool(through_pointers)) and (
-        _may_call(construct, scopes)
+        may_call(_list_body(construct), scopes)
     )
     reached = sorted(
         name
@@ -417,22 +400,6 @@ def _find_reason_to_keep(
         return "another statement shares a line with an ASSOCIATE or END ASSOCIATE statement"
 
     return None
-
-
-def _may_call(construct: Base, scopes: Scopes) -> bool:
-    """
-    Tell whether the body of ``construct`` may call a routine.
-
-    It may by a statement of ``_CALLING_STATEMENTS`` or a reference that
-    may call a function (see ``calls_function``), and where an operator,
-    an assignment or a finalization may call one (see
-    ``Modules.may_redefine``).
-    """
-    return any(
-        kind_of(node) in _CALLING_STATEMENTS
-        or calls_function(node, node, scopes)
-        for node in walk(_list_body(construct))
-    ) or scopes.names.modules.may_redefine(scopes.routine)
 
 
 def _compile_alias_pattern(aliases: Collection[str]) -> re.Pattern[str]:
@@ -600,16 +567,6 @@ def _list_inner_scopes(
                 {str(index).lower() for index in index_scope.indices},
                 [index_scope.construct],
             )
-
-
-def _may_call_function(selector: Base, construct: Base, scopes: Scopes) -> bool:
-    """
-    Tell whether a construct's selector may call a function: whether a node
-    of it does (see ``calls_function``).
-    """
-    return any(
-        calls_function(node, construct, scopes) for node in walk(selector)
-    )
 
 
 def _write_out(construct: Base, lines: Sequence[str]) -> dict[int, str]:

@@ -94,7 +94,7 @@ from compiler.frontend.syntax import (
     walk_ancestors,
     walk_parent_pairs,
 )
-from compiler.source_analysis.associations import Scopes, calls_function
+from compiler.source_analysis.associations import Scopes
 from compiler.source_analysis.callees import means_intrinsic
 from compiler.source_analysis.editing import (
     Edit,
@@ -128,6 +128,7 @@ from compiler.source_analysis.segments import (
     read_private_names,
     write_private_marker,
 )
+from compiler.source_analysis.statement_effects import may_call
 from compiler.source_analysis.syntax_queries import (
     collect_assigned_names,
     find_target_base,
@@ -1167,12 +1168,13 @@ def _can_simplify(statement: Base, scopes: Scopes) -> bool:
         ):
             return False
 
-        if kind_of(node) == "Intrinsic_Function_Reference":
-            if not means_intrinsic(get_reference_name(node), statement, scopes):
-                return False
-        elif calls_function(node, statement, scopes):
+        if kind_of(
+            node
+        ) == "Intrinsic_Function_Reference" and not means_intrinsic(
+            get_reference_name(node), statement, scopes
+        ):
             return False
-    return True
+    return not may_call(statement, scopes)
 
 
 def _find_strips(

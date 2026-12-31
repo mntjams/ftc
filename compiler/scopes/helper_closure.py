@@ -11,7 +11,7 @@ questions here are asked of the original routines; nothing is rewritten.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from typing import Any, TypeGuard
+from typing import Any
 
 from fparser.two import Fortran2003 as F
 from fparser.two.utils import Base, walk
@@ -22,7 +22,11 @@ from compiler.frontend.arguments import (
     match_actuals_to_dummies,
 )
 from compiler.frontend.component_bindings import find_source_scope
-from compiler.frontend.control_flow import JumpKind, read_jump_kind
+from compiler.frontend.control_flow import (
+    JumpKind,
+    UnknownPart,
+    read_jump_kind,
+)
 from compiler.frontend.source_effects import (
     Binding,
     Routine,
@@ -37,17 +41,14 @@ from compiler.frontend.syntax import (
     is_declared_pure,
     kind_of,
     list_actual_arguments,
-    list_reference_parts,
+    list_parts,
 )
 from compiler.ir import CompilationError
 from compiler.scopes.numerical import DEFAULT_INTEGER, LASTING
-from compiler.source_analysis.syntax_queries import FUNCTION_NAMES
-
-# The nodes that may call a Routine of the sources.
-# A structure constructor may be a reference with keyword arguments (see
-# `KEYWORD_ARGUMENTS`).
-HELPER_CALLS = frozenset(
-    {"Call_Stmt", "Part_Ref", "Function_Reference", "Structure_Constructor"}
+from compiler.source_analysis.associations import Scopes
+from compiler.source_analysis.statement_effects import (
+    describe,
+    read_called_name,
 )
 
 
@@ -88,18 +89,6 @@ def is_intrinsic_shadowed(
     )
 
 
-def is_named_call(node: object) -> TypeGuard[Base]:
-    """
-    Tell whether a node is a call or a reference of something that a plain name
-    stands for.
-    """
-    return (
-        isinstance(node, Base)
-        and kind_of(node) in HELPER_CALLS
-        and kind_of(get_designator(node)) in FUNCTION_NAMES
-    )
-
-
 # Statements a PURE routine may not hold, or that act on storage beyond the
 # routine's own, besides those that end the program.
 _IMPURE = frozenset(
@@ -125,14 +114,14 @@ _IMPURE = frozenset(
 
 
 def is_host_only(
-    analysis: SourceEffects, routine: Routine, statement: Base
+    analysis: SourceEffects, routine: Routine, statement: Base, scopes: Scopes
 ) -> bool:
     """
     Tell whether a statement of a nest is one that only the host can run.
 
     It stops the program, writes, or calls a routine that a nest cannot take in:
     one the sources do not give as a numerical routine, one that is not pure, or
-    one that calls itself.
+    one that calls itself. ``scopes`` are those of ``routine``.
     """
     kind = kind_of(statement)
     if (
@@ -152,17 +141,20 @@ def is_host_only(
     except CompilationError:
         return False
 
-    if helper is None or not is_pure(analysis, helper):
+    if helper is None or not is_pure(analysis, helper, scopes):
         return True
     return any(
-        is_named_call(node)
-        and find_helper_of(analysis, helper, node.items[0]) is helper
+        read_called_name(node) is not None
+        and find_helper_of(analysis, helper, get_designator(node)) is helper
         for node in walk(helper.execution)
     )
 
 
 def is_pure(
-    analysis: SourceEffects, helper: Routine, visiting: tuple[str, ...] = ()
+    analysis: SourceEffects,
+    helper: Routine,
+    scopes: Scopes,
+    visiting: tuple[str, ...] = (),
 ) -> bool:
     """
     Tell whether a helper does what a PURE routine may, whether or not it says
@@ -173,7 +165,10 @@ def is_pure(
     no input or output, does not stop the program, and calls only routines that
     are pure in the same sense or intrinsic. Every dummy argument has an INTENT,
     as in a PURE routine. Such a helper can be inlined like one declared PURE.
+    A call that names no helper, such as one by a generic name, through an
+    object or by an operator, may run anything.
 
+    ``scopes`` are those of any routine of the sources.
     ``visiting`` are the helpers whose calls led here: one that comes to
     itself again, or that is reached too deep, is not taken for pure. Neither
     is one with a form that is not accepted (see ``SourceEffects.refused``).
@@ -224,32 +219,36 @@ def is_pure(
     ):
         return False
 
-    for node in walk(helper.execution):
-        if not is_named_call(node):
-            continue
+    calls = describe(
+        list(list_parts(helper.scope.node, "Execution_Part")),
+        scopes.enter_routine(helper.scope.node),
+    ).calls
+    if isinstance(calls, UnknownPart):
+        return False
 
-        child = find_helper_of(analysis, helper, node.items[0])
-        if child is not None:
-            if not is_pure(analysis, child, visiting):
-                return False
+    for node, _ in calls:
+        child = (
+            find_helper_of(analysis, helper, get_designator(node))
+            if read_called_name(node) is not None
+            else None
+        )
+        if child is None or not is_pure(analysis, child, scopes, visiting):
+            return False
 
-            # What the callee may change of what it is handed, the helper
-            # changes.
-            try:
-                _child, actuals = resolve_helper_actuals(
-                    analysis, helper, node, allow_omitted_optional=True
-                )
-            except CompilationError:
-                return False
-            if any(
-                actual is not None
-                and _changes(child.scope.bindings[dummy])
-                and not _is_its_own(analysis, helper, actual)
-                for dummy, actual in zip(child.arguments, actuals, strict=True)
-                if kind_of(actual) in {"Name", "Part_Ref", "Data_Ref"}
-            ):
-                return False
-        elif kind_of(node) == "Call_Stmt":
+        # What the callee may change of what it is handed, the helper changes.
+        try:
+            _child, actuals = resolve_helper_actuals(
+                analysis, helper, node, allow_omitted_optional=True
+            )
+        except CompilationError:
+            return False
+        if any(
+            actual is not None
+            and _changes(child.scope.bindings[dummy])
+            and not _is_its_own(analysis, helper, actual)
+            for dummy, actual in zip(child.arguments, actuals, strict=True)
+            if kind_of(actual) in {"Name", "Part_Ref", "Data_Ref"}
+        ):
             return False
     return True
 
@@ -307,7 +306,7 @@ def resolve_helper_actuals(
     missing argument, and for arguments that cannot be matched to the dummy
     arguments.
     """
-    if not is_named_call(node):
+    if read_called_name(node) is None:
         return None, ()
 
     helper = find_helper_of(analysis, routine, get_designator(node))
@@ -370,8 +369,9 @@ def is_same_named(
     for owner, body in bodies:
         for node in walk(body):
             if (
-                not is_named_call(node)
-                or find_helper_of(analysis, owner, node.items[0]) is not helper
+                read_called_name(node) is None
+                or find_helper_of(analysis, owner, get_designator(node))
+                is not helper
             ):
                 continue
 
@@ -422,7 +422,11 @@ def is_handed_on(
         },
     )
 
-    if not is_named_call(above) or get_designator(above) is name:
+    if (
+        above is None
+        or read_called_name(above) is None
+        or get_designator(above) is name
+    ):
         return False
 
     called = find_helper_of(analysis, helper, get_designator(above))
@@ -476,24 +480,16 @@ def read_helper_lower(
         ) from error
 
 
-def find_component_selectors(
-    body: Base | None, *, include_first: bool
-) -> set[int]:
-    """Find parts of component references that cannot name helper calls."""
-    return {
-        id(part)
-        for reference in walk(body, F.Data_Ref)
-        for part in list_reference_parts(reference)[0 if include_first else 1 :]
-    }
-
-
 def collect_helper_closure(
-    analysis: SourceEffects, routine: Routine, loops: Sequence[Base]
+    analysis: SourceEffects,
+    routine: Routine,
+    loops: Sequence[Base],
+    scopes: Scopes,
 ) -> dict[str, Routine]:
     """
     Collect the helpers that the loops call, directly or through other helpers.
 
-    Returns them by qualified name.
+    Returns them by qualified name. ``scopes`` are those of ``routine``.
 
     Raises ``CompilationError`` for a CALL statement that names no helper,
     for a helper with a form that is not accepted, for one that comes to call
@@ -505,23 +501,22 @@ def collect_helper_closure(
     # The helpers whose calls are being followed, outermost first.
     active: list[str] = []
 
-    def visit(owner: Routine, body: Base | None) -> None:
-        # A field subscript is syntactically a Part_Ref too.
-        # Its component name must not resolve as a routine of the same name.
-        component_selectors = find_component_selectors(body, include_first=True)
-        for item in walk(body):
-            if id(item) in component_selectors:
-                continue
+    def visit(owner: Routine, body: Base, scopes: Scopes) -> None:
+        calls = describe(body, scopes).calls
+        if isinstance(calls, UnknownPart):
+            raise CompilationError(
+                f"unsupported inline numerical statement: it {calls}"
+            )
 
-            if kind_of(item) not in HELPER_CALLS:
-                continue
-
+        for item, _ in calls:
             helper, _ = resolve_helper_actuals(analysis, owner, item)
             if helper is None:
                 if kind_of(item) == "Call_Stmt":
                     raise CompilationError(
                         "unsupported inline numerical statement: unresolved source helper"
                     )
+
+                # The frontend refuses any function that it cannot take in.
                 continue
 
             refusal = analysis.refused.get(helper.qualified)
@@ -549,15 +544,20 @@ def collect_helper_closure(
 
             result[helper.qualified] = helper
             active.append(helper.qualified)
-            visit(helper, helper.execution)
+            if helper.execution is not None:
+                visit(
+                    helper,
+                    helper.execution,
+                    scopes.enter_routine(helper.scope.node),
+                )
             active.pop()
 
             # Report what a nested helper does before rejecting its caller.
-            if not is_pure(analysis, helper):
+            if not is_pure(analysis, helper, scopes):
                 raise CompilationError(
                     "inline numerical helper changes or keeps more than its own arguments and locals"
                 )
 
     for loop in loops:
-        visit(routine, loop)
+        visit(routine, loop, scopes)
     return result

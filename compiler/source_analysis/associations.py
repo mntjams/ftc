@@ -11,8 +11,7 @@ What the names in a **Routine** stand for where a statement uses them.
 function by what the innermost scope that names it makes it.
 
 ``list_changed_names`` lists the names that a statement may change,
-``list_given_names`` those that it gives anew, and ``calls_function`` tells
-which nodes may call a function.
+``list_given_names`` those that it gives anew.
 """
 
 from __future__ import annotations
@@ -22,9 +21,7 @@ from dataclasses import dataclass
 from typing import NamedTuple
 
 from fparser.two.Fortran2003 import (
-    Call_Stmt,
     Forall_Triplet_Spec,
-    Name,
     Read_Stmt,
 )
 from fparser.two.utils import Base, walk
@@ -51,13 +48,14 @@ from compiler.frontend.syntax import (
     list_reference_parts,
     read_base_name,
     read_index_scope,
+    require_part,
     unwrap_parentheses,
     unwrap_substring,
     walk_ancestors,
     walk_parent_pairs,
 )
 from compiler.source_analysis.names import (
-    ALWAYS_CALLING,
+    CALL_REFERENCES,
     ELEMENTAL,
     ELEMENTWISE_OPERATIONS,
     Named,
@@ -181,41 +179,6 @@ def _read_counted_name(control: Base) -> str:
     return str(get_counted_variable(control)).lower()
 
 
-def calls_function(node: Base, at: Base, scopes: Scopes) -> bool:
-    """
-    Tell whether a node may call a function, its names looked up from the
-    scopes around ``at``.
-
-    It may where it is a node of ``ALWAYS_CALLING``, a reference with subscripts
-    whose name is no array, or the name of an intrinsic function that a scope
-    gives a routine. ``points(idx(j))%x(2)`` calls none where ``points`` and
-    the component ``x`` of its type are arrays (see ``Scopes.is_array``), and
-    ``idx(j)`` none where ``idx`` is.
-    """
-    kind = kind_of(node)
-    if kind in ALWAYS_CALLING:
-        return True
-
-    # The parser takes a reference for one to an intrinsic function by its name
-    # alone.
-    # A scope that names it makes it a routine of its own, or an array.
-    if kind == "Intrinsic_Function_Reference":
-        found = scopes.find(get_reference_name(node), at)
-        return isinstance(found, Named) and not found.is_array
-
-    # The parts of a path of components are looked at with the path.
-    if kind == "Data_Ref" or (
-        kind == "Part_Ref" and find_parent_of_kind(node, "Data_Ref") is None
-    ):
-        path = read_path(node)
-        return path is None or not all(
-            scopes.is_array(path[: place + 1], at)
-            for place, part in enumerate(list_path_parts(node))
-            if kind_of(part) == "Part_Ref"
-        )
-    return False
-
-
 def find_dim_argument(
     arguments: Sequence[Base], position: int = 1
 ) -> Base | None:
@@ -246,6 +209,46 @@ class Scopes:
 
     # What the names of the routine stand for.
     names: Names
+
+    def enter_routine(self, node: Base) -> Scopes:
+        """Make the scopes of another routine of the sources, by its node."""
+        names = self.names.modules.read_names(node)
+        return Scopes(names.scope, names)
+
+    def may_name_function(self, reference: Base, at: Base) -> bool:
+        """
+        Tell whether a reference at ``at`` is one to a function, or may be.
+
+        It may where it cannot be an element, as ``f()``, where it has
+        subscripts but its name is no array, and where a scope gives a routine
+        the name of an intrinsic function. ``points(idx(j))%x(2)`` is none
+        where ``points`` and the component ``x`` of its type are arrays (see
+        ``is_array``).
+        A node that is no reference, such as an operation, is none.
+        """
+        kind = kind_of(reference)
+        if kind in CALL_REFERENCES:
+            return True
+
+        # The parser takes a reference for one to an intrinsic function by its
+        # name alone.
+        # A scope that names it makes it a routine of its own, or an array.
+        if kind == "Intrinsic_Function_Reference":
+            found = self.find(get_reference_name(reference), at)
+            return isinstance(found, Named) and not found.is_array
+
+        # The parts of a path of components are looked at with the path.
+        if kind == "Data_Ref" or (
+            kind == "Part_Ref"
+            and find_parent_of_kind(reference, "Data_Ref") is None
+        ):
+            path = read_path(reference)
+            return path is None or not all(
+                self.is_array(path[: place + 1], at)
+                for place, part in enumerate(list_path_parts(reference))
+                if kind_of(part) == "Part_Ref"
+            )
+        return False
 
     def is_array(self, path: Sequence[str], at: Base) -> bool:
         """
@@ -334,7 +337,7 @@ class Scopes:
 
         A scope that names the function makes it an array, whose element at
         scalar subscripts is a scalar, or a routine, which
-        ``calls_function`` tells.
+        ``may_name_function`` tells.
         Inquiries, single-argument reductions, bounds with DIM and
         elemental functions of scalars can give scalar subscripts.
         """
@@ -631,7 +634,7 @@ class Scopes:
                 "Part_Ref",
                 "Function_Reference",
                 "Structure_Constructor",
-            } and calls_function(selector, found.construct, self):
+            } and self.may_name_function(selector, found.construct):
                 return ReceiverExpression(
                     selector,
                     self.names.look_at(found.construct),
@@ -785,8 +788,8 @@ class Scopes:
                 break
 
             path = self.read_variable_path(found.selector, found.construct)
-            if path is None or calls_function(
-                found.selector, found.construct, self
+            if path is None or self.may_name_function(
+                found.selector, found.construct
             ):
                 return found.selector
             name = path[0]
@@ -870,6 +873,20 @@ class Scopes:
         """
         reference = self.find_reference(name, at, within)
         return reference if isinstance(reference, Change) else Change(name, at)
+
+    def find_declaring_part(self, name: str, at: Base) -> Base:
+        """
+        Find the part that gives ``name`` the meaning that it has at ``at``,
+        where that is no associate name.
+
+        It is the declarations of a BLOCK construct around ``at``, or the
+        routine's node. Names looked up from there are seen as the declaration
+        sees them, past the associate names around ``at``.
+        """
+        around = self._find_construct_naming(name, at)
+        if isinstance(around, Base):
+            return require_part(around, "Specification_Part")
+        return self.routine.node
 
     def list_namelist_objects(
         self, group: str, at: Base
@@ -1134,7 +1151,7 @@ def list_changed_names(statement: Base, scopes: Scopes) -> Changes:
 
     Those are the names that its changed references start from (see
     ``list_changed_references``): ``w`` and ``mode`` for ``allocate (w(2),
-    stat=mode)``. A call may change every name that its CALL statement holds.
+    stat=mode)``. What calls may change is left to ``statement_effects``.
     A READ statement of a namelist group changes the group's objects, which
     it does not name: ``k`` for ``read (buf, nml=grp)`` after ``namelist /grp/
     k`` (see ``Scopes.list_namelist_objects``).
@@ -1142,10 +1159,6 @@ def list_changed_names(statement: Base, scopes: Scopes) -> Changes:
     named = [
         Change(read_base_name(change.node), change.node)
         for change in list_changed_references(statement)
-    ] + [
-        Change(str(name).lower(), name)
-        for call in walk(statement, Call_Stmt)
-        for name in walk(call, Name)
     ]
 
     # The READ statements of namelist groups.

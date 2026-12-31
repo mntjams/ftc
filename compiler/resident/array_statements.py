@@ -240,10 +240,10 @@ def _collect_operands(
         if str(node).lower() not in reductions and names.read_rank(str(node)):
             found.append(node)
     elif kind == "Part_Ref":
-        if names.is_call(node) and not _is_section(node):
+        base = str(node.items[0])
+        if not names.is_array(base) and not _is_section(node):
             raise Unchanged("it may call a function: " + collapse_blanks(node))
 
-        base = str(node.items[0])
         if not names.read_rank(base):
             raise Unchanged(f"{base} is not an array")
 

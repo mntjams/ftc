@@ -47,10 +47,10 @@ from compiler.scopes.resident_addresses import (
 from compiler.scopes.resident_calls import list_sites
 from compiler.scopes.resident_facts import ExportFacts
 from compiler.source_analysis.associations import Scopes, TypedPath
-from compiler.source_analysis.names import CALL_REFERENCES, DEFINED_OPERATIONS
 from compiler.source_analysis.reach import compute_closure
 from compiler.source_analysis.segments import IF_PARTS
 from compiler.source_analysis.source_types import SourceType
+from compiler.source_analysis.statement_effects import read_call_kind
 from compiler.source_analysis.syntax_queries import (
     DERIVED_TYPE,
     DO_CONSTRUCT,
@@ -61,12 +61,9 @@ from compiler.source_analysis.syntax_queries import (
 # The subscripts in a resource such as ``m::faces(i, j)%points%flux``.
 _SUBSCRIPTS = re.compile(r"\([^()]*\)")
 
-# The expressions that may leave an operand without evaluating it.
-_CHOOSING = (
-    CALL_REFERENCES
-    | DEFINED_OPERATIONS
-    | {"And_Operand", "Or_Operand", "Ac_Implied_Do"}
-)
+# The expressions that may leave an operand without evaluating it, besides a
+# call.
+_CHOOSING = frozenset({"And_Operand", "Or_Operand", "Ac_Implied_Do"})
 
 
 class ThreadArrays(NamedTuple):
@@ -253,13 +250,17 @@ def _may_name_array(
 
 
 def find_used_arrays(
-    analysis: SourceEffects, routine: Routine, nodes: Iterable[Base]
+    analysis: SourceEffects,
+    routine: Routine,
+    nodes: Iterable[Base],
+    scopes: Scopes,
 ) -> set[str]:
     """
     Find the arrays whose elements a sequence of statements uses in any case.
 
     Each loop counts as one with iterations. A use counts where no condition,
     call or statement such as CYCLE may leave it out. Returns the resources.
+    ``scopes`` are those of the routine.
     """
     used: set[str] = set()
     for node in nodes:
@@ -269,17 +270,20 @@ def find_used_arrays(
                 analysis,
                 routine,
                 (get_assignment_target(node), get_assignment_value(node)),
+                scopes,
             )
         elif kind == "If_Stmt":
             used |= _find_evaluated_arrays(
-                analysis, routine, (get_condition(node),)
+                analysis, routine, (get_condition(node),), scopes
             )
         elif kind == "If_Construct":
             used |= _find_arrays_used_by_branches(
-                analysis, routine, list_children(node)
+                analysis, routine, list_children(node), scopes
             )
         elif kind == DO_CONSTRUCT and find_do_counter(node) is not None:
-            used |= find_used_arrays(analysis, routine, list_children(node))
+            used |= find_used_arrays(
+                analysis, routine, list_children(node), scopes
+            )
 
         if list_leaving_jumps(node):
             break
@@ -287,7 +291,10 @@ def find_used_arrays(
 
 
 def _find_arrays_used_by_branches(
-    analysis: SourceEffects, routine: Routine, parts: Sequence[Base]
+    analysis: SourceEffects,
+    routine: Routine,
+    parts: Sequence[Base],
+    scopes: Scopes,
 ) -> set[str]:
     """
     Find what the parts of an IF construct use, from one condition on.
@@ -302,17 +309,23 @@ def _find_arrays_used_by_branches(
     end = next(
         index for index, part in enumerate(rest) if kind_of(part) in IF_PARTS
     )
-    branch = find_used_arrays(analysis, routine, rest[:end])
+    branch = find_used_arrays(analysis, routine, rest[:end], scopes)
     if kind_of(opening) == "Else_Stmt":
         return branch
 
     return _find_evaluated_arrays(
-        analysis, routine, (get_condition(opening),)
-    ) | (branch & _find_arrays_used_by_branches(analysis, routine, rest[end:]))
+        analysis, routine, (get_condition(opening),), scopes
+    ) | (
+        branch
+        & _find_arrays_used_by_branches(analysis, routine, rest[end:], scopes)
+    )
 
 
 def _find_evaluated_arrays(
-    analysis: SourceEffects, routine: Routine, parts: Iterable[Base]
+    analysis: SourceEffects,
+    routine: Routine,
+    parts: Iterable[Base],
+    scopes: Scopes,
 ) -> set[str]:
     """
     Find the arrays of which expressions evaluate or assign elements.
@@ -325,9 +338,13 @@ def _find_evaluated_arrays(
     while pending:
         node = pending.pop()
         kind = kind_of(node)
-        if kind in _CHOOSING or (
-            kind == "Intrinsic_Function_Reference"
-            and get_reference_name(node) in INQUIRIES | {"merge"}
+        if (
+            kind in _CHOOSING
+            or read_call_kind(node, scopes) is not None
+            or (
+                kind == "Intrinsic_Function_Reference"
+                and get_reference_name(node) in INQUIRIES | {"merge"}
+            )
         ):
             continue
 
@@ -342,7 +359,6 @@ def _find_evaluated_arrays(
                 else None
             )
             if binding is None or (kind == "Part_Ref" and not binding.rank):
-                # It may call a function, with its arguments in parentheses.
                 continue
 
             used.add(binding.root)

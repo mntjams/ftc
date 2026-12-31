@@ -101,21 +101,18 @@ from compiler.frontend.control_flow import (
 from compiler.frontend.syntax import (
     find_parent_begun_by,
     find_part,
-    get_namelist_group,
     is_inside,
     kind_of,
+    list_parts,
     list_written_in,
-    walk_ancestors,
 )
 from compiler.source_analysis.associations import (
     Change,
     Scopes,
-    list_changed_names,
 )
 from compiler.source_analysis.change_summaries import (
     ChangeSummaries,
     find_variable_at,
-    list_explicit_calls,
     list_referenced_variables,
     summarize_changes,
 )
@@ -153,6 +150,7 @@ from compiler.source_analysis.routines import (
     RoutinePatterns,
     Selected,
     collapse_blanks,
+    is_module,
     list_dummy_names,
     list_names_in,
     list_type_declarations,
@@ -165,6 +163,11 @@ from compiler.source_analysis.segments import (
     PRIVATE_MARKER,
     read_private_names,
     write_private_marker,
+)
+from compiler.source_analysis.statement_effects import (
+    describe,
+    list_explicit_calls,
+    may_call,
 )
 from compiler.source_analysis.syntax_queries import (
     MANY_ASSIGNING,
@@ -270,46 +273,11 @@ def _has_own_line(lines: Sequence[str], node: Base) -> bool:
     )
 
 
-# The constructs and routines within a routine that may give a name a meaning
-# of their own.
-_NAMING_SCOPES = frozenset(
-    {"Block_Construct", "Subroutine_Subprogram", "Function_Subprogram"}
-)
-
-
 def _count_names(node: Base | None) -> Counter[str]:
     """Count how often each name stands in a part of a tree, in lower case."""
     return Counter(
         str(item).lower() for item in walk(node) if kind_of(item) == "Name"
     )
-
-
-def _list_namelist_objects(read: Base, group: str, names: Names) -> set[str]:
-    """
-    List the names that a READ statement of the namelist group ``group``
-    gives a value: the objects of the group, by the names that the routine
-    sees them by.
-
-    The group is what the innermost BLOCK construct or internal routine
-    around the statement that names it makes it, else what the routine's
-    scopes make it.
-    Where the sources do not show the group's objects, it may be any name
-    that the routine names.
-    """
-    block = next(
-        (
-            outer
-            for outer in walk_ancestors(read)
-            if kind_of(outer) in _NAMING_SCOPES
-            and outer is not names.node
-            and names.find_named_in(outer, group) is not None
-        ),
-        None,
-    )
-    objects = names.list_namelist_objects(group, block)
-    if objects is None:
-        return set(_count_names(names.node))
-    return set(objects)
 
 
 def _collect_changed_names(
@@ -318,31 +286,26 @@ def _collect_changed_names(
     """
     Collect the names that statements of ``scope`` may give a value.
 
-    Those are the names that ``list_changed_names`` says a statement may change,
-    such as what it assigns, a loop's variable, what is handed to a routine
-    and what a specifier such as ``iostat=k`` assigns, by the variable that an
-    associate name stands for; the objects of the namelist groups that are
-    read; and what is handed to a function, which may change what it is
-    given.
+    Those are the names that ``statement_effects.describe`` says a statement may
+    change, such as what it assigns, a loop's variable and what is handed to a
+    routine, by the variable that an associate name stands for. Where it does
+    not tell, they are all names of the routine and its hosts.
     """
     scopes = Scopes(scope, names)
     found: set[str] = set()
     for node in nodes:
+        changes = describe(node, scopes).changes
+        if isinstance(changes, UnknownPart):
+            return {
+                name
+                for node in scope.chain
+                if not is_module(node)
+                for name in _count_names(node)
+            }
         found.update(
             scopes.find_standing_for(change.name, change.at).name
-            for change in list_changed_names(node, scopes).named
+            for change in changes
         )
-        for item in walk(node):
-            kind = kind_of(item)
-            if (
-                kind == "Read_Stmt"
-                and (group := get_namelist_group(item)) is not None
-            ):
-                found |= _list_namelist_objects(item, group, names)
-            elif kind == "Function_Reference":
-                found.update(list_names_in(item))
-            elif kind == "Part_Ref" and not names.is_array(str(item.items[0])):
-                found.update(list_names_in(item.items[1]))
     return found
 
 
@@ -649,8 +612,14 @@ class _Private:
         for item in list_written_in(scope.node):
             theirs = set(read_declarations(item))
             self.inner |= _count_names(item).keys() - theirs
+            internal = scope.read_internal(item)
             self.changed |= (
-                _collect_changed_names((item,), scope, self.names) - theirs
+                _collect_changed_names(
+                    list_parts(item, "Execution_Part"),
+                    internal,
+                    Names(internal, summaries.modules),
+                )
+                - theirs
             )
 
         # Why a bound is unsafe, by the loop's id.
@@ -1440,6 +1409,8 @@ class _Uses:
         self.leaves = bool(list_leaving_jumps(statement))
         self.names = names
         self._visit(statement, frozenset())
+        if may_call(statement, Scopes(names.scope, names)):
+            raise Unchanged("a function is called")
 
     def _visit(self, node: object, bound: frozenset[str]) -> None:
         """
@@ -1534,7 +1505,6 @@ class _Uses:
             )
         elif kind in {
             "Data_Ref",
-            "Function_Reference",
             "Structure_Constructor",
             "Array_Constructor",
         }:
@@ -1593,14 +1563,29 @@ def _must_stay_together(
     return False
 
 
-def _is_invariant(node: object, names: Names, changed: Collection[str]) -> bool:
+def _is_invariant(
+    condition: Base, names: Names, changed: Collection[str]
+) -> bool:
     """
     Check whether a condition has one value while a nest runs.
 
-    It has where it names constants and scalars that the nest gives no value;
-    ``changed`` are the names that it may give one.
+    No routine may run for it, and it reads only what ``_reads_unchanged``
+    takes.
+    """
+    return not may_call(
+        condition, Scopes(names.scope, names)
+    ) and _reads_unchanged(condition, names, changed)
+
+
+def _reads_unchanged(
+    node: object, names: Names, changed: Collection[str]
+) -> bool:
+    """
+    Check whether an expression names only constants and scalars that a nest
+    gives no value; ``changed`` are the names that it may give one.
+
     Whether an optional argument is there is such a value too.
-    An element of an array or a function may give another in each iteration.
+    An element of an array may have another in each iteration.
     """
     kind = kind_of(node)
     if (
@@ -1612,7 +1597,7 @@ def _is_invariant(node: object, names: Names, changed: Collection[str]) -> bool:
         return True
 
     if isinstance(node, (list, tuple)):
-        return all(_is_invariant(item, names, changed) for item in node)
+        return all(_reads_unchanged(item, names, changed) for item in node)
 
     if kind == "Name":
         try:
@@ -1629,13 +1614,12 @@ def _is_invariant(node: object, names: Names, changed: Collection[str]) -> bool:
     if kind in {
         "Part_Ref",
         "Data_Ref",
-        "Function_Reference",
         "Structure_Constructor",
         "Array_Constructor",
     }:
         return False
 
-    return _is_invariant(getattr(node, "items", ()), names, changed)
+    return _reads_unchanged(getattr(node, "items", ()), names, changed)
 
 
 class _Guard(NamedTuple):

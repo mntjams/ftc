@@ -381,6 +381,7 @@ DEFINING_MAIN = dedent("""\
     """)
 
 NO_NUMBERS = "only numbers assigned to numbers and LOGICAL values to LOGICAL variables become loops"
+CALLS = "it may call a function: d % u(1 : n, j) + c"
 
 
 @pytest.mark.parametrize(
@@ -389,9 +390,9 @@ NO_NUMBERS = "only numbers assigned to numbers and LOGICAL values to LOGICAL var
         ("d%k(1:n,j) = flag", f"{NO_NUMBERS}: d % k"),
         ("d%k(:,j) = flag", f"{NO_NUMBERS}: d % k"),
         ("d%u(1:n,j) = c", f"{NO_NUMBERS}: d % u"),
-        ("d%u(1:n,j) = d%u(1:n,j) + c", f"{NO_NUMBERS}: d % u"),
+        ("d%u(1:n,j) = d%u(1:n,j) + c", CALLS),
         ("d%c(1:n,j) = 'pq'", f"{NO_NUMBERS}: d % c"),
-        ("d%u(1:n,j) = abs(d%u(1:n,j) + c)", f"{NO_NUMBERS}: d % u"),
+        ("d%u(1:n,j) = abs(d%u(1:n,j) + c)", CALLS),
         ("d%k(1:n,j) = int(d%u(1:n,j)) * 2", None),
         ("d%u(1:n,j) = d%k(1:n,j) * 0.5d0", None),
         ("d%l(1:n,j) = d%u(1:n,j) > 1 .or. flag", None),

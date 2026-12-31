@@ -44,12 +44,12 @@ from compiler.scopes.helper_closure import (
 from compiler.scopes.resident_calls import list_scope_nodes
 from compiler.source_analysis.associate_names import find_selected_variable
 from compiler.source_analysis.associations import Scopes
-from compiler.source_analysis.callees import may_run_defined_assignment
 from compiler.source_analysis.segments import (
     IF_PARTS,
     list_loop_body,
     read_loop_iterator,
 )
+from compiler.source_analysis.statement_effects import read_call_kind
 
 
 def _collect_named(
@@ -431,9 +431,7 @@ def collect_later_reads(
     def describe(part: Base) -> Effects:
         """Describe a part of the routine (see ``control_flow.Describe``)."""
         kind = kind_of(part)
-        if kind == "Assignment_Stmt" and not may_run_defined_assignment(
-            part, scopes
-        ):
+        if kind == "Assignment_Stmt" and read_call_kind(part, scopes) is None:
             reads, sets = _collect_reads_and_sets(analysis, routine, (part,))
             return Effects(reads.keys(), sets)
         if kind == "Call_Stmt" and _names_one_routine(analysis, routine, part):

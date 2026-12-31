@@ -33,9 +33,9 @@ from compiler.frontend.syntax import (
     walk_variable_names,
 )
 from compiler.source_analysis.associations import Scopes
-from compiler.source_analysis.callees import may_run_defined_assignment
 from compiler.source_analysis.names import Names, Reach
 from compiler.source_analysis.routines import list_names_in
+from compiler.source_analysis.statement_effects import read_call_kind
 
 
 class LaterReads:
@@ -125,9 +125,9 @@ class LaterReads:
         A CALL or a defined assignment may read the scalars that it names, or
         set them.
         """
-        if kind_of(part) == "Call_Stmt" or (
-            kind_of(part) == "Assignment_Stmt"
-            and may_run_defined_assignment(part, self._scopes)
+        if (
+            kind_of(part) in {"Call_Stmt", "Assignment_Stmt"}
+            and read_call_kind(part, self._scopes) is not None
         ):
             return Effects(unsure=_list_names(part))
         return _read_effects(part)

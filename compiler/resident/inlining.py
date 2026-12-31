@@ -62,6 +62,7 @@ from typing import NamedTuple, TypedDict
 from fparser.two import Fortran2003
 from fparser.two.utils import Base, NoMatchError, walk
 
+from compiler.frontend.changed_references import ChangeKind
 from compiler.frontend.control_flow import UnknownPart, list_jumps
 from compiler.frontend.resolver import UNKNOWN, Declared, Resolver
 from compiler.frontend.syntax import (
@@ -90,14 +91,12 @@ from compiler.source_analysis.associations import (
     Change,
     Scopes,
     list_associate_names,
-    list_changed_names,
 )
 from compiler.source_analysis.calls import find_reason_in_caller
 from compiler.source_analysis.change_summaries import (
     ChangeSummaries,
     FollowedChanges,
     find_variable_at,
-    list_explicit_calls,
     list_referenced_variables,
     may_change_variable,
     summarize_changes,
@@ -146,12 +145,15 @@ from compiler.source_analysis.routines import (
     list_names_in,
     list_referenced_names,
     normalize,
-    read_called_name,
     read_constant_bounds,
     read_declarations,
     read_line_span,
 )
 from compiler.source_analysis.segments import read_private_names
+from compiler.source_analysis.statement_effects import (
+    describe,
+    read_called_name,
+)
 from compiler.source_analysis.syntax_queries import (
     collect_inquired_arguments,
     is_whole_axis,
@@ -708,20 +710,19 @@ def _resubscript(code: Code, match: re.Match[str], placed: _Placed) -> None:
 
 def _list_kept_locals(execution: Base, scopes: Scopes) -> set[str]:
     """Keep assignments to locals written by READ, a call or another name."""
+    changes = describe(execution, scopes).changes
+    if isinstance(changes, UnknownPart):
+        return set(list_names_in(execution))
+
     kept = set()
-    for change in list_changed_names(execution, scopes).named:
+    for change in changes:
         name = scopes.find_standing_for(change.name, change.at).name
         if (
             name != change.name
+            or change.kind is not ChangeKind.STORE
             or find_parent_of_kind(change.at, "Assignment_Stmt") is None
         ):
             kept.add(name)
-
-    for call in list_explicit_calls(execution, scopes):
-        kept.update(
-            scopes.find_standing_for(name, call).name
-            for name in list_names_in(call)
-        )
     return kept
 
 

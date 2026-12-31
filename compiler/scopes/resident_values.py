@@ -37,6 +37,7 @@ from compiler.scopes.resident_calls import (
 from compiler.scopes.resident_facts import ExportFacts
 from compiler.scopes.resident_tree_edits import TreeEdits
 from compiler.scopes.resident_uses import ArrayUses
+from compiler.source_analysis.statement_effects import may_call
 from compiler.source_analysis.syntax_queries import (
     ABSENT,
     CONDITIONAL,
@@ -236,16 +237,14 @@ def replace_with_scalars(
     return values
 
 
-# What a condition that fixed scalars decide does not hold.
+# What a condition that fixed scalars decide does not hold, besides a call.
 _VARYING = frozenset(
     {
         "Part_Ref",
         "Data_Ref",
-        "Function_Reference",
         "Intrinsic_Function_Reference",
         "Structure_Constructor",
         "Array_Constructor",
-        "Procedure_Designator",
     }
 )
 
@@ -304,7 +303,9 @@ class DecidedBranches:
         entry is given as a value is no such scalar: the caller has no variable
         of that name to ask.
         """
-        if any(kind_of(item) in _VARYING for item in walk(condition)):
+        if any(
+            kind_of(item) in _VARYING for item in walk(condition)
+        ) or may_call(condition, self.facts.get_routine_scopes(self.routine)):
             return False
         return all(
             str(name).lower() not in self.assigned
@@ -416,7 +417,12 @@ class DecidedBranches:
         headers: list[Base] = []
         for node in self.nodes:
             for statement in walk(node):
-                if is_host_only(self.analysis, self.routine, statement):
+                if is_host_only(
+                    self.analysis,
+                    self.routine,
+                    statement,
+                    self.facts.get_routine_scopes(self.routine),
+                ):
                     header = self.find_header_around(statement, node)
                     if header is None:
                         return None

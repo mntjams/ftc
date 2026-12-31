@@ -20,6 +20,12 @@ from compiler.frontend.syntax import kind_of, list_children, parse_alone
 from compiler.ir import CompilationError
 from compiler.scopes.helper_closure import collect_helper_closure
 from compiler.scopes.numerical import ARRAY_INQUIRIES, GUARD_KIND
+from compiler.source_analysis.associations import (
+    Scopes,
+)
+from compiler.source_analysis.statement_effects import (
+    read_call_kind,
+)
 from compiler.source_analysis.syntax_queries import (
     Reachable,
     collect_inquired_arguments,
@@ -56,7 +62,11 @@ _ELEMENTAL = frozenset(
 
 
 def _reads_in_subscript(
-    analysis: SourceEffects, routine: Routine, assignment: Base, output: Binding
+    analysis: SourceEffects,
+    routine: Routine,
+    assignment: Base,
+    output: Binding,
+    scopes: Scopes,
 ) -> bool:
     """
     Tell whether a subscript of an assignment reads the array ``output``.
@@ -69,7 +79,7 @@ def _reads_in_subscript(
         for reference in walk(assignment, F.Part_Ref)
         for subscript in list_subscripts_of(reference)
     ]
-    helpers = collect_helper_closure(analysis, routine, subscripts)
+    helpers = collect_helper_closure(analysis, routine, subscripts, scopes)
     return any(
         id(name) not in inquired
         # A dummy argument of a helper may have the name of the array.
@@ -133,6 +143,7 @@ def expand_full_sections(
     node: Base,
     variables: list[str],
     guards: list[str],
+    scopes: Scopes,
 ) -> Base | None:
     """
     Rewrite an assignment to whole sections of an array as loops over its
@@ -141,7 +152,7 @@ def expand_full_sections(
     ``node`` is the assignment. Returns the DO construct, or None where the
     target is no array or has no section. The names of the new loop variables
     are added to ``variables``, and to ``guards`` the conditions in Fortran
-    under which the sections conform.
+    under which the sections conform. ``scopes`` are those of ``routine``.
 
     Raises where a section is not a whole axis (``:``), where the right side
     reads the target through other subscripts than the left side writes,
@@ -194,7 +205,7 @@ def expand_full_sections(
             "nested array operation requires full section axes"
         )
 
-    if _reads_in_subscript(analysis, routine, node, output):
+    if _reads_in_subscript(analysis, routine, node, output, scopes):
         raise CompilationError(
             f"nested array operation reads {base} in a subscript while assigning to it"
         )
@@ -307,6 +318,13 @@ def expand_full_sections(
             return item
 
         kind = kind_of(item)
+        if kind in {"Structure_Constructor", "Data_Ref"} or (
+            read_call_kind(item, scopes) is not None
+        ):
+            raise CompilationError(
+                "nested array expression requires simple numeric operands"
+            )
+
         if kind in {"Name", "Part_Ref"}:
             name = item.items[0] if kind == "Part_Ref" else item
             binding = analysis._find_binding(routine.scope, name)
@@ -315,11 +333,6 @@ def expand_full_sections(
                     "nested array expression requires resolved scalar operands"
                 )
             return build_element(item, binding) if binding.rank else item
-
-        if kind in {"Function_Reference", "Structure_Constructor", "Data_Ref"}:
-            raise CompilationError(
-                "nested array expression requires simple numeric operands"
-            )
 
         if kind == "Actual_Arg_Spec":
             result = copy(item)

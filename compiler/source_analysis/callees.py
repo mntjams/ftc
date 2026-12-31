@@ -28,6 +28,10 @@ from compiler.frontend.arguments import (
     map_actual_arguments,
     pair_actuals,
 )
+from compiler.frontend.changed_references import (
+    list_reassociated_objects,
+    list_transferred_items,
+)
 from compiler.frontend.kinds import (
     KindScope,
     find_imported_kind,
@@ -61,7 +65,9 @@ from compiler.frontend.syntax import (
     get_initial_target,
     get_keyword,
     get_literal_kind,
+    get_namelist_group,
     get_operator,
+    get_parent,
     get_reference_name,
     get_result_name,
     get_routine_interface,
@@ -99,7 +105,6 @@ from compiler.source_analysis.associations import (
     ELEMENTAL_INTRINSICS,
     SELECTOR_REDUCTIONS,
     Scopes,
-    calls_function,
     find_dim_argument,
     is_implied_do_index,
 )
@@ -1525,7 +1530,7 @@ def list_calls(
     makes, each with the routines that it may run.
 
     The node is a CALL statement, a reference that may call a function (see
-    ``associations.calls_function``), or a defined operation.
+    ``Scopes.may_name_function``), or a defined operation.
     A name resolves to the routine that the sources define under it, to each
     specific routine of a generic interface, to an intrinsic routine, or to
     **Outside code**.
@@ -1931,7 +1936,10 @@ def _may_redefine_or_finalize(
         bool(operands)
         or kind_of(statement) == "Deallocate_Stmt"
         or any(
-            calls_function(node, node, scopes)
+            (
+                kind_of(node) in DEFINED_OPERATIONS
+                or scopes.may_name_function(node, node)
+            )
             and _read_operand_type(node, statement, scopes) is None
             for part in parts
             for node in walk_nodes(part)
@@ -1977,14 +1985,12 @@ class _OperandType(NamedTuple):
     rank: int
 
 
-def _may_be_redefined(operation: Base, scopes: Scopes) -> bool:
+def _may_be_redefined(operation: Base, at: Base, scopes: Scopes) -> bool:
     """
-    Tell whether an interface that ``operation`` sees may redefine its
+    Tell whether an interface that ``operation`` sees at ``at`` may redefine its
     intrinsic operator. A module that no source holds may bring one.
     """
-    visible = read_redefinitions(
-        scopes, scopes.routine.list_blocks_at(operation)
-    )
+    visible = read_redefinitions(scopes, scopes.routine.list_blocks_at(at))
     specs = read_generic_specs(f"operator({get_operator(operation)})")
     return visible.outside or bool(specs & visible.specs)
 
@@ -2018,18 +2024,68 @@ def may_run_defined_assignment(statement: Base, scopes: Scopes) -> bool:
     )
 
 
-def _may_run_redefined_operator(node: Base, scopes: Scopes) -> bool:
+def may_run_redefined_operator(node: Base, at: Base, scopes: Scopes) -> bool:
     """
     Tell whether a node is an operation of an intrinsic operator that may run a
-    function.
+    function at ``at``.
 
     With an interface for ``operator(<)``, ``b < n`` may for a derived type
     ``b``. It never does for two INTEGER scalars.
     """
     return (
         kind_of(node) in _INTRINSIC_OPERATIONS
-        and _may_be_redefined(node, scopes)
-        and _read_operation_type(node, node, scopes) is None
+        and _may_be_redefined(node, at, scopes)
+        and _read_operation_type(node, at, scopes) is None
+    )
+
+
+def may_run_defined_io(statement: Base, scopes: Scopes) -> bool:
+    """
+    Tell whether a READ, WRITE or PRINT statement may run a routine that a
+    derived type gives its input or output.
+
+    It may where an item, or an object of a namelist group, may have such a
+    type. ``print *, k`` of an INTEGER ``k`` runs none.
+    """
+    return get_namelist_group(statement) is not None or any(
+        _read_operand_type(item, item, scopes) is None
+        for item in list_transferred_items(statement)
+    )
+
+
+def is_internal_file(unit: Base, scopes: Scopes) -> bool | None:
+    """
+    Tell whether the unit of an input or output statement is a variable that
+    holds the file, not a number. None where its type is not known.
+    """
+    typed = _read_operand_type(unit, unit, scopes)
+    return None if typed is None else typed.category is _Category.CHARACTER
+
+
+def may_finalize(statement: Base, scopes: Scopes) -> bool:
+    """
+    Tell whether a DEALLOCATE or an END BLOCK statement may run a finalizer.
+
+    It may where it ends an object whose type may come from a module that the
+    sources do not hold. Types of the sources have none.
+    """
+    kind = kind_of(statement)
+    if (
+        kind not in {"Deallocate_Stmt", "End_Block_Stmt"}
+        or not read_redefinitions(
+            scopes, scopes.routine.list_blocks_at(statement)
+        ).outside
+    ):
+        return False
+
+    if kind == "End_Block_Stmt":
+        block = get_parent(statement)
+        return _may_have_implicit_objects(
+            (block, *scopes.routine.chain)
+        ) or any(_list_finalized(block, scopes.names.modules))
+    return any(
+        _read_operand_type(item, statement, scopes) is None
+        for item in list_reassociated_objects(statement)
     )
 
 
@@ -2042,7 +2098,8 @@ def assigns_plain_values(assignment: Base, scopes: Scopes) -> bool:
     assignments, for whole arrays too. False where a type is not known.
     """
     if any(
-        _may_run_redefined_operator(node, scopes) for node in walk(assignment)
+        may_run_redefined_operator(node, node, scopes)
+        for node in walk(assignment)
     ):
         return False
 
@@ -2225,7 +2282,7 @@ class OperandRanks(NamedTuple):
         """Rule out a defined operation."""
         if kind_of(expression) not in _INTRINSIC_OPERATIONS:
             return False
-        return not _may_be_redefined(expression, self.scopes)
+        return not _may_be_redefined(expression, expression, self.scopes)
 
     def find_category(self, value: Base) -> _Category | None:
         """Find the intrinsic type of a value. None where it is not known."""
@@ -2588,6 +2645,26 @@ def means_intrinsic(name: str, at: Base, scopes: Scopes) -> bool:
 
     origins = lookup.find_origins(name)
     return origins is not None and origins.is_empty()
+
+
+def is_constructor(reference: Base, at: Base, scopes: Scopes) -> bool:
+    """
+    Tell whether a reference at ``at`` surely makes an object of a derived type:
+    ``point(1, 2)`` where ``point`` is a type and no generic name.
+    """
+    designator = get_designator(reference)
+    if kind_of(designator) not in {"Name", "Type_Name"}:
+        return False
+
+    name = str(designator).lower()
+    modules = scopes.names.modules
+    found = scopes.names.look_at(at).find_meaning(name)
+    return (
+        isinstance(found, Declared)
+        and not scopes.is_associate_name(name, at)
+        and not modules.resolver.is_generic(found)
+        and found.name in modules.read_declaring(found).types
+    )
 
 
 def _read_selected_rank(

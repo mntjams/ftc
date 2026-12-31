@@ -44,7 +44,6 @@ from compiler.frontend.syntax import (
 )
 from compiler.source_analysis.associations import (
     Scopes,
-    calls_function,
     list_given_names,
 )
 from compiler.source_analysis.change_summaries import (
@@ -79,6 +78,7 @@ from compiler.source_analysis.routines import (
     normalize,
 )
 from compiler.source_analysis.segments import read_statement_span
+from compiler.source_analysis.statement_effects import may_call
 
 # Every comparison of two known integers is decided, not only the equalities a
 # condition may state.
@@ -718,11 +718,12 @@ def _refuse_calling_conditions(
     not intrinsic, as ``get_mode() == 1`` does: it may read what no tested
     variable shows.
 
-    ``abs(mode) == 1`` is kept.
+    So does ``state == ON`` where an interface gives ``==`` for the type of
+    ``state`` a function. ``abs(mode) == 1`` is kept.
     """
     for text in conditions:
         condition = parse_alone(Fortran2003.Expr, text)
-        if any(calls_function(node, node, scopes) for node in walk(condition)):
+        if may_call(condition, scopes):
             raise ValueError(
                 f"An assumed condition of {name} calls a function: {text}"
             )

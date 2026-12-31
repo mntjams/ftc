@@ -12,6 +12,32 @@ Call these in order.
 | [`prepare_function`](../compiler/driver/pipeline.py) | Get optimized IR and a checked, scheduled plan |
 | [`compiler.emission.generate_sources`](../compiler/emission/driver.py) | Emit sources from both |
 
+## What does a statement do?
+
+`source_analysis.statement_effects.describe` answers for an expression, a statement, a construct or several statements.
+
+| Answer | Lists |
+| --- | --- |
+| `reads` | Variables whose value or properties the nodes may read, each with its whole reference. `size(a)` is an inquiry. |
+| `changes` | Variables they may change, with the kind of change. An Actual argument counts as handed, whatever its Dummy argument says. |
+| `calls` | Parts that may run a Routine: `CALL`, functions, defined operators, redefined operators and assignments, defined input or output, and finalization |
+| `jumps` | `EXIT`, `CYCLE`, `RETURN` and `STOP` through which control may leave the nodes, each with the construct it is for |
+
+- **Unknown is an answer.** Where the sources or FTC don't tell, the answer is an `UnknownPart` in place of the list.
+  It counts as true and can't be iterated over, so Pyright reports a caller that forgets it. `unknown` collects them all.
+- **Everything that may happen counts.** An empty list means that nothing does.
+- **Directives** are in `directives` and in no other answer. Change summaries read those of OpenMP.
+- **New forms** — A statement that `frontend.control_flow` doesn't list, or that [FTC refuses](../compiler/README.md#refused-forms),
+  gives unknown answers.
+
+| For one question alone | API |
+| --- | --- |
+| May this run a Routine? | `statement_effects.may_call`, or `read_call_kind` for a single node, such as an assignment |
+| Which nodes name what they run? | `statement_effects.list_explicit_calls`. `callees.list_calls` resolves them, `callees.list_hidden_calls` the rest. |
+| Where may control go? | `frontend.control_flow.list_leaving_jumps`, or `list_jumps` for those that stay inside too. Syntax only. |
+
+Don't list jumps or call-like nodes in a pass. A pass may still list the statements that it can rewrite.
+
 ## Name and statement queries
 
 | Question | API | Scope |
@@ -23,13 +49,12 @@ Call these in order.
 | Which values can later statements read before they set them? | `frontend.control_flow.ControlFlow` | One Routine's statements, along loops, branches, `EXIT` and `CYCLE`. The caller describes each statement. Any other statement gives an unknown answer. |
 | Can later statements read what a reduction leaves in a scalar? | `source_analysis.later_reads.LaterReads` | One Routine's own scalars, by name. Ask `may_be_hidden` first for reads that no name shows. |
 | Can later statements read what an Entry keeps to itself? | `scopes.liveness.collect_later_reads` | One Routine's scalars and private arrays. An unknown answer counts as a read, and so does a variable that an internal Routine names, whatever calls that Routine, or that `DATA` or a statement of its `BLOCK` such as `SAVE` keeps until the next call. A CALL of a generic name reads all that it names and sets nothing. Raises for a CALL whose arguments do not fit the Routine that FTC finds: by a generic name anywhere in the Routine, by another name only where it may follow the Nests. |
-| Can an assignment call a Routine? | `source_analysis.callees.may_run_defined_assignment` | Interfaces of `assignment(=)` that the statement sees. The result of a source function counts as unknown. |
-| Which names can change? | `source_analysis.associations.list_changed_names` | Names as written, each with its reference. Adds namelist `READ` objects and every name in a `CALL`. |
+| Which names can change? | `source_analysis.associations.list_changed_names` | Names as written, each with its reference. Adds namelist `READ` objects. `describe` adds what calls may change. |
 | Through which Dummy arguments can a call change its Actual arguments? | `source_analysis.callees.list_changed_dummies` | A Routine or interface body. A Dummy argument with attributes in a separate statement counts. |
 
 - **Reach** — `Names.find_reach` may return `CALLS` or `ANYTHING` without following calls.
 - **Exposure and aliasing** — `find_exposure`, `read_aliasing` and `may_redefine`.
-- **Specialization** — `associations.calls_function` and `list_given_names`.
+- **Specialization** — `associations.list_given_names`.
 
 ## Decisions during preparation
 
@@ -37,7 +62,7 @@ Call these in order.
 
 `scopes.helper_closure.is_pure` and `collect_helper_closure` inspect transitive calls.
 Only locals and `INTENT(OUT/INOUT)` Dummy arguments may change.
-An unresolved call prevents the purity proof.
+An unresolved call prevents the purity proof, also one of a function, by an operator or through an object.
 
 ### Can a Nest invalidate its Index check?
 
