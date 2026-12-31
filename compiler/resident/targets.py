@@ -919,11 +919,11 @@ class _Targets:
         """
         Tell whether the domain forgets an own array before its storage ends.
 
-        ``resident_lifetimes`` leaves out function results, arrays that a
-        separate SAVE statement may or may not keep, and lists of elements,
-        such as ``points(1)%ip(1)%coef``.
+        ``resident_lifetimes`` leaves out function results, arrays without a
+        type declaration or beside a separate SAVE statement, and lists of
+        elements, such as ``points(1)%ip(1)%coef``.
         With TARGET, such a program could use freed storage.
-        Without it, the build stops (#563).
+        Without it, the build stops.
         """
         names = self.model.modules.read_scope(scope)
         declared = names.declarations.get(name)
