@@ -11,6 +11,7 @@ import pytest
 
 from compiler.resident.yields import collect_statements
 from compiler.tests.resident_application_support import (
+    check_prepared_fortran,
     prepare_sources,
     read_routine_text,
 )
@@ -56,6 +57,17 @@ ENDINGS = [
 ]
 
 
+# Routines whose own array `v` holds objects.
+# The domain forgets its copies of their components.
+OBJECTS = [
+    Ending("end_objects", "end subroutine", launches=2),
+    Ending("end_objects_after_call", "end subroutine"),
+    Ending("end_objects_in_block", "end block"),
+    Ending("end_objects_of_host", "contains"),
+    Ending("end_component_of_element", "end subroutine", launches=2),
+]
+
+
 class Hiding(NamedTuple):
     """A routine whose array `v` ends where `v` means something else."""
 
@@ -81,7 +93,7 @@ HIDINGS = [
 ROUTINES = (
     *("arrays::divide", "arrays::double", "arrays::copy", "arrays::end_*"),
     *("arrays::return_*", "arrays::keep_*", "arrays::free_*"),
-    "arrays::hide_*",
+    *("arrays::hide_*", "arrays::double_points"),
 )
 
 
@@ -113,6 +125,10 @@ def test_domain_forgets_array_before_its_storage_ends(resident_text, row):
     assert any(
         line.strip().startswith(row.released_before) for line in following
     )
+
+
+def test_domain_can_take_address_of_objects(tmp_path, prepared):
+    check_prepared_fortran(tmp_path, prepared.project)
 
 
 def test_release_takes_no_arrays_from_device(prepared):

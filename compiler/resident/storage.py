@@ -1121,7 +1121,11 @@ def _collect_bindable_names(
         return (
             own
             and kind_of(scope) not in _BODIES
-            and (allocatable or owner in _LASTING_SCOPES)
+            and (
+                allocatable
+                or owner in _LASTING_SCOPES
+                or (required is not None and name in required)
+            )
         )
 
     return {
@@ -1272,7 +1276,7 @@ def write_targets(
     required: Mapping[int, set[str]] | None,
     ordinary: Base | None = None,
 ) -> str:
-    """Add TARGET for required dummy arguments and eligible own arrays."""
+    """Add TARGET for required arrays and eligible own arrays."""
     lines = text.splitlines(keepends=True)
     changes: list[Edit] = []
 

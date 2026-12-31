@@ -1,5 +1,6 @@
 """TARGET on dummy arrays, across the sources of a resident project."""
 
+import re
 import shutil
 import subprocess
 from textwrap import dedent
@@ -907,6 +908,42 @@ def test_matching_routines_match_their_callback_interfaces(tmp_path):
         """).format(work=WORK)
     client = check_client(tmp_path, module)
     assert "TARGET :: b(3)" in client
+
+
+@pytest.mark.parametrize(
+    "declaration",
+    [
+        "type(point) :: bound(4), idle(4)",
+        "type(point) :: bound, idle\ndimension bound(4), idle(4)",
+    ],
+)
+def test_own_objects_need_target_only_for_their_address(tmp_path, declaration):
+    text = dedent("""\
+        module m
+        implicit none
+        type point
+        real(8) :: x = 1
+        end type
+        contains
+        subroutine work(points)
+        type(point), intent(inout) :: points(:)
+        integer :: i
+        do i = 1, size(points)
+          points(i)%x = 2 * points(i)%x
+        end do
+        end subroutine
+        subroutine step()
+        {declaration}
+        call work(bound)
+        print *, bound(1)%x, idle(1)%x
+        end subroutine
+        end module
+        """).format(declaration=declaration)
+    project, texts = prepare_sources(tmp_path, {"m.f90": text}, ("m::*",))
+
+    assert re.search(r"TARGET :: bound\b", texts["m.f90"])
+    assert not re.search(r"TARGET ::.*idle", texts["m.f90"])
+    check_syntax(tmp_path, texts, project["entries"])
 
 
 def test_address_of_pointer_component_does_not_bind_parent_array(tmp_path):

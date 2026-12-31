@@ -1,4 +1,4 @@
-"""Find dummy arrays that a residency domain may bind across project sources."""
+"""Find arrays that need TARGET for a residency domain across sources."""
 
 from collections import defaultdict, deque
 from collections.abc import Callable, Mapping, Sequence
@@ -186,6 +186,9 @@ class _Targets:
         # They do not prove that a missing module lacks an interface.
         self.imports = Resolver(model.modules.find_module)
         self.required: dict[ScopedName, _Binding] = {}
+
+        # Own arrays whose address generated code takes.
+        self.addressed: set[ScopedName] = set()
         self.dummies: dict[int, set[str]] = {}
         self.eligible: dict[int, set[str]] = {}
         self.external_interfaces: dict[str, Base] = {}
@@ -844,6 +847,16 @@ class _Targets:
         self, scopes: Scopes, value: Base, at: Base
     ) -> ScopedName | None:
         """Follow a section or an associate name to its dummy argument."""
+        found = self.find_variable(scopes, value, at)
+        return found if found and self.is_dummy(found) else None
+
+    def is_dummy(self, variable: ScopedName) -> bool:
+        return variable.name in self.dummies.get(variable.scope, ())
+
+    def find_variable(
+        self, scopes: Scopes, value: Base, at: Base
+    ) -> ScopedName | None:
+        """Follow a section or an associate name to its variable."""
         if kind_of(value) not in {"Name", "Part_Ref", "Data_Ref"}:
             return None
         if scopes.goes_through_pointer_component(value, at):
@@ -855,9 +868,7 @@ class _Targets:
         found = scopes.find_declaration(reference.name, reference.at)
         if found is None or found.node is None:
             return None
-        if found.name in self.dummies.get(id(found.node), ()):
-            return ScopedName(id(found.node), found.name)
-        return None
+        return ScopedName(id(found.node), found.name)
 
     def forward(
         self,
@@ -884,6 +895,31 @@ class _Targets:
                 f"{owner.qualified}({dummy.name})",
                 read_header(owner.innermost),
             )
+
+    def require_address(self, scopes: Scopes, value: Base, node: Base) -> None:
+        """Require TARGET for the array that generated code gives C_LOC."""
+        variable = self.find_variable(scopes, value, node)
+        if variable is None:
+            return
+        if self.is_dummy(variable):
+            self.require(scopes, value, node)
+        elif not self.is_result(variable):
+            self.addressed.add(variable)
+
+    def is_result(self, variable: ScopedName) -> bool:
+        """
+        Tell whether a variable is the result of its function.
+
+        The domain never forgets its copy of one, so the program could crash.
+        Without TARGET, the build stops instead (#563).
+        """
+        lookup = self.scopes.get(variable.scope)
+        header = None if lookup is None else find_header(lookup.innermost)
+        return (
+            header is not None
+            and kind_of(header) == "Function_Stmt"
+            and get_result_name(header) == variable.name
+        )
 
     def forward_interface(
         self,
@@ -1025,7 +1061,7 @@ class _Targets:
                 ):
                     value = find_sole_actual(get_argument_list(address), "x")
                     if value is not None:
-                        self.require(scopes, value, node)
+                        self.require_address(scopes, value, node)
         elif _requires_array_address(call, node, scopes):
             values = next(
                 (
@@ -1160,6 +1196,7 @@ class _Targets:
     ) -> None:
         """Keep both sets of edges when OpenMP changes name resolution."""
         self.required.update(other.required)
+        self.addressed.update(other.addressed)
         self.conflicts.update(other.conflicts)
         for key, edges in other.edges.items():
             self.edges[key].update(edges)
@@ -1213,7 +1250,9 @@ class _Targets:
 
     def collect(self, locate: Callable[[Base], str]) -> dict[int, set[str]]:
         pending = deque(self.required)
-        required: dict[int, set[str]] = {}
+        required: dict[int, set[str]] = defaultdict(set)
+        for variable in self.addressed:
+            required[variable.scope].add(variable.name)
         while pending:
             dummy = pending.popleft()
             if conflict := self.conflicts.get(dummy):
@@ -1222,7 +1261,7 @@ class _Targets:
                     f"Binding {binding.description} at {locate(binding.header)} requires TARGET, "
                     f"but {conflict.reason} at {locate(conflict.statement)}"
                 )
-            required.setdefault(dummy.scope, set()).add(dummy.name)
+            required[dummy.scope].add(dummy.name)
             for other in self.edges.get(dummy, ()):
                 if other not in self.required:
                     self.required[other] = self.required[dummy]
@@ -1266,7 +1305,9 @@ def find_required_targets(
     outside_code: Sequence[str],
 ) -> dict[int, set[str]]:
     """
-    Find required dummy arguments by scope identity in the expanded sources.
+    Find arrays that need TARGET by scope identity in the expanded sources.
+
+    They are dummy arguments, and own arrays whose address generated code takes.
 
     Keep the trees alive through writing. Equal nodes in different scopes
     can describe different dummy arguments.

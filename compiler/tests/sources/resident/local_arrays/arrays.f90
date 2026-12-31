@@ -10,6 +10,9 @@ module arrays
   type box
     real(8), allocatable :: v(:)
   end type
+  type point
+    real(8) :: x = 1, y(24) = 1
+  end type
 contains
   subroutine divide(p, v)
     real(8), intent(inout) :: p(:)
@@ -120,6 +123,68 @@ contains
       b%v(i) = 2 * w(i)
     end do
     call divide(p, b%v)
+  end subroutine
+  ! Generated code takes the address of `v`.
+  subroutine end_objects(p, w)
+    real(8), intent(inout) :: p(:)
+    real(8), intent(in) :: w(:)
+    type(point) :: v(24)
+    integer :: i
+    do i = 1, size(w)
+      v(i)%x = 2 * w(i)
+    end do
+    do i = 1, size(p)
+      p(i) = p(i) / v(i)%x
+    end do
+  end subroutine
+  subroutine end_objects_after_call(p, w)
+    real(8), intent(inout) :: p(:)
+    real(8), intent(in) :: w(:)
+    type(point) :: v(size(w))
+    call double_points(v)
+    p(1) = p(1) / v(1)%x
+  end subroutine
+  subroutine end_objects_in_block(p, w)
+    real(8), intent(inout) :: p(:)
+    real(8), intent(in) :: w(:)
+    block
+      type(point) :: v(size(w))
+      call double_points(v)
+      p(1) = p(1) / v(1)%x
+    end block
+  end subroutine
+  subroutine end_objects_of_host(p, w)
+    real(8), intent(inout) :: p(:)
+    real(8), intent(in) :: w(:)
+    type(point) :: v(24)
+    call fill()
+    p(1) = p(1) / v(1)%x
+  contains
+    subroutine fill()
+      integer :: i
+      do i = 1, size(w)
+        v(i)%x = 2 * w(i)
+      end do
+    end subroutine
+  end subroutine
+  subroutine end_component_of_element(p, w)
+    real(8), intent(inout) :: p(:)
+    real(8), intent(in) :: w(:)
+    type(point) :: v(3)
+    integer :: i
+    do i = 1, size(w)
+      v(2)%y(i) = 2 * w(i)
+    end do
+    do i = 1, size(p)
+      p(i) = p(i) / v(2)%y(i)
+    end do
+  end subroutine
+  subroutine double_points(points)
+    type(point), intent(inout) :: points(:)
+    integer :: i
+    do i = 1, size(points)
+      points(i)%x = 2 * points(i)%x
+    end do
   end subroutine
   ! Not selected: its caller sees to the array.
   subroutine hand_on(p, w)

@@ -352,7 +352,8 @@ class ResidentProject:
       nest instead of the default, which publishes the device values first.
       The record names original lines, as the report does.
     - ``addressable`` lists the sources whose own arrays (those of modules
-      and main programs, and allocatable locals) get the TARGET
+      and main programs, allocatable locals, and locals whose address the
+      generated code takes) get the TARGET
       attribute a binding needs, as paths or, where a file name is unique, as
       names; None means every source. Dummy arrays in any source get it where
       a binding or a matching interface needs it.
