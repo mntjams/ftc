@@ -797,6 +797,29 @@ class Scopes:
     # What the names of the routine stand for.
     names: Names
 
+    def find_constant_value(self, expression: Base, at: Base) -> int | None:
+        """
+        Find the value of an INTEGER constant expression at ``at``, None where
+        it has none or the sources do not show it.
+
+        An associate name stands for a whole constant: ``k`` after
+        ``associate(k => n)`` has the value of ``n``.
+        """
+        expression = unwrap_parentheses(expression)
+        while kind_of(expression) == "Name" and isinstance(
+            found := self._find_construct_naming(str(expression).lower(), at),
+            _Associated,
+        ):
+            expression, at = unwrap_parentheses(found.selector), found.construct
+        if any(
+            self.is_associate_name(name, at)
+            for name in list_names_in(expression)
+        ):
+            return None
+        return self.names.modules.constants.find_value(
+            expression, self.routine.list_scopes_at(at)
+        )
+
     def is_array(self, path: Sequence[str], at: Base) -> bool:
         """
         Tell whether what a path of names selects at ``at`` is an array.

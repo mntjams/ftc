@@ -1699,7 +1699,8 @@ def _check_names(statement: Base, names: Names) -> None:
         if (
             kind is not None
             and not kind.isdigit()
-            and names.find_kind_source(kind.lower(), names.chain) is None
+            and names.modules.constants.find_meaning(kind.lower(), names.chain)
+            is None
         ):
             names.read_rank(kind)
 

@@ -26,27 +26,19 @@ from collections.abc import Iterable, Iterator, Mapping, Sequence
 
 from fparser.two.utils import Base
 
-from compiler.frontend.kind_imports import (
-    find_kind_in_scope,
-    make_import_resolver,
-)
-from compiler.frontend.kinds import KindScope
+from compiler.frontend.kinds import ConstantEvaluator
 from compiler.frontend.resolver import (
-    Declared,
     NodeCache,
     Resolver,
-    Unknown,
     list_listed_names,
     list_specification_statements,
     list_whole_uses,
 )
 from compiler.frontend.syntax import (
-    find_index_of,
     kind_of,
     list_constant_names,
     list_enumerators,
 )
-from compiler.ir import CompilationError, FileLine, SourceLocation
 from compiler.source_analysis.editing import INTEGER_LITERAL
 from compiler.source_analysis.routines import (
     Routine,
@@ -126,7 +118,7 @@ class IntegerConstants:
 
     def __init__(self, resolver: Resolver):
         self.resolver = resolver
-        self._import_resolver = make_import_resolver(resolver)
+        self._evaluator = ConstantEvaluator(resolver)
 
         # The values that the scopes asked about last declare.
         self._values = NodeCache(_read_values)
@@ -169,11 +161,11 @@ class IntegerConstants:
         Evaluate an array bound that a routine declares, if it is constant.
 
         With ``integer, parameter :: k = 2 * 3`` it is 7 for ``k + 1``.
-        It reads what ``numerical.evaluate_constant_bounds`` reads for a
-        **Private array**: ``max(2, 3)`` has no value for either. A name that a
-        module outside the sources may bring has none here.
+        It has the value that ``numerical.evaluate_constant_bounds`` reads for
+        a **Private array** (see ``kinds.ConstantEvaluator``): ``max(2, 3)`` has
+        none for either.
         """
-        return self._evaluate(bound, routine.chain, frozenset())
+        return self._evaluator.find_value(bound, routine.chain)
 
     def may_be_constant(self, bound: Base, routine: Routine) -> bool:
         """
@@ -193,64 +185,6 @@ class IntegerConstants:
             for name in list_referenced_names(bound)
             if (found := self.resolver.find_declared(routine.chain, name))
         )
-
-    def _evaluate(
-        self,
-        expression: Base,
-        chain: Sequence[Base],
-        active: frozenset[tuple[int, str]],
-    ) -> int | None:
-        """
-        Evaluate an integer constant expression in the first scope of
-        ``chain``, if known.
-
-        ``active`` are the named constants, each by its scope's identity and
-        its name, whose values need this one.
-        """
-        kinds = KindScope()
-        for name in set(list_referenced_names(expression)):
-            found = self._find_meaning(name, chain)
-            value = None
-            if isinstance(found, Declared):
-                node = self.resolver.find_declaring_node(found)
-                key = id(node), found.name
-                specification = list(list_specification_statements(node))
-                initializer = KindScope(specification).values.get(found.name)
-                if isinstance(initializer, Base) and key not in active:
-                    # A module's constant sees that module alone.
-                    visible = (
-                        (node,)
-                        if found.module
-                        else chain[find_index_of(chain, node) :]
-                    )
-                    value = self._evaluate(initializer, visible, active | {key})
-            else:
-                value = found
-            kinds.values[name] = value
-
-        # The error is dropped, so it needs no place in a source.
-        try:
-            return kinds.evaluate_constant(
-                expression, SourceLocation(FileLine(""), ())
-            )
-        except CompilationError:
-            return None
-
-    def _find_meaning(
-        self, name: str, chain: Sequence[Base]
-    ) -> Declared | int | None:
-        """
-        Find the declaration or the intrinsic module's kind that ``name`` means
-        in the first scope of ``chain``.
-
-        Returns None where no scope has the name, or it is UNKNOWN (see
-        ``find_kind_in_scope``).
-        """
-        for node in chain:
-            found = find_kind_in_scope(self._import_resolver, node, name)
-            if found is not None:
-                return None if isinstance(found, Unknown) else found
-        return None
 
     def list_seen(self, chain: Sequence[Base]) -> Iterator[str]:
         """

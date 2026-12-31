@@ -1,13 +1,14 @@
 """
 The INTEGER constants of a scope and the kinds they select, under the supported
 ABI model.
+
+``ConstantEvaluator`` is the one evaluator of INTEGER constant expressions: a
+bound, a step or a kind has one value for every pass that asks.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
-from copy import copy
-from functools import cached_property
+from collections.abc import Sequence
 from typing import NamedTuple
 
 from fparser.two.utils import Base
@@ -16,16 +17,17 @@ from compiler.frontend.arguments import find_sole_actual, map_actual_arguments
 from compiler.frontend.resolver import (
     UNKNOWN,
     Declared,
+    NodeCache,
     Origins,
     Resolver,
     Unknown,
+    list_specification_statements,
 )
 from compiler.frontend.syntax import (
-    NodeOrSequence,
     find_dimension,
     find_entity_initializer,
+    find_index_of,
     find_kind_selector,
-    find_part,
     get_array_specs,
     get_intrinsic_type_spec,
     kind_of,
@@ -37,11 +39,11 @@ from compiler.frontend.uses import (
     IEEE_EXCEPTIONS_NAMES,
     IEEE_FEATURES_NAMES,
     ISO_FORTRAN_ENV_NAMES,
-    read_use_statement,
 )
 from compiler.ir import (
     Binary,
     CompilationError,
+    FileLine,
     ScalarType,
     SourceLocation,
     Unary,
@@ -53,12 +55,6 @@ from compiler.ir.integers import (
     make_integer,
 )
 from compiler.ir.kinds import DEFAULT_KIND, DOUBLE_KIND, REAL_OF_KIND
-
-# The kind constants that the intrinsic modules export, by module.
-INTRINSIC_KINDS = {
-    "iso_fortran_env": {"int32": 4, "int64": 8, "real32": 4, "real64": 8},
-    "iso_c_binding": {"c_float": 4, "c_double": 8},
-}
 
 # INTEGER decimal ranges of the GNU Fortran LP64 toolchain, smallest first.
 _INTEGER_RANGES = {1: 2, 2: 4, 4: 9, 8: 18, 16: 38}
@@ -79,11 +75,13 @@ _REAL_KINDS = (
 )
 
 
-# These additional names only select kinds for INTEGER literals.
-# No new scalar type is needed because the literal converts to REAL.
-_LITERAL_KINDS = {
+# The INTEGER constants that the intrinsic modules export, by module.
+INTRINSIC_CONSTANTS = {
     "iso_fortran_env": {
-        **INTRINSIC_KINDS["iso_fortran_env"],
+        "int32": 4,
+        "int64": 8,
+        "real32": 4,
+        "real64": 8,
         "int8": 1,
         "int16": 2,
         "logical8": 1,
@@ -102,7 +100,8 @@ _LITERAL_KINDS = {
         "real128": 16,
     },
     "iso_c_binding": {
-        **INTRINSIC_KINDS["iso_c_binding"],
+        "c_float": 4,
+        "c_double": 8,
         "c_signed_char": 1,
         "c_short": 2,
         "c_int": 4,
@@ -139,7 +138,7 @@ _INTRINSIC_EXPORTS = {
     - {"notify_type", "stat_unlocked_failed_image"},
     "iso_c_binding": frozenset(
         {
-            *_LITERAL_KINDS["iso_c_binding"],
+            *INTRINSIC_CONSTANTS["iso_c_binding"],
             "c_alert",
             "c_associated",
             "c_backspace",
@@ -206,29 +205,9 @@ _LITERALS = frozenset(
 # a name or a value.
 KindValue = Base | str | int
 
-# Two modules can declare different named constants with the same name.
-type _Active = frozenset[tuple[KindScope, str]]
-
-type _LiteralImport = Callable[[str], int | Unknown | None]
-
-
-class DirectKinds(NamedTuple):
-    """Where direct lowering looks for imported named constants."""
-
-    node: Base
-    resolver: Resolver
-    scopes: Mapping[str, KindScope]
-
-
-class IntrinsicKind(NamedTuple):
-    """
-    A kind constant of an intrinsic module: the module, the name it exports and
-    the kind.
-    """
-
-    module: str
-    name: str
-    kind: int
+# The named constants whose values an evaluation needs, each by the identity of
+# the scope that declares it and its name there.
+_Active = frozenset[tuple[int, str]]
 
 
 def is_double_literal(text: str) -> bool:
@@ -240,41 +219,6 @@ def is_double_literal(text: str) -> bool:
     return "d" in text.lower()
 
 
-def read_intrinsic_kind_imports(node: Base) -> dict[str, IntrinsicKind]:
-    """
-    Read the kind constants that a USE statement takes from an intrinsic module.
-
-    Each comes by the name the scope has for it, as the constant that the
-    module exports: ``use iso_fortran_env, only: wp => real64`` gives
-    ``{"wp": IntrinsicKind("iso_fortran_env", "real64", 8)}``.
-
-    Empty for any other statement, for a module that exports no kind constant
-    and for a module that the statement says is ``non_intrinsic``. ``node`` is
-    a statement of the original source, unchanged.
-    """
-    if kind_of(node) != "Use_Stmt":
-        return {}
-
-    use = read_use_statement(node)
-    available = INTRINSIC_KINDS.get(use.module, {})
-    if not available or use.nature == "non_intrinsic":
-        return {}
-
-    imports: dict[str, IntrinsicKind] = {}
-    if not use.only:
-        renamed = {item.remote for item in use.items if item.renamed}
-        for name, value in available.items():
-            if name not in renamed:
-                imports[name] = IntrinsicKind(use.module, name, value)
-
-    for item in use.items:
-        if item.remote in available:
-            imports[item.local] = IntrinsicKind(
-                use.module, item.remote, available[item.remote]
-            )
-    return imports
-
-
 def make_kind_resolver(resolver: Resolver) -> Resolver:
     """Let known intrinsic exports hide host kinds, even if unsupported."""
 
@@ -284,13 +228,12 @@ def make_kind_resolver(resolver: Resolver) -> Resolver:
     return resolver.copy_with_lookup_rules(may_bring_intrinsic=exports_name)
 
 
-def find_imported_kind(
+def _find_one_meaning(
     origins: Origins | None,
-    *,
-    integer_literal: bool = False,
 ) -> Declared | int | Unknown | None:
     """
-    Find one declaration or intrinsic kind visible here.
+    Find the one declaration or constant of an intrinsic module that a name of
+    one scope means.
 
     Only None permits lookup in the host. UNKNOWN hides any host value.
     """
@@ -317,173 +260,169 @@ def find_imported_kind(
         return UNKNOWN
 
     ((module, remote),) = sources
-    table = _LITERAL_KINDS if integer_literal else INTRINSIC_KINDS
-    return table.get(module, {}).get(remote, UNKNOWN)
+    return INTRINSIC_CONSTANTS.get(module, {}).get(remote, UNKNOWN)
 
 
-class KindScope:
+class _NamedInteger(NamedTuple):
+    """The declaration of a scalar INTEGER named constant."""
+
+    initializer: Base
+
+    # None for a default INTEGER without a selector.
+    kind_selector: Base | None
+
+
+class _DeclaredConstants(NamedTuple):
+    """The scalar INTEGER named constants of a scope, and their values."""
+
+    declarations: dict[str, _NamedInteger]
+
+    # The values found so far.
+    values: dict[str, int]
+
+
+def _read_constants(node: Base) -> _DeclaredConstants:
     """
-    The INTEGER constants of a scope under the supported ABI model, each
-    evaluated when it is asked for.
-
-    ``parent`` is the ``KindScope`` of the scope around: it gives the names
-    that this one neither imports nor declares.
-
-    Unsupported, unrelated module declarations must not make a selected routine
-    fail. In particular, an arbitrary variable named ``knd`` is never assumed to
-    mean double precision.
+    Read the scalar INTEGER named constants that a scope declares, by a type
+    declaration or by a PARAMETER statement.
     """
-
-    def __init__(
-        self,
-        specification: NodeOrSequence | None = None,
-        parent: KindScope | None = None,
-        *,
-        direct: DirectKinds | None = None,
-        integer_literal: bool = False,
-    ):
-        self.parent = parent
-        self._direct = direct
-        self._literal_import: _LiteralImport | None = None
-        self._specification = specification
-        self._integer_literal = integer_literal
-        self._supports_computed_selectors = (
-            direct is not None and parent is None
-        ) or integer_literal
-
-        # A non-default INTEGER can select a kind without becoming a default
-        # INTEGER operand in lower_name.
-        self._selectors: dict[str, Base] = {}
-        self._scalar_integers: dict[str, Base | None] = {}
-        statements = list_children(specification)
-        arrays = {
-            name
-            for statement in statements
-            if self._supports_computed_selectors
-            and kind_of(statement) == "Dimension_Stmt"
-            for name in get_array_specs(statement)
-        }
-
-        # The names a specification imports or declares, each with its value or
-        # expression if it is a default INTEGER constant, else None.
-        self.values: dict[str, KindValue | None] = {}
-        for node in statements:
-            if direct is None and kind_of(node) == "Use_Stmt":
-                self.values.update(
-                    (name, item.kind)
-                    for name, item in read_intrinsic_kind_imports(node).items()
-                )
-            elif kind_of(node) == "Type_Declaration_Stmt":
-                dtype, attributes, entities = node.items
-                parameter = any(
-                    str(item).upper() == "PARAMETER"
-                    for item in getattr(attributes, "items", ())
-                )
-                base, selector = (
-                    dtype.items
-                    if kind_of(dtype) == "Intrinsic_Type_Spec"
-                    else (None, None)
-                )
-                default_integer = base == "INTEGER" and selector is None
-                scalar_integer = (
-                    self._supports_computed_selectors
-                    and base == "INTEGER"
-                    and find_dimension(attributes) is None
-                )
-
-                for entity in entities.items:
-                    written, dimensions, length, _ = entity.items
-                    name = str(written).lower()
-                    self.values[name] = None
-                    if (
-                        dimensions is not None
-                        or length is not None
-                        or name in arrays
-                    ):
-                        continue
-
-                    if scalar_integer:
-                        self._scalar_integers[name] = find_kind_selector(dtype)
-                    elif self._supports_computed_selectors:
-                        continue
-                    if parameter and (default_integer or scalar_integer):
-                        initializer = find_entity_initializer(entity)
-                        if default_integer:
-                            self.values[name] = initializer
-                        elif initializer is not None:
-                            self._selectors[name] = initializer
-            elif (
-                self._supports_computed_selectors
-                and kind_of(node) == "Implicit_Part"
+    integers: dict[str, Base | None] = {}
+    initializers: dict[str, Base] = {}
+    shaped: set[str] = set()
+    for statement in list_specification_statements(node):
+        kind = kind_of(statement)
+        if kind == "Dimension_Stmt":
+            shaped.update(get_array_specs(statement))
+        elif kind == "Parameter_Stmt":
+            initializers |= read_constant_definitions(statement)
+        elif kind == "Type_Declaration_Stmt":
+            dtype, attributes, entities = statement.items
+            if (
+                kind_of(dtype) != "Intrinsic_Type_Spec"
+                or dtype.items[0] != "INTEGER"
+                or find_dimension(attributes) is not None
             ):
-                for statement in list_children(node):
-                    if kind_of(statement) == "Parameter_Stmt":
-                        self._read_named_constants(statement)
+                continue
 
-    def _read_named_constants(self, statement: Base) -> None:
-        """Read a PARAMETER statement for declared INTEGER scalars."""
-        for name, value in read_constant_definitions(statement).items():
-            if name in self._scalar_integers:
-                self._selectors[name] = value
-
-    def read_routine_kinds(self, node: Base) -> KindScope:
-        """Read a routine within this direct compilation scope."""
-        assert self._direct is not None
-        return KindScope(
-            find_part(node, "Specification_Part"),
-            self,
-            direct=self._direct._replace(node=node),
-        )
-
-    def copy_with_literal_imports(
-        self,
-        parent: KindScope,
-        resolver: Resolver,
-        node: Base,
-    ) -> KindScope:
-        """Check imports before using host values in an Entry literal."""
-
-        def find_import(name: str) -> int | Unknown | None:
-            # Preserve the set of names source analysis can substitute.
-            # Only a host value needs a check for local shadowing.
-            if not parent.has_constant(name):
-                return None
-
-            imported = find_imported_kind(
-                resolver.find_origins((node,), name), integer_literal=True
+            parameter = any(
+                str(item).upper() == "PARAMETER"
+                for item in list_children(attributes)
             )
-            return UNKNOWN if isinstance(imported, Declared) else imported
+            for entity in entities.items:
+                written, dimensions, length, _ = entity.items
+                if dimensions is not None or length is not None:
+                    continue
 
-        scope = copy(self)
-        scope.parent = parent
-        scope._literal_import = find_import
-        return scope
+                name = str(written).lower()
+                integers[name] = find_kind_selector(dtype)
+                initializer = find_entity_initializer(entity)
+                if parameter and initializer is not None:
+                    initializers[name] = initializer
+    return _DeclaredConstants(
+        {
+            name: _NamedInteger(initializers[name], selector)
+            for name, selector in integers.items()
+            if name in initializers and name not in shaped
+        },
+        {},
+    )
 
-    def _find_import(self, name: str) -> Declared | int | Unknown | None:
-        if self._literal_import is not None:
-            return self._literal_import(name)
-        if self._direct is None:
+
+class _Constant(NamedTuple):
+    """A named constant and the scopes that its initializer sees."""
+
+    name: str
+    declaration: _NamedInteger
+    chain: Sequence[Base]
+
+
+class ConstantEvaluator:
+    """
+    Evaluates INTEGER constant expressions in the scopes of the sources.
+
+    The names of an expression mean what the first scope of ``chain`` makes
+    them, which the scopes after it hold (see ``Resolver.find_meaning``). Each
+    initializer is evaluated where it is declared.
+    """
+
+    def __init__(self, resolver: Resolver):
+        self._resolver = make_kind_resolver(resolver)
+        self._constants = NodeCache(_read_constants)
+
+    def find_meaning(
+        self, name: str, chain: Sequence[Base]
+    ) -> Declared | int | None:
+        """
+        Find the declaration that the lower-case ``name`` means, or the value
+        of a constant of an intrinsic module.
+
+        Returns None where no scope names it, and where the sources do not show
+        what it means.
+        """
+        for node in chain:
+            found = _find_one_meaning(
+                self._resolver.find_origins((node,), name)
+            )
+            if found is not None:
+                return None if isinstance(found, Unknown) else found
+        return None
+
+    def _find_constant(
+        self, name: str, chain: Sequence[Base]
+    ) -> _Constant | int | None:
+        """
+        Find the INTEGER named constant that a name means, or the value of one
+        of an intrinsic module.
+        """
+        found = self.find_meaning(name, chain)
+        if not isinstance(found, Declared):
+            return found
+
+        node = self._resolver.find_declaring_node(found)
+        declaration = self._constants.read(node).declarations.get(found.name)
+        if declaration is None:
             return None
-        return find_imported_kind(
-            self._direct.resolver.find_origins((self._direct.node,), name),
-            integer_literal=self._integer_literal,
+
+        # A module's constant sees that module alone.
+        visible = (
+            (node,)
+            if found.module is not None
+            else chain[find_index_of(chain, node) :]
+        )
+        return _Constant(found.name, declaration, visible)
+
+    def names_default_integer(self, name: str, chain: Sequence[Base]) -> bool:
+        """
+        Tell whether a lower-case name means a default INTEGER named constant.
+
+        The kinds of an intrinsic module are such constants.
+        """
+        found = self._find_constant(name, chain)
+        if not isinstance(found, _Constant):
+            return found is not None
+
+        selector = found.declaration.kind_selector
+        return (
+            selector is None
+            or self.find_value(selector, found.chain) == DEFAULT_KIND
         )
 
-    def find_integer_initializer(self, name: str) -> KindValue | None:
-        """Read a local integer constant before resolving names in its scope."""
-        return self._selectors.get(name, self.values.get(name))
+    def find_value(
+        self, expression: KindValue, chain: Sequence[Base]
+    ) -> int | None:
+        """Evaluate an expression, None where ``evaluate`` raises."""
+        # The error is dropped, so it needs no place in a source.
+        try:
+            return self.evaluate(
+                expression, chain, SourceLocation(FileLine(""), ())
+            )
+        except CompilationError:
+            return None
 
-    def has_constant(self, name: str) -> bool:
-        if name in self.values:
-            return self.values[name] is not None
-        imported = self._find_import(name)
-        if imported is not None:
-            return isinstance(imported, int)
-        return self.parent is not None and self.parent.has_constant(name)
-
-    def evaluate_constant(
+    def evaluate(
         self,
         node: KindValue,
+        chain: Sequence[Base],
         location: SourceLocation,
         active: _Active = frozenset(),
     ) -> int:
@@ -492,162 +431,153 @@ class KindScope:
         ``kind(1.0d0)``.
 
         ``node`` is its syntax, the name of a constant or the value itself.
-        ``active`` tracks each name in its defining scope to catch cycles.
-        Unsupported expressions raise ``CompilationError`` at ``location``.
+        ``active`` are the named constants whose values need this one.
+        Raises ``CompilationError`` at ``location`` for an expression that is
+        no constant, one whose value the sources do not show, and one of a form
+        that is not accepted, such as ``max(2, 3)``.
         """
-        kind = kind_of(node)
         if isinstance(node, int):
             return node
+
+        kind = kind_of(node)
         if kind == "Name" or isinstance(node, str):
-            return self._evaluate_named(str(node).lower(), location, active)
+            return self._evaluate_name(
+                str(node).lower(), chain, location, active
+            )
         if kind == "Int_Literal_Constant":
-            digits, selector = node.items
-            if selector is None:
-                return int(digits)
-            if self._integer_literal:
-                self._require_integer_kind(selector, location, active)
-                return int(digits)
+            digits, _ = node.items
+            return int(digits)
         if kind == "Parenthesis":
-            return self.evaluate_constant(node.items[1], location, active)
-        if kind == "Intrinsic_Function_Reference":
-            value = self._evaluate_intrinsic_kind(node, location, active)
-            if value is not None:
-                return value
+            return self.evaluate(node.items[1], chain, location, active)
+
+        value = None
         items = getattr(node, "items", ())
-        if len(items) == 2 and str(items[0]) in {"+", "-"}:
-            operand = make_integer(
-                self.evaluate_constant(items[1], location, active)
-            )
-            value = evaluate_integer(Unary(str(items[0]), operand), location)
-            if value is not None:
-                return value
-        if self._supports_computed_selectors and kind == "Mult_Operand":
-            left, operator, right = node.items
-            if operator == "**":
-                base = self.evaluate_constant(left, location, active)
-                exponent = self.evaluate_constant(right, location, active)
-
-                # Larger powers of |base| >= 2 overflow default INTEGER.
-                if (
-                    fits_integer(base)
-                    and 0 <= exponent <= INTEGER_MAX.bit_length()
-                ):
-                    value = base**exponent
-                    if fits_integer(value):
-                        return value
-
-        if len(items) == 3 and str(items[1]) in {"+", "-", "*", "/"}:
-            left = make_integer(
-                self.evaluate_constant(items[0], location, active)
-            )
-            right = make_integer(
-                self.evaluate_constant(items[2], location, active)
-            )
+        if kind == "Intrinsic_Function_Reference":
+            value = self._evaluate_intrinsic(node, chain, location, active)
+        elif len(items) == 2 and str(items[0]) in {"+", "-"}:
+            operand = self.evaluate(items[1], chain, location, active)
             value = evaluate_integer(
-                Binary(str(items[1]), left, right), location
+                Unary(str(items[0]), make_integer(operand)), location
             )
-            if value is not None:
-                return value
-        raise CompilationError(
-            f"unsupported INTEGER kind constant {node}", location
-        )
+        elif len(items) == 3 and str(items[1]) in {"+", "-", "*", "/", "**"}:
+            left, right = (
+                self.evaluate(item, chain, location, active)
+                for item in (items[0], items[2])
+            )
+            value = (
+                _raise_to_power(left, right)
+                if items[1] == "**"
+                else evaluate_integer(
+                    Binary(
+                        str(items[1]), make_integer(left), make_integer(right)
+                    ),
+                    location,
+                )
+            )
+        if value is None:
+            raise CompilationError(
+                f"unsupported INTEGER kind constant {node}", location
+            )
+        return value
 
-    def _evaluate_named(
-        self, name: str, location: SourceLocation, active: _Active
+    def _evaluate_name(
+        self,
+        name: str,
+        chain: Sequence[Base],
+        location: SourceLocation,
+        active: _Active,
     ) -> int:
-        """
-        Evaluate a name: digits, or a constant of this scope or of one around
-        it.
-        """
+        """Evaluate a name, or the digits of a kind."""
         if name.isdigit():
             return int(name)
 
-        if (self, name) in active:
+        found = self._find_constant(name, chain)
+        if isinstance(found, int):
+            return found
+        if found is None:
+            raise CompilationError(
+                f"unresolved INTEGER kind parameter {name}", location
+            )
+
+        # Two modules can declare different constants with the same name.
+        key = id(found.chain[0]), found.name
+        if key in active:
             raise CompilationError(f"cyclic kind parameter {name}", location)
 
-        if name in self.values:
-            value = self.find_integer_initializer(name)
-            if value is not None:
-                active = active | {(self, name)}
-                selector = self._scalar_integers.get(name)
-                if selector is not None:
-                    self._require_integer_kind(selector, location, active)
-                return self.evaluate_constant(value, location, active)
-        else:
-            imported = self._find_import(name)
-            if isinstance(imported, int):
-                return imported
-            if isinstance(imported, Declared) and imported.module is not None:
-                assert self._direct is not None
-                owner = self._direct.scopes[imported.module]
-                if self._integer_literal:
-                    owner = owner._get_literal_scope
-                return owner.evaluate_constant(imported.name, location, active)
-            if imported is None and self.parent is not None:
-                return self.parent.evaluate_constant(name, location, active)
+        values = self._constants.read(found.chain[0]).values
+        if found.name not in values:
+            active |= {key}
+            initializer, selector = found.declaration
+            if selector is not None:
+                self.require_integer_kind(
+                    selector, found.chain, location, active
+                )
+            values[found.name] = self.evaluate(
+                initializer, found.chain, location, active
+            )
+        return values[found.name]
 
-        raise CompilationError(
-            f"unresolved INTEGER kind parameter {name}", location
-        )
+    def _is_intrinsic(self, name: str, chain: Sequence[Base]) -> bool:
+        """
+        Tell whether a reference that the parser takes for one to an intrinsic
+        function is one: a scope can give the name to an array or a routine.
+        """
+        origins = self._resolver.find_origins(chain, name)
+        return origins is not None and origins.is_empty()
 
-    def _evaluate_intrinsic_kind(
-        self, node: Base, location: SourceLocation, active: _Active
+    def _evaluate_intrinsic(
+        self,
+        node: Base,
+        chain: Sequence[Base],
+        location: SourceLocation,
+        active: _Active,
     ) -> int | None:
         """
         Evaluate KIND of a literal, SELECTED_INT_KIND or SELECTED_REAL_KIND.
 
-        Returns None for any other intrinsic reference.
+        Returns None for any other reference.
         """
-        name, arguments = node.items
-        if self._integer_literal and str(name).upper() == "SELECTED_INT_KIND":
+        written, arguments = node.items
+        name = str(written).lower()
+        if name not in {
+            "kind",
+            "selected_int_kind",
+            "selected_real_kind",
+        } or not self._is_intrinsic(name, chain):
+            return None
+
+        if name == "selected_int_kind":
             argument = find_sole_actual(arguments, "r")
             if argument is None:
                 return None
-            requested = self.evaluate_constant(argument, location, active)
+            requested = self.evaluate(argument, chain, location, active)
             for kind, maximum in _INTEGER_RANGES.items():
                 if requested <= maximum:
                     return kind
             return -1
 
-        if (
-            self._supports_computed_selectors
-            and str(name).upper() == "SELECTED_REAL_KIND"
-        ):
+        if name == "selected_real_kind":
             actuals = map_actual_arguments(("p", "r"), list_children(arguments))
             if not actuals:
                 return None
 
-            precision = self.evaluate_constant(
-                actuals.get("p", 0), location, active
+            precision, decimal_range = (
+                self.evaluate(actuals.get(key, 0), chain, location, active)
+                for key in ("p", "r")
             )
-            decimal_range = self.evaluate_constant(
-                actuals.get("r", 0), location, active
-            )
-            for real in _REAL_KINDS:
-                if (
-                    precision <= real.precision
-                    and decimal_range <= real.decimal_range
-                ):
-                    return real.kind
-
-            largest = _REAL_KINDS[-1]
-            if precision > largest.precision:
-                return -3 if decimal_range > largest.decimal_range else -1
-            return -2
+            return _select_real_kind(precision, decimal_range)
 
         argument = find_sole_actual(arguments, "x")
-        if (
-            argument is None
-            or str(name).upper() != "KIND"
-            or kind_of(argument) not in _LITERALS
-        ):
+        if argument is None or kind_of(argument) not in _LITERALS:
             return None
 
         value, selector = argument.items
         if selector is not None:
             if kind_of(argument) == "Int_Literal_Constant":
-                return self._require_integer_kind(selector, location, active)
-            return self.evaluate_constant(selector, location, active)
+                return self.require_integer_kind(
+                    selector, chain, location, active
+                )
+            return self.evaluate(selector, chain, location, active)
         return (
             DOUBLE_KIND
             if kind_of(argument) == "Real_Literal_Constant"
@@ -655,32 +585,81 @@ class KindScope:
             else DEFAULT_KIND
         )
 
-    @cached_property
-    def _get_literal_scope(self) -> KindScope:
-        """Keep extra INTEGER literal selectors local to this conversion."""
-        return KindScope(
-            self._specification,
-            self.parent._get_literal_scope if self.parent else None,
-            direct=self._direct,
-            integer_literal=True,
-        )
-
-    def check_integer_literal_kind(
-        self, selector: KindValue, location: SourceLocation
-    ) -> None:
-        """Require an INTEGER literal kind available in GNU Fortran."""
-        scope = self._get_literal_scope
-        scope._require_integer_kind(selector, location, frozenset())
-
-    def _require_integer_kind(
-        self, selector: KindValue, location: SourceLocation, active: _Active
+    def require_integer_kind(
+        self,
+        selector: KindValue,
+        chain: Sequence[Base],
+        location: SourceLocation,
+        active: _Active = frozenset(),
     ) -> int:
-        value = self.evaluate_constant(selector, location, active)
+        """Evaluate a selector to an INTEGER kind that GNU Fortran has."""
+        value = self.evaluate(selector, chain, location, active)
         if value not in _INTEGER_RANGES:
             raise CompilationError(
                 f"unsupported INTEGER kind {value}", location
             )
         return value
+
+
+def _raise_to_power(base: int, exponent: int) -> int | None:
+    """Raise a default INTEGER to a power, None where the result is none."""
+    # Larger powers of |base| >= 2 overflow default INTEGER.
+    if not fits_integer(base) or not (
+        0 <= exponent <= INTEGER_MAX.bit_length()
+    ):
+        return None
+
+    value = base**exponent
+    return value if fits_integer(value) else None
+
+
+def _select_real_kind(precision: int, decimal_range: int) -> int:
+    """Select a REAL kind as SELECTED_REAL_KIND of GNU Fortran does."""
+    for real in _REAL_KINDS:
+        if precision <= real.precision and decimal_range <= real.decimal_range:
+            return real.kind
+
+    largest = _REAL_KINDS[-1]
+    if precision > largest.precision:
+        return -3 if decimal_range > largest.decimal_range else -1
+    return -2
+
+
+class KindScope:
+    """
+    The INTEGER constants that a scope of the sources sees.
+
+    ``chain`` is the scope and then those that hold it. Without a scope, only
+    literals have a value.
+    """
+
+    def __init__(
+        self,
+        evaluator: ConstantEvaluator | None = None,
+        chain: Sequence[Base] = (),
+    ):
+        self._evaluator = evaluator or _NO_SOURCES
+        self._chain = tuple(chain)
+
+    def enter(self, node: Base) -> KindScope:
+        """Read the constants of a scope that this one holds."""
+        return KindScope(self._evaluator, (node, *self._chain))
+
+    def names_default_integer(self, name: str) -> bool:
+        """Tell whether a name means a default INTEGER named constant here."""
+        return self._evaluator.names_default_integer(name, self._chain)
+
+    def evaluate_constant(
+        self, node: KindValue, location: SourceLocation
+    ) -> int:
+        """Evaluate an expression here (see ``ConstantEvaluator.evaluate``)."""
+        return self._evaluator.evaluate(node, self._chain, location)
+
+    def check_integer_literal_kind(
+        self, selector: KindValue, location: SourceLocation
+    ) -> None:
+        """Require an INTEGER literal kind available in GNU Fortran."""
+        self._evaluator.require_integer_kind(selector, self._chain, location)
 
     def resolve_real_type(
         self, selector: KindValue, location: SourceLocation
@@ -698,6 +677,10 @@ class KindScope:
                 location,
             )
         return REAL_OF_KIND[value]
+
+
+# Evaluates the constants of scopes without sources.
+_NO_SOURCES = ConstantEvaluator(Resolver(lambda module: None))
 
 
 def convert_intrinsic_type_spec(

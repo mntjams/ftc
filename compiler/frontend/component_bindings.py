@@ -18,7 +18,6 @@ from typing import TYPE_CHECKING, Literal, NamedTuple, overload
 from fparser.two import Fortran2003
 from fparser.two.utils import Base
 
-from compiler.frontend.kind_imports import KindImports
 from compiler.frontend.kinds import NUMERIC_TYPES, PLAIN_TYPES
 from compiler.frontend.source_scopes import (
     Binding,
@@ -26,7 +25,6 @@ from compiler.frontend.source_scopes import (
     ComponentSchema,
     Routine,
     Scope,
-    evaluate_kinds,
 )
 from compiler.frontend.syntax import (
     KEYWORD_ARGUMENTS,
@@ -1274,12 +1272,9 @@ class _ConstructScopes:
         child.qualified = (
             self.routine.qualified + "$block:" + ".".join(map(str, path))
         )
-        start = len(self.analysis.kind_expressions)
         child.issues = self.analysis._read_specification(
             child, qualified=child.qualified
         )
-        KindImports(self.analysis).import_into(child)
-        evaluate_kinds(self.analysis.kind_expressions[start:])
         return child
 
     def build_association_scope(

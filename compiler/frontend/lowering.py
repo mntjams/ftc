@@ -25,12 +25,11 @@ from compiler.frontend.arguments import (
     match_actuals_to_dummies,
 )
 from compiler.frontend.kinds import (
-    INTRINSIC_KINDS,
-    DirectKinds,
+    INTRINSIC_CONSTANTS,
+    ConstantEvaluator,
     KindScope,
     convert_intrinsic_type_spec,
     is_double_literal,
-    make_kind_resolver,
 )
 from compiler.frontend.resolver import Resolver
 from compiler.frontend.syntax import (
@@ -864,14 +863,13 @@ class _Lowerer:
         modules = [
             node for node in list_children(tree) if kind_of(node) == "Module"
         ]
-        resolver = make_kind_resolver(
+        constants = ConstantEvaluator(
             Resolver({get_module_name(node): node for node in modules}.get)
         )
         for module in modules:
             module_name = get_module_name(module, lower=False)
             self.module_kinds[module_name.lower()] = KindScope(
-                find_part(module, "Specification_Part"),
-                direct=DirectKinds(module, resolver, self.module_kinds),
+                constants, (module,)
             )
             for subprogram in list_written_in(module):
                 self.register_routine(subprogram, module_name, None)
@@ -954,7 +952,7 @@ class _Lowerer:
             if parent
             else self.module_kinds[module.lower()]
         )
-        kinds = parent_kinds.read_routine_kinds(node)
+        kinds = parent_kinds.enter(node)
 
         declarations: list[_Declaration] = []
         execution: tuple[Base, ...] = ()
@@ -1148,7 +1146,7 @@ class _Lowerer:
                 contiguous.update(read_attribute_entities(child))
             elif kind == "Use_Stmt" and (
                 use := read_use_statement(child)
-            ).module in {*INTRINSIC_KINDS, *IEEE_MODULES}:
+            ).module in {*INTRINSIC_CONSTANTS, *IEEE_MODULES}:
                 if use.nature == "non_intrinsic":
                     raise self.make_error(
                         "non-intrinsic module imports are unsupported", child
@@ -4349,8 +4347,9 @@ class _Lowerer:
           iteration: its value in this iteration, such as `2`
         - any other variable: a reference to it
         """
-        if str(node).lower() not in bindings and self.active_kinds.has_constant(
-            str(node).lower()
+        name = str(node).lower()
+        if name not in bindings and self.active_kinds.names_default_integer(
+            name
         ):
             return make_integer(
                 self.active_kinds.evaluate_constant(node, location)

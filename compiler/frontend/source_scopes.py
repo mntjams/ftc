@@ -8,7 +8,7 @@ Which scope gives a name its meaning is what ``resolver.Resolver`` says.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
@@ -29,7 +29,7 @@ from compiler.frontend.syntax import (
     list_children,
     requires_explicit_external,
 )
-from compiler.ir import CompilationError, FileLine, SourceLocation
+from compiler.ir import FileLine, SourceLocation
 
 
 class _AxisRecord(TypedDict):
@@ -235,35 +235,6 @@ class Routine:
     qualified: str
     issues: list[str]
     source_kind: str = "module"
-
-
-class KindSelector(NamedTuple):
-    """
-    A declaration whose kind is evaluated once the constants its scope imports
-    are known.
-    """
-
-    binding: Binding
-    scope: Scope
-    selector: Base
-
-
-def evaluate_kinds(declared: Iterable[KindSelector]) -> None:
-    """
-    Give declarations the kinds their selectors have now.
-
-    A declaration whose selector cannot be evaluated gets None.
-    """
-    for binding, scope, selector in declared:
-        # An unresolved kind cannot select a generic overload.
-        try:
-            binding.kind = scope.evaluate_constant(selector)
-        except CompilationError:
-            # The initial local specification may have resolved a direct
-            # intrinsic export before the complete module import graph
-            # exposed a conflict.
-            # Never retain that provisional width.
-            binding.kind = None
 
 
 @dataclass(frozen=True)

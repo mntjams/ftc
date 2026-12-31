@@ -28,8 +28,7 @@ from compiler.frontend.component_bindings import (
     register_types,
     resolve_binding,
 )
-from compiler.frontend.kind_imports import KindImports
-from compiler.frontend.kinds import KindScope
+from compiler.frontend.kinds import ConstantEvaluator, KindScope
 from compiler.frontend.openmp import list_directives
 from compiler.frontend.resolver import (
     Origins,
@@ -41,12 +40,10 @@ from compiler.frontend.source_inputs import SourceInputs
 from compiler.frontend.source_scopes import (
     Binding,
     BindingRecord,
-    KindSelector,
     Lookup,
     PartRecord,
     Routine,
     Scope,
-    evaluate_kinds,
     make_schema_lookup,
 )
 from compiler.frontend.syntax import (
@@ -55,7 +52,6 @@ from compiler.frontend.syntax import (
     find_entity_initializer,
     find_entity_shape,
     find_header,
-    find_kind_selector,
     find_lower_bound,
     find_parent_past,
     find_part,
@@ -297,8 +293,8 @@ def _read_declared_type(spec: Base, scope: Scope) -> tuple[str, int | None]:
     """
     Read the type and kind an ``Intrinsic_Type_Spec`` declares in a scope.
 
-    For ``real(8)`` they are ``("real", 8)``. The kind is None where it cannot
-    be evaluated yet.
+    For ``real(8)`` they are ``("real", 8)``. The kind is None where the
+    sources do not show it: such a declaration selects no generic specific.
     """
     try:
         return get_intrinsic_type_spec(
@@ -474,9 +470,8 @@ class SourceEffects:
         self.texts = tuple(inputs.texts.values())
         self.trees: list[Base] = []
 
-        # The declarations whose kinds are evaluated once the imports of their
-        # scopes are known.
-        self.kind_expressions: list[KindSelector] = []
+        # The INTEGER constants of the scopes.
+        self.constants = ConstantEvaluator(self.resolver)
 
         if any(
             not name.startswith(_PROGRAM + "::")
@@ -509,7 +504,6 @@ class SourceEffects:
         for filename, node in program_nodes:
             self._register_program(filename, node)
 
-        self._resolve_kinds()
         for routine in self.numerical_helpers.values():
             register_associates(self, routine)
 
@@ -593,21 +587,6 @@ class SourceEffects:
         if refusal is not None:
             self.refused[qualified] = refusal
 
-    def _resolve_kinds(self) -> None:
-        """
-        Give every declaration the kind that its selector has once the scopes
-        have the constants they import.
-        """
-        imports = KindImports(self)
-        for scope in self.modules.values():
-            imports.import_into(scope)
-        for routine in self.routines.values():
-            imports.import_into(routine.scope)
-        for qualified, routine in self.numerical_helpers.items():
-            if qualified not in self.routines:
-                imports.import_into(routine.scope)
-        evaluate_kinds(self.kind_expressions)
-
     def _register_routine(
         self, parent: Scope, node: Base, *, source_kind: str = "module"
     ) -> None:
@@ -682,7 +661,7 @@ class SourceEffects:
             return
 
         base, width = _read_declared_type(prefix_type, scope)
-        binding = Binding(
+        scope.bindings[result] = Binding(
             result,
             scope.qualified + "::" + result,
             base,
@@ -690,9 +669,6 @@ class SourceEffects:
             0,
             declaring_scope=scope,
         )
-        scope.bindings[result] = binding
-        if (kind := find_kind_selector(prefix_type)) is not None:
-            self.kind_expressions.append(KindSelector(binding, scope, kind))
 
     def _register_program(self, filename: Path, node: Base) -> None:
         """
@@ -793,8 +769,10 @@ class SourceEffects:
         is the identity of the routine or construct, None for a module.
         """
         spec = find_part(scope.node, "Specification_Part")
-        scope.kinds = KindScope(
-            spec, scope.parent.kinds if scope.parent else None
+        scope.kinds = (
+            scope.parent.kinds.enter(scope.node)
+            if scope.parent
+            else KindScope(self.constants, (scope.node,))
         )
         attributes = read_attribute_statements(spec)
         issues: list[str] = []
@@ -969,12 +947,10 @@ class SourceEffects:
         attributes: frozenset[str] = frozenset(),
     ) -> None:
         """Bind one variable in its own scope, resolving its type in owner."""
-        kind = None
         if isinstance(dtype, str):
             base, width = dtype.lower(), DEFAULT_KIND
         elif kind_of(dtype) == "Intrinsic_Type_Spec":
             base, width = _read_declared_type(dtype, owner)
-            kind = find_kind_selector(dtype)
         else:
             base, width = str(dtype).lower(), None
         dimensions = list_shape_axes(separate.shapes.get(variable, shape))
@@ -989,7 +965,7 @@ class SourceEffects:
             if qualified
             else f"{scope.module}::{variable}"
         )
-        binding = Binding(
+        scope.bindings[variable] = Binding(
             variable,
             root,
             base,
@@ -1002,9 +978,6 @@ class SourceEffects:
             dimensions,
             declaring_scope=scope,
         )
-        scope.bindings[variable] = binding
-        if kind is not None:
-            self.kind_expressions.append(KindSelector(binding, owner, kind))
 
     def _find_binding(self, scope: Scope, name: Base | str) -> Binding | None:
         """

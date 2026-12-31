@@ -122,7 +122,6 @@ from fparser.two.utils import Base, walk
 from compiler.frontend.kinds import NUMERIC_TYPES, KindScope
 from compiler.frontend.resolver import Declared, Resolver
 from compiler.frontend.syntax import (
-    find_kind_selector,
     find_parent_of_kind,
     find_parent_past,
     find_part,
@@ -179,7 +178,6 @@ from compiler.source_analysis.names import (
     Modules,
     Names,
     Unchanged,
-    list_kind_names,
     list_subscripts,
     read_path,
 )
@@ -1104,8 +1102,7 @@ def _check_field_kinds(
                 f"constant in {scope.qualified} than in {module}"
             )
 
-        kinds = _read_kinds(spec, scope, names)
-        if not _is_entry_kind(spec, scope, kinds):
+        if not _is_entry_kind(spec, scope, names.modules):
             raise Unchanged(
                 f"the field {read.field} of {read.lists} is {type_spec}, "
                 "of a kind that an entry does not bind"
@@ -1255,47 +1252,14 @@ def _find_module_name(scope: Routine) -> str | None:
     )
 
 
-def _read_kinds(spec: Base, scope: Routine, names: Names) -> KindScope:
-    """
-    Read named constants in a field's kind selector where the copy will stand.
-
-    Evaluate each named constant where the resolver finds it, under its own
-    name. Follow imports of intrinsic kinds to their original names.
-    """
-    kinds = KindScope()
-    selector = find_kind_selector(spec)
-    if selector is None:
-        return kinds
-
-    for name in list_kind_names(selector):
-        found = names.find_kind_source(name, scope.chain)
-        if isinstance(found, Declared):
-            node = names.resolver.find_declaring_node(found)
-            declaring = KindScope(find_part(node, "Specification_Part"))
-            kinds.values[name] = _evaluate_kind(found.name, scope, declaring)
-        elif found is not None:
-            kinds.values[name] = found
-    return kinds
-
-
-def _evaluate_kind(name: str, scope: Routine, kinds: KindScope) -> int | None:
-    """
-    Evaluate the name of a kind as ``kinds`` give it; None where they do not.
-    """
-    # The error is dropped, so the routine's name can stand for its file.
-    location = SourceLocation(FileLine(scope.qualified), ())
-    try:
-        return kinds.evaluate_constant(name, location)
-    except CompilationError:
-        return None
-
-
-def _is_entry_kind(spec: Base, scope: Routine, kinds: KindScope) -> bool:
+def _is_entry_kind(spec: Base, scope: Routine, modules: Modules) -> bool:
     """
     Tell whether an entry binds an array of a REAL or INTEGER type spec, as the
-    constants ``kinds`` of the selected routine give its kind (see the module's
+    constants of the selected routine ``scope`` give its kind (see the module's
     description).
     """
+    kinds = KindScope(modules.constants, scope.chain)
+
     # The error is dropped, so the routine's name can stand for its file.
     location = SourceLocation(FileLine(scope.qualified), ())
     try:

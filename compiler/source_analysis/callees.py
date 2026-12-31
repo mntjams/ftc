@@ -29,8 +29,6 @@ from compiler.frontend.arguments import (
     pair_actuals,
 )
 from compiler.frontend.kinds import (
-    KindScope,
-    find_imported_kind,
     is_double_literal,
 )
 from compiler.frontend.openmp import list_directives
@@ -91,7 +89,6 @@ from compiler.frontend.syntax import (
     walk_nodes,
 )
 from compiler.frontend.uses import OPENMP_MODULE, read_use_statement
-from compiler.ir import CompilationError, FileLine, SourceLocation
 from compiler.ir.intrinsics import INTRINSICS
 from compiler.ir.kinds import CHARACTER_KIND, DEFAULT_KIND, DOUBLE_KIND
 from compiler.source_analysis.associations import (
@@ -116,7 +113,6 @@ from compiler.source_analysis.names import (
     Variable,
     VisibleNames,
     declaration_keeps_value,
-    list_kind_names,
     list_path_parts,
     list_specific_names,
     list_subscripts,
@@ -1243,30 +1239,11 @@ def _evaluate_selector(text: str, lookup: VisibleNames | None) -> int | None:
     if lookup is None:
         return None
 
-    location = SourceLocation(FileLine(lookup.qualified), ())
     try:
         expression = parse_alone(Expr, text)
-        kinds = KindScope(integer_literal=True)
-        for name in set(list_kind_names(expression)):
-            origin = find_imported_kind(
-                lookup.find_origins(name), integer_literal=True
-            )
-            if isinstance(origin, int):
-                kinds.values[name] = origin
-            elif isinstance(origin, Declared):
-                owner = lookup.modules.resolver.find_declaring_node(origin)
-                declaring = KindScope(
-                    list(list_specification_statements(owner)),
-                    integer_literal=True,
-                )
-                kinds.values[name] = declaring.evaluate_constant(
-                    origin.name, location
-                )
-            else:
-                return None
-        return kinds.evaluate_constant(expression, location)
-    except (CompilationError, NoMatchError):
+    except NoMatchError:
         return None
+    return lookup.modules.constants.find_value(expression, lookup.list_scopes())
 
 
 class _CharacterValue(NamedTuple):

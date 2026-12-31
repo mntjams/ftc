@@ -24,7 +24,6 @@ from compiler.frontend.component_bindings import (
     find_component_access,
     find_source_scope,
 )
-from compiler.frontend.kind_imports import evaluate_integer_literal_kind
 from compiler.frontend.source_effects import Binding, Routine, SourceEffects
 from compiler.frontend.syntax import (
     find_dimension,
@@ -1276,7 +1275,7 @@ class Rewriter:
             return F.Name(self.interface.helper_names[owner.qualified])
 
         binding = self.analysis._find_binding(owner.scope, value)
-        if binding is None and owner.scope.kinds.has_constant(
+        if binding is None and owner.scope.kinds.names_default_integer(
             str(value).lower()
         ):
             # A kind of an intrinsic module (``real32``): the entry's own
@@ -1318,16 +1317,8 @@ class Rewriter:
         if selector is None:
             return None
 
-        kind = (
-            evaluate_integer_literal_kind(
-                self.analysis.resolver, owner.scope, selector
-            )
-            if kind_of(value) == "Int_Literal_Constant"
-            and not selector.isdigit()
-            else owner.scope.evaluate_constant(selector)
-        )
         result = copy.copy(value)
-        result.items = (digits, str(kind))
+        result.items = (digits, str(owner.scope.evaluate_constant(selector)))
         return result
 
     def _rewrite_children(self, value: Base, owner: Routine) -> object:
