@@ -6,8 +6,8 @@ routines that see to their arrays.
 array through a copy that the callee would then see to as if it were the
 array. ``CopyWriter`` writes each such call anew, as the sources are written
 out: where the arrays it hands whole are contiguous when it runs, it hands
-them through CONTIGUOUS pointers, which no compiler copies; otherwise it
-manages temporaries of its own. The statement
+them through CONTIGUOUS pointers, which no compiler copies; otherwise the stay
+on the device ends before the call. The statement
 
     call correct(u, phi)
 
@@ -22,31 +22,35 @@ becomes
     else
       block
         use fort_resident_application, only: resident
-        real(kind(phi)), allocatable :: fort_copy1(:, :, :)
-        if (resident%active) call resident%observe(resident%held(phi))
-        allocate(fort_copy1, source=phi)
-        call correct(u, fort_copy1)
-        if (resident%active) call resident%observe(resident%held(fort_copy1))
-        if (resident%active) call resident%host_takes(resident%held(phi))
-        phi = fort_copy1
-        if (resident%active) call resident%release(fort_copy1)
-        deallocate(fort_copy1)
+        if (resident%active) call resident%end_epoch()
       end block
+      call correct(u, phi)
     end if
 
 A pointer needs an array that is a pointer or a target: where one the call
-hands whole is neither in the source as it is written out, the call manages
-its temporaries alone. The temporary is an array the domain knows by its
-address while the callee runs: the call brings the array back from the
-device first, and what the callee leaves of the temporary on the device comes
-back before it is copied to the array, which the host hands back to the
-domain as host code does. The domain forgets the temporary before it is
-deallocated, so that no storage it keeps stands at an address that is freed.
-A dummy argument that the callee only reads is not copied back, and one it
-only defines is not copied in. Where the audit sees the array used at the
-call (a section, or a value such as ``2 * phi``), the call leaves the access to
-the array to what the audit generates around it. Where no temporary can stand in
-for a copy, the stay on the device ends before the statement in its place.
+hands whole is neither in the source as it is written out, the stay ends
+before the call whatever the array is. So it does before a call that hands a
+section.
+
+A value that no variable holds goes into a temporary of the call's own, since
+the domain would keep the address of a copy that ends with the call:
+
+    call divide(p, 2 * w)
+
+becomes
+
+    block
+      use fort_resident_application, only: resident
+      real(kind(2 * w)), allocatable :: fort_copy1(:)
+      allocate(fort_copy1, source=(2 * w))
+      call divide(p, fort_copy1)
+      if (resident%active) call resident%release(fort_copy1)
+      deallocate(fort_copy1)
+    end block
+
+The audit sees the arrays of such a value used at the call and generates the
+access to them. The domain forgets the temporary before it is deallocated, so
+that no storage it keeps stands at an address that is freed.
 """
 
 from __future__ import annotations
@@ -130,12 +134,11 @@ class CopyWriter:
     path, which the export's ``calls`` name (see
     ``resident_copies.find_copied_calls``). Called with a source's original path
     and its text as it is written out, the writer returns the text with each
-    call written anew. ``records`` then hold a record per call: whether it is
-    ``tested`` when it runs, and by what, or why it is ``untested``. ``audit``
-    is the audit's ``findings`` with the calls that manage temporaries, which
-    bring an array back and hand it to the host, and those before which the
-    stay ends; where a call is tested, its finding holds only ``unless`` the
-    test holds.
+    call written anew. ``records`` then hold a record per call: whether it
+    manages ``temporaries``, or why the stay ends before it (``leave``), with
+    the test it is ``tested`` by when it runs, if any. ``audit`` is the audit's
+    ``findings`` with the calls before which the stay ends; where a call is
+    tested, its finding holds only ``unless`` the test holds.
     """
 
     def __init__(
@@ -182,14 +185,14 @@ class CopyWriter:
             for record in self.records
         }
         for item in (item for calls in self.calls.values() for item in calls):
+            if "leave" not in item:
+                continue
+
             arrays = [
                 argument["actual"]
                 for argument in item["arguments"]
                 if argument["whole"]
             ]
-            if "leave" not in item and not arrays:
-                continue
-
             finding = by_id.get(item["id"])
             if finding is None:
                 finding = by_id[item["id"]] = {
@@ -203,14 +206,12 @@ class CopyWriter:
                     "text": item["text"]
                     if len(item["text"]) <= _QUOTED_LENGTH
                     else item["text"][: _QUOTED_LENGTH - len(_CUT)] + _CUT,
-                    "access": "arrays",
+                    "access": "leave",
                 }
                 findings.append(finding)
 
             finding["arrays"] = sorted({*finding["arrays"], *arrays})
-            if "leave" in item:
-                finding["access"] = "leave"
-
+            finding["access"] = "leave"
             test = tested.get((item["routine"], item["text"]))
             if test:
                 finding["unless"] = test
@@ -292,11 +293,6 @@ def place_copies(
             "callees": item["callees"],
             "text": item["text"],
             "arrays": [argument["actual"] for argument in item["arguments"]],
-            **(
-                {"leave": item["leave"]}
-                if "leave" in item
-                else {"temporaries": True}
-            ),
         }
         if scope is None or not nodes:
             records.append(
@@ -313,9 +309,9 @@ def place_copies(
             if not nodes:
                 continue
 
-        tested = untested = ""
+        tested = leave = ""
         for node in nodes:
-            edit, test, untested = _rewrite_statement(
+            edit, test, leave = _rewrite_statement(
                 node,
                 item,
                 lines,
@@ -331,7 +327,8 @@ def place_copies(
         records.append(
             {
                 **record,
-                **({"tested": tested} if tested else {"untested": untested}),
+                **({"leave": leave} if leave else {"temporaries": True}),
+                **({"tested": tested} if tested else {}),
                 "statements": len(nodes),
             }
         )
@@ -360,9 +357,9 @@ class _Rewriting(NamedTuple):
     # Empty where it runs none.
     test: str
 
-    # Why the statement runs no test.
-    # Empty where it runs one.
-    why: str
+    # Why the stay ends before the call, where the test fails if there is one.
+    # Empty where it lasts.
+    leave: str
 
 
 def _rewrite_statement(
@@ -379,26 +376,20 @@ def _rewrite_statement(
     The statement is tested where every array it hands whole is one that a
     pointer may point at, and where it can be written again in a branch of
     its own: a function is referenced in a plain statement, ``alone`` among
-    the calls and references that hand copies. An untested statement stays as
-    the export settled it: a temporary, or the end of the stay before it.
+    the calls and references that hand copies. Where it is not tested, and
+    hands more than values, the stay ends before it.
     """
     statement = find_statement_of(node)
     arguments = item["arguments"]
-    if not arguments:
-        return _Rewriting(_end_stay_before(node, lines), "", item["leave"])
-
     whole = [argument for argument in arguments if argument["whole"]]
+    replaceable = bool(arguments) and all(
+        argument["replaceable"] for argument in arguments
+    )
 
-    # An array that is not tested may be absent, or is of a type no pointer is
-    # declared with here: the export says which where it settles the end of the
-    # stay.
-    why = (
-        "it hands no whole array"
-        if not whole
-        else next(
-            (item["leave"] for argument in whole if not argument["tested"]), ""
-        )
-        or next(
+    # Why the call cannot be written with what stands in for its copies.
+    why = "" if replaceable else item["leave"]
+    if not why:
+        why = next(
             (
                 f"{argument['array']} is neither a pointer nor a target"
                 for argument in whole
@@ -407,83 +398,56 @@ def _rewrite_statement(
             ),
             "",
         )
-    )
-    if not why and (
-        kind_of(statement) not in _PLAIN
-        or not alone
-        or any(
-            kind_of(above) in {"Where_Construct", "Forall_Construct"}
-            for above in walk_ancestors(statement)
+    if (
+        not why
+        and whole
+        and (
+            kind_of(statement) not in _PLAIN
+            or not alone
+            or any(
+                kind_of(above) in {"Where_Construct", "Forall_Construct"}
+                for above in walk_ancestors(statement)
+            )
         )
     ):
         why = "the statement cannot be written in a branch of its own"
-
-    if not why and "leave" in item and len(whole) < len(arguments):
-        why = item["leave"]
-
-    test = (
-        ""
-        if why
-        else " .and. ".join(
-            dict.fromkeys(
-                f"is_contiguous({argument['array']})" for argument in whole
-            )
-        )
-    )
-    if "leave" not in item:
-        return _Rewriting(
-            _rewrite_call(node, arguments, lines, names, test),
-            test,
-            why,
-        )
-
     if why:
-        return _Rewriting(_end_stay_before(node, lines), test, why)
+        return _Rewriting(_end_stay_before(node, lines), "", why)
 
-    # A function's reference: the statement once with pointers, once after the
-    # end of the stay.
     first, last = get_item_span(statement)
     if shares_lines(lines[first - 1 : last]):
+        what = (
+            "is tested for contiguity"
+            if whole
+            else "needs a temporary of its own"
+        )
         raise ValueError(
-            "A call that is tested for contiguity shares its lines: "
-            + lines[first - 1].strip()
+            f"A call that {what} shares its lines: " + lines[first - 1].strip()
         )
 
     before, body = _move_label(statement, lines)
     indent = read_indent(body[0])
-    tested = _write_call_block(
-        node, arguments, indent + "  ", names, pointed=True, statement=statement
+    if not whole:
+        block = _write_call_block(node, arguments, indent, names)
+        return _Rewriting(Edit(first, last, [*before, *block]), "", "")
+
+    test = " .and. ".join(
+        dict.fromkeys(
+            f"is_contiguous({argument['array']})" for argument in whole
+        )
     )
-    untested = [
-        *_write_stay_end(indent + "  "),
-        *(indent + "  " + text.lstrip() for text in body),
-    ]
-    return _Rewriting(
-        Edit(
-            first,
-            last,
-            [*before, *_write_branches(test, tested, untested, indent)],
-        ),
-        test,
-        why,
-    )
-
-
-def _write_branches(
-    test: str, tested: Sequence[str], untested: Sequence[str], indent: str
-) -> list[str]:
-    """
-    Write an IF construct that runs the lines ``tested`` where ``test`` holds.
-
-    Otherwise it runs the lines ``untested``.
-    """
-    return [
+    inner = indent + "  "
+    branches = [
         *wrap_statement(f"if ({test}) then", indent),
-        *tested,
+        *_write_call_block(node, arguments, inner, names),
         f"{indent}else\n",
-        *untested,
+        *_write_stay_end(inner),
+        *(inner + text.lstrip() for text in body),
         f"{indent}end if\n",
     ]
+    return _Rewriting(
+        Edit(first, last, [*before, *branches]), test, item["leave"]
+    )
 
 
 def _is_target(scope: Routine, name: str) -> bool:
@@ -657,173 +621,56 @@ def _end_stay_before(node: Base, lines: Sequence[str]) -> Edit:
     return Edit(first, last, [*before, *block, *body])
 
 
-def _rewrite_call(
-    node: Base,
-    arguments: Sequence[Mapping[str, Any]],
-    lines: Sequence[str],
-    names: _Names,
-    test: str,
-) -> Edit:
-    """
-    Rewrite a CALL statement so that it hands temporaries of its own.
-
-    With a ``test`` of contiguity, it hands pointers where the test holds and
-    the temporaries otherwise.
-    Raise ValueError where the call shares lines with another statement.
-    """
-    statement = find_statement_of(node)
-    first, last = get_item_span(statement)
-    if shares_lines(lines[first - 1 : last]):
-        what = (
-            "is tested for contiguity"
-            if test
-            else "needs a temporary of its own"
-        )
-        raise ValueError(
-            f"A call that {what} shares its lines: " + lines[first - 1].strip()
-        )
-
-    before, body = _move_label(statement, lines)
-    indent = read_indent(body[0])
-    if test:
-        block = _write_branches(
-            test,
-            _write_call_block(
-                node, arguments, indent + "  ", names, pointed=True
-            ),
-            _write_call_block(
-                node, arguments, indent + "  ", names, pointed=False
-            ),
-            indent,
-        )
-    else:
-        block = _write_call_block(node, arguments, indent, names, pointed=False)
-
-    return Edit(first, last, [*before, *block])
-
-
-class _Pointers(NamedTuple):
-    """The CONTIGUOUS pointers that stand for the arrays a call hands whole."""
-
-    # Their declarations, such as
-    # `real(kind(phi)), pointer, contiguous :: fort_contig1(:, :, :)`.
-    declarations: list[str]
-
-    # The statements that point them at the arrays, such as
-    # `fort_contig1 => phi`.
-    assignments: list[str]
-
-    # The name of each pointer, by the position of the actual argument that it
-    # replaces.
-    replaced: dict[int, str]
-
-
-def _declare_pointers(
-    arguments: Sequence[Mapping[str, Any]], names: _Names
-) -> _Pointers:
-    """
-    Declare a CONTIGUOUS pointer for each array that the arguments hand whole.
-    """
-    declared: list[str] = []
-    pointed: list[str] = []
-    replaced: dict[int, str] = {}
-    for argument in arguments:
-        if argument["whole"]:
-            name = replaced[argument["position"]] = names.pointers.take_name()
-            declared.append(
-                f"{argument['type']}(kind({argument['array']})), pointer, contiguous :: "
-                f"{name}({', '.join(':' * argument['rank'])})"
-            )
-            pointed.append(f"{name} => {argument['array']}")
-
-    return _Pointers(declared, pointed, replaced)
-
-
 def _write_call_block(
     node: Base,
     arguments: Sequence[Mapping[str, Any]],
     indent: str,
     names: _Names,
-    *,
-    pointed: bool,
-    statement: Base | None = None,
 ) -> list[str]:
     """
-    Write the lines of a BLOCK construct in which a call hands temporaries of
-    its own.
+    Write the lines of a BLOCK construct in which a call hands what stands in
+    for its copies.
 
-    With ``pointed``, it hands pointers for the arrays it hands whole. Both
-    stand in place of the actual arguments that ``arguments`` name. The call
-    is a CALL statement, or the ``statement`` that references a function.
-    The module shows both blocks.
+    That is a CONTIGUOUS pointer for an array it hands whole, and a temporary
+    for a value. ``node`` is a CALL statement or the reference of a function,
+    whose statement is written again. The module shows both blocks.
     """
-    declared, before, replaced = (
-        _declare_pointers(arguments, names)
-        if pointed
-        else _Pointers([], [], {})
-    )
-
-    # What follows the call: the assignments from the temporaries to the arrays,
-    # and then the end of the temporaries.
+    declared: list[str] = []
+    before: list[str] = []
     after: list[str] = []
-    gone: list[str] = []
-
+    replaced: dict[int, str] = {}
     for argument in arguments:
-        if argument["position"] in replaced:
-            continue
+        kind = f"{argument['type']}(kind({argument['array']}))"
+        shape = ", ".join(":" * argument["rank"])
+        if argument["whole"]:
+            name = names.pointers.take_name()
+            declared.append(f"{kind}, pointer, contiguous :: {name}({shape})")
+            before.append(f"{name} => {argument['array']}")
+        else:
+            name = names.temporaries.take_name()
+            declared.append(f"{kind}, allocatable :: {name}({shape})")
+            before.append(f"allocate({name}, source={argument['actual']})")
+            after += [
+                f"if (resident%active) call resident%release({name})",
+                f"deallocate({name})",
+            ]
+        replaced[argument["position"]] = name
 
-        name = replaced[argument["position"]] = names.temporaries.take_name()
-        actual, shape = argument["actual"], ", ".join(":" * argument["rank"])
-        declared.append(
-            f"{argument['type']}(kind({argument['array']})), allocatable :: {name}({shape})"
-        )
-        if argument["pointer"]:
-            # The target the pointer has when the call begins: the callee may
-            # point the pointer elsewhere.
-            declared.append(
-                f"{argument['type']}(kind({argument['array']})), pointer :: {name}_target({shape})"
-            )
-            before.append(f"{name}_target => {actual}")
-            actual = f"{name}_target"
-
-        held = f"resident%held({actual})"
-        if argument["whole"] and argument["copy_in"]:
-            before.append(f"if (resident%active) call resident%observe({held})")
-
-        before.append(
-            f"allocate({name}, {'source' if argument['copy_in'] else 'mold'}={actual})"
-        )
-        if argument["copy_back"]:
-            after.append(
-                f"if (resident%active) call resident%observe(resident%held({name}))"
-            )
-            after += (
-                [f"if (resident%active) call resident%host_takes({held})"]
-                if argument["whole"]
-                else []
-            )
-            after.append(f"{actual} = {name}")
-
-        gone += [
-            f"if (resident%active) call resident%release({name})",
-            f"deallocate({name})",
-        ]
-
-    uses = ["use fort_resident_application, only: resident"] if gone else []
+    uses = ["use fort_resident_application, only: resident"] if after else []
     reference = (
         f"{node.items[0]}({', '.join(_list_actual_arguments(node, replaced))})"
     )
+    statement = find_statement_of(node)
     call = (
         f"call {reference}"
-        if statement is None
+        if node is statement
         else str(statement).replace(str(node), reference)
     )
-    body = [*uses, *declared, *before, call, *after, *gone]
     return [
         f"{indent}block\n",
         *(
             line
-            for text in body
+            for text in [*uses, *declared, *before, call, *after]
             for line in wrap_statement(text, indent + "  ")
         ),
         f"{indent}end block\n",

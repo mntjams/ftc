@@ -6,10 +6,9 @@ Each step doubles an allocatable array through a routine that hands its
 dummy on to a CONTIGUOUS one (gfortran 11 copies it there even though it is
 contiguous: the call finds it contiguous and hands it over through a
 CONTIGUOUS pointer), doubles the columns of a section with a stride the same
-way (a copy is made with any compiler: the call manages a temporary of its
-own instead), and adds a section with a stride that an entry only reads (the
-copy stands where the last one stood, and the domain must not take it for
-that one).
+way (a copy is made with any compiler: the stay on the device ends first), and
+adds a section with a stride that an entry only reads (the copy stands where
+the last one stood, and the domain must not take it for that one).
 """
 
 import shutil
@@ -19,7 +18,6 @@ import pytest
 from compiler.tests.resident_application_support import (
     build_programs,
     check_queue_modes,
-    count_events,
     count_launches,
     run_twins,
 )
@@ -68,12 +66,9 @@ def test_arrays_handed_through_copies_get_native_results(
     device, native = run_twins(binaries, "main", tmp_path)
     assert device.output == native.output
 
-    # The entries ran.
-    # Of the four steps' temporaries, the domain forgets those of the strided
-    # columns and of the section, which entries bound; middle's call takes its
-    # pointer, which needs none.
-    assert count_launches(device.trace) > 0
-    assert count_events(device.trace, "retire") == 2 * 4
+    # In each of the four steps, middle's call takes its pointer.
+    # The stay ends before the strided columns are scaled.
+    assert count_launches(device.trace) == 4
 
 
 @pytest.mark.parametrize("calls", ["narrowed", "ambiguous", "blocks"])

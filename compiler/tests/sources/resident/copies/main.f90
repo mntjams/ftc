@@ -11,11 +11,11 @@ program main
   end do
   b = a
   c = 0
-  !$fort enter
   do steps = 1, 4
+    !$fort enter
     call step(a, b, c)
+    !$fort leave
   end do
-  !$fort leave
   print '(3es24.16)', sum(a), sum(b), sum(c)
   !$fort close
 end program

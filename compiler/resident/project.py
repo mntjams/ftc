@@ -2050,9 +2050,9 @@ def prepare(
       in each call, whose storage the domain lends instead (see
       ``storage.lend_storage``);
     - ``copies``: the calls that would hand a routine that sees to its arrays a
-      copy, each with the test of contiguity it runs and the temporaries it
-      manages otherwise, or the end of the stay on the device before it (see
-      ``compiler.resident.copies``).
+      copy, each with the ``temporaries`` it manages for values, or why the stay
+      on the device ends before it (``leave``) and the test of contiguity by
+      which it lasts (see ``compiler.resident.copies``).
     """
     directory = directory.resolve()
     directory.mkdir(parents=True, exist_ok=False)

@@ -18,21 +18,21 @@ as the routine's business, which holds only where no copy is made.
 ``find_copied_calls`` finds such calls, which ``compiler.resident.copies``
 writes anew in the resident sources (see there): where the arrays turn out
 contiguous when the call runs, a CONTIGUOUS pointer hands each over as it
-stands, and otherwise the call manages a temporary of its own, which the
-domain knows of.
+stands, and otherwise the stay on the device ends before the call.
 
 A section that such a dummy takes is a copy too. The audit sees the array
 used at the call: the statement brings the array back and, where the callee
 may change it and entries run in the call, the stay on the device ends before
-it. Only a section that such a callee reads alone leaves the device with a
+it. A section that such a callee only reads leaves the device with a
 registration of the freed copy, which a later copy at the same address would
-be taken for: its call manages a temporary as well, which it releases. Where
-no temporary can stand in (a function reference, an optional dummy, ...), the
-stay on the device ends before the statement instead.
+be taken for: the stay ends before its call as well.
 
 Any dummy array takes a value that no variable holds through a copy, such as
 ``[first, w(1:n)]`` or ``(w)``, and an **Element field** such as ``points%x``.
-The same holds for these where entries may run in the call.
+Where entries may run in the call, it manages a temporary of its own for such a
+value, which the domain knows of and which it releases. Where no temporary can
+stand in (in a function reference, for a field the callee may change, ...), the
+stay ends before the statement instead.
 """
 
 from __future__ import annotations
@@ -104,8 +104,8 @@ from compiler.scopes.resident_syntax import (
 )
 from compiler.scopes.resident_uses import _takes_sections, find_host_component
 
-# The types of the arrays a call copies into a temporary of its own, or points
-# at, declared as ``type(kind(array))``.
+# The types of the arrays a call points at, and of the values it copies into a
+# temporary of its own, declared as ``type(kind(array))``.
 _COPIED_TYPES = frozenset({"real", "integer", "logical", "complex"})
 
 
@@ -157,26 +157,16 @@ class CopiedArgument(TypedDict):
     type: str
     rank: int
 
-    # Whether the callee may read what it is handed, and may change it: a
-    # temporary takes the actual's values before the call and gives them back
-    # after.
-    copy_in: bool
-    copy_back: bool
-
-    # Whether the actual is a pointer: it may be pointed at, and a temporary
-    # holds on to its target, which the callee may point it away from.
+    # Whether the actual is a pointer, which may be pointed at.
     pointer: bool
 
-    # Whether it is handed whole, not as a section: the audit leaves such an
-    # array to the callee, so the call brings it back from the device and hands
-    # it to the host itself (a section the audit sees as used at the call, which
-    # gets that access there).
+    # Whether it is an array handed whole, not a section or a value.
+    # The audit leaves such an array to the callee.
     whole: bool
 
-    # Whether it joins the test of contiguity when the call runs: an array
-    # handed whole, of a type a pointer is declared with here, that is surely
-    # there.
-    tested: bool
+    # Whether something can stand in for it: a CONTIGUOUS pointer for an array
+    # handed whole, where it is contiguous, or a temporary for a value.
+    replaceable: bool
 
 
 class CopiedCall(TypedDict):
@@ -214,8 +204,9 @@ class CopiedCall(TypedDict):
     # Where the stay ends for each occurrence of this call.
     lines: NotRequired[list[int]]
 
-    # Where no temporary can stand in for a copy: why.
-    # The stay on the device ends before the statement where the copy is made.
+    # Why the stay on the device ends before the statement.
+    # It lasts only where all arguments are ``replaceable`` and the arrays
+    # handed whole turn out contiguous.
     leave: NotRequired[str]
 
 
@@ -237,8 +228,8 @@ class _Actual(NamedTuple):
 
     rank: int
 
-    # Why no temporary can stand in for the copy.
-    # Empty where one can, as far as the argument itself decides.
+    # Why nothing can stand in for the copy.
+    # Empty where something can, as far as the argument itself decides.
     leave: str = ""
 
 
@@ -253,10 +244,7 @@ class _Handed(NamedTuple):
     # GNU Fortran 11 and 12 copy ``points%x`` only in parentheses.
     text: str
 
-    # Whether one of the dummies it may be for may read it, may change it, and
-    # may be absent.
-    copy_in: bool
-    copy_back: bool
+    # Whether the dummy may be absent.
     optional: bool
 
 
@@ -538,7 +526,8 @@ def _find_handed_part(
         and _is_simply_contiguous(analysis, scope, subscripts)
     ):
         return None
-    return _Actual(section, binding, name, rank)
+    leave = f"it hands a section of {name}" if section else ""
+    return _Actual(section, binding, name, rank, leave)
 
 
 def _is_simply_contiguous(
@@ -872,11 +861,7 @@ def _find_handing_calls(
                     )
                     if made is not None:
                         plan[position] = _Handed(
-                            made,
-                            f"({made.name})",
-                            copy_in=True,
-                            copy_back=False,
-                            optional=False,
+                            made, f"({made.name})", optional=False
                         )
                         reached[callee] = None
                         continue
@@ -904,15 +889,13 @@ def _find_handing_calls(
                     plan[position] = _Handed(
                         actual,
                         write_text_of(value),
-                        dummy.intent != "out",
-                        dummy.intent != "in",
                         "optional" in dummy.attributes,
                     )
                     reached[callee] = None
                 handed.update(plan)
 
             if untracked or handed:
-                # A temporary replaces the argument for every possible target.
+                # What stands in replaces the argument for every target.
                 # A different binding can write through the original descriptor.
                 safe = (
                     not operation
@@ -964,11 +947,9 @@ def find_copied_calls(
                 "array": "a",
                 "type": "real",
                 "rank": 1,
-                "copy_in": True,
-                "copy_back": True,
                 "pointer": False,
                 "whole": True,
-                "tested": True,
+                "replaceable": True,
             }
         ]
     """
@@ -1039,7 +1020,7 @@ def find_copied_calls(
             if len(scopes) > 1:
                 record["leave"] = "identical calls occur in different scopes"
                 for argument in record["arguments"]:
-                    argument["tested"] = False
+                    argument["replaceable"] = False
         if "leave" in record or "untracked" in record:
             if record["kind"] in OPERATIONS:
                 routine = find_routine(facts.analysis, caller)
@@ -1072,19 +1053,19 @@ def _build_call_record(
     Build the record of a call that hands copies.
 
     ``handed`` are the actual arguments it hands so, by their place. The record
-    has the temporaries the call manages, or why the stay ends before it.
+    has what can stand in for them, and why the stay ends otherwise.
     """
     statement = find_statement_of(node)
     first, last = get_item_span(statement)
     arguments: list[CopiedArgument] = []
     leave: list[str] = []
 
-    if handed and not safe and kind_of(node) not in OPERATIONS:
-        leave.append("the possible callees may require different copies")
-    if kind_of(node) == "Assignment_Stmt":
-        leave.append("a defined assignment hands them")
-    elif kind_of(node) != "Call_Stmt":
-        leave.append("a function reference hands them")
+    if handed and not safe:
+        leave.append(
+            "a defined operation or assignment hands them"
+            if kind_of(node) in OPERATIONS
+            else "the possible callees may require different copies"
+        )
 
     for position, item in sorted(handed.items()):
         binding, whole = item.actual.binding, not item.actual.section
@@ -1093,12 +1074,15 @@ def _build_call_record(
             or "pointer" in binding.attributes
             and item.optional
         )
-        if item.actual.leave:
-            leave.append(item.actual.leave)
-        elif binding.dtype not in _COPIED_TYPES:
-            leave.append(f"{item.actual.name} is of type {binding.dtype}")
-        elif absent:
-            leave.append(f"{item.actual.name} may be absent")
+        reason = item.actual.leave
+        if not reason and binding.dtype not in _COPIED_TYPES:
+            reason = f"{item.actual.name} is of type {binding.dtype}"
+        if not reason and absent:
+            reason = f"{item.actual.name} may be absent"
+        if not reason and not whole and kind_of(node) != "Call_Stmt":
+            reason = f"a function reference hands {item.actual.name}"
+        if reason:
+            leave.append(reason)
         arguments.append(
             {
                 "position": position,
@@ -1106,16 +1090,18 @@ def _build_call_record(
                 "array": item.actual.name,
                 "type": binding.dtype,
                 "rank": item.actual.rank,
-                "copy_in": item.copy_in,
-                "copy_back": item.copy_back,
                 "pointer": whole and "pointer" in binding.attributes,
                 "whole": whole,
-                "tested": safe
-                and whole
-                and binding.dtype in _COPIED_TYPES
-                and not absent,
+                "replaceable": safe and not reason,
             }
         )
+
+    if not leave:
+        leave = [
+            f"{argument['array']} may not be contiguous"
+            for argument in arguments
+            if argument["whole"]
+        ]
 
     text = write_text_of(statement)
     record: CopiedCall = {
