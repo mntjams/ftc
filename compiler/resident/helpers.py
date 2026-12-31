@@ -108,12 +108,21 @@ from fparser.two import Fortran2003
 from fparser.two.utils import Base, walk
 
 from compiler.frontend.arguments import map_actual_arguments
+from compiler.frontend.control_flow import (
+    Jump,
+    JumpKind,
+    UnknownPart,
+    list_jumps,
+    list_leaving_jumps,
+    read_jump_kind,
+)
 from compiler.frontend.resolver import (
     Declared,
     Resolver,
     list_specification_statements,
 )
 from compiler.frontend.syntax import (
+    NodeOrSequence,
     find_parent_begun_by,
     find_parent_of_kind,
     find_part,
@@ -198,6 +207,7 @@ from compiler.source_analysis.routines import (
     read_line_span,
     read_separate_attributes,
 )
+from compiler.source_analysis.syntax_queries import is_do_construct
 
 from .element_versions import (
     ElementVersionRecord,
@@ -446,8 +456,15 @@ def _copy(
     )
 
 
-def _count_returns(node: Base) -> int:
-    return sum(1 for item in walk(node) if kind_of(item) == "Return_Stmt")
+def _count_returns(node: NodeOrSequence) -> int:
+    """
+    Count the RETURN statements in ``node``, a part of what
+    ``_find_followed`` gives.
+    """
+    jumps = list_jumps(node)
+    if isinstance(jumps, UnknownPart):
+        raise ValueError(f"Control may leave at an unknown place: {jumps}")
+    return sum(jump.kind is JumpKind.RETURN for jump in jumps)
 
 
 def _read_branches(
@@ -533,7 +550,7 @@ def _take_out_return(
             ]
         )
 
-        if kind_of(statement) == "Return_Stmt":
+        if read_jump_kind(statement) is JumpKind.RETURN:
             # Nothing after it runs: it and what follows go.
             return Edit(first_line, read_line_span(statements[-1])[1], [])
 
@@ -553,11 +570,11 @@ def _take_out_return(
                 if (
                     not _count_returns(header)
                     and body
-                    and kind_of(body[-1]) == "Return_Stmt"
-                    and _count_returns_among(body) == 1
+                    and read_jump_kind(body[-1]) is JumpKind.RETURN
+                    and _count_returns(body) == 1
                 ):
                     returning.append((header, body))
-                elif _count_returns_among(body):
+                elif _count_returns(body):
                     return "a RETURN inside a branch is not its last statement"
                 else:
                     staying.append((header, body))
@@ -602,7 +619,8 @@ def _take_out_return(
 
         if (
             kind_of(statement) == "If_Stmt"
-            and kind_of(statement.items[1]) == "Return_Stmt"
+            and read_jump_kind(get_conditional_statement(statement))
+            is JumpKind.RETURN
         ):
             indent = read_indent(lines[first_line - 1])
             rest = lines[last_line:final]
@@ -651,13 +669,14 @@ def _flag_returns(
             output += lines[first - 1 : last]
             continue
 
-        if kind_of(statement) == "Return_Stmt":
+        if read_jump_kind(statement) is JumpKind.RETURN:
             # Nothing after it in this list runs.
             return output + [f"{indent}{flag} = .true.\n"]
 
         if (
             kind_of(statement) == "If_Stmt"
-            and kind_of(statement.items[1]) == "Return_Stmt"
+            and read_jump_kind(get_conditional_statement(statement))
+            is JumpKind.RETURN
         ):
             output.append(
                 f"{indent}if ({statement.items[0]}) {flag} = .true.\n"
@@ -693,23 +712,22 @@ def _flag_returns(
     return output
 
 
-def _count_returns_among(statements: Iterable[Base]) -> int:
-    return sum(_count_returns(item) for item in statements)
-
-
 # What a comparison of a counter with a number adds to the number: the counter
 # at which ``i > 50`` is first true is 51.
 _RELATION = {">=": 0, ".GE.": 0, ">": 1, ".GT.": 1, "==": 0, ".EQ.": 0}
 
 
-def _list_exits(nodes: Iterable[object]) -> list[Base]:
+def _list_loop_jumps(nodes: NodeOrSequence) -> list[Jump]:
     """
-    List the EXIT statements among ``nodes`` and inside them that leave the
-    loop around them (see ``_list_leaves``).
+    List the EXIT and CYCLE statements in ``nodes`` through which control may
+    leave them, for a loop around them or for what follows one.
+
+    They are a part of what ``_find_followed`` gives.
     """
-    return [
-        leave for leave in _list_leaves(nodes) if kind_of(leave) == "Exit_Stmt"
-    ]
+    jumps = list_leaving_jumps(nodes)
+    if isinstance(jumps, UnknownPart):
+        raise ValueError(f"Control may leave at an unknown place: {jumps}")
+    return [jump for jump in jumps if jump.target is not None]
 
 
 def _find_trip_bound(
@@ -793,7 +811,8 @@ def _find_trip_bound(
             condition = None
             if (
                 kind_of(item) == "If_Stmt"
-                and kind_of(item.items[1]) == "Exit_Stmt"
+                and read_jump_kind(get_conditional_statement(item))
+                is JumpKind.EXIT
             ):
                 condition = item.items[0]
             elif kind_of(item) == "If_Construct":
@@ -801,7 +820,7 @@ def _find_trip_bound(
                 if (
                     len(branches) == 1
                     and branches[0][1]
-                    and kind_of(branches[0][1][-1]) == "Exit_Stmt"
+                    and read_jump_kind(branches[0][1][-1]) is JumpKind.EXIT
                 ):
                     condition = branches[0][0].items[0]
 
@@ -915,9 +934,13 @@ def _write_counted_loop(
 
         body = inside
         trips = _find_trip_bound(statements, statement, body)
-        if trips is None or any(
-            kind_of(item) in {"Cycle_Stmt", "Return_Stmt"}
-            for item in walk(statement)
+        if (
+            trips is None
+            or _count_returns(body)
+            or any(
+                jump.kind is not JumpKind.EXIT or jump.target is not opening
+                for jump in _list_loop_jumps(body)
+            )
         ):
             return "a loop without control whose iterations are not counted"
 
@@ -934,30 +957,27 @@ def _write_counted_loop(
         for position, item in enumerate(body):
             first, last = read_line_span(item)
             text = lines[first - 1 : last]
-            leaves = _list_exits([item])
+            leaves = _list_loop_jumps(item)
             if leaves:
-                if kind_of(item) == "Exit_Stmt":
+                if read_jump_kind(item) is JumpKind.EXIT:
                     text = [f"{indent}    {flag} = .false.\n"]
-                elif (
-                    kind_of(item) == "If_Stmt"
-                    and kind_of(item.items[1]) == "Exit_Stmt"
-                ):
+                elif kind_of(item) == "If_Stmt":
                     text = [
                         f"{indent}    if ({item.items[0]}) {flag} = .false.\n"
                     ]
                 elif kind_of(item) == "If_Construct" and all(
-                    not _list_exits(body_part)
+                    not _list_loop_jumps(body_part)
                     or (
-                        kind_of(body_part[-1]) == "Exit_Stmt"
-                        and len(_list_exits(body_part)) == 1
+                        read_jump_kind(body_part[-1]) is JumpKind.EXIT
+                        and len(_list_loop_jumps(body_part)) == 1
                     )
                     for _header, body_part in _read_branches(item)[0]
                 ):
                     text = list(text)
                     for leave in leaves:
-                        line = read_line_span(leave)[0] - first
+                        line = read_line_span(leave.statement)[0] - first
                         text[line] = re.sub(
-                            r"(?i)\bexit\b",
+                            r"(?i)\bexit\b(?:[ \t]+\w+)?",
                             f"{flag} = .false.",
                             text[line],
                             count=1,
@@ -1127,7 +1147,7 @@ def _write_element_assignments(
             continue
 
         if inside_loops and not any(
-            kind_of(above) in _LOOPS for above in walk_ancestors(statement)
+            is_do_construct(above) for above in walk_ancestors(statement)
         ):
             continue
 
@@ -1148,34 +1168,6 @@ def _write_element_assignments(
             ],
         )
     return None
-
-
-_LEAVES = {"Exit_Stmt", "Cycle_Stmt"}
-_LOOPS = frozenset({LOOP, "Block_Label_Do_Construct"})
-
-
-def _list_leaves(nodes: Iterable[object]) -> list[Base]:
-    """
-    List the EXIT and CYCLE statements among ``nodes`` and inside them that
-    belong to the loop around them.
-
-    Those inside a loop among ``nodes`` belong to that loop, and are not
-    listed.
-    """
-    found: list[Base] = []
-    for node in nodes:
-        if not isinstance(node, Base) or kind_of(node) in _LOOPS:
-            continue
-
-        if kind_of(node) in _LEAVES:
-            found.append(node)
-        else:
-            found += _list_leaves(
-                getattr(node, "content", None)
-                or getattr(node, "items", None)
-                or ()
-            )
-    return found
 
 
 def _is_read_outside(routine: Base, loop: Base, variable: str) -> bool:
@@ -1266,19 +1258,20 @@ def _write_left_loop(
         if edit is not None:
             return edit
 
-        leaves = _list_leaves(inside)
+        leaves = _list_loop_jumps(inside)
         variable = Loop(statement).variable
 
-        # A leave that names its construct may leave another loop than this one.
+        # One that names a construct may stand in an inner loop, or leave
+        # another loop than this one.
         if (
             not leaves
             or variable is None
             or kind_of(closing) != "End_Do_Stmt"
-            or any(leave.items[1] is not None for leave in leaves)
+            or any(leave.names_construct() for leave in leaves)
         ):
             continue
 
-        exits = any(kind_of(leave) == "Exit_Stmt" for leave in leaves)
+        exits = any(leave.kind is JumpKind.EXIT for leave in leaves)
         if exits and _is_read_outside(routine, statement, variable):
             continue
 
@@ -1318,7 +1311,7 @@ def _write_left_loop(
                     if kind == "Comment"
                     else read_line_span(item)
                 )
-                own = _list_leaves([item])
+                own = _list_loop_jumps(item)
                 if start <= done:
                     if own:
                         return None
@@ -1337,11 +1330,12 @@ def _write_left_loop(
                 ):
                     return None
 
-                if kind in _LEAVES:
+                jump = read_jump_kind(item)
+                if jump is not None:
                     # Nothing after it runs in this iteration.
                     return output + (
                         [f"{margin}{go} = .false.\n"]
-                        if kind == "Exit_Stmt"
+                        if jump is JumpKind.EXIT
                         else []
                     )
 
@@ -1353,8 +1347,8 @@ def _write_left_loop(
                     kind_of(other) != "Comment"
                     for other in items[position + 1 :]
                 )
-                if kind == "If_Stmt" and kind_of(item.items[1]) in _LEAVES:
-                    if kind_of(item.items[1]) == "Exit_Stmt":
+                if kind == "If_Stmt":
+                    if own[0].kind is JumpKind.EXIT:
                         return output + [
                             f"{margin}if ({item.items[0]}) then\n",
                             f"{margin}  {go} = .false.\n",
@@ -1373,20 +1367,21 @@ def _write_left_loop(
                     )
 
                 if kind != "If_Construct" or any(
-                    _list_leaves(part)
+                    _list_loop_jumps(part)
                     and (
-                        kind_of(part[-1]) not in _LEAVES
-                        or len(_list_leaves(part)) != 1
+                        read_jump_kind(part[-1])
+                        not in {JumpKind.EXIT, JumpKind.CYCLE}
+                        or len(_list_loop_jumps(part)) != 1
                     )
                     for _header, part in _read_branches(item)[0]
                 ):
                     return None
 
                 for leave in own:
-                    line = read_line_span(leave)[0] - start
+                    line = read_line_span(leave.statement)[0] - start
                     word, cleared = (
                         ("exit", f"{on} = .false.; {go} = .false.")
-                        if kind_of(leave) == "Exit_Stmt"
+                        if leave.kind is JumpKind.EXIT
                         else ("cycle", f"{on} = .false.")
                     )
                     text[line] = re.sub(
@@ -2547,12 +2542,23 @@ def _write_association(step: _Step) -> Edit | None:
     )
 
 
+def _find_followed(step: _Step) -> Base | None:
+    """
+    Find the execution part of a routine, None where the ways that control
+    takes through it are not known, so that no jump in it can be written anew.
+    """
+    execution = step.execution
+    if execution is None or isinstance(list_jumps(execution), UnknownPart):
+        return None
+    return execution
+
+
 def _try_left_rule(step: _Step) -> _Rewrite | None:
     """
     Try to write a counted loop that EXIT or CYCLE leave as one that runs to
     its end, and declare its flags.
     """
-    execution = step.execution
+    execution = _find_followed(step)
     left = (
         _write_left_loop(
             step.scope.node,
@@ -2588,7 +2594,7 @@ def _try_returns_rule(step: _Step) -> _Rewrite | None:
     Try to take one RETURN out of the routine, or all of them with a flag that
     says one was reached.
     """
-    execution = step.execution
+    execution = _find_followed(step)
     if execution is None or not _count_returns(execution):
         return None
 
@@ -2626,7 +2632,7 @@ def _try_capped_rule(step: _Step) -> _Rewrite | None:
     Try to write a loop without control that counts to a cap as a counted
     loop, and declare its flag and its counter.
     """
-    execution = step.execution
+    execution = _find_followed(step)
     found = (
         _write_counted_loop(
             list(execution.content),

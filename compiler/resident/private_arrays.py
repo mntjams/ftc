@@ -91,6 +91,13 @@ from typing import NamedTuple, NotRequired, TypedDict
 
 from fparser.two.utils import Base, walk
 
+from compiler.frontend.control_flow import (
+    JumpKind,
+    UnknownPart,
+    list_jumps,
+    list_leaving_jumps,
+    read_jump_kind,
+)
 from compiler.frontend.syntax import (
     find_parent_begun_by,
     find_part,
@@ -179,8 +186,8 @@ _TYPES = re.compile(r"(?i)(real|integer|logical|double\s*precision)\b")
 _NAME = re.compile(r"(?i)(?<![\w.%])[a-z]\w*")
 
 # The statements a loop body may hold for its statements to get the loops each
-# for itself.
-_PLAIN = NEST_STATEMENTS | {"Cycle_Stmt", "Exit_Stmt", "Continue_Stmt"}
+# for itself, besides an EXIT or a CYCLE.
+_PLAIN = NEST_STATEMENTS | {"Continue_Stmt"}
 
 
 class PrivateArrayRecord(TypedDict):
@@ -739,11 +746,10 @@ class _Private:
             if reason := self._within[id(loop)]:
                 return reason
 
-            if any(
-                kind_of(item) in {"Exit_Stmt", "Cycle_Stmt"}
-                and item.items[1] is not None
-                for item in walk(loop)
-            ):
+            jumps = list_jumps(loop)
+            if isinstance(jumps, UnknownPart):
+                return f"a statement may leave a loop: {jumps}"
+            if any(jump.names_construct() for jump in jumps):
                 return "a statement leaves a named loop"
         return None
 
@@ -1430,20 +1436,16 @@ class _Uses:
         # of the whole array.
         self.references: dict[str, list[list[str] | None]] = {}
 
-        # Whether an EXIT or CYCLE may leave the statement: one that stands in
-        # no loop of the statement, or one that names a loop.
-        self.leaves = False
+        # Whether control may leave the statement for another one than the next.
+        self.leaves = bool(list_leaving_jumps(statement))
         self.names = names
-        self._visit(statement, frozenset(), False)
+        self._visit(statement, frozenset())
 
-    def _visit(
-        self, node: object, bound: frozenset[str], counted: bool
-    ) -> None:
+    def _visit(self, node: object, bound: frozenset[str]) -> None:
         """
         Note what ``node`` and the nodes below it name.
 
-        ``bound`` are the variables of the statement's loops around the node,
-        and ``counted`` says whether there is such a loop.
+        ``bound`` are the variables of the statement's loops around the node.
         """
         kind = kind_of(node)
         if node is None or isinstance(node, str):
@@ -1451,7 +1453,7 @@ class _Uses:
 
         if isinstance(node, (list, tuple)):
             for item in node:
-                self._visit(item, bound, counted)
+                self._visit(item, bound)
             return
 
         # An object of fparser's tree that is no node names nothing.
@@ -1462,6 +1464,7 @@ class _Uses:
             getattr(node, "item", None) is not None
             and kind not in _PLAIN
             and kind != "Comment"
+            and read_jump_kind(node) not in {JumpKind.EXIT, JumpKind.CYCLE}
         ):
             raise Unchanged("a statement of another kind")
 
@@ -1474,12 +1477,13 @@ class _Uses:
                 raise Unchanged("a loop that does not count")
 
             for item in loop.limits:
-                self._visit(item, bound, counted)
+                self._visit(item, bound)
             self.counted.add(loop.variable)
             for item in loop.list_body():
-                self._visit(item, bound | {loop.variable}, True)
-        elif kind in {"Exit_Stmt", "Cycle_Stmt"}:
-            self.leaves |= not counted or node.items[1] is not None
+                self._visit(item, bound | {loop.variable})
+        elif read_jump_kind(node) is not None:
+            # The name after EXIT or CYCLE is no variable.
+            return
         elif kind == "Assignment_Stmt":
             target = node.items[0]
             if kind_of(target) == "Name":
@@ -1494,13 +1498,13 @@ class _Uses:
                 str(target.items[0])
             ):
                 self.written.add(str(target.items[0]).lower())
-                self._visit(target, bound, counted)
+                self._visit(target, bound)
             else:
                 raise Unchanged(
                     "an assignment to more than a variable or an element"
                 )
 
-            self._visit(node.items[2], bound, counted)
+            self._visit(node.items[2], bound)
         elif kind == "Name":
             name = str(node).lower()
             if self.names.read_rank(name):
@@ -1515,7 +1519,7 @@ class _Uses:
             self.references.setdefault(name, []).append(
                 [normalize(item) for item in list_subscripts(node)]
             )
-            self._visit(node.items[1], bound, counted)
+            self._visit(node.items[1], bound)
         elif (
             kind == "Intrinsic_Function_Reference"
             and str(node.items[0]).lower() in _INQUIRIES
@@ -1527,7 +1531,6 @@ class _Uses:
                 if arguments and kind_of(arguments[0]) == "Name"
                 else arguments,
                 bound,
-                counted,
             )
         elif kind in {
             "Data_Ref",
@@ -1543,7 +1546,6 @@ class _Uses:
                 if children is not None
                 else getattr(node, "content", ()),
                 bound,
-                counted,
             )
 
 

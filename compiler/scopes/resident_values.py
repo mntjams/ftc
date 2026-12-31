@@ -249,11 +249,6 @@ _VARYING = frozenset(
     }
 )
 
-# The statements that may be ones only the host can run.
-_HOST_ONLY = frozenset(
-    {"Call_Stmt", "Stop_Stmt", "Error_Stop_Stmt", "Write_Stmt", "Print_Stmt"}
-)
-
 # How many branches of nests are tried one by one for being what keeps the nests
 # from the device.
 BRANCH_TRIALS = 8
@@ -421,9 +416,7 @@ class DecidedBranches:
         headers: list[Base] = []
         for node in self.nodes:
             for statement in walk(node):
-                if kind_of(statement) in _HOST_ONLY and is_host_only(
-                    self.analysis, self.routine, statement
-                ):
+                if is_host_only(self.analysis, self.routine, statement):
                     header = self.find_header_around(statement, node)
                     if header is None:
                         return None

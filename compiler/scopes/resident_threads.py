@@ -23,6 +23,7 @@ from fparser.two.Fortran2003 import Data_Ref, Proc_Component_Ref
 from fparser.two.utils import Base, walk
 
 from compiler.frontend.component_bindings import find_component_declaration
+from compiler.frontend.control_flow import list_leaving_jumps
 from compiler.frontend.source_effects import Routine, SourceEffects
 from compiler.frontend.syntax import (
     find_do_counter,
@@ -54,7 +55,6 @@ from compiler.source_analysis.syntax_queries import (
     DERIVED_TYPE,
     DO_CONSTRUCT,
     INQUIRIES,
-    LEAVING,
     list_subscripts_of,
 )
 
@@ -281,7 +281,7 @@ def find_used_arrays(
         elif kind == DO_CONSTRUCT and find_do_counter(node) is not None:
             used |= find_used_arrays(analysis, routine, list_children(node))
 
-        if any(kind_of(item) in LEAVING for item in walk(node)):
+        if list_leaving_jumps(node):
             break
     return used
 

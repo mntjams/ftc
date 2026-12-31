@@ -62,6 +62,7 @@ from typing import NamedTuple, TypedDict
 from fparser.two import Fortran2003
 from fparser.two.utils import Base, NoMatchError, walk
 
+from compiler.frontend.control_flow import UnknownPart, list_jumps
 from compiler.frontend.resolver import UNKNOWN, Declared, Resolver
 from compiler.frontend.syntax import (
     ASSOCIATION_HEADERS,
@@ -307,6 +308,18 @@ class _Callee:
         if set(self.dummies) - set(self.declared):
             self.reason = "it does not declare all its arguments"
 
+        jumps = list_jumps(self.execution)
+        if isinstance(jumps, UnknownPart):
+            self.reason = f"control may leave it at an unknown place: {jumps}"
+        else:
+            for jump in jumps:
+                # An EXIT or a CYCLE without a name goes on in a loop of the
+                # callee's own, wherever its statements stand.
+                if jump.target is None or jump.names_construct():
+                    self.reason = f"it has a {jump.kind.value} statement" + (
+                        " that names a loop" if jump.target is not None else ""
+                    )
+
         assigned: set[str] = set()
         passed: set[str] = set()
         constructs: dict[int, str] = {}
@@ -342,25 +355,6 @@ class _Callee:
                     str(value).lower()
                     for argument in list_actual_arguments(item)
                     if kind_of(value := get_actual_value(argument)) == "Name"
-                )
-
-            if kind in {"Return_Stmt", "Stop_Stmt"}:
-                self.reason = (
-                    "it has a "
-                    + kind.removesuffix("_Stmt").upper()
-                    + " statement"
-                )
-
-            if (
-                kind in {"Cycle_Stmt", "Exit_Stmt"}
-                and item.items[1] is not None
-            ):
-                # One without a name goes on in a loop of the callee's own,
-                # wherever its statements stand.
-                self.reason = (
-                    "it has a "
-                    + kind.removesuffix("_Stmt").upper()
-                    + " statement that names a loop"
                 )
 
             if getattr(getattr(item, "item", None), "label", None) is not None:

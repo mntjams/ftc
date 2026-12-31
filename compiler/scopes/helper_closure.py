@@ -22,6 +22,7 @@ from compiler.frontend.arguments import (
     match_actuals_to_dummies,
 )
 from compiler.frontend.component_bindings import find_source_scope
+from compiler.frontend.control_flow import JumpKind, read_jump_kind
 from compiler.frontend.source_effects import (
     Binding,
     Routine,
@@ -100,7 +101,7 @@ def is_named_call(node: object) -> TypeGuard[Base]:
 
 
 # Statements a PURE routine may not hold, or that act on storage beyond the
-# routine's own.
+# routine's own, besides those that end the program.
 _IMPURE = frozenset(
     {
         "Write_Stmt",
@@ -114,8 +115,6 @@ _IMPURE = frozenset(
         "Endfile_Stmt",
         "Flush_Stmt",
         "Wait_Stmt",
-        "Stop_Stmt",
-        "Error_Stop_Stmt",
         "Pointer_Assignment_Stmt",
         "Allocate_Stmt",
         "Deallocate_Stmt",
@@ -136,7 +135,10 @@ def is_host_only(
     one that calls itself.
     """
     kind = kind_of(statement)
-    if kind in {"Stop_Stmt", "Error_Stop_Stmt", "Write_Stmt", "Print_Stmt"}:
+    if (
+        kind in {"Write_Stmt", "Print_Stmt"}
+        or read_jump_kind(statement) is JumpKind.STOP
+    ):
         return True
 
     if kind != "Call_Stmt" or kind_of(statement.items[0]) not in {
@@ -210,7 +212,10 @@ def is_pure(
         ):
             return False
 
-    if any(kind_of(node) in _IMPURE for node in walk(helper.execution)):
+    if any(
+        kind_of(node) in _IMPURE or read_jump_kind(node) is JumpKind.STOP
+        for node in walk(helper.execution)
+    ):
         return False
 
     if not all(

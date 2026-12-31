@@ -12,7 +12,12 @@ from compiler.tests.resident_application_support import (
     run_twins,
 )
 from compiler.tests.source_paths import RESIDENT
-from compiler.tests.test_resident_helpers import COUNTED, VECTORS, WALLS_SOURCE
+from compiler.tests.test_resident_helpers import (
+    COUNTED,
+    OUTER_EXITS,
+    VECTORS,
+    WALLS_SOURCE,
+)
 
 pytestmark = pytest.mark.cuda
 
@@ -57,6 +62,18 @@ def test_wall_law_runs_on_device_with_host_results(
     assert device.output == native.output
 
     assert count_launches(device.trace) == 3
+
+
+def test_jumps_to_outer_loops_give_host_results(tmp_path, resident_builder):
+    device, native = build_and_run(
+        tmp_path,
+        resident_builder,
+        OUTER_EXITS / "work.f90",
+        OUTER_EXITS / "main.f90",
+        "work::step*",
+    )
+    assert native.output == " 0 0 100 300\n 0 0 100 300\n 100 103 207 312\n"
+    assert device.output == native.output
 
 
 # Functions that a loop references with keywords, which fparser reads as

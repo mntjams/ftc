@@ -50,6 +50,7 @@ from compiler.frontend.component_bindings import (
     list_type_hierarchy,
     may_call_component_assignment,
 )
+from compiler.frontend.control_flow import JumpKind, read_jump_kind
 from compiler.frontend.resolver import Declared, Origins, Unknown
 from compiler.frontend.source_effects import (
     Binding,
@@ -136,7 +137,6 @@ from compiler.source_analysis.syntax_queries import (
     EXISTS,
     GENERATED,
     HOST_IMPORTS,
-    LEAVING,
     OPAQUE,
     REENTRANT,
     SPECIFICATION_EXPRESSIONS,
@@ -216,15 +216,14 @@ def build_statement_form(
     of one construct, and ``statements`` for several whole statements. A
     one-line IF comes with its ``condition``, the names in it and its
     ``action``, so that the access can go inside the condition. ``leaves`` says
-    that control can leave from inside (RETURN, EXIT ...), past whatever
-    follows. With conditional access disabled the whole IF must follow
-    the access.
+    that they are a single RETURN, EXIT or CYCLE. With conditional access
+    disabled the whole IF must follow the access.
 
     For ``if (n > 0) return``:
 
         {
             "kind": "If_Stmt",
-            "leaves": True,
+            "leaves": False,
             "condition": "n > 0",
             "action": "RETURN",
             "condition_names": ["n"],
@@ -235,11 +234,10 @@ def build_statement_form(
         if any(kind_of(node) in CONSTRUCT_HEADERS for node in nodes)
         else "statements"
     )
+    jump = read_jump_kind(nodes[0]) if len(nodes) == 1 else None
     form: StatementForm = {
         "kind": kind_of(nodes[0]) if len(nodes) == 1 else several,
-        "leaves": any(
-            kind_of(item) in LEAVING for node in nodes for item in walk(node)
-        ),
+        "leaves": jump not in {None, JumpKind.STOP},
     }
     if conditional_access and form["kind"] == "If_Stmt":
         condition, action = nodes[0].items[0], nodes[0].items[1]

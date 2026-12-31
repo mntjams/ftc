@@ -58,6 +58,7 @@ from compiler.frontend.changed_references import (
     list_changed_references,
     list_reassociated_objects,
 )
+from compiler.frontend.control_flow import JumpKind, read_jump_kind
 from compiler.frontend.openmp import (
     LOOP_CONSTRUCTS,
     NAME,
@@ -869,8 +870,8 @@ class FunctionSummaries:
                 return True
 
             if routine in self._accessing_external_state or any(
-                kind_of(statement)
-                in INPUT_OUTPUT_STATEMENTS | {"Stop_Stmt", "Error_Stop_Stmt"}
+                kind_of(statement) in INPUT_OUTPUT_STATEMENTS
+                or read_jump_kind(statement) is JumpKind.STOP
                 or may_access_exposed_storage(statement, scopes)
                 for statement in list_own_statements(scopes.routine)
             ):

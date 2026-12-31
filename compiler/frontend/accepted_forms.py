@@ -263,7 +263,7 @@ def _read_refusals(tree: Base) -> Refusals:
             source.extend(
                 Refusal(form, _read_first_line(item))
                 for item in walk(node)
-                if (form := _name_refused_form(item, kind_of(item)))
+                if (form := name_refused_form(item, kind_of(item)))
                 in {_INCLUDE, _SEPARATE}
             )
             continue
@@ -275,7 +275,7 @@ def _read_refusals(tree: Base) -> Refusals:
             if function is not None:
                 add(function, routine)
 
-        form = _name_refused_form(node, kind)
+        form = name_refused_form(node, kind)
         if form is None and kind == "Equivalence_Stmt" and routine is None:
             form = "EQUIVALENCE outside a routine"
         if form is None:
@@ -312,7 +312,7 @@ def _list_modules_beside_program(tree: Base) -> Iterator[Refusal]:
             )
 
 
-def _name_refused_form(node: Base, kind: str) -> str | None:
+def name_refused_form(node: Base, kind: str) -> str | None:
     """Name the form that a node is, or None where it is accepted."""
     if kind in REFUSED:
         return REFUSED[kind]

@@ -32,9 +32,7 @@ from compiler.frontend.syntax import (
     get_allocation_object,
     get_argument_list,
     get_assignment_target,
-    get_construct_name,
     get_designator,
-    get_left_construct_name,
     get_parent,
     get_reference_name,
     kind_of,
@@ -105,13 +103,6 @@ EXISTS = {
 
 # The attributes of an array that may not be there when it is named.
 ABSENT = frozenset(EXISTS)
-
-# The statements through which control goes on outside the statements around
-# them.
-JUMPING = frozenset({"Return_Stmt", "Exit_Stmt", "Cycle_Stmt"})
-
-# The statements through which control leaves the statements around them.
-LEAVING = JUMPING | {"Stop_Stmt", "Error_Stop_Stmt"}
 
 # What names the routine of a function reference: fparser reads one without
 # arguments as a constructor of a type.
@@ -229,28 +220,6 @@ ID_LENGTH = 16
 def is_do_construct(node: Base) -> bool:
     """Tell whether a node is a DO loop, labelled or not."""
     return kind_of(node).endswith("_Do_Construct")
-
-
-def leaves_inner_construct(node: Base, boundary: Base) -> bool:
-    """
-    Does an EXIT or CYCLE leave a construct inside ``boundary``?
-
-    It leaves the construct it names or, unnamed, the DO loop around it.
-    """
-    name = get_left_construct_name(node)
-    for construct in walk_ancestors(node):
-        if construct is boundary:
-            return False
-        if name is None:
-            if is_do_construct(construct):
-                return True
-            continue
-
-        parts = list_children(construct)
-        given = get_construct_name(parts[0]) if parts else None
-        if given is not None and given.lower() == name:
-            return True
-    return False
 
 
 def write_text_of(node: Base | str) -> str:

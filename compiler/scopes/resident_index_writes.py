@@ -20,12 +20,12 @@ from fparser.two.Fortran2003 import (
     Intrinsic_Name,
     Name,
     Part_Ref,
-    Return_Stmt,
 )
 from fparser.two.utils import Base, walk
 
 from compiler.frontend.call_bindings import resolve_original_call
 from compiler.frontend.component_bindings import find_source_scope
+from compiler.frontend.control_flow import list_leaving_jumps
 from compiler.frontend.source_effects import Binding, Routine, SourceEffects
 from compiler.frontend.syntax import (
     collect_other_names,
@@ -1939,9 +1939,6 @@ _UNSUPPORTED_CONSTRUCTS = frozenset(
     }
 )
 
-# Loop-leaving statements inside a helper loop.
-_LOOP_EXITS = frozenset({"Exit_Stmt", "Cycle_Stmt"})
-
 # Default integer kind: emitted simply as ``integer``.
 _DEFAULT_INTEGER_KIND = 4
 
@@ -2163,16 +2160,12 @@ def _has_unsupported_enclosure(node: Base, top: Base) -> bool:
         if kind in _UNSUPPORTED_CONSTRUCTS:
             return True
 
-        if kind == DO_CONSTRUCT:
-            variable = find_do_variable(above)
-            if variable is None:
-                return True
-            if any(
-                kind_of(item) in _LOOP_EXITS
-                for item in walk(above)
-                if _is_inside(item, above)
-            ):
-                return True
+        # An iteration may leave out what a jump goes past.
+        if kind == DO_CONSTRUCT and (
+            find_do_variable(above) is None
+            or list_leaving_jumps(list_loop_body(above))
+        ):
+            return True
     return False
 
 
@@ -2775,9 +2768,7 @@ def _collect_helper_reads(nest: _Nest) -> None:
         prefix: _CheckPath,
     ) -> None:
         selectors = find_component_selectors(body, include_first=False)
-        has_return = frame.parent is not None and bool(
-            list(walk(body, Return_Stmt))
-        )
+        has_return = frame.parent is not None and bool(list_leaving_jumps(body))
 
         if frame.parent is not None:
             _record_helper_writes(frame, nest)
