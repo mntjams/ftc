@@ -34,7 +34,8 @@ from compiler.frontend.syntax import (
 )
 from compiler.scopes.numerical import NUMERIC_TYPES
 from compiler.scopes.resident_facts import ExportFacts
-from compiler.scopes.resident_syntax import (
+from compiler.scopes.resident_tree_edits import TreeEdits, replace_part
+from compiler.source_analysis.syntax_queries import (
     GENERATED,
     PLAIN,
     SUBSCRIPTS,
@@ -45,7 +46,6 @@ from compiler.scopes.resident_syntax import (
     normalize_text_of,
     write_text_of,
 )
-from compiler.scopes.resident_tree_edits import TreeEdits, replace_part
 
 # The name that stands for a part of an array while nests are exported, before
 # its number.

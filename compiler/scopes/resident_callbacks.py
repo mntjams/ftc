@@ -22,8 +22,8 @@ from compiler.scopes.resident_handed_routines import (
     read_routine_address,
     read_routine_argument,
 )
-from compiler.scopes.resident_syntax import REENTRANT
 from compiler.source_analysis.reach import compute_closure
+from compiler.source_analysis.syntax_queries import REENTRANT
 
 
 def _read_callbacks(

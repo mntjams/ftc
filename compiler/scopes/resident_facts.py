@@ -36,7 +36,10 @@ from compiler.resident.callees import (
     DummyRoutine,
 )
 from compiler.resident.names import list_specific_names
-from compiler.scopes.resident_syntax import DERIVED_TYPE, read_resource_owner
+from compiler.source_analysis.syntax_queries import (
+    DERIVED_TYPE,
+    read_resource_owner,
+)
 
 if TYPE_CHECKING:
     from compiler.frontend.source_effects import Binding, Routine

@@ -41,7 +41,7 @@ An unresolved call prevents the purity proof.
 
 ### Can a Nest invalidate its Index check?
 
-`scopes.resident_syntax.list_assigned_names` yields lowercase names with repeats.
+`source_analysis.syntax_queries.list_assigned_names` yields lowercase names with repeats.
 `collect_assigned_names` keeps each name once and skips loops without a variable.
 Callers choose which targets, `DO` variables and `CALL` arguments count.
 `collect_assigned_scalars` keeps the uncounted-loop marker and can include all argument names.

@@ -66,9 +66,9 @@ from compiler.scopes.numerical import (
     UNCERTAIN,
     find_known_access,
 )
-from compiler.scopes.resident_syntax import is_whole_axis
 from compiler.scopes.section_operations import expand_full_sections
 from compiler.source_analysis.line_maps import map_printed_lines
+from compiler.source_analysis.syntax_queries import is_whole_axis
 
 # How the flags are named that stand for stored LOGICAL words in calls.
 # A number follows, such as ``fort_region_flag_0``.

@@ -102,10 +102,6 @@ from compiler.resident.routines import (
     normalize,
     read_line_span,
 )
-from compiler.scopes.resident_syntax import (
-    MANY_ASSIGNING,
-    is_whole_axis,
-)
 from compiler.source_analysis.editing import (
     CHARACTER_LITERAL,
     INDENT,
@@ -116,6 +112,10 @@ from compiler.source_analysis.editing import (
     rename_in_lines,
     shares_lines,
     wrap_statement,
+)
+from compiler.source_analysis.syntax_queries import (
+    MANY_ASSIGNING,
+    is_whole_axis,
 )
 
 from .associations import Scopes

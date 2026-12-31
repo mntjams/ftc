@@ -88,20 +88,6 @@ from compiler.scopes.resident_records import (
     make_rejection,
     mark_as_alternative,
 )
-from compiler.scopes.resident_syntax import (
-    CONSTRUCT_HEADERS,
-    DERIVED_TYPE,
-    DO_CONSTRUCT,
-    EXISTS,
-    GENERATED,
-    OPAQUE,
-    REENTRANT,
-    is_do_construct,
-    make_module_alias,
-    make_short_id,
-    read_do_statement,
-    write_text_of,
-)
 from compiler.scopes.resident_threads import (
     find_used_arrays,
     get_thread_arrays,
@@ -147,6 +133,20 @@ from compiler.source_analysis.segments import (
     list_loop_body,
     read_directive,
     read_statement_span,
+)
+from compiler.source_analysis.syntax_queries import (
+    CONSTRUCT_HEADERS,
+    DERIVED_TYPE,
+    DO_CONSTRUCT,
+    EXISTS,
+    GENERATED,
+    OPAQUE,
+    REENTRANT,
+    is_do_construct,
+    make_module_alias,
+    make_short_id,
+    read_do_statement,
+    write_text_of,
 )
 
 if TYPE_CHECKING:

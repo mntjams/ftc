@@ -40,7 +40,7 @@ from compiler.frontend.syntax import (
 )
 from compiler.ir import CompilationError
 from compiler.scopes.numerical import DEFAULT_INTEGER, LASTING
-from compiler.scopes.resident_syntax import FUNCTION_NAMES
+from compiler.source_analysis.syntax_queries import FUNCTION_NAMES
 
 # The nodes that may call a Routine of the sources.
 # A structure constructor may be a reference with keyword arguments (see

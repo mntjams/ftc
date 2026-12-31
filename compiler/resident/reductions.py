@@ -188,13 +188,6 @@ from compiler.resident.routines import (
 )
 from compiler.resident.switches import write_switch, write_switch_test
 from compiler.scopes.numerical import ARRAY_INQUIRIES
-from compiler.scopes.resident_syntax import (
-    DO_CONSTRUCT,
-    DO_STATEMENT,
-    collect_assigned_names,
-    collect_inquired_arguments,
-    find_target_base,
-)
 from compiler.source_analysis.editing import (
     INDENT,
     OPENMP_ONLY_LINE,
@@ -221,6 +214,13 @@ from compiler.source_analysis.segments import (
     parse_license,
     read_private_names,
     write_private_marker,
+)
+from compiler.source_analysis.syntax_queries import (
+    DO_CONSTRUCT,
+    DO_STATEMENT,
+    collect_assigned_names,
+    collect_inquired_arguments,
+    find_target_base,
 )
 
 from .storage import write_allocation_lines

@@ -35,7 +35,9 @@ from compiler.scopes.resident_calls import (
     list_callees,
 )
 from compiler.scopes.resident_facts import ExportFacts
-from compiler.scopes.resident_syntax import (
+from compiler.scopes.resident_tree_edits import TreeEdits
+from compiler.scopes.resident_uses import ArrayUses
+from compiler.source_analysis.syntax_queries import (
     ABSENT,
     CONDITIONAL,
     GENERATED,
@@ -46,8 +48,6 @@ from compiler.scopes.resident_syntax import (
     normalize_text_of,
     write_text_of,
 )
-from compiler.scopes.resident_tree_edits import TreeEdits
-from compiler.scopes.resident_uses import ArrayUses
 
 # The name of a scalar that stands for an element while nests are exported,
 # before its number.

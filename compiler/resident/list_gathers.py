@@ -189,7 +189,6 @@ from compiler.resident.versions import (
     find_reason_against_version,
     write_version,
 )
-from compiler.scopes.resident_syntax import DO_STATEMENT, collect_assigned_names
 from compiler.source_analysis.editing import (
     Code,
     Edit,
@@ -204,6 +203,10 @@ from compiler.source_analysis.editing import (
 )
 from compiler.source_analysis.line_maps import GivenLines
 from compiler.source_analysis.reach import walk_closure
+from compiler.source_analysis.syntax_queries import (
+    DO_STATEMENT,
+    collect_assigned_names,
+)
 
 
 class GatheredTable(TypedDict):

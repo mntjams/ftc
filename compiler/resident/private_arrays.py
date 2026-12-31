@@ -118,7 +118,6 @@ from compiler.resident.routines import (
     read_header_margin,
     read_line_span,
 )
-from compiler.scopes.resident_syntax import MANY_ASSIGNING, is_whole_axis
 from compiler.source_analysis.editing import (
     INDENT,
     Code,
@@ -138,6 +137,10 @@ from compiler.source_analysis.segments import (
     PRIVATE_MARKER,
     read_private_names,
     write_private_marker,
+)
+from compiler.source_analysis.syntax_queries import (
+    MANY_ASSIGNING,
+    is_whole_axis,
 )
 
 from .array_statements import guard_loops, write_nest

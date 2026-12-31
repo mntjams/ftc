@@ -31,7 +31,7 @@ from compiler.frontend.syntax import (
     unwrap_parentheses,
     walk_ancestors,
 )
-from compiler.scopes.resident_syntax import list_subscripts_of
+from compiler.source_analysis.syntax_queries import list_subscripts_of
 
 
 class StandIn(NamedTuple):

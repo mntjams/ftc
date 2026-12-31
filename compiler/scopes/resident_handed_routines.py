@@ -62,12 +62,12 @@ from compiler.scopes.resident_calls import (
     list_sites_at,
 )
 from compiler.scopes.resident_facts import CallSite, ExportFacts
-from compiler.scopes.resident_syntax import DO_CONSTRUCT, REENTRANT
 from compiler.source_analysis.editing import (
     OPENMP_ONLY_LINE,
     read_code,
     uncomment_openmp_line,
 )
+from compiler.source_analysis.syntax_queries import DO_CONSTRUCT, REENTRANT
 
 _C_FUNLOC = Callee(INTRINSIC + "c_funloc")
 

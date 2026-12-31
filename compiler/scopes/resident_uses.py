@@ -100,12 +100,6 @@ from compiler.resident.routines import (
     list_type_declarations,
     read_entity_name,
 )
-from compiler.scopes.associate_names import (
-    StandIn,
-    find_leading_name,
-    find_stand_in,
-    means_same_ahead,
-)
 from compiler.scopes.numerical import find_known_access
 from compiler.scopes.resident_addresses import (
     AddressedObject,
@@ -128,7 +122,13 @@ from compiler.scopes.resident_records import (
     StatementForm,
     TableField,
 )
-from compiler.scopes.resident_syntax import (
+from compiler.source_analysis.associate_names import (
+    StandIn,
+    find_leading_name,
+    find_stand_in,
+    means_same_ahead,
+)
+from compiler.source_analysis.syntax_queries import (
     ABSENT,
     CONSTRUCT_HEADERS,
     DERIVED_TYPE,

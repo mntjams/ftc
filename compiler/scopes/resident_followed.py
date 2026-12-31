@@ -52,14 +52,6 @@ from compiler.scopes.resident_lifetimes import (
     list_host_nodes,
 )
 from compiler.scopes.resident_loops import holds_entries
-from compiler.scopes.resident_syntax import (
-    DO_CONSTRUCT,
-    OPAQUE,
-    REENTRANT,
-    collect_inquired_arguments,
-    is_dummy_resource,
-    read_resource_owner,
-)
 from compiler.scopes.resident_uses import (
     ArrayUses,
     collect_array_uses,
@@ -71,6 +63,14 @@ from compiler.source_analysis.segments import (
     group_nodes,
     read_directive,
     read_statement_span,
+)
+from compiler.source_analysis.syntax_queries import (
+    DO_CONSTRUCT,
+    OPAQUE,
+    REENTRANT,
+    collect_inquired_arguments,
+    is_dummy_resource,
+    read_resource_owner,
 )
 
 

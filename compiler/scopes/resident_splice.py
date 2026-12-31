@@ -25,7 +25,7 @@ from textwrap import dedent, indent
 from typing import Any, NamedTuple
 
 from compiler.scopes.resident_records import list_field_names
-from compiler.scopes.resident_syntax import (
+from compiler.source_analysis.syntax_queries import (
     CONSTRUCT_HEADERS,
     GENERATED,
     HOST_C_IMPORTS,

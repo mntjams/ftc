@@ -48,15 +48,15 @@ from compiler.scopes.resident_addresses import (
 )
 from compiler.scopes.resident_calls import list_sites
 from compiler.scopes.resident_facts import ExportFacts
-from compiler.scopes.resident_syntax import (
+from compiler.source_analysis.reach import compute_closure
+from compiler.source_analysis.segments import IF_PARTS
+from compiler.source_analysis.syntax_queries import (
     DERIVED_TYPE,
     DO_CONSTRUCT,
     INQUIRIES,
     LEAVING,
     list_subscripts_of,
 )
-from compiler.source_analysis.reach import compute_closure
-from compiler.source_analysis.segments import IF_PARTS
 
 # The subscripts in a resource such as ``m::faces(i, j)%points%flux``.
 _SUBSCRIPTS = re.compile(r"\([^()]*\)")

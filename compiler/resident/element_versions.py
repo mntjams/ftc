@@ -157,7 +157,6 @@ from compiler.resident.versions import (
     find_reason_against_version,
     write_version,
 )
-from compiler.scopes.resident_syntax import MANY_ASSIGNING
 from compiler.source_analysis.editing import (
     OPENMP_ONLY_LINE,
     Code,
@@ -170,6 +169,7 @@ from compiler.source_analysis.editing import (
     rename_in_lines,
 )
 from compiler.source_analysis.openmp_directives import read_directive
+from compiler.source_analysis.syntax_queries import MANY_ASSIGNING
 
 # The attributes that keep a dummy argument from standing for an element: the
 # version could not read the element where the routine reads the dummy.

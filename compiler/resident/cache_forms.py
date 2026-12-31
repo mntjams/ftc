@@ -100,11 +100,6 @@ from compiler.resident.routines import (
     normalize,
     read_line_span,
 )
-from compiler.scopes.resident_syntax import (
-    collect_assigned_names,
-    find_target_base,
-    leaves_inner_construct,
-)
 from compiler.source_analysis.editing import (
     Edit,
     read_comment,
@@ -117,6 +112,11 @@ from compiler.source_analysis.segments import (
     count_collapsed_loops,
     read_private_names,
     write_private_marker,
+)
+from compiler.source_analysis.syntax_queries import (
+    collect_assigned_names,
+    find_target_base,
+    leaves_inner_construct,
 )
 
 from .associations import Scopes, calls_function

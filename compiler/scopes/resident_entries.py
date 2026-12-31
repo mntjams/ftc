@@ -60,7 +60,6 @@ from compiler.scopes.resident_records import (
     list_field_names,
     make_rejection,
 )
-from compiler.scopes.resident_syntax import DO_CONSTRUCT, OPAQUE
 from compiler.scopes.resident_temporaries import _list_temporaries
 from compiler.scopes.threaded_routines import (
     ThreadedRoutines,
@@ -68,6 +67,7 @@ from compiler.scopes.threaded_routines import (
 )
 from compiler.source_analysis.editing import replace_openmp_sentinels
 from compiler.source_analysis.reach import compute_closure
+from compiler.source_analysis.syntax_queries import DO_CONSTRUCT, OPAQUE
 
 __all__ = [
     "compile_resident_entries",

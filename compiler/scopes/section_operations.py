@@ -20,7 +20,7 @@ from compiler.frontend.syntax import kind_of, list_children, parse_alone
 from compiler.ir import CompilationError
 from compiler.scopes.helper_closure import collect_helper_closure
 from compiler.scopes.numerical import ARRAY_INQUIRIES, GUARD_KIND
-from compiler.scopes.resident_syntax import (
+from compiler.source_analysis.syntax_queries import (
     Reachable,
     collect_inquired_arguments,
     is_dummy_resource,

@@ -53,8 +53,8 @@ from compiler.scopes.resident_handed_routines import (
     list_handed_routines,
     read_routine_argument,
 )
-from compiler.scopes.resident_syntax import REENTRANT, is_do_construct
 from compiler.source_analysis.reach import compute_closure
+from compiler.source_analysis.syntax_queries import REENTRANT, is_do_construct
 
 # The words of each directive known to start no threads, up to its first
 # clause with arguments.

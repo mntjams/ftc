@@ -34,7 +34,6 @@ from compiler.resident.routines import (
     read_declarations,
     read_separate_attributes,
 )
-from compiler.scopes.resident_syntax import write_text_of
 from compiler.source_analysis.editing import (
     Code,
     Edit,
@@ -54,6 +53,7 @@ from compiler.source_analysis.editing import (
     separate_statements,
     shares_lines,
 )
+from compiler.source_analysis.syntax_queries import write_text_of
 
 SOURCE = dedent("""\
     module m

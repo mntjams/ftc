@@ -1,6 +1,5 @@
 """
-What the export of resident entries asks of a parse tree, whatever the question
-is about.
+What the passes ask of a parse tree, whatever the question is about.
 
 The kinds of nodes and the sets of them that several modules name, and the
 readings of a loop, a reference or a list of statements that they share.

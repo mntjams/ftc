@@ -84,8 +84,7 @@ from compiler.resident.routines import (
     read_routine_name,
     read_separate_attributes,
 )
-from compiler.scopes.associate_names import find_leading_name
-from compiler.scopes.resident_syntax import FUNCTION_NAMES
+from compiler.source_analysis.associate_names import find_leading_name
 from compiler.source_analysis.editing import (
     OPENMP_ONLY_LINE,
     Edit,
@@ -94,6 +93,7 @@ from compiler.source_analysis.editing import (
     wrap_statement,
 )
 from compiler.source_analysis.segments import read_private_names
+from compiler.source_analysis.syntax_queries import FUNCTION_NAMES
 
 
 class KeptArray(Place):

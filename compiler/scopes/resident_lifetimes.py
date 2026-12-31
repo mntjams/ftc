@@ -29,13 +29,13 @@ from compiler.frontend.syntax import (
     list_children,
 )
 from compiler.scopes.resident_facts import ExportFacts
-from compiler.scopes.resident_syntax import (
+from compiler.scopes.resident_temporaries import _list_temporaries
+from compiler.source_analysis.syntax_queries import (
     DERIVED_TYPE,
     JUMPING,
     is_dummy_resource,
     leaves_inner_construct,
 )
-from compiler.scopes.resident_temporaries import _list_temporaries
 
 
 def find_fallthrough(node: Base) -> Base:

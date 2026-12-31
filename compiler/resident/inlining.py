@@ -107,10 +107,6 @@ from compiler.resident.routines import (
     read_declarations,
     read_line_span,
 )
-from compiler.scopes.resident_syntax import (
-    collect_inquired_arguments,
-    is_whole_axis,
-)
 from compiler.source_analysis.editing import (
     INTEGER_LITERAL,
     NAME_NUMBER_OR_OPERATOR,
@@ -129,6 +125,10 @@ from compiler.source_analysis.editing import (
     uncomment_openmp_lines,
 )
 from compiler.source_analysis.segments import read_private_names
+from compiler.source_analysis.syntax_queries import (
+    collect_inquired_arguments,
+    is_whole_axis,
+)
 
 from .associations import (
     Change,

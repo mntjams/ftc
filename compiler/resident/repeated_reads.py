@@ -41,7 +41,7 @@ from compiler.resident.routines import (
     read_declarations,
     read_routine_name,
 )
-from compiler.scopes.resident_syntax import (
+from compiler.source_analysis.syntax_queries import (
     Reachable,
     collect_inquired_arguments,
     may_share_storage,

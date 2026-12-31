@@ -99,7 +99,6 @@ from compiler.resident.routines import (
 )
 from compiler.scopes.resident_copies import find_exit_statement
 from compiler.scopes.resident_export import _CUT, _QUOTED_LENGTH
-from compiler.scopes.resident_syntax import normalize_text_of, write_text_of
 from compiler.source_analysis.editing import (
     Edit,
     Numbered,
@@ -108,6 +107,10 @@ from compiler.source_analysis.editing import (
     read_indent,
     shares_lines,
     wrap_statement,
+)
+from compiler.source_analysis.syntax_queries import (
+    normalize_text_of,
+    write_text_of,
 )
 
 if TYPE_CHECKING:

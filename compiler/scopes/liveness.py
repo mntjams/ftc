@@ -39,12 +39,12 @@ from compiler.frontend.syntax import (
 from compiler.ir import CompilationError
 from compiler.resident.associations import Scopes
 from compiler.resident.callees import may_run_defined_assignment
-from compiler.scopes.associate_names import find_selected_variable
 from compiler.scopes.helper_closure import (
     find_helper_of,
     resolve_helper_actuals,
 )
 from compiler.scopes.resident_calls import list_scope_nodes
+from compiler.source_analysis.associate_names import find_selected_variable
 from compiler.source_analysis.segments import (
     IF_PARTS,
     list_loop_body,

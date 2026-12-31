@@ -97,11 +97,6 @@ from compiler.scopes.resident_splice import (
     only_releases,
     splice_resident_entries,
 )
-from compiler.scopes.resident_syntax import (
-    OPAQUE,
-    UNRESOLVED,
-    is_dummy_resource,
-)
 from compiler.source_analysis.editing import (
     replace_openmp_sentinels,
     uncomment_openmp_lines,
@@ -113,6 +108,11 @@ from compiler.source_analysis.line_maps import (
     trace_changes,
 )
 from compiler.source_analysis.reach import compute_closure, invert_edges
+from compiler.source_analysis.syntax_queries import (
+    OPAQUE,
+    UNRESOLVED,
+    is_dummy_resource,
+)
 
 type _Edit = Callable[[dict[Path, str]], Mapping[Path, str]]
 

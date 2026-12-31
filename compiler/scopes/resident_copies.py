@@ -79,11 +79,6 @@ from compiler.resident.callees import (
     pair_call_arguments,
 )
 from compiler.resident.names import CALL_REFERENCES
-from compiler.scopes.associate_names import (
-    find_associated_array,
-    find_leading_name,
-    follow_selectors,
-)
 from compiler.scopes.resident_calls import (
     calls_pure_scalar_function,
     find_expression_call,
@@ -94,15 +89,20 @@ from compiler.scopes.resident_export import make_host_statement_id
 from compiler.scopes.resident_facts import CallSite, ExportFacts
 from compiler.scopes.resident_followed import HostRecord
 from compiler.scopes.resident_parts import is_one_index
-from compiler.scopes.resident_syntax import (
+from compiler.scopes.resident_uses import _takes_sections, find_host_component
+from compiler.source_analysis.associate_names import (
+    find_associated_array,
+    find_leading_name,
+    follow_selectors,
+)
+from compiler.source_analysis.reach import compute_closure
+from compiler.source_analysis.syntax_queries import (
     OPAQUE,
     is_whole_axis,
     list_subscripts_of,
     normalize_text_of,
     write_text_of,
 )
-from compiler.scopes.resident_uses import _takes_sections, find_host_component
-from compiler.source_analysis.reach import compute_closure
 
 # The types of the arrays a call points at, and of the values it copies into a
 # temporary of its own, declared as ``type(kind(array))``.

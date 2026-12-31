@@ -22,7 +22,7 @@ from compiler.scopes.resident_entries import (
     compile_resident_entry,
     export_resident_entries,
 )
-from compiler.scopes.resident_syntax import (
+from compiler.source_analysis.syntax_queries import (
     DO_STATEMENT,
     collect_assigned_names,
     collect_assigned_scalars,

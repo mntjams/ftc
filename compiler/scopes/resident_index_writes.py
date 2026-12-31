@@ -69,7 +69,9 @@ from compiler.scopes.resident_records import (
     EntryNestsRecord,
     ResourceRecord,
 )
-from compiler.scopes.resident_syntax import (
+from compiler.scopes.resident_uses import collect_structure_fields
+from compiler.source_analysis.segments import list_loop_body
+from compiler.source_analysis.syntax_queries import (
     ABSENT,
     DO_CONSTRUCT,
     EXISTS,
@@ -83,8 +85,6 @@ from compiler.scopes.resident_syntax import (
     read_do_statement,
     write_text_of,
 )
-from compiler.scopes.resident_uses import collect_structure_fields
-from compiler.source_analysis.segments import list_loop_body
 
 
 class _Accesses(TypedDict):

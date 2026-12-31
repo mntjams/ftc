@@ -33,9 +33,9 @@ from compiler.frontend.syntax import (
 from compiler.ir import CompilationError
 from compiler.scopes.resident_calls import bind_actuals
 from compiler.scopes.resident_records import Temporary
-from compiler.scopes.resident_syntax import DO_CONSTRUCT
 from compiler.source_analysis.reach import compute_closure
 from compiler.source_analysis.segments import read_statement_span
+from compiler.source_analysis.syntax_queries import DO_CONSTRUCT
 
 # What the domain lends storage for: arrays of this rank.
 _LENT_RANK = 3
