@@ -12,6 +12,7 @@ LOOP_CONSTRUCTS = frozenset(
     {
         *("do", "parallel do", "do simd", "parallel do simd", "simd"),
         *("taskloop", "taskloop simd", "loop", "parallel loop"),
+        *("distribute", "distribute simd"),
     }
 )
 
@@ -215,6 +216,26 @@ def list_directives(
         ):
             raise ValueError(f"malformed OpenMP directive at line {index + 1}")
         yield directive
+
+
+def find_construct_end(
+    name: str, following: Iterable[tuple[int, str]]
+) -> int | None:
+    """
+    Find the end directive of the construct ``name`` among the names of the
+    directives after its own, each with its place.
+
+    A construct of the same name may nest in it.
+    """
+    depth = 0
+    for place, found in following:
+        if found == name:
+            depth += 1
+        elif found == "end " + name:
+            if depth == 0:
+                return place
+            depth -= 1
+    return None
 
 
 def _cut_comment(line: str) -> str:

@@ -77,6 +77,7 @@ from compiler.resident.routines import (
     find_entity_initializer,
     find_entity_shape,
     find_line_span,
+    insert_at_start,
     list_dummy_names,
     list_names_in,
     list_referenced_names,
@@ -476,8 +477,7 @@ def _may_run_twice_at_once(scope: Routine, resolver: Resolver) -> bool:
     RECURSIVE, PURE and ELEMENTAL say so, and since Fortran 2018 a routine
     without them may call itself too (see ``_names_itself``). A call that
     comes back in a way that the routine's own text does not show is not found:
-    through another routine, or a name that its module gives it. Nor are the
-    calls of several threads.
+    through another routine, or a name that its module gives it.
     """
     prefixes = list_prefix_specs(read_header(scope.node))
     return bool(prefixes & {"recursive", "pure", "elemental"}) or _names_itself(
@@ -489,6 +489,7 @@ def keep_automatic_arrays(
     text: str,
     routines: RoutinePatterns,
     constants: IntegerConstants = NO_CONSTANTS,
+    threaded: Container[str] = (),
 ) -> tuple[str, list[KeptArray]]:
     """
     Keep the automatic arrays that the loops of the selected routines use from
@@ -529,13 +530,15 @@ def keep_automatic_arrays(
     ``named_constants.collect_integer_constants``): an array whose bounds they
     give may be left for each iteration to have its own (see
     ``_is_left_private``). Other arrays of constant size count as automatic.
+    ``threaded`` are the **Threaded routines** (see
+    ``threaded_routines.find_threaded_routines``).
     Returns the new text and a record per array.
 
     These arrays stay as they are:
 
     - those of a routine that may run twice at once, since each call needs its
       own: a RECURSIVE, PURE or ELEMENTAL one, or one that names itself (see
-      ``_may_run_twice_at_once``);
+      ``_may_run_twice_at_once``), or a ``threaded`` one;
     - those that the specifications need before it (see
       ``_collect_needed_names``);
     - those of a constant size that Fortran may need as a constant (see
@@ -548,10 +551,10 @@ def keep_automatic_arrays(
     lines, changes = rewrite.lines, rewrite.edits
     records: list[KeptArray] = []
     for scope, execution in rewrite.list_routines():
-        if kind_of(
-            read_header(scope.node)
-        ) == "Program_Stmt" or _may_run_twice_at_once(
-            scope, constants.resolver
+        if (
+            kind_of(read_header(scope.node)) == "Program_Stmt"
+            or scope.qualified in threaded
+            or _may_run_twice_at_once(scope, constants.resolver)
         ):
             continue
 
@@ -660,12 +663,7 @@ def keep_automatic_arrays(
             changes.append(Edit(start, end, declared))
 
         if opening:
-            begin = min(
-                span[0]
-                for item in execution.content
-                if (span := find_line_span(item)) is not None
-            )
-            changes.append(Edit.insert_before(begin, opening))
+            changes.append(insert_at_start(execution, lines, opening))
 
     return rewrite.write_result(), records
 

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Container, Iterable, Iterator, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from fnmatch import fnmatchcase
 from functools import cached_property, lru_cache
 from typing import Any, NamedTuple, TypedDict
@@ -87,6 +87,9 @@ class Kept(Place):
 # The most elements of an array that a pass writes element by element: a small
 # matrix, or a few sums at once.
 SMALL_ARRAY_ELEMENTS = 16
+
+# ``!GCC$ ivdep`` is about the loop after it, unlike ``!GCC$ attributes``.
+_LOOP_DIRECTIVE = re.compile(r"(?i)\s*!(?:gcc|dir|dec)\$(?!\s*attributes\b)")
 
 
 INPUT_OUTPUT_STATEMENTS = frozenset(
@@ -521,6 +524,10 @@ class Selected:
 
     patterns: tuple[str, ...]
 
+    # Routines that are left out although a pattern may match them, and keep
+    # the text they were written with.
+    excluded: frozenset[str] = frozenset()
+
     @classmethod
     def make(cls, patterns: RoutinePatterns) -> Selected:
         """Make the selection of ``patterns``, which may be one already."""
@@ -531,8 +538,12 @@ class Selected:
         )
 
     def __contains__(self, qualified: object) -> bool:
-        return isinstance(qualified, str) and any(
-            fnmatchcase(qualified, pattern) for pattern in self.patterns
+        return (
+            isinstance(qualified, str)
+            and qualified not in self.excluded
+            and any(
+                fnmatchcase(qualified, pattern) for pattern in self.patterns
+            )
         )
 
     def __bool__(self) -> bool:
@@ -598,8 +609,12 @@ class Selected:
 
     def extend_with(self, patterns: Iterable[str]) -> Selected:
         """Make a selection of these routines and those of more patterns."""
-        return Selected(
-            (*self.patterns, *(pattern.lower() for pattern in patterns))
+        return replace(
+            self,
+            patterns=(
+                *self.patterns,
+                *(pattern.lower() for pattern in patterns),
+            ),
         )
 
 
@@ -1032,6 +1047,26 @@ def find_declarations_end(node: Base) -> int:
         and (span := find_line_span(item)) is not None
     ]
     return max([read_line_span(read_header(node))[1], *ends])
+
+
+def insert_at_start(
+    execution: Base, lines: Sequence[str], statements: list[str]
+) -> Edit:
+    """
+    Make the edit that puts ``statements`` before those of a routine.
+
+    A directive such as ``!GCC$ ivdep`` stays with the loop after it.
+    """
+    start = line = min(
+        span[0]
+        for item in list_children(execution)
+        if (span := find_line_span(item)) is not None
+    )
+    while lines[line - 2].lstrip()[:1] in ("", "!"):
+        line -= 1
+        if _LOOP_DIRECTIVE.match(lines[line - 1]):
+            start = line
+    return Edit.insert_before(start, statements)
 
 
 def read_header_margin(node: Base, lines: Sequence[str]) -> str:

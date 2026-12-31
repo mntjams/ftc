@@ -328,6 +328,35 @@ def test_only_selected_routines_lose_directives_after_preprocessing(
         )
 
 
+def test_removed_directive_is_that_of_innermost_routine(tmp_path):
+    fortran = shutil.which("gfortran")
+    if fortran is None:
+        pytest.skip("GNU Fortran is required for preprocessing")
+
+    source = tmp_path / "nested.f90"
+    source.write_text(
+        dedent("""\
+            subroutine outer
+            !$omp barrier
+            contains
+            subroutine inner
+            !$omp taskwait
+            end subroutine
+            end subroutine
+            """)
+    )
+    record = configure_sources(
+        [source], ["$external::outer"], tmp_path / "configured", fortran=fortran
+    )
+    assert [
+        (row["directive"], row["routine"])
+        for row in record["sources"][0]["serialized_directives"]
+    ] == [
+        ("!$omp barrier", "$external::outer"),
+        ("!$omp taskwait", "$external::outer::inner"),
+    ]
+
+
 HALO = dedent("""\
     module halo
     integer :: nx

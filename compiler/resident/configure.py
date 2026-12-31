@@ -43,7 +43,9 @@ from compiler.resident.files import Identity, make_distinct_name, read_identity
 from compiler.resident.routines import (
     RoutinePatterns,
     Selected,
+    list_routines,
     read_header,
+    read_line_span,
 )
 from compiler.scopes.line_maps import (
     LineMap,
@@ -120,6 +122,10 @@ _PROMISING_CLAUSES = frozenset(
         "proc_bind",
     }
 )
+
+# The argument of NUM_THREADS that runs the iterations in order: ``1`` or
+# ``1_4``.
+_ONE_THREAD = re.compile(r"0*1(?:_\w+)?")
 
 # What in a loop keeps its directive from promising: a line of OpenMP, a
 # directive or a line that only an OpenMP build compiles, and a call of a
@@ -240,6 +246,8 @@ def configure_sources(
     accumulation order, and a PARALLEL DO that promises independent iterations
     leaves ``!$fort independent`` at the end of its DO statement (see
     ``serialize_openmp``). Every statement, branch and expression stays.
+    A routine that ``routines`` excludes keeps its directives, even inside a
+    host that loses its own.
 
     Returns the record of originals, prepared copies and removed directives.
     """
@@ -287,7 +295,8 @@ def configure_sources(
             line_map = follow_line_map(normalized, output.line_map, text)
         lines = text.splitlines(keepends=True)
         removed: list[dict[str, int | str]] = []
-        for scope in selected.select_from(parse_configured(text, line_map)):
+        tree = parse_configured(text, line_map)
+        for scope in selected.select_from(tree):
             first, last = (
                 get_item_span(read_header(scope.node))[0],
                 get_item_span(scope.node.content[-1])[1],
@@ -303,6 +312,22 @@ def configure_sources(
                     lines, first - 1, last, ends=ends, free=free
                 )
             ]
+
+        written = text.splitlines(keepends=True)
+        for scope in list_routines(tree):
+            first, last = read_line_span(scope.node)
+            if scope.qualified in selected.excluded:
+                lines[first - 1 : last] = written[first - 1 : last]
+
+            # An internal routine comes after its host.
+            for item in removed:
+                if first <= int(item["line"]) <= last:
+                    item["routine"] = scope.qualified
+        removed = [
+            item
+            for item in removed
+            if item["directive"] != lines[int(item["line"]) - 1].rstrip()
+        ]
 
         target = directory / make_distinct_name(source)
         target.write_text("".join(lines))
@@ -568,6 +593,7 @@ def _count_independent_loops(
     depend on another (ORDERED, REDUCTION, LASTPRIVATE, IF and the like are not
     taken) and nothing in the loop does: an OpenMP line inside it, such as an
     ATOMIC or a CRITICAL construct, or a call of a routine that may hold one.
+    Nor does ``num_threads(1)`` promise it: one thread runs them in order.
     ``free`` are the routines that hold none (see
     ``find_routines_without_openmp``). ``ends`` are the END DO lines of the
     loops by their DO lines, as ``serialize_openmp`` has them.
@@ -578,7 +604,12 @@ def _count_independent_loops(
 
     clauses = read_parts(directive[start.end() :])
     if clauses is None or any(
-        part.word not in _PROMISING_CLAUSES or not part.arguments
+        part.word not in _PROMISING_CLAUSES
+        or not part.arguments
+        or (
+            part.word == "num_threads"
+            and _ONE_THREAD.fullmatch("".join(part.arguments))
+        )
         for part in clauses
     ):
         return None

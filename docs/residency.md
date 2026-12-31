@@ -153,9 +153,10 @@ through wrapper calls to code that accesses nonlocal arrays. Whole-array forward
 contiguous leading dimensions with fixed trailing indices need no extra access at such calls.
 Other expressions and sections count as uses.
 
-FTC avoids following unknown, `PURE` and `ELEMENTAL` Routines, calls inside unsplit host loops or parallel
-constructs, incompatible OpenMP contexts and callees reached through those paths. Their effects are
-handled at the call. A host OpenMP construct in a Followed routine normally gets one access around it.
+FTC avoids following unknown, `PURE` and `ELEMENTAL` Routines, calls inside unsplit host loops,
+[Threaded routines](#threads), incompatible OpenMP contexts and callees reached through
+those paths. Their effects are handled at the call. A host OpenMP construct in a Followed routine
+normally gets one access around it.
 
 - Include module and host-associated arrays reached through callees. Generated blocks can import visible
   module arrays. Private, hidden or unresolved effects can force publication.
@@ -177,6 +178,69 @@ handled at the call. A host OpenMP construct in a Followed routine normally gets
 - In `if (n > 3) deallocate(a)`, FTC can release `a` inside the IF. When Host access must precede
   a condition or loop, the host takes any array that might survive. For example, before
   `if (allocated(a)) deallocate(a, b)`, FTC releases `a` and the host takes `b`.
+
+### Threads
+
+**Only one thread at a time may run a Selected routine.** Threads would share its kept arrays and the
+residency domain, which has no lock. FTC therefore looks for OpenMP constructs that start threads or tasks
+in the prepared sources: `parallel`, `teams`, `task`, `taskloop`, their combined forms, and any directive
+that FTC does not know to start none, such as `target` or `metadirective`. Preparation removes the
+directives of Selected routines, so their constructs do not count.
+
+| Threads of a construct | Effect |
+| --- | --- |
+| May call a Selected routine, directly or through other Routines | It is a Threaded routine and stays on the host as if it were not selected: no Entry, no kept array, and its OpenMP directives stay. |
+| Make an Opaque call | Selected routines keep their Entries. The program stops if an OpenMP `parallel` construct calls one that has the run-time check, and names it. |
+
+`selection.rejected` lists the Nests of such a Threaded routine and its array assignments that can become
+Nests, or its statements as a whole if it has neither. Each reason names the Routines with the constructs.
+Select all of them too, and one thread runs the calls. This does not help if an edit writes the construct,
+or for a Routine with a [refused form](../compiler/README.md#refused-forms), which can't be selected.
+
+```fortran
+!$omp parallel do
+do j = 1, m
+  call column(q(:,j), n)
+end do
+```
+
+If `column` is selected and the Routine around this loop is not, `column` stays on the host.
+
+- **Calls** count by any name, including function references, generic names, type-bound names and calls
+  from internal Routines. A Routine passed as an argument counts as called. So does one behind a name or
+  an operator in a clause.
+- **Callbacks.** If threads call Outside code, every Routine counts as called whose address such code can
+  get: an argument of a call that the sources do not show, or of `C_FUNLOC`, the target of a pointer
+  assignment, or a value in a structure constructor. So does every Routine with `BIND(C)` or a refused
+  form, unless `outside_code` names the code that threads call. The OpenMP library calls nothing back.
+  If such code can get a Dummy argument or a procedure pointer variable, its calls also count as Opaque calls.
+- **Shared names.** A call by a generic name, an operator or assignment counts for every specific routine
+  that it may stand for. A Selected routine can lose its Entries because threads call another Routine of
+  the same generic name. To avoid this, let the threads call that one by its specific name. An assignment
+  or operation that FTC sees to take numbers alone counts for none.
+- **Opaque calls** include those of a Routine with a refused form. Selected routines that its statements
+  call stay on the host as usual. FTC also takes a construct to make an Opaque call if it stands in such a
+  Routine, or if a source declares defined input or output or an OpenMP reduction. The same goes for a
+  refused form in what an edit writes, and for a call to a Routine whose name only an edit gives.
+- **Constructs** without an end directive count up to the end of their Routine, unless a DO loop shows
+  where they end.
+- **Host access** happens at the call. FTC does not follow a Threaded routine, even one that is not
+  selected.
+- **Helpers.** An Entry can still take in a Threaded routine, unless its own OpenMP directives go beyond
+  `simd`.
+- **Versions** and internal Routines of a Threaded routine stay on the host, too, even if one thread alone
+  calls them.
+- **The run-time check** is there only if threads make an Opaque call. Then it stands in every Selected
+  routine whose statements FTC changes or whose OpenMP directives it removes, even if an edit renames it,
+  and in all Versions of Selected routines. PURE Routines and main programs need none, nor does a Routine
+  that only an edit changes. Host access or a call to a Version counts as a change even in a Routine without
+  an Entry, so the program can stop at a call that would do no harm. Leave such a Routine out of the selection.
+- **How it tells** is by `omp_in_parallel()`, so it also stops calls inside `single`, `master` and
+  `critical`, where one thread runs at a time. It cannot see threads of `teams` without `parallel`.
+- **One thread** has to compute the same in a Selected routine as several do: FTC removes its directives, but
+  keeps statements such as `!$ id = omp_get_thread_num()`.
+- **Not covered** are [threads that C code starts](#routines-handed-to-c), and a function or binding in a
+  clause if it comes from a module that the sources do not show.
 
 ### Routines handed to C
 

@@ -14,11 +14,14 @@ import re
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from fnmatch import fnmatchcase
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import MappingProxyType
 from typing import Any
 
 from compiler.frontend.source_effects import SourceEffects
 from compiler.frontend.syntax import is_declared_pure, kind_of, walk_ancestors
 from compiler.ir import CompilationError
+from compiler.resident.editing import replace_openmp_sentinels
 from compiler.scopes.reach import compute_closure
 from compiler.scopes.resident_addresses import get_address_proof
 from compiler.scopes.resident_callbacks import collect_callbacks
@@ -38,6 +41,7 @@ from compiler.scopes.resident_export import (
     export_followed,
     export_selected,
     export_split,
+    export_unchanged,
     make_host_statement_id,
 )
 from compiler.scopes.resident_facts import ExportFacts
@@ -60,6 +64,10 @@ from compiler.scopes.resident_records import (
 )
 from compiler.scopes.resident_syntax import DO_CONSTRUCT, OPAQUE
 from compiler.scopes.resident_temporaries import _list_temporaries
+from compiler.scopes.threaded_routines import (
+    ThreadedRoutines,
+    find_threaded_routines,
+)
 
 __all__ = [
     "compile_resident_entries",
@@ -68,6 +76,7 @@ __all__ = [
     "find_followed_routines",
     "make_host_statement_id",
     "list_reached_routines",
+    "list_threaded_routines",
     "make_compiling_pool",
 ]
 
@@ -105,7 +114,10 @@ def _list_programs(routines: Iterable[str]) -> tuple[str, ...]:
 
 
 def _build_analysis(
-    paths: Sequence[Path], programs: Sequence[str]
+    paths: Sequence[Path],
+    programs: Sequence[str],
+    *,
+    shares_trees: bool = False,
 ) -> SourceEffects:
     """
     Build the analysis of the sources that an export looks at the routines of,
@@ -114,7 +126,9 @@ def _build_analysis(
     A main program is analysed as a routine only when it, or a routine inside
     it, is asked for by name.
     """
-    analysis = SourceEffects(paths, program_roots=tuple(programs))
+    analysis = SourceEffects(
+        paths, program_roots=tuple(programs), shares_trees=shares_trees
+    )
 
     # The body of a module function holds nests like any subroutine's.
     for name, routine in analysis.numerical_helpers.items():
@@ -178,6 +192,35 @@ def _read_program_names(paths: Iterable[Path]) -> set[str]:
             path.read_text(errors="replace")
         )
     }
+
+
+def list_threaded_routines(
+    texts: Iterable[str], *, outside_code: Sequence[str] = ()
+) -> ThreadedRoutines:
+    """
+    List the **Threaded routines** of some sources (see
+    ``find_threaded_routines``).
+
+    A call that an edit of the project writes on a ``!$`` line counts, too.
+    """
+    texts = list(texts)
+    if not any("$omp" in text.lower() for text in texts):
+        return ThreadedRoutines({}, opaque=False)
+
+    with TemporaryDirectory() as directory:
+        paths: list[Path] = []
+        for number, text in enumerate(texts):
+            path = Path(directory, f"source{number}.f90")
+            path.write_text(replace_openmp_sentinels(text))
+            paths.append(path)
+
+        # The passes read these sources next.
+        analysis = _build_analysis(
+            paths, sorted(_read_program_names(paths)), shares_trees=True
+        )
+    return find_threaded_routines(
+        ExportFacts(analysis, (*outside_code, "omp_*"))
+    )
 
 
 def _find_reentering_callees(
@@ -365,6 +408,7 @@ def export_resident_entries(
     *,
     stays: Stays | None = None,
     outside_code: Sequence[str] = (),
+    threaded: Mapping[str, str] = MappingProxyType({}),
 ) -> dict[str, Any]:
     """
     Export resident numerical entries for explicit routines or glob patterns.
@@ -376,6 +420,11 @@ def export_resident_entries(
     of the selected routines.
     This includes routines and main programs whose statements may run
     during a stay.
+
+    ``threaded`` gives the reason why each **Threaded routine** stays as it is
+    written. Neither it nor what it calls asks the domain: their callers see to
+    their arrays. The nests of the requested ones are all rejected for that
+    reason.
 
     Besides ``entries`` and ``rejected``, the result lists ``host_statements``:
     the statements of the selected routines that stay host code and name arrays,
@@ -425,15 +474,16 @@ def export_resident_entries(
     selected_routines = [
         name
         for name in requested
-        if not is_declared_pure(analysis.routines[name].scope.node)
+        if name not in threaded
+        and not is_declared_pure(analysis.routines[name].scope.node)
     ]
     facts.callbacks = collect_callbacks(facts, selected_routines)
 
     followed, reaching, launching = find_followed_routines(
-        facts, selected_routines
+        facts, selected_routines, excluded=threaded
     )
     held, held_reaching = find_held_routines(
-        facts, stays, launching, {*selected_routines, *followed}
+        facts, stays, launching, {*selected_routines, *followed, *threaded}
     )
     followed, reaching = (
         sorted({*followed, *held}),
@@ -472,7 +522,12 @@ def export_resident_entries(
         asking,
         called_in_loops=_find_called_in_loops(facts, asking),
     )
-    exports = [export_selected(setting, routine) for routine in requested]
+    exports = [
+        export_unchanged(facts, analysis.routines[routine], threaded[routine])
+        if routine in threaded
+        else export_selected(setting, routine)
+        for routine in requested
+    ]
     exports += [
         export_followed(setting, routine)
         for routine in followed

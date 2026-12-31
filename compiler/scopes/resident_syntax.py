@@ -225,6 +225,11 @@ _BLANKS = re.compile(r"\s+")
 ID_LENGTH = 16
 
 
+def is_do_construct(node: Base) -> bool:
+    """Tell whether a node is a DO loop, labelled or not."""
+    return kind_of(node).endswith("_Do_Construct")
+
+
 def leaves_inner_construct(node: Base, boundary: Base) -> bool:
     """
     Does an EXIT or CYCLE leave a construct inside ``boundary``?
@@ -236,7 +241,7 @@ def leaves_inner_construct(node: Base, boundary: Base) -> bool:
         if construct is boundary:
             return False
         if name is None:
-            if kind_of(construct).endswith("_Do_Construct"):
+            if is_do_construct(construct):
                 return True
             continue
 

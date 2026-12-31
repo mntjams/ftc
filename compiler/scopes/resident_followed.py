@@ -844,8 +844,9 @@ def find_held_routines(
         )
     )
 
-    held -= set(looked_at)
+    # Threads may run a refused routine, which is ``looked_at`` then.
     refused = held & facts.analysis.refused.keys()
+    held -= set(looked_at)
     if refused:
         name = min(refused)
         path = facts.analysis.routines[name].scope.path

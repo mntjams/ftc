@@ -29,7 +29,7 @@ from compiler.frontend.component_bindings import (
     ComponentAccess,
     find_source_scope,
 )
-from compiler.frontend.source_effects import Binding, PartRecord
+from compiler.frontend.source_effects import Binding, PartRecord, Routine
 from compiler.frontend.syntax import (
     get_condition,
     get_conditional_statement,
@@ -41,6 +41,7 @@ from compiler.frontend.syntax import (
     walk_nodes,
 )
 from compiler.ir import CompilationError
+from compiler.resident.array_statements import list_array_assignments
 from compiler.resident.editing import shares_lines
 from compiler.scopes.numerical import find_known_access
 from compiler.scopes.reach import compute_closure
@@ -97,6 +98,7 @@ from compiler.scopes.resident_syntax import (
     GENERATED,
     OPAQUE,
     REENTRANT,
+    is_do_construct,
     make_module_alias,
     make_short_id,
     read_do_statement,
@@ -143,6 +145,7 @@ from compiler.scopes.segments import (
     is_residency_directive,
     list_loop_body,
     read_directive,
+    read_statement_span,
 )
 
 if TYPE_CHECKING:
@@ -1675,6 +1678,54 @@ def export_selected(setting: ExportSetting, qualified: str) -> Exported:
     Export a selected routine: its entries, rejected nests and host statements.
     """
     return _SelectedRoutine(setting, qualified).run()
+
+
+def export_unchanged(
+    facts: ExportFacts, routine: Routine, reason: str
+) -> Exported:
+    """
+    Export a **Threaded routine** as written: its nests and the assignments
+    that can become nests, each rejected for the ``reason``.
+
+    One with neither is rejected as a whole. Its callers handle all Host
+    access.
+    """
+    execution = routine.execution
+    if execution is None:
+        return Exported()
+
+    names = facts.get_call_model().scopes[routine.qualified].names
+    nests = [
+        *(
+            node
+            for node in walk(execution)
+            if is_do_construct(node)
+            and not any(map(is_do_construct, walk_ancestors(node)))
+        ),
+        *list_array_assignments(execution, names),
+    ]
+    spans = sorted(map(read_statement_span, nests or [execution]))
+    return Exported(
+        rejected=[
+            make_rejection(
+                {
+                    "routine": routine.qualified,
+                    "source": str(routine.scope.path),
+                    "first_line": first,
+                    "last_line": last,
+                    "reason": reason,
+                },
+                (),
+                {
+                    "arrays": [],
+                    "calls": [],
+                    "kind": "statements",
+                    "leaves": False,
+                },
+            )
+            for first, last in spans
+        ]
+    )
 
 
 def export_followed(setting: ExportSetting, qualified: str) -> Exported:

@@ -62,6 +62,7 @@ from compiler.frontend.openmp import (
     LOOP_CONSTRUCTS,
     NAME,
     DirectivePart,
+    find_construct_end,
     list_tokens,
     read_parts,
 )
@@ -1729,25 +1730,17 @@ def _list_construct_statements(
             if kind_of(node).endswith("_Stmt")
         ]
 
-    # A construct of the same name may nest in it.
-    depth = 0
-    statements = []
-    for node in after:
-        if kind_of(node).endswith("_Stmt"):
-            statements.append(node)
-            continue
-        if kind_of(node) != "Comment":
-            continue
-
-        directive = read_directive(node)
-        named = _split_directive_name(directive) if directive else None
-        if named is not None and named.name == name:
-            depth += 1
-        elif named is not None and named.name == "end " + name:
-            if depth == 0:
-                return statements
-            depth -= 1
-    return None
+    following = (
+        (place, named.name)
+        for place, node in enumerate(after)
+        if kind_of(node) == "Comment"
+        and (directive := read_directive(node))
+        and (named := _split_directive_name(directive)) is not None
+    )
+    end = find_construct_end(name, following)
+    if end is None:
+        return None
+    return [node for node in after[:end] if kind_of(node).endswith("_Stmt")]
 
 
 def _is_directive_name(parts: Sequence[DirectivePart]) -> bool:

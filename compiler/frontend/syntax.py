@@ -984,7 +984,9 @@ def get_condition(statement: Base) -> Base:
 
 
 def get_conditional_statement(statement: Base) -> Base:
-    """Read what an IF statement runs: ``x = 1`` of ``if (n > 0) x = 1``."""
+    """
+    Read what an IF or WHERE statement runs: ``x = 1`` of ``if (n > 0) x = 1``.
+    """
     return statement.items[1]
 
 

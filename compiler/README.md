@@ -41,6 +41,7 @@ during an active epoch. Inactive epochs and rejected Nests use the original loop
 which can now run serially. Empty iteration spaces need no launch.
 Statements that only OpenMP compiles, such as `!$ y(1) = p`, become ordinary ones. Compile prepared sources with OpenMP.
 [Directives](../docs/residency.md#directives) control when arrays stay on the GPU.
+A [Threaded routine](../docs/residency.md#threads), which OpenMP threads elsewhere may call, stays on the host.
 
 ### Select routines
 
@@ -79,6 +80,7 @@ See [why](../docs/adr/0001-supported-fortran.md).
 | `FINAL` binding, submodule, separate module procedure, `INCLUDE` line, main program without a `PROGRAM` statement or module in the file of the main program | Preparation stops and names the line. |
 | `COMMON`, `EQUIVALENCE`, `VOLATILE` or a coarray outside every Routine | The same |
 | Code that FTC can't parse, such as `do concurrent (i = 1:n) shared(a)` | The same |
+| A fixed-form line that starts with `C$OMP`, `C$`, `*$OMP` or `*$` | The same |
 | `ENTRY`, a branch to a label, `COMMON`, `VOLATILE`, a coarray, assumed rank, a statement function or `DATA` after an executable statement in a Routine | FTC doesn't select or follow the Routine and [ends the epoch](../docs/residency.md#host-access) before a call to it. |
 
 `refused` in `prepared.json` lists each refused Routine. Preparation stops if the description names one
@@ -472,7 +474,7 @@ or [Entry generation](emission/driver.py).
 | Step | Work | Start with |
 | --- | --- | --- |
 | `reach` | Follow calls from the Routines in `reach`, if the selection has any | `list_reached_routines` in [`scopes/resident_entries.py`](scopes/resident_entries.py) |
-| `configure` | Preprocess the sources and apply `[[rewrite]]` edits | [`resident/configure.py`](resident/configure.py) |
+| `configure` | Preprocess the sources, apply `[[rewrite]]` edits and leave out [Threaded routines](../docs/residency.md#threads) | [`resident/configure.py`](resident/configure.py), [`scopes/threaded_routines.py`](scopes/threaded_routines.py) |
 | `rewrite` | Run each source pass on the Fortran text | `rewrite_sources` in `resident/project.py` |
 | `export` | Choose Nests and write their Entries as Fortran | `export_resident_entries` in `scopes/resident_entries.py` |
 | `compile` | Compile Entries to CUDA and keep Nests that fail on the host | [`scopes/resident_compile.py`](scopes/resident_compile.py) |

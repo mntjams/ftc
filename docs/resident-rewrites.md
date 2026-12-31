@@ -43,7 +43,9 @@ See also [protected scalar arguments](residency.md#caller-owned-domains).
 
 `conditions` in an Entry report lists scalar tests for conditional independence, such as a halo copy
 whose sides coincide for a one-cell grid. Invariant expressions such as `mod(step, 2) + 1` can serve
-as parameters. A condition allowing only a single iteration is insufficient.
+as parameters. A condition allowing only a single iteration of a Mapped loop is insufficient.
+Iterations are counted within one row: the counters of the loops around the Mapped loop stay fixed.
+For example, `n <= 2` leaves `do i = 1+mod(j+k,2), n, 2` at most one iteration in each row.
 On a failed check the caller runs the original statements with Host access.
 
 ## Index checks
@@ -68,7 +70,10 @@ A read of the same iteration's destination is allowed. A Nest that only reads th
   `POINTER` inputs for this reason. Write-only checks can miss such changes.
 
 An OpenMP `PARALLEL DO` can supply independence for unresolved subscripts, including reads.
-It cannot override a proven conflict. `ORDERED`, `REDUCTION`, `ATOMIC` and `CRITICAL` can require ordering.
+Where this promise settles every conflict, the Entry tests no condition.
+It cannot override a proven conflict.
+`ORDERED`, `REDUCTION`, `ATOMIC` and `CRITICAL` can require ordering.
+With `num_threads(1)`, one thread runs the iterations in order, so there is no promise.
 Called Routines and their callees must have source bodies free of OpenMP for this promise to apply.
 
 ## Reductions
@@ -215,6 +220,7 @@ also as the action of a one-line `IF`.
   Strip joining respects OpenMP `collapse` and requires strip indices used only in bounds.
 - Automatic array conversion takes bounds after the name or from a `DIMENSION` attribute. It excludes arrays that
   a directive makes private and Routines that call or name themselves or are `RECURSIVE`, `PURE` or `ELEMENTAL`.
+  It also excludes [Threaded routines](residency.md#threads).
   Constant bounds that FTC can evaluate leave the array private if it has a `DIMENSION` attribute or is
   `DOUBLE PRECISION`. Other arrays must also name nothing but constants with literal values: given
   `faces = layers + 1`, `real :: f(faces)` is converted.

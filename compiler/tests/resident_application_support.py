@@ -10,6 +10,7 @@ import subprocess
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from textwrap import dedent, indent
+from types import MappingProxyType
 from typing import Any, NamedTuple, TypedDict
 
 import pytest
@@ -470,7 +471,7 @@ def _build_apart(
 
 
 class ProgramGroup(NamedTuple):
-    """Programs that share one module and selection in a CUDA build."""
+    """Programs that share modules and a selection in a CUDA build."""
 
     module: Path | str
     routines: tuple[str, ...]
@@ -478,6 +479,9 @@ class ProgramGroup(NamedTuple):
 
     # Generated sources can all start with the same PROGRAM statement.
     original_name: str | None = None
+
+    # More sources with modules, by file name.
+    beside: Mapping[str, Path | str] = MappingProxyType({})
 
     def name_programs(self) -> Mapping[str, Path | str]:
         """Give generated programs distinct names for the shared preparation."""
@@ -497,7 +501,7 @@ class ProgramGroup(NamedTuple):
         sources = {
             f"{name}.f90": text for name, text in self.name_programs().items()
         }
-        module = {"module.f90": self.module}
+        module = {"module.f90": self.module, **self.beside}
         grouped, texts = prepare_sources(
             directory, {**module, **sources}, self.routines
         )
@@ -531,7 +535,9 @@ class ProgramGroup(NamedTuple):
         """Build the program ``name`` together with the others."""
         programs = {
             program: GroupedProgram(
-                {"module.f90": self.module}, text, self.routines
+                {"module.f90": self.module, **self.beside},
+                text,
+                self.routines,
             )
             for program, text in self.name_programs().items()
         }
