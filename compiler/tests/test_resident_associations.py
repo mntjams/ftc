@@ -8,8 +8,8 @@ from textwrap import dedent, indent
 
 import pytest
 
+from compiler.resident.associations import expand_associations
 from compiler.resident.helpers import prepare_helpers
-from compiler.source_analysis.associations import expand_associations
 from compiler.tests.resident_application_support import (
     build_programs,
     count_launches,

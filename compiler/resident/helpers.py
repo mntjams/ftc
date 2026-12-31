@@ -142,12 +142,13 @@ from compiler.frontend.syntax import (
     parse_fortran_once,
     walk_ancestors,
 )
+from compiler.resident.associations import write_out_association
 from compiler.resident.elements import (
     ELEMENT_OPERATIONS,
     list_element_places,
     rewrite_element,
 )
-from compiler.source_analysis.associations import Scopes, write_out_association
+from compiler.source_analysis.associations import Scopes
 from compiler.source_analysis.calls import (
     ModuleDefinition,
     ModuleRoutines,
