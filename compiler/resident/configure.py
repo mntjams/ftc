@@ -121,6 +121,10 @@ _PROMISING_CLAUSES = frozenset(
     }
 )
 
+# The argument of NUM_THREADS that runs the iterations in order: ``1`` or
+# ``1_4``.
+_ONE_THREAD = re.compile(r"0*1(?:_\w+)?")
+
 # What in a loop keeps its directive from promising: a line of OpenMP, a
 # directive or a line that only an OpenMP build compiles, and a call of a
 # routine that may hold one.
@@ -568,6 +572,7 @@ def _count_independent_loops(
     depend on another (ORDERED, REDUCTION, LASTPRIVATE, IF and the like are not
     taken) and nothing in the loop does: an OpenMP line inside it, such as an
     ATOMIC or a CRITICAL construct, or a call of a routine that may hold one.
+    Nor does ``num_threads(1)`` promise it: one thread runs them in order.
     ``free`` are the routines that hold none (see
     ``find_routines_without_openmp``). ``ends`` are the END DO lines of the
     loops by their DO lines, as ``serialize_openmp`` has them.
@@ -578,7 +583,12 @@ def _count_independent_loops(
 
     clauses = read_parts(directive[start.end() :])
     if clauses is None or any(
-        part.word not in _PROMISING_CLAUSES or not part.arguments
+        part.word not in _PROMISING_CLAUSES
+        or not part.arguments
+        or (
+            part.word == "num_threads"
+            and _ONE_THREAD.fullmatch("".join(part.arguments))
+        )
         for part in clauses
     ):
         return None

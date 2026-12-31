@@ -306,9 +306,11 @@ class _AffineRegionModel:
 
         The conflict relations say for which parameter values two iterations
         touch the same element. Outside those values the region is independent.
-        A case in which one of the region's loops has a single iteration is
-        left out: such a condition would only say that a loop is too short to
-        conflict with itself. So is a case in which a statement that takes part
+        Two kinds of case are left out. In one, a loop of the region has at most
+        one iteration in every row, where the counters of the loops around it
+        stay fixed: such a condition would only say that the loop is too short
+        to conflict with itself. Where ``n`` is 2, that is so for
+        ``do i = 1+mod(j+k,2), n, 2``. In the other, a statement that takes part
         in a conflict does not run, because a loop around it has no iteration:
         such a condition would only say that the region does not do the work
         that conflicts.
@@ -351,16 +353,20 @@ class _AffineRegionModel:
         iterations = isl.Set.from_union_set(self.parallel.range())
         pairs = isl.Map.from_domain_and_range(iterations, iterations)
 
-        # Per loop of the region: the pairs of iterations that differ along it.
-        apart = [
-            pairs.order_lt(
+        # Per loop of the region: the pairs of iterations in one row that differ
+        # along it.
+        apart = list[isl.Map]()
+        for axis in range(iterations.dim(isl.dim_type.set)):
+            same_row = _select_agreeing(pairs, range(axis))
+            differing = same_row.order_lt(
                 isl.dim_type.in_, axis, isl.dim_type.out, axis
             ).union(
-                pairs.order_gt(isl.dim_type.in_, axis, isl.dim_type.out, axis)
+                same_row.order_gt(
+                    isl.dim_type.in_, axis, isl.dim_type.out, axis
+                )
             )
-            for axis in range(iterations.dim(isl.dim_type.set))
-        ]
-        apart = [item for item in apart if not item.is_empty()]
+            if not differing.is_empty():
+                apart.append(differing)
 
         # Per statement of a conflict, the instances that the loops around it
         # run.
@@ -2056,32 +2062,31 @@ def _region_model(
     )
 
 
-def _prove_under_condition(model: _AffineRegionModel) -> ParallelRegion:
+def _prove_under_condition(
+    model: _AffineRegionModel,
+) -> ParallelRegion | None:
     """
-    Prove the model's region independent, if need be under a condition on its
-    starting values.
+    Prove the model's region independent under a condition on its starting
+    values.
 
-    Raises ParallelizationError where its iterations are independent under no
-    condition.
+    Returns None where no useful condition makes its iterations independent
+    (see ``find_independence_condition``).
 
     The condition allows no parameter values for which a conflict pairs two
     iterations, and that is all that restricting the model to those values
     changes: the region is the model's, its report the model's relations
     under the condition.
     """
-    try:
-        return model.require_unconditional()
-    except ParallelizationError:
-        condition = model.find_independence_condition()
-        if condition is None:
-            raise
+    condition = model.find_independence_condition()
+    if condition is None:
+        return None
 
-        cases, expression = condition
-        return replace(
-            model.region,
-            report=model.report_within(cases),
-            assumptions=(expression,),
-        )
+    cases, expression = condition
+    return replace(
+        model.region,
+        report=model.report_within(cases),
+        assumptions=(expression,),
+    )
 
 
 def _interchange(
@@ -2176,7 +2181,8 @@ def prove_region(
     iterations independent, by the line of their DO statement: where the
     nest's loop is one, the promise answers for the conflicts the model
     cannot decide (see ``_AffineRegionModel.has_unpromised_conflict``), first
-    for all the loops of the prefix, last for the promised loops alone.
+    for all the loops of the prefix, last for the promised loops alone. The
+    first goes before a condition, as it holds whatever the scalars are.
     """
     loops, body = effects.split_mapped_prefix(loop)
     live = effects.collect_upward_reads(later)
@@ -2198,7 +2204,7 @@ def prove_region(
 
     model = build_model(loop, len(loops))
     try:
-        return _prove_under_condition(model)
+        return model.require_unconditional()
     except ParallelizationError as error:
         failure = error
 
@@ -2208,7 +2214,9 @@ def prove_region(
     ):
         return _note_promise(model.region, loop)
 
-    region = _prove_fewer_loops(loop, model, build_model)
+    region = _prove_under_condition(model)
+    if region is None:
+        region = _prove_fewer_loops(loop, model, build_model)
     if region is None and promise is not None and promise.loops < len(loops):
         region = _prove_promised_loops(loop, promise.loops, build_model)
     if region is None:
