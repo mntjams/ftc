@@ -204,6 +204,15 @@ ROUTINE_FORMS = {
         declaration="integer :: i\nreal(8) :: t(4)",
         statement="do i = 1, 4\ndata t /4*3/\nx(i) = t(i)\nend do",
     ),
+    # fparser takes the comment and DATA for another specification part.
+    "data in block": Form(
+        "DATA after an executable statement",
+        "data",
+        statement=(
+            "block\nreal(8) :: t(4)\nt = t + 1\n! Now 4.\n"
+            "data t /4*3/\nx(1) = t(1)\nend block"
+        ),
+    ),
     "unknown form": Form(
         "an unknown form (Type_Param_Name_List)",
         "type :: t(k)",

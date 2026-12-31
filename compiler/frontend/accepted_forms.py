@@ -316,10 +316,7 @@ def _name_refused_form(node: Base, kind: str) -> str | None:
     """Name the form that a node is, or None where it is accepted."""
     if kind in REFUSED:
         return REFUSED[kind]
-    if (
-        kind == "Data_Stmt"
-        and kind_of(get_parent(node)) != "Specification_Part"
-    ):
+    if kind == "Data_Stmt" and not _stands_among_declarations(node):
         return _LATE_DATA
     if _is_module_prefix(node):
         return _SEPARATE
@@ -408,6 +405,20 @@ def _shows_array(scope: Base, name: str) -> bool | None:
         if name in shapes:
             declared = False
     return declared
+
+
+def _stands_among_declarations(statement: Base) -> bool:
+    """
+    Tell whether a statement comes before the executable ones of its scope.
+
+    In a BLOCK, fparser puts comments and FORMAT lines between statements into
+    another specification part, with the DATA statements after them.
+    """
+    part = get_parent(statement)
+    return (
+        kind_of(part) == "Specification_Part"
+        and find_part(get_parent(part), "Specification_Part") is part
+    )
 
 
 def _is_module_prefix(node: object) -> bool:

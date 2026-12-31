@@ -32,9 +32,7 @@ from compiler.frontend.syntax import (
     get_designator,
     kind_of,
     list_children,
-    list_data_objects,
     list_entity_names,
-    read_base_name,
     require_part,
     walk_nodes,
 )
@@ -365,22 +363,14 @@ def _collect_kept(analysis: SourceEffects, routine: Routine) -> set[str]:
     Collect the variables that a statement in the execution part of a routine
     may keep until the next call.
 
-    It is a DATA statement, or one in a BLOCK that gives a variable more than
-    its type or shape, such as ``save p``. A SAVE without names keeps every
+    It is one in a BLOCK that gives a variable more than its type or shape, such
+    as ``save p`` or ``data p /0/``. A SAVE without names keeps every
     variable of the BLOCK. Where the routine's own specification part holds such
     a statement, no **Nest** of the routine becomes an **Entry**.
     """
     kept: set[str] = set()
     for node in walk(routine.execution):
-        if kind_of(node) == "Data_Stmt":
-            found = [
-                _find_defined_binding(
-                    analysis, routine, read_base_name(item), node
-                )
-                for item in list_data_objects(node)
-            ]
-            kept.update(binding.root for binding in found if binding)
-        elif (
+        if (
             kind_of(node) == "Block_Construct"
             and (declarations := find_part(node, "Specification_Part"))
             is not None

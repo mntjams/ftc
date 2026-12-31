@@ -425,26 +425,6 @@ READ = {
         """,
         y=0,
     ),
-    # DATA may stand between the statements of a routine or a BLOCK.
-    "set_by_data_below": Example(
-        """\
-        y(1) = p
-        PLAIN
-        data p /0/
-        """,
-        y=0,
-    ),
-    "array_set_by_data_below_in_block": Example(
-        """\
-        block
-          integer :: w(2)
-          y(1) = w(2)
-          PRIVATE_ARRAY
-          data (w(n), n = 1, 2) /2 * 0/
-        end block
-        """,
-        y=0,
-    ),
     "namelist": Example(
         """\
         p = 0
@@ -629,10 +609,8 @@ READ |= {
     for name in (
         "saved",
         "set_by_data",
-        "set_by_data_below",
         "set_by_data_of_block",
         "array_set_by_data_of_block",
-        "array_set_by_data_below_in_block",
         "saved_in_block",
         "array_saved_in_block",
     )
