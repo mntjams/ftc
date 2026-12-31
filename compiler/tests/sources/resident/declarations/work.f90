@@ -49,6 +49,7 @@ contains
   subroutine step(n)
     integer, intent(in) :: n
     integer :: s
+    !$fort enter
     call advance(n)
     call mark(marks, n)
     ! The host reads what the device wrote.
@@ -56,5 +57,6 @@ contains
     call mark(marks, n)
     call total(marks, s)
     print '(i0)', s
+    !$fort leave
   end subroutine
 end module

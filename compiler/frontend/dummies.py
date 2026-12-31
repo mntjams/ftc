@@ -55,6 +55,13 @@ class Passing(NamedTuple):
         """Tell whether a call may use the value the actual argument has."""
         return self.intent != "out"
 
+    def is_fixed(self) -> bool:
+        """
+        Tell whether the dummy argument has one value while the routine runs,
+        as INTENT(IN) says of what is no pointer.
+        """
+        return self.intent == "in" and not self.is_pointer
+
     def is_stated(self) -> bool:
         """
         Tell whether the routine says what it does, as a PURE one has to.

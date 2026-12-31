@@ -436,13 +436,12 @@ def read_helper_lower(
         bound = helper.scope.bindings.get(name)
         if (
             bound is not None
-            and bound.intent == "in"
+            and bound.passing.is_fixed()
             and bound.rank == 0
             and bound.dtype == "integer"
             and (
                 for_index_check or (bound.dtype, bound.kind) == DEFAULT_INTEGER
             )
-            and "pointer" not in bound.attributes
         ):
             return name
 

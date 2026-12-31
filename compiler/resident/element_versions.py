@@ -115,6 +115,7 @@ from fparser.two.Fortran2003 import Comment, Name
 from fparser.two.utils import Base, walk
 
 from compiler.frontend.arguments import pair_arguments
+from compiler.frontend.dummies import read_passing
 from compiler.frontend.resolver import read_imports
 from compiler.frontend.syntax import (
     find_parent_of_kind,
@@ -927,6 +928,7 @@ def _list_handed_elements(
     if actuals is None:
         return []
 
+    passing = read_passing(callee.node)
     caller_names = caller.names
     handed: list[HandedElement] = []
     for dummy, actual in actuals.items():
@@ -943,9 +945,9 @@ def _list_handed_elements(
             raise Unchanged(
                 f"{dummy} of {callee.qualified} is not a scalar of the type of {array.name}"
             )
-        if "intent(in)" not in declared.attributes.replace(
-            " ", ""
-        ) or _NOT_READ_ONLY.search(declared.attributes):
+        if not passing[dummy].is_fixed() or _NOT_READ_ONLY.search(
+            declared.attributes
+        ):
             raise Unchanged(
                 f"{dummy} of {callee.qualified} is not only read: its type "
                 "declaration does not say INTENT(IN), or says another attribute"

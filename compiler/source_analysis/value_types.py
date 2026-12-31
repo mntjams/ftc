@@ -765,6 +765,8 @@ class ValueTypes(NamedTuple):
                 return self._find_intrinsic_type(value, name, at)
         if kind.removeprefix("Signed_") in _LITERAL_TYPES:
             return self._read_literal_type(value, at)
+        if kind == "Name" and is_implied_do_index(value):
+            return self._read_index_type(value, at)
 
         reference = self._find_reference(value, at)
         if reference is not None:
@@ -901,20 +903,32 @@ class ValueTypes(NamedTuple):
                 kind = _read_arithmetic_type(reals).kind
         return ValueType(0, IntrinsicType(base, kind))
 
+    def _read_index_type(self, value: Base, at: Base) -> ValueType:
+        """
+        Read the type of the index of an implied DO.
+
+        The index has the kind of a variable of its name, but not its shape.
+        """
+        named = self._find_reference(value, at)
+        found = (
+            self._find_implicit_type(value, at)
+            if named is None
+            else _read_type_spec(named.dtype, 0, named.owner)
+        )
+        if found is None or found.intrinsic is None:
+            return ValueType(0, IntrinsicType("integer", None))
+        return found._replace(rank=0)
+
     def _find_implicit_type(self, value: Base, at: Base) -> ValueType | None:
         """
-        Find the type of a name that no scope declares: an index of an implied
-        DO, or an implicitly typed scalar.
+        Find the type of an implicitly typed scalar, which no scope declares.
 
         A kind counts where the IMPLICIT statement stands.
         """
         lookup = self.scopes.names.look_at(at)
         name = str(value).lower()
-        index = is_implied_do_index(value)
         if lookup.find_meaning(name) is not None:
-            return (
-                ValueType(0, IntrinsicType("integer", None)) if index else None
-            )
+            return None
 
         implicit = find_implicit_types(lookup.innermost).get(name[0])
         if implicit is None:

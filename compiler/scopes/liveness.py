@@ -343,7 +343,7 @@ def _collect_replaced(
         binding = helper.scope.bindings.get(dummy)
         if (
             binding is not None
-            and binding.intent == "out"
+            and not binding.passing.may_read()
             and kind_of(actual) == "Name"
             and (
                 target := _find_defined_binding(analysis, routine, actual, call)
