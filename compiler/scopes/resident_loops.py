@@ -448,7 +448,7 @@ def _is_over_parts(
             for item in walk(node)
         ):
             sections = find_fixed_sections(
-                analysis, routine, body, find_handed_parts(facts, routine)
+                facts, routine, body, find_handed_parts(facts, routine)
             )
             found = any(
                 names_variable(list_children(references[0].items[1])[-1])

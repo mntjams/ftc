@@ -64,6 +64,7 @@ from compiler.source_analysis.callees import (
 )
 from compiler.source_analysis.calls import find_reason_in_caller
 from compiler.source_analysis.editing import OPENMP_ONLY_LINE
+from compiler.source_analysis.evaluations import Between
 from compiler.source_analysis.names import VisibleNames
 from compiler.source_analysis.reach import compute_closure
 from compiler.source_analysis.routines import list_dummy_names, normalize
@@ -464,6 +465,21 @@ def list_writable_actuals(
     for actual in bind_actuals(callee, actuals):
         if may_change_actual(actual.dummy):
             yield actual.value
+
+
+def follow_nests(
+    facts: ExportFacts, routine: Routine, nests: Sequence[Base]
+) -> Between:
+    """
+    Tell what may change while an **Entry** of ``nests`` runs.
+
+    It calls only **Helpers**: any other call keeps the nests on the host.
+    """
+    return Between(
+        nests,
+        facts.get_routine_scopes(routine),
+        helpers=facts.get_call_model().routines,
+    )
 
 
 def list_sites_at(facts: ExportFacts, name: str, node: Base) -> list[CallSite]:

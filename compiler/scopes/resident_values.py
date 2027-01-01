@@ -32,18 +32,18 @@ from compiler.scopes.numerical import (
 )
 from compiler.scopes.regions import is_host_only
 from compiler.scopes.resident_calls import (
+    follow_nests,
     list_callees,
 )
 from compiler.scopes.resident_facts import ExportFacts
+from compiler.scopes.resident_parts import is_plain_integer
 from compiler.scopes.resident_tree_edits import TreeEdits
 from compiler.scopes.resident_uses import ArrayUses
-from compiler.source_analysis.statement_effects import reads_only_names
+from compiler.source_analysis.evaluations import Evaluation, decides_ahead
 from compiler.source_analysis.syntax_queries import (
     ABSENT,
     CONDITIONAL,
     GENERATED,
-    PLAIN,
-    collect_assigned_scalars,
     list_named_arrays,
     list_subscripts_of,
     normalize_text_of,
@@ -56,7 +56,7 @@ FIXED_NAME = GENERATED + "fixed_"
 
 
 def find_fixed_elements(
-    analysis: SourceEffects,
+    facts: ExportFacts,
     routine: Routine,
     nodes: Sequence[Base],
     uses: ArrayUses,
@@ -79,8 +79,10 @@ def find_fixed_elements(
     For nests that read ``v(2)`` of a dummy argument ``v``, and nothing else of
     it: the reference ``v(2)`` under ``argument::v``.
     """
+    analysis = facts.analysis
+    scopes = facts.get_routine_scopes(routine)
     arrays, written, released = uses.arrays, uses.written, uses.released
-    assigned = collect_assigned_scalars(nodes)
+    between = follow_nests(facts, routine, nodes)
     found: dict[str, list[Base]] = {}
     refused: set[str] = set()
 
@@ -105,26 +107,12 @@ def find_fixed_elements(
             root = binding.root
 
             # Whether the subscripts are made of integer constants and of
-            # integer scalars that the nests do not assign.
+            # integer scalars that the nests do not change.
             parts = list_subscripts_of(reference)
             fixed = len(parts) == binding.rank and all(
-                kind_of(item) in PLAIN
-                and (
-                    kind_of(item) != "Name"
-                    or (
-                        str(item).lower() not in assigned
-                        and (
-                            scalar := analysis._find_binding(
-                                routine.scope, item
-                            )
-                        )
-                        is not None
-                        and not scalar.rank
-                        and scalar.dtype == "integer"
-                    )
-                )
+                is_plain_integer(analysis, routine, part)
+                and Evaluation(part, scopes).find_change(between) is None
                 for part in parts
-                for item in walk(part)
             )
 
             # Whether the reference stands under a condition inside its nest.
@@ -282,30 +270,21 @@ class DecidedBranches:
             nodes,
         )
         self.launching = launching
-        self.assigned = collect_assigned_scalars(nodes, passed=True)
+        self.scopes = facts.get_routine_scopes(routine)
+        self.between = follow_nests(facts, routine, nodes)
 
     def is_fixed(self, condition: Base) -> bool:
         """
-        Tell whether a condition reads only scalars that the nests leave alone.
+        Tell whether a condition can be asked before the nests (see
+        ``evaluations.decides_ahead``).
 
-        They are scalars of the routine. The stand-in of an element that the
-        entry is given as a value is no such scalar: the caller has no variable
-        of that name to ask.
+        It reads no stand-in of an element that the entry is given as a value:
+        the caller has no variable of that name to ask.
         """
-        if not reads_only_names(
-            condition, self.facts.get_routine_scopes(self.routine)
-        ):
-            return False
-        return all(
-            str(name).lower() not in self.assigned
-            and not str(name).lower().startswith(FIXED_NAME)
-            and (
-                binding := self.analysis._find_binding(self.routine.scope, name)
-            )
-            is not None
-            and not binding.rank
+        return not any(
+            str(name).lower().startswith(FIXED_NAME)
             for name in walk(condition, Name)
-        )
+        ) and decides_ahead(condition, self.scopes, self.between)
 
     def read_branch(self, header: Base) -> _Branch | None:
         """
@@ -410,7 +389,7 @@ class DecidedBranches:
                     self.analysis,
                     self.routine,
                     statement,
-                    self.facts.get_routine_scopes(self.routine),
+                    self.scopes,
                 ):
                     header = self.find_header_around(statement, node)
                     if header is None:

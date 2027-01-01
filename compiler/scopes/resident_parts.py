@@ -31,13 +31,14 @@ from compiler.frontend.syntax import (
     walk_ancestors,
 )
 from compiler.scopes.numerical import NUMERIC_TYPES
+from compiler.scopes.resident_calls import follow_nests
 from compiler.scopes.resident_facts import ExportFacts
 from compiler.scopes.resident_tree_edits import TreeEdits, replace_part
+from compiler.source_analysis.evaluations import Evaluation
 from compiler.source_analysis.syntax_queries import (
     GENERATED,
     PLAIN,
     SUBSCRIPTS,
-    collect_assigned_scalars,
     is_whole_axis,
     list_named_arrays,
     list_subscripts_of,
@@ -185,35 +186,31 @@ def find_handed_parts(facts: ExportFacts, routine: Routine) -> set[str]:
     return found
 
 
-def _stays(
+def is_plain_integer(
     analysis: SourceEffects,
     routine: Routine,
     node: object,
-    assigned: Collection[str | None],
+    inquiries: bool = False,
 ) -> bool:
     """
-    Tell whether an integer expression has one value for as long as nests run.
+    Tell whether an expression is made of integer constants and of integer
+    scalars of the routine.
 
-    It is made of integer constants, of integer scalars that are none of
-    ``assigned``, and of the bounds and sizes of arrays in one dimension.
+    With ``inquiries``, it may also ask for the bounds and sizes of arrays in
+    one dimension.
     """
     kind = kind_of(node)
     if isinstance(node, Base) and kind == "Name":
         scalar = analysis._find_binding(routine.scope, node)
         return (
-            str(node).lower() not in assigned
-            and scalar is not None
-            and not scalar.rank
-            and scalar.dtype == "integer"
+            scalar is not None and not scalar.rank and scalar.dtype == "integer"
         )
 
     if isinstance(node, Base) and kind == "Intrinsic_Function_Reference":
-        return _read_inquiry(analysis, routine, node) is not None
+        return inquiries and _read_inquiry(analysis, routine, node) is not None
 
-    if kind not in PLAIN:
-        return False
-    return all(
-        _stays(analysis, routine, item, assigned)
+    return kind in PLAIN and all(
+        is_plain_integer(analysis, routine, item, inquiries)
         for item in getattr(node, "items", ())
     )
 
@@ -250,7 +247,7 @@ def _read_inquiry(
 
 
 def find_fixed_sections(
-    analysis: SourceEffects,
+    facts: ExportFacts,
     routine: Routine,
     nodes: Sequence[Base],
     handed: Collection[str],
@@ -269,8 +266,7 @@ def find_fixed_sections(
 
     So the entry binds the part, where every mention of the array in
     ``nodes`` is an element of it: all end in the same last subscript, which
-    has one value while the nests run (see ``_stays``, without the scalars
-    that the nests assign or pass to a subroutine). The nests may also ask
+    has one value while the nests run. The nests may also ask
     for the array's bounds and sizes: those of the part's dimensions are the
     part's, and those of the last dimension only say which part it is. The
     array is one whose parts stand in memory as arrays (allocatable,
@@ -283,7 +279,9 @@ def find_fixed_sections(
     if not handed:
         return {}
 
-    assigned = collect_assigned_scalars(nodes, passed=True)
+    analysis = facts.analysis
+    scopes = facts.get_routine_scopes(routine)
+    between = follow_nests(facts, routine, nodes)
 
     # The elements of each array that the nests name, by array resource.
     found: dict[str, list[Base]] = {}
@@ -351,8 +349,10 @@ def find_fixed_sections(
                 if kind_of(subscripts) == SUBSCRIPTS
                 else []
             )
-            if len(parts) != binding.rank or not _stays(
-                analysis, routine, parts[-1], assigned
+            if (
+                len(parts) != binding.rank
+                or not is_plain_integer(analysis, routine, parts[-1], True)
+                or Evaluation(parts[-1], scopes).find_change(between)
             ):
                 refused.add(root)
                 continue

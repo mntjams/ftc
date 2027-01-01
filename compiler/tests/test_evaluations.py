@@ -87,7 +87,7 @@ class _Asked(NamedTuple):
 
 
 def _ask(
-    expression, between="continue", *, around=(), follow=True, **options
+    expression, between="continue", *, around=(), follow=True, helpers=False
 ) -> _Asked:
     """
     Ask about an expression of ``step`` after the statements ``between``.
@@ -120,7 +120,10 @@ def _ask(
             summaries if follow else None,
         ),
         Between(
-            nodes, scopes, summaries=summaries if follow else None, **options
+            nodes,
+            scopes,
+            summaries=summaries if follow and not helpers else None,
+            helpers=summaries.routines if helpers else None,
         ),
         routine.node,
     )
@@ -213,12 +216,17 @@ SEEN = "calls a function that may read what changes in between"
         # A construct takes the value of its selector once.
         ("n", "associate (q => n)\nq = 1\nend associate", CHANGES),
         ("n", "associate (q => x(n))\nq = 1\nend associate", None),
-        # The bounds change only with the storage.
+        # The bounds change only with the storage, which calls that are followed
+        # may give anew.
         ("size(x)", "x = 1", None),
         ("size(x)", "x(n) = 1", None),
         ("size(own)", "own = [1, 2]", CHANGES),
         ("size(own)", "deallocate (own)", CHANGES),
         ("size(own)", "call grow(own)", CHANGES),
+        ("size(b%v)", "b%n = 1", None),
+        ("size(b%v)", "b%v(1) = 1", None),
+        ("size(b%v)", "b%v = [1]", CHANGES),
+        ("size(b%v)", "b = box()", CHANGES),
         ("x(1)", "x(2) = 1", CHANGES),
         # Another name may stand for a variable.
         ("handed", "shared(1) = 1", BY_NAME),
@@ -259,9 +267,7 @@ def test_helper_changes_only_what_it_is_handed():
         asked = _ask(
             expression,
             "call change(n, width)",
-            follow=False,
-            only_helpers=True,
-            may_change=lambda actual: str(actual) != "width",
+            helpers=True,
         )
         found = asked.evaluation.find_change(asked.between)
         assert bool(found) == changed
@@ -299,15 +305,29 @@ BLOCK = ("block\ninteger :: m", "end block")
     [
         ("n", ASSOCIATE, False),
         ("q", ASSOCIATE, True),
+        ("n", ("associate (n => n)", "end associate"), False),
+        ("x(1)", ("associate (x => x(2:))", "end associate"), True),
         ("n", BLOCK, False),
         ("m", BLOCK, True),
         ("m", (), False),
+        ("sum([(j, j = 1, n)])", (), False),
     ],
 )
 def test_meaning_outside_construct(expression, around, other):
     asked = _ask(expression, around=around)
     found = asked.evaluation.find_other_meaning(asked.routine)
     assert bool(found) == other
+
+
+def test_implied_do_gives_its_index():
+    asked = _ask("sum([(x(j), j = 1, j)])")
+    scopes, expression = asked.evaluation.scopes, asked.evaluation.expression
+    (element, *_) = (
+        node for node in walk_nodes(expression) if str(node) == "x(j)"
+    )
+    assert Evaluation(element, scopes).find_other_meaning(asked.routine)
+    *_, bound = (node for node in walk_nodes(expression) if str(node) == "j")
+    assert not Evaluation(bound, scopes).find_other_meaning(asked.routine)
 
 
 @pytest.mark.parametrize(

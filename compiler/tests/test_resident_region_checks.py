@@ -151,8 +151,9 @@ def test_element_under_condition_counts_as_such_beside_equal_nest(
         for item in list_children(routine.execution)
         if kind_of(item) == "Block_Nonlabel_Do_Construct"
     )
-    uses = collect_array_uses(ExportFacts(analysis), routine, nests)
-    elements = find_fixed_elements(analysis, routine, nests, uses)
+    facts = ExportFacts(analysis)
+    uses = collect_array_uses(facts, routine, nests)
+    elements = find_fixed_elements(facts, routine, nests, uses)
     (references,) = elements.values()
 
     # The element the second nest reads unconditionally comes first, the one
@@ -168,10 +169,10 @@ def test_element_under_condition_counts_as_such_beside_equal_nest(
         for node in walk_ancestors(references[1])
         if kind_of(node) == "Block_Nonlabel_Do_Construct"
     )
-    assert find_fixed_elements(analysis, routine, (inner,), uses)
+    assert find_fixed_elements(facts, routine, (inner,), uses)
 
     # A shallow copy holds the same statements, still inside the original.
-    assert not find_fixed_elements(analysis, routine, (copy(nests[1]),), uses)
+    assert not find_fixed_elements(facts, routine, (copy(nests[1]),), uses)
 
 
 @pytest.mark.parametrize("bound", ["nwhile", "nk"])

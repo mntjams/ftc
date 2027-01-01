@@ -1098,7 +1098,7 @@ class _SelectedRoutine(_RoutineScan):
                 except CompilationError:
                     return group.fixed
                 group.fixed = find_fixed_elements(
-                    self.analysis, self.routine, group.selected, uses
+                    self.facts, self.routine, group.selected, uses
                 )
         return group.fixed
 
@@ -1110,7 +1110,7 @@ class _SelectedRoutine(_RoutineScan):
         if group.sectioned is None:
             group.sectioned = (
                 find_fixed_sections(
-                    self.analysis,
+                    self.facts,
                     self.routine,
                     group.selected,
                     self.handed,

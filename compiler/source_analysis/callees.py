@@ -38,10 +38,12 @@ from compiler.frontend.resolver import (
 )
 from compiler.frontend.syntax import (
     INTRINSIC_FUNCTIONS,
+    KEYWORD_ARGUMENTS,
     HeaderBinding,
     declares_routine_pointers,
     find_declared_length,
     find_header,
+    find_parent_past,
     find_part,
     find_result_type_spec,
     get_actual_value,
@@ -88,6 +90,7 @@ from compiler.source_analysis.associations import (
 )
 from compiler.source_analysis.names import (
     ASSIGNMENT,
+    CALL_REFERENCES,
     DEFINED_OPERATIONS,
     DERIVED_TYPE,
     Modules,
@@ -178,6 +181,13 @@ OPERATIONS = DEFINED_OPERATIONS | INTRINSIC_OPERATIONS | {"Assignment_Stmt"}
 
 # The statements that may run a routine of defined input or output.
 TRANSFERRING = frozenset({"Read_Stmt", "Write_Stmt", "Print_Stmt"})
+
+# The nodes that hold the **Actual arguments** of a call by name.
+_CALLING = CALL_REFERENCES | {
+    "Call_Stmt",
+    "Intrinsic_Function_Reference",
+    "Part_Ref",
+}
 
 # What gives a derived type a routine of defined input or output:
 # ``generic :: write(formatted) => write_point`` or
@@ -1326,6 +1336,52 @@ def _keep_fitting_targets(call: Call, routines: SourceRoutines) -> Call:
             missing=tuple(t for t in fitting if isinstance(t, MissingBody)),
             unresolved="; ".join(filter(None, reasons)) or None,
         )
+    )
+
+
+def may_change_argument(
+    value: Base, scopes: Scopes, routines: SourceRoutines
+) -> bool:
+    """
+    Tell whether the call around an **Actual argument** may change it (see
+    ``dummies.Passing``).
+
+    ``value`` is a variable that a statement hands on, as
+    ``statement_effects.describe`` lists it. The object of a type-bound call,
+    what a defined assignment assigns and an argument of a routine that the
+    sources do not show may change.
+    """
+    call = find_parent_past(
+        value,
+        {
+            *KEYWORD_ARGUMENTS,
+            "Actual_Arg_Spec_List",
+            "Component_Spec_List",
+            "Section_Subscript_List",
+        },
+    )
+    if call is None or kind_of(call) not in _CALLING:
+        return True
+
+    found = list_calls(call, scopes, routines)
+    passings = [
+        signature.dummies[name].passing
+        if (signature := routines.signatures.get(matched.callee.routine))
+        is not None
+        and name in signature.dummies
+        else None
+        for each in found
+        for matched in match_calls(each, routines)
+        for name, actual in matched.arguments.items()
+        if actual is value
+    ]
+    return (
+        any(
+            each.callees.reason is not None or each.callees.outside
+            for each in found
+        )
+        or not passings
+        or any(passing is None or passing.may_change() for passing in passings)
     )
 
 
