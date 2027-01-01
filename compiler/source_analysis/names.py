@@ -1774,7 +1774,7 @@ class Names(VisibleNames):
         """
         found = self.modules.constants.find_meaning(name, chain)
         if not isinstance(found, Declared):
-            return found
+            return None if isinstance(found, Unknown) else found
 
         scope = self.modules.read_declaring(found)
         declaration = scope.variables.get(found.name)

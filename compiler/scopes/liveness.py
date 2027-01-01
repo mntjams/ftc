@@ -110,7 +110,7 @@ def _collect_reads(
         # Where a selector is no plain scalar, the scope of the ASSOCIATE binds
         # none of its names.
         selected = find_selected_variable(analysis, routine, name)
-        if selected is not None:
+        if isinstance(selected, Binding):
             result.add(selected.root)
 
         # Passing an internal routine to a native call may expose its captures

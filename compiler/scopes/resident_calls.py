@@ -53,6 +53,7 @@ from compiler.source_analysis.callees import (
 )
 from compiler.source_analysis.calls import find_reason_in_caller
 from compiler.source_analysis.component_bindings import (
+    Member,
     find_member,
     find_source_scope,
 )
@@ -124,7 +125,7 @@ def find_declared_type(
             if found
             else None
         )
-        if member is None:
+        if not isinstance(member, Member):
             return None
 
         dtype, scope = member.dtype.replace(" ", ""), member.scope

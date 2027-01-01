@@ -221,7 +221,7 @@ def test_part_handed_on_is_one_plane_and_not_planes_array_of_indices_names(
     analysis = SourceEffects([source])
     facts = ExportFacts(analysis)
     routine = analysis.routines["planes::s"]
-    binding = analysis._find_binding(routine.scope, "a")
+    binding = analysis.find_known_variable(routine.scope, "a")
     handed = [
         is_whole_part(facts, routine, binding, walk(call, Part_Ref)[0])
         for call in walk(routine.execution, Call_Stmt)

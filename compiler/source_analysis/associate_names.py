@@ -14,6 +14,7 @@ from typing import NamedTuple
 from fparser.two.Fortran2003 import Data_Ref
 from fparser.two.utils import Base
 
+from compiler.frontend.resolver import UNKNOWN, Unknown
 from compiler.frontend.syntax import (
     get_designator,
     kind_of,
@@ -142,14 +143,15 @@ def _write_holder(selector: Base) -> Base:
 
 def follow_selectors(
     analysis: SourceEffects, routine: Routine, reference: Base
-) -> StandIn | None:
+) -> StandIn | Unknown | None:
     """
     Follow the associate name that a reference begins with to variables of the
     routine.
 
-    Another name can hide such a variable where the reference stands. None for
-    an associate name of a value, and for any other name. What the sources do
-    not show may be a variable.
+    Another name can hide such a variable where the reference stands. What the
+    sources do not show may be a variable.
+    Returns None for a name that is no associate name, and UNKNOWN for one that
+    stands for no variable, such as the value of ``a + 1`` or of a function.
     """
     name = find_leading_name(reference)
     selector = (
@@ -161,8 +163,7 @@ def follow_selectors(
         return None
 
     if kind_of(selector) not in {"Name", "Part_Ref", "Data_Ref"}:
-        # An expression, such as a + 1, has no variable Stand-in.
-        return None
+        return UNKNOWN
 
     # An element or a section stands for its array, and one of a field or of
     # an array component for that field or component.
@@ -181,32 +182,32 @@ def follow_selectors(
     lead = find_leading_name(selector)
     scope = find_source_scope(analysis, selector, routine.scope)
     followed = follow_selectors(analysis, routine, lead)
+    if isinstance(followed, Unknown):
+        return UNKNOWN
     if followed is not None:
         stand_in = _replace_leading_name(stand_in, followed.reference)
         scope = followed.scope
         whole = whole and followed.whole
-    elif (
-        follow_name(analysis, lead) is not lead
-        or analysis.find_variable(scope, lead) is None
-    ):
-        # A value, or a function, say.
-        return None
+    elif analysis.find_variable(scope, lead) is None:
+        # A function, say.
+        return UNKNOWN
 
     return StandIn(_replace_leading_name(reference, stand_in), scope, whole)
 
 
 def find_selected_variable(
     analysis: SourceEffects, routine: Routine, name: Base
-) -> Binding | None:
+) -> Binding | Unknown | None:
     """
     Find the variable that an associate name stands for, whole or in part.
 
     It is ``xis`` for ``q`` in ``associate (q => xis(2:6))``. None for a name
-    that is no associate name where it stands, or that stands for a value.
+    that is no associate name where it stands, and UNKNOWN for one that stands
+    for a value or for what the sources do not show.
     """
     followed = follow_selectors(analysis, routine, name)
-    if followed is None:
-        return None
-    return analysis._find_binding(
+    if not isinstance(followed, StandIn):
+        return followed
+    return analysis.find_variable(
         followed.scope, find_leading_name(followed.reference)
     )

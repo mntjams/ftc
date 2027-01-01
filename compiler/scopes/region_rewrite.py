@@ -63,6 +63,7 @@ from compiler.source_analysis.associations import (
     Scopes,
 )
 from compiler.source_analysis.component_bindings import (
+    ComponentAccess,
     find_component_access,
     find_source_scope,
 )
@@ -482,7 +483,7 @@ class Rewriter:
             value,
         )
         if (
-            access is None
+            not isinstance(access, ComponentAccess)
             or not is_logical_field(access.binding)
             or access.binding.root not in captures
             or not access.indices

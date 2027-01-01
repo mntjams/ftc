@@ -24,7 +24,6 @@ from compiler.frontend.syntax import (
     requires_explicit_external,
 )
 from compiler.ir import FileLine, SourceLocation
-from compiler.source_analysis.routines import DeclaredEntity
 
 
 class _AxisRecord(TypedDict):
@@ -187,12 +186,6 @@ class Scope:
     # module's scope has none.
     qualified: str = field(init=False, repr=False, compare=False)
 
-    # The derived types a scope defines, by name; set by
-    # ``component_bindings.register_types``.
-    component_types: dict[str, ComponentSchema] = field(
-        default_factory=lambda: {}, repr=False, compare=False
-    )
-
     @cached_property
     def requires_external(self) -> bool:
         """Tell whether this scope or a host requires explicit EXTERNAL."""
@@ -237,28 +230,3 @@ class Routine:
     # Whether its statements or names are changed for a while, as the export
     # does (see ``resident_tree_edits.TreeEdits``).
     edited: bool = False
-
-
-@dataclass(frozen=True)
-class ComponentSchema:
-    name: str
-    scope: Scope = field(compare=False, repr=False)
-    node: Base = field(compare=False, repr=False)
-    members: dict[str, DeclaredEntity] = field(compare=False, repr=False)
-    private: bool = False
-    reason: str | None = None
-
-    # The type this one extends: its components come first in an object, and are
-    # named like the type's own.
-    parent: str | None = None
-
-    def hides(self, component: DeclaredEntity, scope: Scope) -> bool:
-        """
-        Tell whether the type hides one of its components from a scope.
-
-        It does when the component, or the type as a whole, is private and the
-        scope is of another module than the one that defines the type.
-        """
-        return (
-            self.private or "private" in component.flags
-        ) and scope.module != self.scope.module

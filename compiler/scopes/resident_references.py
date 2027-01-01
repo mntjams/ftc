@@ -14,14 +14,13 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from collections.abc import Iterator
 from dataclasses import replace
 from typing import Literal, NamedTuple
 
 from fparser.two.Fortran2003 import Data_Ref
 from fparser.two.utils import Base
 
-from compiler.frontend.resolver import Declared, Origins
+from compiler.frontend.resolver import UNKNOWN, Declared, Origins, Unknown
 from compiler.frontend.syntax import (
     get_designator,
     get_parent,
@@ -37,6 +36,7 @@ from compiler.scopes.resident_calls import (
 )
 from compiler.scopes.resident_facts import ExportFacts
 from compiler.source_analysis.associate_names import (
+    StandIn,
     find_leading_name,
     follow_name,
     follow_selectors,
@@ -46,11 +46,10 @@ from compiler.source_analysis.component_bindings import (
     find_component_declaration,
     find_source_scope,
     list_array_components,
-    list_type_hierarchy,
 )
 from compiler.source_analysis.names import is_interoperable_pointer
 from compiler.source_analysis.source_effects import Binding, Routine, Scope
-from compiler.source_analysis.source_scopes import ComponentSchema
+from compiler.source_analysis.source_types import OwnedComponent, SourceType
 from compiler.source_analysis.syntax_queries import (
     ABSENT,
     DERIVED_TYPE,
@@ -176,17 +175,17 @@ def is_kept_type(dtype: str) -> bool:
     )
 
 
-def write_field_origin(schema: ComponentSchema, field: str) -> str:
+def write_field_origin(defined: SourceType, field: str) -> str:
     """
     Name a component by the type of its object, before any USE rename: ``u`` of
     a ``type(frame)``, which may inherit it, is ``frames::frame%u``.
     """
-    return f"{_name_type(schema)}%{field}"
+    return f"{_name_type(defined)}%{field}"
 
 
-def _name_type(schema: ComponentSchema) -> str:
+def _name_type(defined: SourceType) -> str:
     """Name a type with its module, as ``frames::frame``."""
-    return f"{schema.scope.module}::{schema.name}"
+    return f"{defined.module}::{defined.name}"
 
 
 def list_type_families(facts: ExportFacts) -> dict[str, list[str]]:
@@ -197,16 +196,14 @@ def list_type_families(facts: ExportFacts) -> dict[str, list[str]]:
     An object can go by any of these types, and so can its components.
     """
     found: dict[str, list[str]] = {}
-    schemas = _index_schemas(facts)
     for defined in facts.get_call_model().routines.types:
-        schema = schemas.get(id(defined.derived.definition))
-        related = [
-            _name_type(schemas[id(each.derived.definition)])
+        related = {
+            _name_type(each)
             for each in (*defined.list_chain(), *defined.list_family())
-            if each is not defined and id(each.derived.definition) in schemas
-        ]
-        if schema is not None and related:
-            found[_name_type(schema)] = sorted(set(related))
+            if each is not defined
+        }
+        if related:
+            found[_name_type(defined)] = sorted(related)
     return found
 
 
@@ -236,15 +233,24 @@ def has_attribute(
     return read_resource_owner(owner.root) in named
 
 
-def _find_schema(
+def _find_type(
     facts: ExportFacts, scope: Scope, dtype: str
-) -> ComponentSchema | None:
-    """Find the definition of a derived type, None where it is not shown."""
+) -> SourceType | Unknown | None:
+    """
+    Find the derived type that a declaration gives.
+
+    Returns None for an intrinsic type, and UNKNOWN where the sources do not
+    show its components.
+    """
     named = DERIVED_TYPE.fullmatch(dtype.lower())
-    schema = (
-        facts.analysis.derived_types.resolve(scope, named[1]) if named else None
+    if named is None:
+        return None
+    found = facts.analysis.find_type(scope, named[1])
+    return (
+        found
+        if isinstance(found, SourceType) and not found.is_parameterized
+        else UNKNOWN
     )
-    return None if schema is None or schema.reason else schema
 
 
 def _holds_no_arrays(facts: ExportFacts, scope: Scope, dtype: str) -> bool:
@@ -286,14 +292,16 @@ def read_type_fields(
     if _holds_no_arrays(facts, scope, dtype):
         return TypeFields()
 
-    schema = _find_schema(facts, scope, dtype)
-    if schema is None:
+    defined = _find_type(facts, scope, dtype)
+    if not isinstance(defined, SourceType):
         return TypeFields(unknown=True)
 
-    found = _read_schema_fields(facts, schema)
+    found = _read_own_fields(facts, defined)
     if dtype.startswith("class"):
-        for extension in _list_extensions(facts, schema):
-            more = _read_schema_fields(facts, extension)
+        for extension in defined.list_family():
+            if extension is defined:
+                continue
+            more = _read_own_fields(facts, extension)
             # Its components have no name through the declared type.
             found = found._replace(
                 inner=found.inner | more.scalars | more.arrays | more.inner,
@@ -305,75 +313,46 @@ def read_type_fields(
 
 def read_definition_fields(facts: ExportFacts, definition: Base) -> TypeFields:
     """Read what an object of the type with this definition holds."""
-    schema = _index_schemas(facts).get(id(definition))
+    defined = facts.get_call_model().routines.types.get_type(definition)
     return (
         TypeFields(unknown=True)
-        if schema is None
-        else _read_schema_fields(facts, schema)
+        if defined is None
+        else _read_own_fields(facts, defined)
     )
 
 
-def _index_schemas(facts: ExportFacts) -> dict[int, ComponentSchema]:
-    """Index the types of the sources by the identity of their definitions."""
-    analysis = facts.analysis
-    return facts.answers(
-        "type definitions",
-        (),
-        lambda: {
-            id(each.node): each
-            for scope in (
-                *analysis.modules.values(),
-                *(routine.scope for routine in analysis.routines.values()),
-            )
-            for each in scope.component_types.values()
-        },
-    )
-
-
-def _list_extensions(
-    facts: ExportFacts, schema: ComponentSchema
-) -> Iterator[ComponentSchema]:
-    """List the types of the sources that extend a type, at any depth."""
-    defined = facts.get_call_model().routines.types.get_type(schema.node)
-    if defined is None:
-        return
-
-    schemas = _index_schemas(facts)
-    for each in defined.list_family():
-        found = schemas.get(id(each.derived.definition))
-        if each is not defined and found is not None:
-            yield found
-
-
-def _read_schema_fields(
+def _read_own_fields(
     facts: ExportFacts,
-    schema: ComponentSchema,
-    around: frozenset[int] = frozenset(),
+    defined: SourceType,
+    around: frozenset[SourceType] = frozenset(),
 ) -> TypeFields:
     """Read the components of a type and of the types they have."""
     if not around:
         return facts.answers(
             "type fields",
-            (schema.node,),
-            lambda: _read_schema_fields(
-                facts, schema, frozenset({id(schema.node)})
-            ),
+            (defined.derived.definition,),
+            lambda: _read_own_fields(facts, defined, frozenset({defined})),
         )
 
     scalars: set[str] = set()
     arrays: list[str] = []
     inner: set[str] = set()
-    points = unknown = False
-    resolve = facts.analysis.derived_types.resolve
-    for current in list_type_hierarchy(schema, resolve):
-        if current.parent and resolve(current.scope, current.parent) is None:
+    points = False
+    unknown = defined.extends_unknown()
+    for current in defined.list_chain():
+        scope = facts.analysis.find_defining_scope(current)
+        if current.is_parameterized or scope is None:
             unknown = True
-        for name, component in current.members.items():
+            break
+        for name, declared in current.derived.components.items():
+            component = declared.syntax
+            if component is None:
+                continue
             dtype = str(component.dtype).lower()
             pointer = "pointer" in component.flags
             if _NUMERIC.match(dtype):
                 points = points or pointer
-                origin = write_field_origin(schema, name)
+                origin = write_field_origin(defined, name)
                 if component.axes or component.flags & ABSENT:
                     arrays.append(origin)
                 else:
@@ -381,7 +360,7 @@ def _read_schema_fields(
                 continue
 
             if DERIVED_TYPE.fullmatch(dtype) is None or _holds_no_arrays(
-                facts, current.scope, dtype
+                facts, scope, dtype
             ):
                 # No Entry keeps characters or complex numbers.
                 points = points or pointer
@@ -391,14 +370,14 @@ def _read_schema_fields(
                 points = True
                 continue
 
-            part = _find_schema(facts, current.scope, dtype)
-            if part is None:
+            part = _find_type(facts, scope, dtype)
+            if not isinstance(part, SourceType):
                 unknown = True
                 continue
-            if id(part.node) in around:
+            if part in around:
                 continue
 
-            nested = _read_schema_fields(facts, part, around | {id(part.node)})
+            nested = _read_own_fields(facts, part, around | {part})
             points = points or nested.points
             unknown = unknown or nested.unknown
             if component.axes or "allocatable" in component.flags:
@@ -431,11 +410,11 @@ class _Step(NamedTuple):
 
 def _follow_path(
     facts: ExportFacts, scope: Scope, owner: Binding, parts: list[Base]
-) -> list[_Step] | None:
+) -> list[_Step] | Unknown:
     """
     Follow the components of a reference from the variable ``owner``.
 
-    Returns None for one that its type does not show, as for a component that
+    Returns UNKNOWN for one that its type does not show, as for a component that
     only the type in ``type is (big)`` has.
     """
     steps: list[_Step] = []
@@ -449,19 +428,22 @@ def _follow_path(
         declared = find_component_declaration(
             facts.analysis, scope, named[1] if named else None, name
         )
-        if declared is None:
-            return None
+        if not isinstance(declared, OwnedComponent):
+            return UNKNOWN
 
-        owning = _find_schema(facts, scope, dtype) or declared.schema
-        dtype, scope = declared.read_dtype(), declared.schema.scope
-        if declared.component is not None:
+        owning = _find_type(facts, scope, dtype)
+        if not isinstance(owning, SourceType):
+            owning = declared.owner
+        dtype = declared.read_dtype()
+        scope = facts.analysis.get_defining_scope(declared.owner)
+        if declared.syntax is not None:
             steps.append(
                 _Step(
                     write_field_origin(owning, name),
                     dtype,
                     scope,
-                    declared.component.flags,
-                    declared.component.axes,
+                    declared.syntax.flags,
+                    declared.syntax.axes,
                 )
             )
     return steps
@@ -469,7 +451,7 @@ def _follow_path(
 
 def _find_access(
     facts: ExportFacts, scope: Scope, reference: Base
-) -> ComponentAccess | None:
+) -> ComponentAccess | Unknown | None:
     """
     Find the component that a reference names by a name of its own.
 
@@ -478,8 +460,8 @@ def _find_access(
     ``points(1)%flux`` does.
     """
     parts = list_reference_parts(reference)
-    owner = facts.analysis._find_binding(scope, find_leading_name(parts[0]))
-    if owner is not None and owner.rank and len(parts) == 2:
+    owner = facts.analysis.find_variable(scope, find_leading_name(parts[0]))
+    if isinstance(owner, Binding) and owner.rank and len(parts) == 2:
         ones = ", ".join("1" * owner.rank)
         reference = parse_alone(
             Data_Ref,
@@ -506,7 +488,7 @@ def read_reference(
         # intrinsic function.
         reference = get_designator(reference)
     followed = follow_selectors(facts.analysis, routine, reference)
-    if followed is not None:
+    if isinstance(followed, StandIn):
         return _read_reference(
             facts, followed.scope, followed.reference
         )._replace(renamed=True)
@@ -586,7 +568,10 @@ def _read_named(
         return read_variable(facts, scope, named)
 
     access = _find_access(facts, scope, reference)
-    if access is not None and "list" not in access.root_binding.attributes:
+    if (
+        isinstance(access, ComponentAccess)
+        and "list" not in access.root_binding.attributes
+    ):
         found = access.binding
         origin = find_origin(facts, found)
         fields = frozenset({origin} if origin else ())
@@ -609,7 +594,7 @@ def _read_named(
 
     _, *rest = list_reference_parts(reference)
     steps = _follow_path(facts, scope, owner, rest)
-    if steps is None:
+    if isinstance(steps, Unknown):
         declaring = owner.declaring_scope or scope
         shown = _holds_no_arrays(facts, declaring, owner.dtype)
         return Reference(unknown=not shown)
@@ -623,7 +608,7 @@ def _read_named(
     ranks = [step.rank for step in steps]
     numeric = bool(_NUMERIC.match(last.dtype))
     if (
-        access is not None
+        isinstance(access, ComponentAccess)
         and numeric
         and "list" not in (access.root_binding.attributes)
     ):
@@ -739,21 +724,24 @@ def read_variable(
 
 def find_named_array(
     facts: ExportFacts, scope: Scope, reference: Base
-) -> Binding | None:
+) -> Binding | Unknown | None:
     """
     Find the array, or the scalar, that a reference names whole or in part,
     also one that Host access has no name for, such as ``levels(k)%u``.
 
-    None where the sources do not show it, for a part of complex numbers such as
-    ``z%re``, and for a component of several objects.
+    None for a name of no variable, for a part of complex numbers such as
+    ``z%re``, and for a component of several objects. UNKNOWN where the sources
+    do not show it.
     """
-    owner = facts.analysis._find_binding(scope, find_leading_name(reference))
-    if owner is None or kind_of(reference) != "Data_Ref":
+    owner = facts.analysis.find_variable(scope, find_leading_name(reference))
+    if not isinstance(owner, Binding) or kind_of(reference) != "Data_Ref":
         return owner
 
     first, *rest = list_reference_parts(reference)
     steps = _follow_path(facts, scope, owner, rest)
-    if steps is None or len(steps) != len(rest):
+    if isinstance(steps, Unknown):
+        return UNKNOWN
+    if len(steps) != len(rest):
         return None
     ranks = [owner.rank, *(step.rank for step in steps[:-1])]
     if any(
@@ -801,12 +789,14 @@ def _follow_names(
             if named and scope is not None
             else None
         )
-        if declared is None or scope is None:
+        if not isinstance(declared, OwnedComponent) or scope is None:
             return None
+        owning = _find_type(facts, scope, dtype)
         origin = write_field_origin(
-            _find_schema(facts, scope, dtype) or declared.schema, name
+            owning if isinstance(owning, SourceType) else declared.owner, name
         )
-        dtype, scope = declared.read_dtype(), declared.schema.scope
+        dtype = declared.read_dtype()
+        scope = facts.analysis.get_defining_scope(declared.owner)
     return origin
 
 

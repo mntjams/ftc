@@ -346,20 +346,20 @@ class ConstantEvaluator:
 
     def find_meaning(
         self, name: str, chain: Sequence[Base]
-    ) -> Declared | int | None:
+    ) -> Declared | int | Unknown | None:
         """
         Find the declaration that the lower-case ``name`` means, or the value
         of a constant of an intrinsic module.
 
-        Returns None where no scope names it, and where the sources do not show
-        what it means.
+        Returns None where no scope names it, and UNKNOWN where the sources do
+        not show what it means.
         """
         for node in chain:
             found = _find_one_meaning(
                 self._resolver.find_origins((node,), name)
             )
             if found is not None:
-                return None if isinstance(found, Unknown) else found
+                return found
         return None
 
     def _find_constant(
@@ -371,7 +371,7 @@ class ConstantEvaluator:
         """
         found = self.find_meaning(name, chain)
         if not isinstance(found, Declared):
-            return found
+            return None if isinstance(found, Unknown) else found
 
         node = self._resolver.find_declaring_node(found)
         declaration = _CONSTANTS.read(node).get(found.name)

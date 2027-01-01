@@ -79,7 +79,7 @@ the Routine, its hosts and their module. A `USE` belongs to the scope that holds
 | What does a declaration say? | `names.Names`, by name in one Routine, or `look_at` a node of it |
 | Which variable with a resource of the export is it? | `SourceEffects.find_variable`, or `find_known_variable` for a Nest |
 | Which Routines does it call? | `callees.list_calls` for a call, `SourceEffects.resolve_routine` for a name alone |
-| Which derived type is it? | `SourceTypes.find_type` |
+| Which derived type is it, and which type declares a component? | `SourceTypes.find_type` or `SourceEffects.find_type`, then `SourceType.find_component`. Each type has one record, known by its definition. |
 
 - **Three answers** — Each lookup gives what it found, `None` or `UNKNOWN`.
   Pyright reports a caller that forgets one, unless it only tests for a truth value.

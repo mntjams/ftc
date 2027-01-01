@@ -24,12 +24,16 @@ from compiler.frontend.resolver import (
 from compiler.frontend.syntax import parse_fortran, parse_fortran_once
 from compiler.source_analysis.associations import Scopes
 from compiler.source_analysis.callees import find_only_routine
-from compiler.source_analysis.component_bindings import find_source_scope
+from compiler.source_analysis.component_bindings import (
+    find_component_declaration,
+    find_source_scope,
+)
 from compiler.source_analysis.named_constants import collect_integer_constants
 from compiler.source_analysis.names import Located, Modules, Names, Variable
 from compiler.source_analysis.routines import Routine, list_routines
 from compiler.source_analysis.source_effects import SourceEffects
 from compiler.source_analysis.source_scopes import Binding
+from compiler.source_analysis.source_types import OwnedComponent, SourceType
 from compiler.tests.resident_application_support import (
     prepare_sources,
 )
@@ -504,9 +508,9 @@ def test_generic_constructor_leaves_type_to_its_name(tmp_path):
 
     analysis = _analyze(tmp_path, CONSTRUCTED)
     scope = analysis.routines["boxes::fill"].scope
-    schema = analysis.derived_types.resolve(scope, "box")
-    assert schema is not None
-    assert schema.scope.module == "shapes"
+    box = analysis.find_type(scope, "box")
+    assert isinstance(box, SourceType)
+    assert box.module == "shapes"
 
 
 @pytest.mark.parametrize(
@@ -807,3 +811,55 @@ def test_changed_copy_of_node_is_read_anew():
     ]
     assert "x" not in read_scope_names(changed).named
     assert "x" in read_scope_names(node).named
+
+
+# Types whose components the sources show, in full or in part.
+TYPES = dedent("""\
+    module types
+      use hidden, only: unseen
+      implicit none
+      type base
+        real :: w(3)
+      end type
+      type, extends(base) :: grown
+        integer :: n
+        procedure(), pointer, nopass :: run
+      end type
+      type, extends(unseen) :: partial
+        integer :: n
+      end type
+      type sized(k)
+        integer, len :: k
+        real :: w(k)
+      end type
+    end module
+    """)
+
+
+@pytest.mark.parametrize(
+    ("type_name", "member", "expected"),
+    [
+        ("grown", "n", "integer"),
+        ("grown", "w", "real"),
+        ("grown", "base", "type(base)"),
+        ("grown", "m", None),
+        ("grown", "run", None),
+        ("partial", "n", "integer"),
+        ("partial", "w", UNKNOWN),
+        ("partial", "unseen", UNKNOWN),
+        ("sized", "w", UNKNOWN),
+        ("unseen", "w", UNKNOWN),
+        # The type spec of an intrinsic type names none.
+        (None, "w", None),
+    ],
+)
+def test_component_lookup_tells_missing_from_unknown(
+    tmp_path, type_name, member, expected
+):
+    analysis = _analyze(tmp_path, TYPES)
+    found = find_component_declaration(
+        analysis, analysis.modules["types"], type_name, member
+    )
+    assert (
+        found.read_dtype() if isinstance(found, OwnedComponent) else found
+    ) == expected

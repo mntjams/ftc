@@ -21,7 +21,7 @@ from functools import cached_property
 from importlib.resources import files
 from itertools import takewhile
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import Any
 
 from fparser.two.utils import Base, walk
 
@@ -68,7 +68,6 @@ from compiler.source_analysis.callees import Callees
 from compiler.source_analysis.component_bindings import (
     find_source_scope,
     register_associates,
-    register_types,
     resolve_binding,
 )
 from compiler.source_analysis.names import Modules, VisibleNames, read_scope
@@ -77,11 +76,11 @@ from compiler.source_analysis.source_scopes import (
     INTERNAL_FUNCTION,
     Binding,
     BindingRecord,
-    ComponentSchema,
     PartRecord,
     Routine,
     Scope,
 )
+from compiler.source_analysis.source_types import SourceType
 
 __all__ = [
     "Binding",
@@ -267,17 +266,6 @@ def _read_runtime_interface() -> str:
     return files("compiler.runtime").joinpath("scoped_memory.f90").read_text()
 
 
-class _KnownTypes(NamedTuple):
-    """Finds the derived types whose definitions the sources show."""
-
-    analysis: SourceEffects
-
-    def resolve(self, scope: Scope, name: str) -> ComponentSchema | None:
-        """Find a type, None where the sources do not show one."""
-        found = self.analysis.find_type(scope, name)
-        return found if isinstance(found, ComponentSchema) else None
-
-
 class SourceEffects:
     # Set by a consumer: whether a fixed scalar field of an element of a native
     # array is native metadata (``find_component_access``).
@@ -325,7 +313,6 @@ class SourceEffects:
         # variable of the sources.
         self.model = Modules(Resolver(self._find_module_node))
         self.resolver = self.model.resolver
-        self.derived_types = _KnownTypes(self)
 
         # The scopes of the routines and of the constructs that give names a
         # meaning of their own, by the identity of their nodes.
@@ -802,7 +789,6 @@ class SourceEffects:
                     owner=owner,
                 )
 
-        register_types(scope)
         return issues
 
     def _bind_variable(
@@ -851,17 +837,6 @@ class SourceEffects:
             dimensions,
             declaring_scope=scope,
         )
-
-    def _find_binding(self, scope: Scope, name: Base | str) -> Binding | None:
-        """
-        Find the variable that a name or a component reference means in a scope.
-
-        Returns None where it means no variable that can be followed.
-        """
-        if isinstance(name, Base) and kind_of(name) == "Data_Ref":
-            return resolve_binding(self, scope, name)
-        found = self.find_variable(scope, name)
-        return found if isinstance(found, Binding) else None
 
     def find_known_variable(
         self, scope: Scope, name: Base | str
@@ -938,9 +913,7 @@ class SourceEffects:
             if name in holder.bindings
         ]
 
-    def find_type(
-        self, scope: Scope, name: str
-    ) -> ComponentSchema | Unknown | None:
+    def find_type(self, scope: Scope, name: str) -> SourceType | Unknown | None:
         """
         Find the derived type that a lower-case name means in a scope.
 
@@ -952,20 +925,34 @@ class SourceEffects:
         )
         if not isinstance(found, Declared):
             return found
+        if found.module is not None and found.module not in self.modules:
+            return UNKNOWN
 
-        defining = (
-            self.modules.get(found.module)
-            if found.module is not None
-            else next(
-                holder
-                for holder in scope.list_scopes()
-                if holder.node is found.node
-            )
-        )
+        derived = self.model.read_declaring(found).types.get(found.name)
+        types = self.call_model.routines.types
         return (
             UNKNOWN
-            if defining is None
-            else defining.component_types.get(found.name, UNKNOWN)
+            if derived is None
+            else types.get_type(derived.definition) or UNKNOWN
+        )
+
+    def get_defining_scope(self, defined: SourceType) -> Scope:
+        """Get the scope that holds the definition of a type."""
+        scope = self.find_defining_scope(defined)
+        if scope is None:
+            raise ValueError(f"Expected a scope that defines {defined.name}")
+        return scope
+
+    def find_defining_scope(self, defined: SourceType) -> Scope | None:
+        """
+        Find the scope that holds the definition of a type, None for that of a
+        unit that is not analysed as a routine, such as a main program.
+        """
+        node = defined.lookup.innermost
+        return (
+            self.modules.get(get_module_name(node))
+            if kind_of(node) == "Module"
+            else self.scopes_by_node.get(id(node))
         )
 
     def _read_variable(self, found: Declared) -> Binding | Unknown | None:

@@ -81,6 +81,7 @@ from compiler.source_analysis.callees import (
 )
 from compiler.source_analysis.component_bindings import (
     ComponentAccess,
+    Member,
     find_member,
     find_source_scope,
 )
@@ -175,7 +176,10 @@ def collect_structure_fields(
     fields: dict[str, ComponentAccess] = {}
     for reference in walk_nodes(node, Data_Ref):
         access = find_known_access(analysis, scope, reference)
-        if access is not None and "element_field" in access.binding.attributes:
+        if (
+            isinstance(access, ComponentAccess)
+            and "element_field" in access.binding.attributes
+        ):
             fields[access.binding.root] = access
     return fields
 
@@ -808,8 +812,8 @@ class _ArrayUses:
     ) -> None:
         """Note an object of a namelist group, which only the group names."""
         scope = find_source_scope(self.analysis, found.at, self.routine.scope)
-        binding = self.analysis._find_binding(scope, found.name)
-        if binding is None:
+        binding = self.analysis.find_variable(scope, found.name)
+        if not isinstance(binding, Binding):
             self.calls.add(OPAQUE)
             return
         self._add_reference(
@@ -971,8 +975,11 @@ def can_name_resource(
     analysis: SourceEffects, scope: Scope, name: str, resource: str
 ) -> bool:
     """Tell whether Host access can use the same owner as the reference."""
-    visible = analysis._find_binding(scope, name.split("%", 1)[0])
-    return visible is not None and visible.root == resource.split("%", 1)[0]
+    visible = analysis.find_variable(scope, name.split("%", 1)[0])
+    return (
+        isinstance(visible, Binding)
+        and visible.root == resource.split("%", 1)[0]
+    )
 
 
 class _TableFieldKey(NamedTuple):
@@ -1050,8 +1057,8 @@ def find_table_uses(
 
             scope = find_source_scope(analysis, reference, routine.scope)
             name = str(find_leading_name(reference))
-            table = analysis._find_binding(scope, name)
-            if table is None or not table.rank:
+            table = analysis.find_variable(scope, name)
+            if not isinstance(table, Binding) or not table.rank:
                 continue
 
             # A BLOCK bound or an unsplit loop can use a local Table.
@@ -1069,7 +1076,7 @@ def find_table_uses(
                 table.dtype,
                 str(listed).lower(),
             )
-            if component is None:
+            if not isinstance(component, Member):
                 continue
 
             list_type, flags, list_rank, defining = component
@@ -1080,7 +1087,7 @@ def find_table_uses(
                 analysis, defining, list_type, str(parts[2]).lower()
             )
             if (
-                field is None
+                not isinstance(field, Member)
                 or field.rank
                 or not _LIST_FIELD.match(field.dtype)
             ):
