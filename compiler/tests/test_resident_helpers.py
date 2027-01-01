@@ -807,6 +807,69 @@ def test_exit_of_loop_inside_loop_without_control_leaves_inner_loop_only():
     assert capped.count("if (i >= 3) fort_go_1 = .false.") == 2
 
 
+@pytest.mark.parametrize(
+    ("first", "inside", "counted"),
+    [
+        ("call note(x)", "call note(x)", True),
+        # Another part than the addition may change ``i``.
+        ("", "if (x > 1) call restart(i)", False),
+        ("", "if (x > 1) read (*, *) i", False),
+        ("", "x = x + reset(i)", False),
+        ("", "if (x > 1) pointed = 0", False),
+        # So may a statement between the loop and ``i = 0``.
+        ("call restart(i)", "", False),
+        ("if (x > 1) read (*, *) i", "", False),
+    ],
+)
+def test_loop_without_control_needs_counter_that_only_addition_changes(
+    first, inside, counted
+):
+    pointed = "pointed" in inside
+    text = dedent(f"""\
+        module m
+        contains
+        subroutine top(a)
+        real(8), intent(inout) :: a(:)
+        integer :: j
+        do j = 1, size(a)
+        call capped(a(j))
+        end do
+        end subroutine
+        subroutine capped(x)
+        real(8), intent(inout) :: x
+        {"integer, target :: i" if pointed else "integer :: i"}
+        integer, pointer :: pointed
+        {"pointed => i" if pointed else ""}
+        i = 0
+        {first}
+        do
+          i = i + 1
+          {inside}
+          if (i >= 3) exit
+        end do
+        end subroutine
+        subroutine note(x)
+        real(8), intent(inout) :: x
+        x = x + 1
+        end subroutine
+        subroutine restart(i)
+        integer, intent(out) :: i
+        i = 0
+        end subroutine
+        integer function reset(i)
+        integer, intent(inout) :: i
+        i = 0
+        reset = 1
+        end function
+        end module
+        """)
+    rewritten, records = prepare_helpers(text, ["m::top"])
+    assert ("fort_trip_1" in rewritten) == counted
+    assert [record.get("reason") for record in records] == [
+        None if counted else _UNCOUNTED
+    ]
+
+
 OUTER_EXITS = RESIDENT / "helpers/outer_exits"
 
 

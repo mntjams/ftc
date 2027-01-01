@@ -128,6 +128,8 @@ from compiler.frontend.syntax import (
     find_parent_of_kind,
     find_part,
     find_statement_of,
+    get_assignment_target,
+    get_assignment_value,
     get_case_range,
     get_condition,
     get_conditional_statement,
@@ -177,6 +179,7 @@ from compiler.source_analysis.editing import (
     restore_openmp_lines,
     uncomment_openmp_line,
 )
+from compiler.source_analysis.evaluations import Between, Evaluation
 from compiler.source_analysis.line_maps import GivenLines
 from compiler.source_analysis.named_constants import collect_constant_names
 from compiler.source_analysis.names import (
@@ -740,7 +743,7 @@ def _list_loop_jumps(nodes: NodeOrSequence) -> list[Jump]:
 
 
 def _find_trip_bound(
-    statements: Sequence[Base], loop: Base, body: Sequence[Base]
+    statements: Sequence[Base], loop: Base, body: Sequence[Base], scopes: Scopes
 ) -> int | None:
     """
     Find how many iterations a loop without control can make at most.
@@ -757,10 +760,10 @@ def _find_trip_bound(
     it is 50.
 
     Returns None if that is not known. It is known where the loop counts: its
-    body adds one to an INTEGER variable at the top level, the last statement
-    before the loop that sets that variable sets it to a constant, and a
-    statement at the top level of the body, after the addition, leaves the
-    loop once the variable reaches a constant.
+    body adds one to an INTEGER variable at the top level and changes it in no
+    other way, the last statement before the loop that may change that variable
+    sets it to a constant, and a statement at the top level of the body, after
+    the addition, leaves the loop once the variable reaches a constant.
     """
     before = [
         item
@@ -781,38 +784,27 @@ def _find_trip_bound(
         }:
             continue
 
+        counted = Evaluation(get_assignment_target(increment), scopes)
+        others = [item for item in body if item is not increment]
+        if counted.find_change(Between(others, scopes)) is not None:
+            continue
+
+        setting = next(
+            (
+                item
+                for item in reversed(before)
+                if counted.find_change(Between([item], scopes)) is not None
+            ),
+            None,
+        )
         if (
-            sum(
-                1
-                for item in walk(body)
-                if kind_of(item) == "Assignment_Stmt"
-                and str(item.items[0]).lower() == counter
-            )
-            != 1
+            setting is None
+            or kind_of(setting) != "Assignment_Stmt"
+            or str(get_assignment_target(setting)).lower() != counter
         ):
             continue
 
-        setting = [
-            item
-            for item in before
-            if any(
-                kind_of(node) == "Assignment_Stmt"
-                and str(node.items[0]).lower() == counter
-                for node in walk(item)
-            )
-        ]
-        if (
-            not setting
-            or kind_of(setting[-1]) != "Assignment_Stmt"
-            or any(
-                kind_of(node) == "Call_Stmt"
-                for item in before[before.index(setting[-1]) :]
-                for node in walk(item)
-            )
-        ):
-            continue
-
-        start = str(setting[-1].items[2]).replace(" ", "")
+        start = str(get_assignment_value(setting)).replace(" ", "")
         if not _INTEGER.fullmatch(start):
             continue
 
@@ -889,7 +881,10 @@ class _Capped(NamedTuple):
 
 
 def _write_counted_loop(
-    statements: Sequence[Base], lines: Sequence[str], number: int
+    statements: Sequence[Base],
+    lines: Sequence[str],
+    number: int,
+    scopes: Scopes,
 ) -> _Capped | str | None:
     """
     Build one edit that writes a loop without control, which counts its
@@ -929,20 +924,20 @@ def _write_counted_loop(
 
         if kind_of(statement) == "If_Construct":
             for _header, body in _read_branches(statement)[0]:
-                edit = _write_counted_loop(body, lines, number)
+                edit = _write_counted_loop(body, lines, number, scopes)
                 if edit is not None:
                     return edit
             continue
 
         opening, inside = Loop(statement).statement, Loop(statement).list_body()
         if opening.items[1] is not None:
-            edit = _write_counted_loop(inside, lines, number)
+            edit = _write_counted_loop(inside, lines, number, scopes)
             if edit is not None:
                 return edit
             continue
 
         body = inside
-        trips = _find_trip_bound(statements, statement, body)
+        trips = _find_trip_bound(statements, statement, body, scopes)
         if (
             trips is None
             or _count_returns(body)
@@ -2641,6 +2636,7 @@ def _try_capped_rule(step: _Step) -> _Rewrite | None:
             list(execution.content),
             step.lines,
             step.find_loop_number(),
+            Scopes(step.scope, Names(step.scope, step.modules)),
         )
         if execution is not None
         else None
