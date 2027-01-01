@@ -114,12 +114,19 @@ from collections.abc import (
 )
 from itertools import chain, count
 from textwrap import dedent, indent
-from typing import Any, NamedTuple, NotRequired, TypedDict
+from typing import Any, NamedTuple, Never, NotRequired, TypedDict
 
 from fparser.two.Fortran2003 import Intrinsic_Type_Spec
 from fparser.two.utils import Base, walk
 
-from compiler.frontend.control_flow import INPUT_OUTPUT_STATEMENTS
+from compiler.frontend.changed_references import (
+    ChangeKind,
+    collect_changed_names,
+)
+from compiler.frontend.control_flow import (
+    INPUT_OUTPUT_STATEMENTS,
+    UnknownPart,
+)
 from compiler.frontend.kinds import NUMERIC_TYPES, KindScope
 from compiler.frontend.resolver import Declared, Resolver
 from compiler.frontend.syntax import (
@@ -127,7 +134,7 @@ from compiler.frontend.syntax import (
     find_parent_past,
     find_part,
     find_result_type_spec,
-    get_assignment_target,
+    find_statement_of,
     get_construct_name,
     get_header_binding,
     get_intrinsic_type_spec,
@@ -203,11 +210,9 @@ from compiler.source_analysis.routines import (
 )
 from compiler.source_analysis.statement_effects import (
     CallKind,
+    CallPlace,
+    describe,
     read_call_kind,
-)
-from compiler.source_analysis.syntax_queries import (
-    DO_STATEMENT,
-    collect_assigned_names,
 )
 
 
@@ -465,18 +470,6 @@ class _HelperPlan(NamedTuple):
 
 # A keyword argument in a call: ``name = expr`` (not ``==`` or ``=>``).
 _KEYWORD_ARG = re.compile(r"\s*[a-z_]\w*\s*=(?![=>])", re.IGNORECASE)
-
-# The statements that may change what a table or its lists hold, besides an
-# assignment: a nest with one of them reads the lists as they are.
-_CHANGING_STATEMENTS = frozenset(
-    {
-        "Call_Stmt",
-        "Allocate_Stmt",
-        "Deallocate_Stmt",
-        "Nullify_Stmt",
-        "Pointer_Assignment_Stmt",
-    }
-)
 
 # The type specs of the fields that are gathered, of whichever kind (see
 # ``_is_entry_kind``).
@@ -743,7 +736,7 @@ def _plan_nest[Source: Hashable](
     """
     reachable, names = context.reachable, context.names
     direct_reads = _find_list_reads(
-        nest, names, collect_assigned_names([nest], loops=DO_STATEMENT)
+        nest, names, collect_changed_names(nest, whole=True)
     )
     helpers = _plan_helpers(nest, scope, reachable, names)
     all_reads = _merge_reads(direct_reads, helpers.values())
@@ -1056,43 +1049,59 @@ def _check_only_reads(
                 "write its lists"
             )
 
-    scopes = Scopes(scope, names)
-    hidden = None
-    for item in walk(nest):
-        kind = kind_of(item)
-        if kind in _CHANGING_STATEMENTS:
-            raise Unchanged(
-                "the nest may change what the lists hold: "
-                + _read_first_line(item)
-            )
+    effects = describe(nest, Scopes(scope, names))
+    if isinstance(effects.calls, UnknownPart):
+        raise Unchanged(f"a statement of the nest {effects.calls}")
+    if isinstance(effects.changes, UnknownPart):
+        raise Unchanged(f"a statement of the nest {effects.changes}")
 
-        if kind in INPUT_OUTPUT_STATEMENTS:
+    for item in walk(nest):
+        if kind_of(item) in INPUT_OUTPUT_STATEMENTS:
             raise Unchanged(
                 "the nest does input or output: " + _read_first_line(item)
             )
-
-        if kind == "Assignment_Stmt":
-            _check_assigned(get_assignment_target(item), reads, names, scope)
-
         if _is_whole_reference(item):
             _check_object(item, reads, names)
 
-        call = read_call_kind(item, scopes)
-        if call is CallKind.FUNCTION:
-            _check_called(item, scope, reachable, names, versioned_helpers)
-        elif call is CallKind.OPERATOR:
-            raise Unchanged(
-                f"the nest calls a function through an operator: {item}"
-            )
-        elif call is not None and hidden is None:
-            hidden = item
-
     # A reason that names something in the statement says more.
-    if hidden is not None:
-        raise Unchanged(
-            "the nest may run a routine that an interface defines: "
-            + _read_first_line(hidden)
-        )
+    for call in sorted(effects.calls, key=_is_hidden):
+        if call.kind is CallKind.FUNCTION:
+            _check_called(call.node, scope, reachable, names, versioned_helpers)
+        elif call.kind is CallKind.OPERATOR:
+            raise Unchanged(
+                f"the nest calls a function through an operator: {call.node}"
+            )
+        elif call.kind is CallKind.CALL:
+            _refuse_change(call.node)
+        else:
+            raise Unchanged(
+                "the nest may run a routine that an interface defines: "
+                + _read_first_line(call.node)
+            )
+
+    # The functions are PURE: they change nothing that they are handed.
+    for change in effects.changes:
+        if change.kind is ChangeKind.STORE:
+            _check_assigned(change.at, reads, names, scope)
+        elif change.kind is not ChangeKind.HAND:
+            _refuse_change(find_statement_of(change.at))
+
+
+def _is_hidden(call: CallPlace) -> bool:
+    """Tell whether no text in a statement names what it calls."""
+    return call.kind not in {
+        CallKind.CALL,
+        CallKind.FUNCTION,
+        CallKind.OPERATOR,
+    }
+
+
+def _refuse_change(statement: Base) -> Never:
+    """Refuse a statement that may change a table or a list."""
+    raise Unchanged(
+        "the nest may change what the lists hold: "
+        + _read_first_line(statement)
+    )
 
 
 def _check_field_kinds(
@@ -2012,9 +2021,9 @@ def _collect_helper_plan(
     # The version indexes the starts with the dummy.
     # Its actual argument can differ between calls as well as between
     # iterations of the nest.
-    callee_varying = set(
-        list_dummy_names(callee.node)
-    ) | collect_assigned_names([execution], loops=DO_STATEMENT)
+    callee_varying = set(list_dummy_names(callee.node)) | collect_changed_names(
+        execution, whole=True
+    )
     raw_reads = _find_list_reads(execution, callee_names, callee_varying)
     reads: dict[str, _Read] = {}
     local_tables: dict[str, str] = {}
