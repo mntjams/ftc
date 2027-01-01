@@ -10,10 +10,10 @@ and expression selectors deliberately retain an explicit source boundary.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Collection, Iterator
+from collections.abc import Callable, Iterator
 from copy import copy
 from dataclasses import dataclass, field, replace
-from typing import TYPE_CHECKING, Literal, NamedTuple, overload
+from typing import TYPE_CHECKING, NamedTuple, overload
 
 from fparser.two import Fortran2003
 from fparser.two.utils import Base, BlockBase
@@ -62,7 +62,6 @@ __all__ = [
     "find_member",
     "find_references",
     "find_source_scope",
-    "holds_unlisted_array",
     "list_array_components",
     "list_type_hierarchy",
     "register_associates",
@@ -340,84 +339,6 @@ def list_array_components(
     }:
         visit(owner, owner.declaring_scope or scope, owner.name, 0)
     return found
-
-
-def holds_unlisted_array(
-    analysis: SourceEffects,
-    scope: Scope,
-    owner: Binding,
-    listed: Collection[str],
-    *,
-    check: Literal["all", "pointers", "copies"] = "all",
-) -> bool:
-    """
-    Tell whether a variable of derived type may hold an array that is not
-    among ``listed``, by resource.
-
-    With only ``main%w`` listed, ``type(path) :: main`` holds ``main%ends``:
-
-        type path
-            real :: w(3)
-            type(point) :: ends(2)
-        end type
-
-    It may hold one behind a pointer or allocatable component, in an object of
-    a type that the sources do not show, and in a CLASS object, whose type can
-    extend the declared one.
-    Characters and complex numbers do not count: no entry keeps them.
-    With ``check="pointers"``, check for reachable targets behind pointers.
-    With ``check="copies"``, check arrays of the declared type that a whole
-    object assignment copies, excluding pointer targets.
-    """
-
-    def visit(
-        defining: Scope, dtype: str, resource: str, ancestors: tuple[int, ...]
-    ) -> bool:
-        if not dtype.startswith(("type", "class")):
-            return False
-
-        typename = _read_typename(dtype)
-        if check == "copies" and not typename:
-            typename = _read_classname(dtype)
-        schema = (
-            analysis.derived_types.resolve(defining, typename)
-            if typename
-            else None
-        )
-        if schema is None or schema.reason:
-            return True
-        if id(schema.node) in ancestors:
-            return False
-        ancestors = (*ancestors, id(schema.node))
-
-        for name, component in schema.members.items():
-            member = f"{resource}%{name}"
-            member_type = str(component.dtype).lower()
-            if member in listed or member_type.startswith(
-                ("character", "complex")
-            ):
-                continue
-
-            if check == "copies" and "pointer" in component.flags:
-                continue
-            if (
-                "pointer" in component.flags
-                or (
-                    check != "pointers"
-                    and (component.axes or "allocatable" in component.flags)
-                )
-                or visit(schema.scope, member_type, member, ancestors)
-            ):
-                return True
-
-        # Inherited components are named like the type's own.
-        return schema.parent is not None and visit(
-            schema.scope, f"type({schema.parent})", resource, ancestors
-        )
-
-    return visit(
-        owner.declaring_scope or scope, str(owner.dtype).lower(), owner.root, ()
-    )
 
 
 def find_component_declaration(

@@ -1481,20 +1481,6 @@ def list_declared_names(statement: Base) -> list[str]:
     ]
 
 
-def list_names_given_values(statement: Base) -> list[str]:
-    """
-    List the lower-case names that a type declaration gives a value after
-    ``=`` or a target after ``=>``.
-
-    ``["p"]`` for ``integer, pointer :: p => null(), q(:)``.
-    """
-    return [
-        str(entity.items[0]).lower()
-        for entity in walk(statement)
-        if kind_of(entity) == "Entity_Decl" and entity.items[3] is not None
-    ]
-
-
 def list_constant_names(statement: Base) -> list[str]:
     """
     List the lower-case names of the named constants that a PARAMETER

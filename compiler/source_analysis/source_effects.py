@@ -319,9 +319,6 @@ class SourceEffects:
         self.refused: dict[str, Refusal] = {}
         self._refusals: dict[int, Refusal] = {}
 
-        # Generic specs of defined assignment, including imports and bindings.
-        self.assignment_specs: list[Base] = []
-
         # Identities of derived type definitions with an assignment binding.
         self.assignment_owners: set[int] = set()
 
@@ -497,7 +494,6 @@ class SourceEffects:
                     kind_of(node) == "Generic_Spec"
                     and str(node).lower() == "assignment(=)"
                 ):
-                    self.assignment_specs.append(node)
                     owner = find_parent_past(
                         node, {"Generic_Binding", "Type_Bound_Procedure_Part"}
                     )

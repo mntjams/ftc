@@ -19,7 +19,6 @@ from compiler.frontend.syntax import (
     kind_of,
     list_reference_parts,
     parse_alone,
-    unwrap_parentheses,
 )
 from compiler.source_analysis.associations import (
     AssociateName,
@@ -38,7 +37,7 @@ from compiler.source_analysis.syntax_queries import list_subscripts_of
 class StandIn(NamedTuple):
     """
     What a reference through an associate name stands for (see
-    ``find_stand_in``).
+    ``follow_selectors``).
     """
 
     # The reference that names it by variables of the routine.
@@ -50,22 +49,6 @@ class StandIn(NamedTuple):
     # Whether the associate name stands for all that ``reference`` names, not
     # for an element or a section of it.
     whole: bool
-
-    # Whether a local declaration or associate name hides the variable of
-    # ``reference`` where the Stand-in would be written.
-    hidden: bool = False
-
-    # A parenthesized selector supplies a value that may have its own storage.
-    temporary: bool = False
-
-    @property
-    def names_whole_variable(self) -> bool:
-        """Tell whether the associate name is a variable, under another name."""
-        return (
-            self.whole
-            and not self.temporary
-            and kind_of(self.reference) == "Name"
-        )
 
 
 def find_selector(
@@ -79,19 +62,6 @@ def find_selector(
     """
     found = find_naming_construct(analysis.resolver, wanted, place)
     return found.selector if isinstance(found, AssociateName) else None
-
-
-def means_same_ahead(
-    analysis: SourceEffects, name: Base, statement: Base
-) -> bool:
-    """
-    Tell whether an associate name in ``statement`` means the same ahead of it:
-    no construct that the statement is or holds gives the name.
-    """
-    wanted = str(name).lower()
-    return find_selector(analysis, wanted, name) is find_selector(
-        analysis, wanted, statement
-    )
 
 
 def find_leading_name(reference: Base) -> Base:
@@ -161,19 +131,13 @@ def _write_holder(selector: Base) -> Base:
 
 
 def follow_selectors(
-    analysis: SourceEffects,
-    routine: Routine,
-    reference: Base,
-    *,
-    include_values: bool = False,
+    analysis: SourceEffects, routine: Routine, reference: Base
 ) -> StandIn | None:
     """
     Follow the associate name that a reference begins with to variables of the
     routine.
 
-    For an array handover, ``include_values`` also follows parenthesized
-    selectors to the variable supplying the value. Only ``find_stand_in``
-    checks whether that variable is hidden.
+    Another name can hide such a variable where the reference stands.
     """
     name = find_leading_name(reference)
     selector = (
@@ -183,10 +147,6 @@ def follow_selectors(
     )
     if selector is None:
         return None
-
-    temporary = include_values and kind_of(selector) == "Parenthesis"
-    if temporary:
-        selector = unwrap_parentheses(selector)
 
     if kind_of(selector) not in {"Name", "Part_Ref", "Data_Ref"}:
         # An expression, such as a + 1, has no variable Stand-in.
@@ -208,57 +168,16 @@ def follow_selectors(
     # one.
     lead = find_leading_name(selector)
     scope = find_source_scope(analysis, selector, routine.scope)
-    followed = follow_selectors(
-        analysis, routine, lead, include_values=include_values
-    )
+    followed = follow_selectors(analysis, routine, lead)
     if followed is not None:
         stand_in = _replace_leading_name(stand_in, followed.reference)
         scope = followed.scope
         whole = whole and followed.whole
-        temporary = temporary or followed.temporary
     elif analysis._find_binding(scope, lead) is None:
         # A function, say.
         return None
 
-    return StandIn(
-        _replace_leading_name(reference, stand_in),
-        scope,
-        whole,
-        temporary=temporary,
-    )
-
-
-def find_stand_in(
-    analysis: SourceEffects, routine: Routine, reference: Base
-) -> StandIn | None:
-    """
-    Find what a reference through an associate name stands for.
-
-    ``reference`` is an associate name, or a component reference that begins
-    with one. The stand-in names the same data by variables of the routine:
-    the selector of the name takes the name's place. An element or a section
-    stands for all of its array, and one of a field for the field. In
-
-        associate (p => points(5), q => xis(2:6), r => xis)
-            p%left = q(4) + r(1)
-        end associate
-
-    ``p%left`` stands for ``points%left`` and ``q`` for ``xis``, neither of them
-    whole, and ``r`` for all of ``xis``. An associate name means what the
-    construct gives it, also where a variable of the routine has its name.
-    None where the reference begins with no associate name, and where the
-    selector is no variable, such as ``a + 1``.
-    """
-    followed = follow_selectors(analysis, routine, reference)
-    if followed is None:
-        return None
-
-    variable = str(find_leading_name(followed.reference)).lower()
-    scope = find_source_scope(analysis, reference, routine.scope)
-    return followed._replace(
-        hidden=analysis._find_binding(scope, variable)
-        is not analysis._find_binding(followed.scope, variable)
-    )
+    return StandIn(_replace_leading_name(reference, stand_in), scope, whole)
 
 
 def find_selected_variable(
@@ -276,30 +195,3 @@ def find_selected_variable(
     return analysis._find_binding(
         followed.scope, find_leading_name(followed.reference)
     )
-
-
-def find_associated_array(
-    analysis: SourceEffects, routine: Routine, name: Base
-) -> Binding | None:
-    """
-    Find the array that an associate name stands for where it stands.
-
-    None for a name that is no associate name there, and for one whose selector
-    is not an array named whole.
-
-    An associate name whose selector is an array, named whole, stands for that
-    array in the construct: what the statements there do through the name, they
-    do to the array. Its selector may be an associate name itself.
-
-    For example, ``v`` stands for the array ``velocity`` in:
-
-        associate (v => velocity)
-            v(i) = 0
-        end associate
-    """
-    stand_in = find_stand_in(analysis, routine, name)
-    if stand_in is None or not stand_in.names_whole_variable:
-        return None
-
-    binding = analysis._find_binding(stand_in.scope, stand_in.reference)
-    return binding if binding is not None and binding.rank else None

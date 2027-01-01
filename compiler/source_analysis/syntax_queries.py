@@ -16,12 +16,10 @@ from fparser.two.Fortran2003 import (
     Allocate_Stmt,
     Intrinsic_Function_Reference,
     Name,
-    Nullify_Stmt,
-    Pointer_Assignment_Stmt,
 )
 from fparser.two.utils import Base, walk
 
-from compiler.frontend.arguments import find_sole_actual, pair_arguments
+from compiler.frontend.arguments import pair_arguments
 from compiler.frontend.control_flow import MANY_ASSIGNING
 from compiler.frontend.syntax import (
     NodeOrSequence,
@@ -29,7 +27,6 @@ from compiler.frontend.syntax import (
     find_part,
     find_statement_of,
     get_allocation_object,
-    get_argument_list,
     get_designator,
     get_parent,
     get_reference_name,
@@ -37,7 +34,6 @@ from compiler.frontend.syntax import (
     list_actual_arguments,
     list_children,
     require_part,
-    unwrap_parentheses,
     walk_ancestors,
     walk_nodes,
 )
@@ -193,7 +189,6 @@ GENERATED = "fort_"
 # Names a host access block can import alongside generated locals.
 HOST_C_IMPORTS = ("c_loc", "c_size_t")
 HOST_RUNTIME_IMPORT = "resident"
-HOST_IMPORTS = frozenset((*HOST_C_IMPORTS, HOST_RUNTIME_IMPORT))
 
 # The most characters a Fortran name may have.
 NAME_LENGTH = 63
@@ -345,56 +340,6 @@ def collect_allocation_shapes(node: Base) -> set[int]:
                     }
                 )
     return found
-
-
-def collect_pointer_objects(node: Base) -> set[int]:
-    """
-    Collect the ids of the pointers that the pointer assignments and NULLIFY
-    statements in ``node`` associate anew, and of the names that designate
-    them.
-
-    No value is read through such a pointer, nor is what it pointed at used:
-    ``p`` in ``p => xis`` and in ``nullify(p)``. The subscripts of a part of
-    its designator are read: ``va`` in ``hs(va(2))%a => xis``.
-    """
-    objects = [
-        *(
-            statement.items[0]
-            for statement in walk(node, Pointer_Assignment_Stmt)
-        ),
-        *(
-            item
-            for statement in walk(node, Nullify_Stmt)
-            for item in statement.items[1].items
-        ),
-    ]
-    return {
-        id(node)
-        for item in objects
-        for part in (
-            item.items
-            if kind_of(item) in {"Data_Ref", "Data_Pointer_Object"}
-            else (item,)
-        )
-        for node in (
-            (item, part, part.items[0])
-            if kind_of(part) == "Part_Ref"
-            else (item, part)
-        )
-    }
-
-
-def find_allocation_test(condition: Base) -> Base | None:
-    """Find the array tested by ALLOCATED alone, including a keyword."""
-    test = unwrap_parentheses(condition)
-    if (
-        kind_of(test) != "Intrinsic_Function_Reference"
-        or get_reference_name(test) != "allocated"
-    ):
-        return None
-    return find_sole_actual(
-        get_argument_list(test), _INQUIRY_ARGUMENT["allocated"]
-    )
 
 
 def collect_inquired_arguments(
