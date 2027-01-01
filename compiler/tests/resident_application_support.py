@@ -181,20 +181,45 @@ class Runs(NamedTuple):
     native: Run
 
 
+# The variable with the order in which the host backend runs the threads of a
+# launch: "forward", "reverse" or "shuffle:SEED".
+# Other programs ignore it.
+THREAD_ORDER = "FORT_TEST_THREAD_ORDER"
+
+
+def list_thread_orders() -> tuple[str, str]:
+    """
+    List the order of one run, and another for a second run.
+
+    Forward order would hide a dependence that the compiler missed.
+    Reversed order breaks every dependence of a later iteration on an earlier
+    one, and shuffled order also those the other way round.
+    """
+    order = os.environ.get(THREAD_ORDER)
+    return (order, order) if order else ("reverse", "shuffle:567")
+
+
 def run_program(
     binary: Path,
     *arguments,
     cwd: Path | None = None,
     threads: int = 2,
+    order: str | None = None,
     **variables,
 ) -> Run:
-    """Run a binary with only the requested FORT_* settings."""
+    """
+    Run a binary with only the requested FORT_* settings.
+
+    ``order`` is that of ``THREAD_ORDER``, by default the first of
+    ``list_thread_orders``.
+    """
     environment = {
         key: value
         for key, value in os.environ.items()
         if not key.startswith("FORT_")
     }
     environment.update(OMP_NUM_THREADS=str(threads), OMP_DYNAMIC="FALSE")
+    environment[THREAD_ORDER] = order or list_thread_orders()[0]
     environment.update(variables)
     result = subprocess.run(
         [str(binary), *map(str, arguments)],
@@ -565,22 +590,63 @@ def check_queue_modes(
 ) -> str:
     """Compare native output with both queue modes and verify launches."""
     native = run_program(binaries[name + "-native"], *arguments, cwd=directory)
-    for queue in ("0", "1"):
+    for queue, order in zip(("0", "1"), list_thread_orders(), strict=True):
         device = run_program(
             binaries[name],
             *arguments,
             cwd=directory,
+            order=order,
             FORT_SCOPE_GRAPH_QUEUE=queue,
             FORT_RUNTIME_TRACE="1",
         )
-        assert device.output == native.output, (queue, device.trace[-40:])
+        modes = f"with FORT_SCOPE_GRAPH_QUEUE={queue} {THREAD_ORDER}={order}"
+        assert device.output == native.output, (
+            f"Other output than native {modes}",
+            device.trace[-40:],
+        )
         assert count_launches(device.trace) == launches, (
-            queue,
+            modes,
             device.trace[-40:],
         )
         if check_trace is not None:
             check_trace(device.trace)
     return native.output
+
+
+class CheckedProgram(NamedTuple):
+    """The prepared project of a program, and what the program prints."""
+
+    project: PreparedProject
+    output: str
+
+
+def check_program(
+    directory: Path,
+    builder,
+    sources: Mapping[str, str | Path] | Sequence[Path],
+    program: str | Path,
+    routines: tuple[str, ...] | Selection,
+    *arguments,
+    launches: int,
+    check_trace: Callable[[Sequence[str]], None] | None = None,
+) -> CheckedProgram:
+    """
+    Build a program with its **Entries** and compare its runs with native.
+
+    With the fixture ``host_builder`` as ``builder``, it needs no GPU.
+    """
+    prepared, binaries = build_programs(
+        directory, builder, sources, {"main": program}, routines
+    )
+    output = check_queue_modes(
+        binaries,
+        "main",
+        directory,
+        *arguments,
+        launches=launches,
+        check_trace=check_trace,
+    )
+    return CheckedProgram(prepared, output)
 
 
 def fit_lines(text: str, margin: int) -> str:

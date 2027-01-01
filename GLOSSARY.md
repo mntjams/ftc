@@ -319,3 +319,7 @@ and an empty project is configured once for each **Toolchain**. A configure star
 already configured, so CMake does not identify the compilers again.
 _Avoid_: ccache (the compiler wrapper that keeps single CUDA objects, in a folder of its own; the build cache reuses
 whole libraries)
+
+**Host backend**:
+What tests use in place of CUDA and a GPU. `g++` compiles the **Entries** of a resident program, the device copies lie in
+host memory of their own, and a launch calls its kernel once for each of its threads.

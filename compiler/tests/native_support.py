@@ -73,10 +73,34 @@ def compile_cuda(
     # The command must name its host compiler, which nvcc would else choose.
     host = nvcc[nvcc.index("-ccbin") + 1]
     compilers = (Path(nvcc[0]), Path(host))
+    _compile_object(compilers, nvcc, source, target, *options, base=base)
+
+
+def compile_cxx_object(
+    cxx: Path, source: Path, target: Path, *options: str | Path, base: Path
+) -> None:
+    """
+    Compile a source as C++, or take the object that an earlier run compiled.
+
+    Write paths relative to ``base``, whose place then does not count.
+    """
+    command = [cxx, "-std=c++17", "-x", "c++"]
+    _compile_object((cxx,), command, source, target, *options, base=base)
+
+
+def _compile_object(
+    compilers: Sequence[Path],
+    command: Sequence[str | Path],
+    source: Path,
+    target: Path,
+    *options: str | Path,
+    base: Path,
+) -> None:
+    """Compile in ``base`` through ccache, which keeps the object."""
     result = subprocess.run(
         [
             *make_cuda_launcher(base, compilers),
-            *nvcc,
+            *command,
             *options,
             *("-c", source, "-o", target),
         ],

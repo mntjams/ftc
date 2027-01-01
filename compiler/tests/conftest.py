@@ -23,10 +23,13 @@ from compiler.resident.build import (
 )
 from compiler.resident.project import PreparedProject
 from compiler.tests import scoped_runtime_support as scoped
+from compiler.tests.host_backend_support import HostBuilder
+from compiler.tests.native_support import require_cxx
 from compiler.tests.resident_application_support import (
     ProgramPart,
     count_build_jobs,
     require_cuda_toolchain,
+    require_fortran,
 )
 from compiler.tests.resident_host_entries_support import build_host_runtime
 
@@ -222,6 +225,17 @@ def make_resident_builder(build_cache: Path) -> ResidentBuilder:
         toolchain=require_cuda_toolchain(),
         jobs=count_build_jobs(),
         cache=build_cache,
+    )
+
+
+@pytest.fixture(scope="session", name="host_builder")
+def make_host_builder(build_cache: Path) -> HostBuilder:
+    """Build for the host backend, in place of ``resident_builder``."""
+    return HostBuilder(
+        fortran=Path(require_fortran()),
+        cxx=Path(require_cxx()),
+        jobs=count_build_jobs(),
+        shared=build_cache / "host-backend",
     )
 
 
