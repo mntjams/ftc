@@ -107,6 +107,7 @@ from compiler.source_analysis.callees import (
     INTRINSIC_ROUTINES,
     Callee,
 )
+from compiler.source_analysis.evaluations import Between
 from compiler.source_analysis.names import (
     Variable,
     is_interoperable_pointer,
@@ -120,7 +121,6 @@ from compiler.source_analysis.syntax_queries import (
     ABSENT,
     CONSTRUCT_HEADERS,
     DERIVED_TYPE,
-    DO_STATEMENT,
     EXISTS,
     GENERATED,
     HOST_IMPORTS,
@@ -130,7 +130,6 @@ from compiler.source_analysis.syntax_queries import (
     SUBSCRIPTS,
     UNRESOLVED,
     collect_allocation_shapes,
-    collect_assigned_names,
     collect_inquired_arguments,
     collect_pointer_objects,
     find_allocation_test,
@@ -315,14 +314,15 @@ class ListChosenInside(CompilationError):
 
 def check_lists_as_bound(
     fields: Mapping[str, ComponentAccess],
-    nodes: Sequence[Base],
+    nests: Between,
     written: Collection[str],
 ) -> None:
     """
     Check that one binding covers each list of a table's element the nests use.
 
-    ``fields`` are the element fields that the nests ``nodes`` use
-    (``collect_structure_fields``), and ``written`` the resources they write.
+    ``fields`` are the element fields that the nests use
+    (``collect_structure_fields``), ``nests`` tells what they change, and
+    ``written`` are the resources they write.
     ``table(i, j)%list`` is bound as the array it is when the entry is called.
     The nests must leave ``i`` and ``j`` as they are, or they would go on to
     another list: ``ListChosenInside`` is raised where they do not. And the list
@@ -340,14 +340,7 @@ def check_lists_as_bound(
     if not lists:
         return
 
-    # What the nests may change: the variables of their loops, the names they
-    # assign, and every name in a CALL statement.
-    changed = collect_assigned_names(
-        nodes,
-        loops=DO_STATEMENT,
-        passed=lambda call: (str(name).lower() for name in walk(call, Name)),
-    )
-
+    changed = {change.name for change in nests.list_changes()}
     for _resource, access in sorted(lists.items()):
         subscripts = {
             str(name).lower()

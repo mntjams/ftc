@@ -68,6 +68,7 @@ from fparser.two import Fortran2003
 from fparser.two.utils import Base, walk
 
 from compiler.frontend.arguments import pair_arguments
+from compiler.frontend.changed_references import collect_changed_names
 from compiler.frontend.control_flow import (
     JumpKind,
     UnknownPart,
@@ -102,6 +103,7 @@ from compiler.source_analysis.editing import (
     shares_lines,
     wrap_statement,
 )
+from compiler.source_analysis.evaluations import Between, Evaluation
 from compiler.source_analysis.names import (
     Modules,
     Named,
@@ -128,10 +130,6 @@ from compiler.source_analysis.segments import (
     write_private_marker,
 )
 from compiler.source_analysis.statement_effects import may_call
-from compiler.source_analysis.syntax_queries import (
-    collect_assigned_names,
-    find_target_base,
-)
 from compiler.source_analysis.value_types import means_intrinsic
 
 from .forms import (
@@ -342,14 +340,16 @@ class _Producer:
             )
 
         self.variables = [variable for variable, _lower, _upper in self.loops]
-        changed = collect_assigned_names(
-            block, target=find_target_base, loops="Loop_Control"
-        )
-        for _variable, lower, upper in self.loops:
-            if (lower.list_names() | upper.list_names()) & changed:
-                raise Unchanged(
-                    "the bounds of the nest that assigns it change in the block"
-                )
+        between = Between(block, scopes)
+        if any(
+            Evaluation(limit, scopes).find_change(between) is not None
+            for loop in chain
+            for limit in loop.limits
+        ):
+            raise Unchanged(
+                "the bounds of the nest that assigns it change in the block"
+            )
+        changed = collect_changed_names(block)
 
         # The scalars of the nest's statements: as sums of its variables where
         # they are sums, and as text.
@@ -496,9 +496,7 @@ def _write_defining_expression(
                 read_form(counter.upper),
             )
 
-    changed = collect_assigned_names(
-        block, target=find_target_base, loops="Loop_Control"
-    )
+    changed = collect_changed_names(block)
 
     def substitute_scalars(form: Form, place: Base, depth: int = 0) -> Form:
         """
@@ -1367,16 +1365,11 @@ def _join(
 
             strips, points, condition = found
             variables = {strip.variable for strip in strips}
-            fixed = set().union(
-                *(
-                    strip.lower.list_names()
-                    | strip.upper.list_names()
-                    | strip.step.list_names()
-                    for strip in strips
-                )
-            )
-            if fixed & collect_assigned_names(
-                [top], target=find_target_base, loops="Loop_Control"
+            between = Between(top, scopes)
+            if any(
+                Evaluation(limit, scopes).find_change(between) is not None
+                for strip in strips
+                for limit in strip.loop.limits
             ):
                 continue
 

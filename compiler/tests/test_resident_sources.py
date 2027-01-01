@@ -9,6 +9,7 @@ from textwrap import dedent
 
 import pytest
 
+from compiler.frontend.changed_references import collect_changed_names
 from compiler.resident.anchors import (
     AmbiguousAnchor,
     find_all_calls,
@@ -22,12 +23,6 @@ from compiler.scopes.resident_entries import (
     export_resident_entries,
 )
 from compiler.source_analysis.routines import Selected
-from compiler.source_analysis.syntax_queries import (
-    DO_STATEMENT,
-    collect_assigned_names,
-    collect_assigned_scalars,
-    find_target_base,
-)
 from compiler.tests.resident_application_support import (
     prepare_sources,
 )
@@ -645,36 +640,24 @@ def test_form_feed_ends_no_line_of_prepared_source(tmp_path):
     )
 
 
-def test_assignments_count_loop_variables_and_optionally_call_arguments():
+def test_changed_names_are_those_of_targets_and_loop_variables():
     tree = parse_fortran(
         dedent("""\
         subroutine step(y)
           integer :: i, x, y
           do i = 1, 4
             x = i
+            points(i)%x = 0
             call visit(y)
           end do
-        end subroutine
-        """)
-    )
-    assert collect_assigned_scalars([tree]) == {"x", "i"}
-    assert collect_assigned_scalars([tree], passed=True) == {"x", "i", "y"}
-
-
-def test_uncounted_loop_has_no_variable_and_component_write_names_base():
-    tree = parse_fortran(
-        dedent("""\
-        subroutine step
           do while (ready)
-            points(i)%x = 0
+            a(1) = 0
           end do
         end subroutine
         """)
     )
-    assert collect_assigned_scalars([tree]) == {None}
-    assert collect_assigned_names(
-        [tree], target=find_target_base, loops=DO_STATEMENT
-    ) == {"points"}
+    assert collect_changed_names(tree) == {"x", "i", "points", "a"}
+    assert collect_changed_names(tree, whole=True) == {"x", "i"}
 
 
 def test_named_end_across_continuation_precedes_unnamed_end():

@@ -51,6 +51,7 @@ from compiler.scopes.regions import (
 )
 from compiler.scopes.resident_calls import (
     find_testable_callback,
+    follow_nests,
     list_call_sites,
     list_callees,
 )
@@ -1225,7 +1226,11 @@ class _SelectedRoutine(_RoutineScan):
         fields = collect_structure_fields(
             self.analysis, self.routine.scope, selected
         )
-        check_lists_as_bound(fields, selected, public["written_resources"])
+        check_lists_as_bound(
+            fields,
+            follow_nests(self.facts, self.routine, selected),
+            public["written_resources"],
+        )
         self._annotate_resources(public["resources"], group, sections, fields)
         self._check_threads(public["resources"], selected, sections)
         imports = self.list_unnamed_imports(public["resources"])
