@@ -34,6 +34,7 @@ from compiler.frontend.dummies import read_passing
 from compiler.frontend.openmp import list_directives
 from compiler.frontend.resolver import (
     Declared,
+    Origins,
     Resolver,
     list_specification_statements,
 )
@@ -2280,16 +2281,23 @@ def _resolve_name(
     found = lookup.find_meaning(name)
     if found is None:
         return _resolve_undeclared(name, routines, call)
-    if isinstance(found, Declared):
-        return _resolve_declared(found, lookup, routines, call, specific)
 
     origins = lookup.find_origins(name)
     if origins is None:
-        return Callees(
-            unresolved=f"calls {name}, whose meaning the sources do not show"
+        return _note_unknown_meaning(name)
+    around = (
+        _resolve_generics_around(name, origins, lookup, routines)
+        if not specific
+        else Callees()
+    )
+    if isinstance(found, Declared):
+        return join_callees(
+            [_resolve_declared(found, lookup, routines, call, specific), around]
         )
+
     return join_callees(
         [
+            around,
             *(
                 _resolve_declared(each, lookup, routines, call, specific)
                 for each in origins.declared
@@ -2657,6 +2665,13 @@ def _resolve_interface(
     return Callees(outside=(OutsideCode(body),))
 
 
+def _note_unknown_meaning(name: str) -> Callees:
+    """Give the reason for a name whose meaning the sources do not show."""
+    return Callees(
+        unresolved=f"calls {name}, whose meaning the sources do not show"
+    )
+
+
 def _resolve_generic(
     found: Declared,
     lookup: VisibleNames,
@@ -2664,8 +2679,8 @@ def _resolve_generic(
     seen: tuple[Declared, ...],
 ) -> Callees:
     """
-    Resolve a generic name to each of its specific routines: those that the
-    interfaces of the scope that names it list, and those of the generic
+    Resolve a generic name to the specific routines that the scope that names
+    it gives: those that its interfaces list, and those of the generic
     interfaces of the same name that its USE statements bring.
 
     ``lookup`` looks names up in that scope.
@@ -2700,18 +2715,65 @@ def _resolve_generic(
     if origins.outside:
         found_here.append(Callees(outside=(OutsideCode(),)))
 
-    # A generic interface of a host's, or an intrinsic routine of the name,
-    # stays a candidate (Fortran 2018, 15.5.5.2).
-    outer = resolver.find_origins(lookup.list_scopes()[1:], found.name)
-    for around in () if outer is None else outer.declared:
-        if around not in seen and resolver.is_generic(around):
-            inner = lookup.enter_declaring(around)
-            found_here.append(
-                _resolve_generic(around, inner, routines, (*seen, found))
-            )
+    # An intrinsic routine of the name stays a candidate (Fortran 2018,
+    # 15.5.5.2).
     if found.name in INTRINSIC_ROUTINES:
         found_here.append(_resolve_intrinsic(found.name, None))
     return join_callees(found_here)
+
+
+def _resolve_generics_around(
+    name: str,
+    origins: Origins,
+    lookup: VisibleNames,
+    routines: SourceRoutines,
+) -> Callees:
+    """
+    Resolve a called generic name to what the scopes around the one that gives
+    it its meaning ``origins`` make of it.
+
+    A call whose arguments fit none of the nearer routines runs one of these
+    (Fortran 2018, 15.5.5.2). In::
+
+        module steps
+          interface put
+            module procedure put_logical
+          end interface
+        contains
+          subroutine gpu_step()
+            use other, only: put
+            call put(.true.)
+
+    ``put`` runs ``put_logical`` where no routine of ``other`` takes a LOGICAL.
+    A scope that makes the name something else than generic ends the search.
+    """
+    resolver = lookup.modules.resolver
+    if not any(map(resolver.is_generic, origins.declared)):
+        return Callees()
+
+    found: list[Callees] = []
+    named = False
+    for node in lookup.list_scopes():
+        here = resolver.find_origins((node,), name)
+        if here is None:
+            found.append(_note_unknown_meaning(name))
+            break
+
+        # The innermost scope that names it gives the routines of ``origins``.
+        if not named:
+            named = bool(here.declared)
+            continue
+
+        if here.outside:
+            found.append(Callees(outside=(OutsideCode(),)))
+        generic = [each for each in here.declared if resolver.is_generic(each)]
+        if here.declared and not generic:
+            break
+        found.extend(
+            _resolve_generic(each, lookup.enter_declaring(each), routines, ())
+            for each in generic
+        )
+    return join_callees(found)
 
 
 def _read_qualified_name(found: Declared, lookup: VisibleNames) -> str | None:

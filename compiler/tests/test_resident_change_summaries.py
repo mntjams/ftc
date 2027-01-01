@@ -1789,6 +1789,22 @@ def test_type_bound_call_runs_every_binding_of_its_name():
     assert summaries["user::s"].changed_dummies == {"other"}
 
 
+# A generic `set` of another module than the one that holds the call.
+OTHER_SET = dedent("""\
+    module other
+      implicit none
+      integer :: mode = 1
+      interface set
+        module procedure set_integer
+      end interface
+    contains
+      subroutine set_integer(k)
+        integer, intent(in) :: k
+        mode = k
+      end subroutine
+    end module
+    """)
+
 OPERATORS = dedent("""\
     module vectors
       implicit none
@@ -3365,6 +3381,62 @@ def test_program_keeps_all_locals_but_data_only_keeps_named_variable():
             {Variable("m", "mode")},
             (),
             id="generic_interface_of_host_stays_candidate",
+        ),
+        pytest.param(
+            [
+                OTHER_SET,
+                dedent("""\
+                    module m
+                      implicit none
+                      integer :: mode = 1
+                      interface set
+                        module procedure set_logical
+                      end interface
+                    contains
+                      subroutine set_logical(x)
+                        logical, intent(in) :: x
+                        mode = 2
+                      end subroutine
+                      subroutine s()
+                        use other
+                        call set(.true.)
+                      end subroutine
+                    end module
+                    """),
+            ],
+            "m::s",
+            {Variable("m", "mode"), Variable("other", "mode")},
+            (),
+            id="generic_interface_around_use_stays_candidate",
+        ),
+        pytest.param(
+            [
+                OTHER_SET,
+                dedent("""\
+                    module m
+                      implicit none
+                      integer :: mode = 1
+                      interface set
+                        module procedure set_logical
+                      end interface
+                    contains
+                      subroutine set_logical(x)
+                        logical, intent(in) :: x
+                        mode = 2
+                      end subroutine
+                      subroutine s()
+                        block
+                          use other, only: set
+                          call set(.true.)
+                        end block
+                      end subroutine
+                    end module
+                    """),
+            ],
+            "m::s",
+            {Variable("m", "mode"), Variable("other", "mode")},
+            (),
+            id="generic_interface_around_use_in_block_stays_candidate",
         ),
         pytest.param(
             [
