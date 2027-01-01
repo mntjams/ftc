@@ -12,6 +12,7 @@ from compiler.resident.host_access import HostAudit
 from compiler.tests.resident_application_support import (
     prepare_sources,
     read_routine_text,
+    run_fortran_program,
 )
 
 # The Entry of `launch` keeps `x`, `d%u` and the component `w` of all cells.
@@ -210,6 +211,54 @@ def test_open_that_names_no_array_leaves_output_plain(tmp_path):
 def test_epoch_ends_before_code_that_also_runs_entry(tmp_path, statement):
     accesses = list_accesses(tmp_path, statement)
     assert [access for access, _ in accesses] == ["leave"]
+
+
+# Fortran reads `b = u(1:2, 1:2)` as `call assign(b, (u(1:2, 1:2)))`.
+# The program prints whether the Routine gets each right side in its place.
+RIGHT_SIDES = dedent("""\
+    module assigning
+      use iso_c_binding
+      implicit none
+      interface assignment(=)
+        module procedure assign
+      end interface
+      integer(c_intptr_t) :: place
+    contains
+      subroutine assign(b, a)
+        real(4), intent(out) :: b(:)
+        real(8), intent(in) :: a(:, :)
+        place = loc(a(1, 1))
+        b = reshape(real(a), [size(b)])
+      end subroutine
+      subroutine fill(b, u)
+        real(4), intent(out) :: b(:)
+        real(8), intent(in) :: u(-1:, -1:)
+        b(1:4) = u(1:2, 1:2)
+        print '(l1)', place == loc(u(1, 1))
+        b(1:4) = u(::2, ::2)
+        print '(l1)', place == loc(u(-1, -1))
+        b = u
+        print '(l1)', place == loc(u(-1, -1))
+      end subroutine
+    end module
+    program main
+      use assigning
+      implicit none
+      real(4) :: b(16)
+      real(8) :: u(4, 4) = 1
+      call fill(b, u)
+    end program
+    """)
+
+
+@pytest.mark.parametrize("optimization", ["-O0", "-O3"])
+def test_compiler_copies_no_right_side_of_defined_assignment(
+    tmp_path, optimization
+):
+    output = run_fortran_program(
+        tmp_path / "run", [RIGHT_SIDES], [optimization]
+    )
+    assert output.split() == ["T", "T", "T"]
 
 
 STAY = dedent("""\

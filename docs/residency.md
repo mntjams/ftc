@@ -369,6 +369,10 @@ and it holds, as the audit finding's `unless` says.
    - `z%re`, and `w(k)` with an index array `k` for a dummy such as `v(:)`
    - an associate name of a value, as in `associate (v => 2 * w)`
    - an object such as `box(2 * w)`, and a value that a defined operation or assignment takes
+6. For a variable on the right side of a defined assignment, FTC relies on the compiler to hand it over as it stands.
+   The standard reads `b = u(1:n)` as `call assign(b, (u(1:n)))`, which allows a copy of old host values. GNU Fortran
+   11 to 17 makes none, at `-O0` and `-O3`. Reading `u` at the statement instead would bring all of it back whenever
+   ELMM saves a staggered frame, where an Entry in `assign3to1` copies just the section on the device.
 
 ### Temporary storage
 
