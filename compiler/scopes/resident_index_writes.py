@@ -14,7 +14,6 @@ from typing import NamedTuple, TypedDict
 
 from fparser.two.Fortran2003 import (
     Assignment_Stmt,
-    Call_Stmt,
     Data_Ref,
     Intrinsic_Function_Reference,
     Intrinsic_Name,
@@ -23,8 +22,9 @@ from fparser.two.Fortran2003 import (
 )
 from fparser.two.utils import Base, walk
 
+from compiler.frontend.changed_references import ChangeKind
 from compiler.frontend.component_bindings import find_source_scope
-from compiler.frontend.control_flow import list_leaving_jumps
+from compiler.frontend.control_flow import UnknownPart, list_leaving_jumps
 from compiler.frontend.source_effects import Binding, Routine, SourceEffects
 from compiler.frontend.syntax import (
     collect_other_names,
@@ -58,10 +58,7 @@ from compiler.scopes.helper_closure import (
 )
 from compiler.scopes.numerical import ARRAY_INQUIRIES, find_known_access
 from compiler.scopes.regions import read_promise
-from compiler.scopes.resident_calls import (
-    find_called_routine,
-    list_writable_actuals,
-)
+from compiler.scopes.resident_calls import follow_nests
 from compiler.scopes.resident_facts import ExportFacts
 from compiler.scopes.resident_records import (
     CheckedTuple,
@@ -69,9 +66,13 @@ from compiler.scopes.resident_records import (
     ResourceRecord,
 )
 from compiler.scopes.resident_uses import collect_structure_fields
+from compiler.source_analysis.evaluations import Between
+from compiler.source_analysis.names import list_path_parts
 from compiler.source_analysis.segments import list_loop_body
 from compiler.source_analysis.statement_effects import (
-    may_call,
+    VariableChange,
+    describe,
+    read_call_kind,
     read_called_name,
 )
 from compiler.source_analysis.syntax_queries import (
@@ -80,10 +81,8 @@ from compiler.source_analysis.syntax_queries import (
     EXISTS,
     FUNCTION_NAMES,
     GENERATED,
-    collect_assigned_names,
     collect_inquired_arguments,
     find_do_variable,
-    list_assigned_names,
     list_subscripts_of,
     read_do_statement,
     write_text_of,
@@ -438,14 +437,38 @@ def list_indirect_writes(
     return kept
 
 
-def _read_written_name(target: Base) -> str | None:
-    """Count a write to cfg%limit against cfg, as condition keys do."""
-    if kind_of(target) == "Data_Ref":
-        parts = list_reference_parts(target)
-        if any(kind_of(part) != "Name" for part in parts):
-            return None
-        target = parts[0]
-    return str(target).lower() if kind_of(target) == "Name" else None
+class _ChangedNames(NamedTuple):
+    """The names that the statements of a nest or a **Helper** change."""
+
+    # Those that assignments give a value, whole or by a component: ``cfg`` for
+    # ``cfg%limit = 1``, as the keys of conditions count it.
+    assigned: set[str]
+
+    # Those that a DO loop counts, or that a call is handed and may change.
+    otherwise: set[str]
+
+    # The arrays of which an element or a section may change.
+    arrays: set[str]
+
+
+def _read_changed_names(changes: Iterable[VariableChange]) -> _ChangedNames:
+    """Sort the names of what changes by how it changes."""
+    found = _ChangedNames(set(), set(), set())
+    for name, reference, kind in changes:
+        if kind_of(reference) == "Part_Ref":
+            found.arrays.add(name)
+        elif any(
+            kind_of(part) != "Name" for part in list_path_parts(reference)
+        ):
+            continue
+        elif (
+            kind is ChangeKind.HAND
+            or find_parent_of_kind(reference, "Loop_Control") is not None
+        ):
+            found.otherwise.add(name)
+        else:
+            found.assigned.add(name)
+    return found
 
 
 def _read_nest(
@@ -454,17 +477,16 @@ def _read_nest(
     """Collect scalar assignments and direct array accesses of a nest."""
     analysis = facts.analysis
     promised = read_promise(loop) is not None
-    computed = collect_assigned_names([loop], target=_read_written_name)
-    forwarded = _find_forwarded_scalars(facts, routine, loop, computed)
-    set_otherwise = _list_names_set_otherwise(facts, routine, loop)
-    arrays_set = _list_arrays_set(loop)
+    between = follow_nests(facts, routine, [loop])
+    changed = _read_changed_names(between.list_changes())
+    forwarded = _find_forwarded_scalars(facts, routine, loop, between)
 
     # The forwarded scalars that a condition may stand for: those that no
     # CALL statement may change after their assignment.
     unchanged = {
         name: assignment
         for name, assignment in forwarded.items()
-        if name not in set_otherwise
+        if name not in changed.otherwise
     }
 
     accesses: dict[str, _Accesses] = {}
@@ -505,11 +527,11 @@ def _read_nest(
         checks=checks,
         loop=loop,
         promised=promised,
-        computed=computed,
+        computed=changed.assigned,
         forwarded=forwarded,
         unchanged=unchanged,
-        set_otherwise=set_otherwise,
-        arrays_set=arrays_set,
+        set_otherwise=changed.otherwise,
+        arrays_set=changed.arrays,
         accesses=accesses,
     )
 
@@ -1652,55 +1674,6 @@ def _is_passed_to_call(reference: Base) -> bool:
     )
 
 
-def _list_names_set_otherwise(
-    facts: ExportFacts, routine: Routine, loop: Base
-) -> set[str]:
-    """
-    List the names, in lower case, that a nest may set other than by an
-    assignment: the variables of its DO loops, and the variables that its CALL
-    statements pass to a dummy argument that may change them.
-
-    For ``call shift(k, idx(i) + 1)`` in ``do i = 1, n``, they are ``i`` and
-    ``k``. A dummy argument with INTENT(IN) that is no pointer, or with VALUE,
-    changes no variable of the caller (see ``may_change_actual``):
-    ``call weigh(k, x)`` with such a dummy for ``k`` sets ``x`` alone. Where the
-    routine of a call is not known, nor is which dummy argument a variable is
-    for, the variable counts as set.
-    """
-
-    def list_changed(call: Base) -> Iterator[str]:
-        callee = find_called_routine(facts, routine, call)
-        for value in list_writable_actuals(callee, list_actual_arguments(call)):
-            if (name := _read_written_name(value)) is not None:
-                yield name
-
-    return collect_assigned_names(
-        [loop], target=None, loops=DO_CONSTRUCT, passed=list_changed
-    )
-
-
-def _list_arrays_set(loop: Base) -> set[str]:
-    """
-    List the names, in lower case, of the arrays whose elements a nest may set.
-
-    They are those that it assigns an element of, and those that its CALL
-    statements pass an element or a section of. For ``idx(1) = k`` and
-    ``call shift(jdx(i))``, they are ``idx`` and ``jdx``.
-    """
-    targets = map(get_assignment_target, walk(loop, Assignment_Stmt))
-    found = {
-        get_reference_name(target)
-        for target in targets
-        if kind_of(target) == "Part_Ref"
-    }
-    for call in walk(loop, Call_Stmt):
-        for argument in list_actual_arguments(call):
-            value = get_actual_value(argument)
-            if kind_of(value) == "Part_Ref":
-                found.add(get_reference_name(value))
-    return found
-
-
 def _is_inside(node: Base, loop: Base) -> bool:
     """Tell whether ``node`` is ``loop`` or stands inside it."""
     return node is loop or any(above is loop for above in walk_ancestors(node))
@@ -1756,7 +1729,7 @@ def _find_forwarded_scalars(
     facts: ExportFacts,
     routine: Routine,
     loop: Base,
-    computed: Collection[str],
+    between: Between,
 ) -> dict[str, Base]:
     """
     Find the scalars that ``loop`` sets once from values it does not change.
@@ -1774,9 +1747,8 @@ def _find_forwarded_scalars(
     arrays it does not write, so the scalar is the same function of the
     iteration wherever the body that sets it reads it after the assignment.
     A function may give another value each time, so none may be called.
-    ``computed`` are the scalars that the loop assigns.
+    ``between`` tells what the loop changes.
     """
-    analysis = facts.analysis
     scopes = facts.get_routine_scopes(routine)
     body = [
         statement
@@ -1791,23 +1763,20 @@ def _find_forwarded_scalars(
         for statement in list_loop_body(inner)
     ]
 
-    # The arrays that the loop writes, as resources.
-    written: set[str] = set()
-    for statement in walk(loop, Assignment_Stmt):
-        target = statement.items[0]
-        while kind_of(target) in {"Part_Ref", "Data_Ref"}:
-            target = target.items[0]
-
-        binding = (
-            analysis._find_binding(routine.scope, target)
-            if kind_of(target) == "Name"
-            else None
-        )
-        if binding is not None and binding.rank:
-            written.add(binding.root)
+    # The variables of loops are fixed in an iteration.
+    changes = between.list_changes()
+    counters = {
+        name
+        for name, reference, _ in changes
+        if find_parent_of_kind(reference, "Loop_Control") is not None
+    }
 
     # How many assignments of the loop set each scalar.
-    counts = Counter(list_assigned_names([loop]))
+    counts = Counter(
+        name
+        for name, reference, kind in changes
+        if kind_of(reference) == "Name" and kind is not ChangeKind.HAND
+    )
 
     found: dict[str, Base] = {}
     for statement in body:
@@ -1818,19 +1787,18 @@ def _find_forwarded_scalars(
             continue
 
         name = str(statement.items[0]).lower()
-        if counts.get(name) != 1 or may_call(statement, scopes):
-            continue
-
-        others = collect_other_names(statement.items[2])
-        names = [
-            item
-            for item in walk(statement.items[2], Name)
-            if id(item) not in others
-        ]
-        values = [analysis._find_binding(routine.scope, item) for item in names]
-        if any(str(item).lower() in computed for item in names) or any(
-            binding is not None and binding.rank and binding.root in written
-            for binding in values
+        value = get_assignment_value(statement)
+        effects = describe(value, scopes)
+        if (
+            counts[name] != 1
+            or read_call_kind(statement, scopes) is not None
+            or effects.calls
+            or isinstance(effects.reads, UnknownPart)
+            or any(
+                read.name not in counters
+                and between.find_change_of(read, scopes) is not None
+                for read in effects.reads
+            )
         ):
             continue
 
@@ -2081,7 +2049,7 @@ def _collect_actual_array_roots(
 
 
 def _find_helper_forwarded(
-    facts: ExportFacts, helper: Routine, computed: set[str]
+    facts: ExportFacts, helper: Routine, between: Between
 ) -> dict[str, Base]:
     """
     Find helper-local integer scalars assigned once from unchanged values.
@@ -2090,7 +2058,7 @@ def _find_helper_forwarded(
     """
     assert helper.execution is not None
     forwarded = _find_forwarded_scalars(
-        facts, helper, helper.execution, computed
+        facts, helper, helper.execution, between
     )
     return {
         name: assignment
@@ -2598,15 +2566,14 @@ def _build_helper_frame(
             if resolved is not None and resolved.binding.rank != dummy.rank:
                 nest.checks.refused.add(resolved.root)
 
-    computed = collect_assigned_names([helper.execution])
-    modified = computed | _list_names_set_otherwise(
-        nest.facts, helper, helper.execution
-    )
+    between = follow_nests(nest.facts, helper, [helper.execution])
+    changed = _read_changed_names(between.list_changes())
+    modified = changed.assigned | changed.otherwise
     return _HelperFrame(
         routine=helper,
         actuals=bound_actuals,
         iterators=_collect_helper_loop_vars(helper, nest.checks.next_iterator),
-        forwarded=_find_helper_forwarded(nest.facts, helper, computed),
+        forwarded=_find_helper_forwarded(nest.facts, helper, between),
         modified_scalars=frozenset(modified.intersection(helper.arguments)),
         parent=caller_frame,
     )
@@ -2667,20 +2634,10 @@ def _record_helper_writes(
     if execution is None:
         return
 
-    for statement in walk(execution, Assignment_Stmt):
-        target = get_assignment_target(statement)
-        if kind_of(target) in {"Part_Ref", "Name"}:
-            resolved = _resolve_array_target(target, frame, nest)
-            if resolved is not None:
-                nest.checks.refused.add(resolved.root)
-
-    for call in walk(execution, Call_Stmt):
-        callee = find_called_routine(nest.facts, frame.routine, call)
-        for value in list_writable_actuals(callee, list_actual_arguments(call)):
-            if kind_of(value) not in {"Name", "Part_Ref"}:
-                continue
-
-            resolved = _resolve_array_target(value, frame, nest)
+    between = follow_nests(nest.facts, frame.routine, [execution])
+    for _, reference, _ in between.list_changes():
+        if kind_of(reference) in {"Part_Ref", "Name"}:
+            resolved = _resolve_array_target(reference, frame, nest)
             if resolved is not None:
                 nest.checks.refused.add(resolved.root)
 

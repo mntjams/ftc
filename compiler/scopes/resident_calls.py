@@ -458,15 +458,6 @@ def may_change_actual(dummy: Binding | None) -> bool:
     return dummy is None or dummy.passing.may_change()
 
 
-def list_writable_actuals(
-    callee: Routine | None, actuals: Iterable[Base]
-) -> Iterator[Base]:
-    """Yield actual arguments the callee may change, including unknown calls."""
-    for actual in bind_actuals(callee, actuals):
-        if may_change_actual(actual.dummy):
-            yield actual.value
-
-
 def follow_nests(
     facts: ExportFacts, routine: Routine, nests: Sequence[Base]
 ) -> Between:
