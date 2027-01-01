@@ -8,13 +8,21 @@ import json
 from textwrap import dedent
 
 import pytest
+from fparser.two.Fortran2003 import Block_Nonlabel_Do_Construct
+from fparser.two.utils import walk
 
-from compiler.resident.configure import find_routines_without_openmp
+from compiler.frontend.syntax import parse_fortran
+from compiler.resident.build import FORTRAN_OPTIONS
+from compiler.resident.openmp_calls import OpenMPCalls
+from compiler.source_analysis.editing import replace_openmp_sentinels
+from compiler.source_analysis.routines import list_routines
 from compiler.tests.resident_application_support import (
+    build_and_run,
+    prepare_sources,
     read_execution_plans,
 )
 from compiler.tests.resident_index_support import prepare_source
-from compiler.tests.source_paths import LANGUAGE
+from compiler.tests.source_paths import LANGUAGE, RESIDENT
 
 # The temperature of a list of solid cells: each cell takes the mean of its free
 # neighbours (ELMM's FillSolidTemperature).
@@ -46,7 +54,7 @@ FILL = dedent("""\
         n = n + 1
       end if
     {update}  temperature(i,j,k) = t / n
-    {after}end do
+    end do
     {closing}
     end subroutine
     end module
@@ -56,11 +64,9 @@ DIRECTIVE = "!$omp parallel do private(i, j, k, n, t)"
 
 
 def write_fill_source(
-    directive=DIRECTIVE, update="", after="", closing="!$omp end parallel do"
+    directive=DIRECTIVE, update="", closing="!$omp end parallel do"
 ):
-    return FILL.format(
-        directive=directive, update=update, after=after, closing=closing
-    )
+    return FILL.format(directive=directive, update=update, closing=closing)
 
 
 def list_reasons(result):
@@ -107,8 +113,6 @@ def write_fill_with_pure_function():
                     ! 9
                     ! 10"""),
                 DIRECTIVE + " ! if(.false.)",
-                DIRECTIVE + " num_threads(4)",
-                DIRECTIVE + " num_threads(11)",
             ]
         ],
         pytest.param(
@@ -129,55 +133,42 @@ def test_list_loop_runs_on_device_on_promise_of_its_directive(tmp_path, source):
 
 
 @pytest.mark.parametrize(
-    ("directive", "update", "after"),
+    ("directive", "update"),
     [
-        ("", "", ""),
-        (DIRECTIVE, "  !$omp atomic write\n", ""),
-        (
-            "!$omp parallel do ordered private(i, j, k, n, t)",
-            "  !$omp ordered\n",
-            "  !$omp end ordered\n",
-        ),
-        ("!$omp parallel do private(i, j, k, n, t) if(n > 0)", "", ""),
-        (DIRECTIVE + " num_threads(1)", "", ""),
-        (DIRECTIVE + " num_threads(01_4)", "", ""),
+        ("", ""),
+        (DIRECTIVE, "  !$omp atomic write\n"),
+        (DIRECTIVE + " lastprivate(l)", ""),
         (
             dedent("""\
                 !$omp parallel do private(i, j, k, n, t) & ! continued
-                ! The loop runs on one thread.
-                !$omp& if(.false.)"""),
-            "",
+                ! The last iteration sets l.
+                !$omp& lastprivate(l)"""),
             "",
         ),
         (
             dedent(f"""\
                 {DIRECTIVE} &
                 ! ordinary comment
-                !$omp& if(.false.)"""),
-            "",
+                !$omp& lastprivate(l)"""),
             "",
         ),
     ],
     ids=[
         "no directive",
         "atomic",
-        "ordered",
-        "if clause",
-        "one thread",
-        "one thread with kind",
+        "lastprivate",
         "inline",
         "continued",
     ],
 )
-def test_no_promise_without_directive_or_with_construct_that_orders_iterations(
-    tmp_path, directive, update, after
+def test_no_promise_without_directive_or_with_lastprivate_or_atomic(
+    tmp_path, directive, update
 ):
     result = prepare_source(
         tmp_path,
         write_fill_source(
             directive,
             update,
-            after,
             "!$omp end parallel do" if directive else "",
         ),
         "solid::fill",
@@ -396,11 +387,107 @@ def test_call_to_routine_without_openmp_keeps_promise(tmp_path):
     assert (result["selection"]["entries"], list_reasons(result)) == (1, [])
 
 
-def test_routines_without_openmp_neither_contain_nor_call_openmp():
+@pytest.mark.parametrize(
+    "directive",
+    [
+        "!$omp threadprivate(c, &\n! note\n!$omp& d)",
+        # Python also ends a line at a form feed, the parser does not.
+        "!$omp threadprivate(c, &\n! note\f more\n!$omp& d)",
+        "!$omp \f threadprivate(c, d)",
+    ],
+)
+def test_no_promise_beside_threadprivate_variable(tmp_path, directive):
+    source = write_fill_source().replace(
+        "contains\n",
+        dedent("""\
+            real(8), save :: c = 0, d = 0
+            {directive}
+            contains
+            """).format(directive=directive),
+        1,
+    )
+    prepare_source(tmp_path, source, "solid::fill")
+    (configured,) = (tmp_path / "prepared" / "configured").glob("*.f90")
+    assert "!$fort private(i, j, k, n, t)" in configured.read_text()
+    assert "!$fort independent" not in configured.read_text()
+
+
+# Statements of a loop with the routines of `openmp_promise.f90`, and whether
+# the loop runs no line of OpenMP.
+FREE = [
+    ("x = 2 * x", True),
+    ("call plain(x)", True),
+    ("call chain(x)", True),
+    ("x = twice(x)", True),
+    # A line that only OpenMP compiles is an ordinary one.
+    ("call host(x)", True),
+    ("call guarded(x)", False),
+    ("call &\n  guarded(x)", False),
+    ("ca&\n&ll guarded(x)", False),
+    ("print *, 'a!&\n&b'; call guarded(x)", False),
+    ("call through(x)", False),
+    ("x = count_calls(x)", False),
+    ("call bound(o, x)", False),
+    ("call o%set(x)", False),
+    # The sources do not show these.
+    ("call outside(x)", False),
+    ("x = library_function(x)", False),
+    ("goto 10\n10 continue", False),
+    ("!$omp critical\nx = x + 1\n!$omp end critical", False),
+]
+
+
+@pytest.mark.parametrize(("statement", "free"), FREE)
+def test_free_loop_neither_holds_nor_calls_openmp(statement, free):
+    loops = dedent("""\
+        subroutine loop(o, x)
+        do i = 1, 3
+        {}
+        end do
+        end subroutine
+        end module""").format(statement)
     text = (LANGUAGE / "openmp_promise.f90").read_text()
-    assert find_routines_without_openmp([text]) == {
-        "plain",
-        "twice",
-        "chain",
-        "twice_over",
+    tree = parse_fortran(
+        replace_openmp_sentinels(text.replace("end module", loops))
+    )
+    (routine,) = (
+        routine
+        for routine in list_routines(tree)
+        if routine.qualified == "m::loop"
+    )
+    (loop,) = walk(routine.node, Block_Nonlabel_Do_Construct)
+    assert OpenMPCalls([tree]).may_run_openmp(loop, routine) != free
+
+
+CRITICAL_CALLS = RESIDENT / "critical_calls"
+
+
+def test_call_on_several_lines_leaves_no_promise(tmp_path):
+    prepared, _ = prepare_sources(
+        tmp_path,
+        [CRITICAL_CALLS / "kernels.f90"],
+        ("kernels::*",),
+        minimum_nests=0,
+    )
+    assert prepared["selection"]["entries"] == 0
+    (configured,) = (tmp_path / "prepared" / "configured").glob("*.f90")
+    assert "!$fort independent" not in configured.read_text()
+
+
+@pytest.mark.cuda
+def test_critical_construct_of_called_routine_keeps_counts(
+    tmp_path, resident_builder
+):
+    device, native = build_and_run(
+        tmp_path,
+        resident_builder,
+        CRITICAL_CALLS / "kernels.f90",
+        CRITICAL_CALLS / "main.f90",
+        "kernels::*",
+        fortran_options=(*FORTRAN_OPTIONS, "-fopenmp"),
+    )
+    assert device.output == native.output
+    counts = {
+        word for line in native.output.splitlines() for word in line.split()[1:]
     }
+    assert counts == {"10000"}

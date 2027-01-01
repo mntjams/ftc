@@ -22,6 +22,7 @@ from fparser.two.Fortran2003 import (
 from fparser.two.utils import Base, walk
 
 from compiler.frontend.arguments import find_sole_actual, pair_arguments
+from compiler.frontend.control_flow import JumpKind, read_jump_kind
 from compiler.frontend.source_effects import Binding, Routine, SourceEffects
 from compiler.frontend.syntax import (
     NodeOrSequence,
@@ -32,9 +33,7 @@ from compiler.frontend.syntax import (
     get_allocation_object,
     get_argument_list,
     get_assignment_target,
-    get_construct_name,
     get_designator,
-    get_left_construct_name,
     get_parent,
     get_reference_name,
     kind_of,
@@ -96,6 +95,36 @@ CONSTRUCT_HEADERS = frozenset(
     }
 )
 
+# Statements a PURE routine may not hold, or that act on storage beyond the
+# routine's own, besides those that end the program.
+_IMPURE = frozenset(
+    {
+        "Write_Stmt",
+        "Print_Stmt",
+        "Read_Stmt",
+        "Open_Stmt",
+        "Close_Stmt",
+        "Inquire_Stmt",
+        "Backspace_Stmt",
+        "Rewind_Stmt",
+        "Endfile_Stmt",
+        "Flush_Stmt",
+        "Wait_Stmt",
+        "Pointer_Assignment_Stmt",
+        "Allocate_Stmt",
+        "Deallocate_Stmt",
+        "Nullify_Stmt",
+        "Data_Stmt",
+    }
+)
+
+# The attributes of storage that something else may reach or that an allocation
+# decides.
+REACHABLE = frozenset({"allocatable", "pointer", "target"})
+
+# Those, or the attribute of storage that a routine keeps from call to call.
+LASTING = REACHABLE | {"save"}
+
 # The inquiry that says whether an array with the attribute exists.
 EXISTS = {
     "allocatable": "allocated",
@@ -105,13 +134,6 @@ EXISTS = {
 
 # The attributes of an array that may not be there when it is named.
 ABSENT = frozenset(EXISTS)
-
-# The statements through which control goes on outside the statements around
-# them.
-JUMPING = frozenset({"Return_Stmt", "Exit_Stmt", "Cycle_Stmt"})
-
-# The statements through which control leaves the statements around them.
-LEAVING = JUMPING | {"Stop_Stmt", "Error_Stop_Stmt"}
 
 # What names the routine of a function reference: fparser reads one without
 # arguments as a constructor of a type.
@@ -226,31 +248,20 @@ _BLANKS = re.compile(r"\s+")
 ID_LENGTH = 16
 
 
+def is_impure(statement: Base) -> bool:
+    """
+    Tell whether a routine with the statement is no PURE one, whatever the
+    variables and the routines that it names.
+    """
+    return (
+        kind_of(statement) in _IMPURE
+        or read_jump_kind(statement) is JumpKind.STOP
+    )
+
+
 def is_do_construct(node: Base) -> bool:
     """Tell whether a node is a DO loop, labelled or not."""
     return kind_of(node).endswith("_Do_Construct")
-
-
-def leaves_inner_construct(node: Base, boundary: Base) -> bool:
-    """
-    Does an EXIT or CYCLE leave a construct inside ``boundary``?
-
-    It leaves the construct it names or, unnamed, the DO loop around it.
-    """
-    name = get_left_construct_name(node)
-    for construct in walk_ancestors(node):
-        if construct is boundary:
-            return False
-        if name is None:
-            if is_do_construct(construct):
-                return True
-            continue
-
-        parts = list_children(construct)
-        given = get_construct_name(parts[0]) if parts else None
-        if given is not None and given.lower() == name:
-            return True
-    return False
 
 
 def write_text_of(node: Base | str) -> str:

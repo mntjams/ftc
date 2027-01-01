@@ -1,5 +1,5 @@
 """
-Write array assignments that stand outside every loop as nests.
+Write array assignments that stand outside every nest as nests of their own.
 
 A statement such as
 
@@ -15,8 +15,8 @@ has one loop per dimension, the last dimension outermost:
 
 A WHERE statement (``where (mask) a = b``) is such a nest too, which asks the
 mask of each element before it assigns the element. An array assignment
-inside a loop needs none of this: the front end already treats its sections
-as further loop dimensions.
+inside a loop that can be a nest needs none of this: the front end already
+treats its sections as further loop dimensions.
 
 The nest assigns element by element, in order, where the statement evaluates
 its whole right-hand side first. The two agree unless the statement reads
@@ -37,6 +37,10 @@ elements it also assigns, so a statement is rewritten only when
 * the right-hand side combines scalars, whole arrays, array sections and array
   elements by operators and by intrinsic functions that apply element by
   element;
+* it assigns numbers to numbers or LOGICAL values to LOGICAL variables, by
+  operators that no interface redefines for them. The program may define an
+  assignment or operator for arrays only or for their elements only, and a
+  nest would then run another than the statement;
 * the target is not a whole allocatable polymorphic array. Its elements
   cannot receive intrinsic assignment even when the shape stays the same;
 * an allocatable array that is assigned as a whole keeps its shape: it also
@@ -58,7 +62,9 @@ from __future__ import annotations
 import re
 from collections.abc import (
     Collection,
+    Container,
     Iterable,
+    Iterator,
     Mapping,
     Sequence,
 )
@@ -71,8 +77,11 @@ from fparser.two.utils import Base, walk
 from compiler.frontend.arguments import pair_arguments
 from compiler.frontend.syntax import (
     collect_other_names,
+    find_statement_of,
     get_assignment_target,
     get_assignment_value,
+    get_condition,
+    get_conditional_statement,
     get_literal_kind,
     get_reference_name,
     kind_of,
@@ -85,6 +94,8 @@ from compiler.frontend.syntax import (
     walk_parent_pairs,
 )
 from compiler.frontend.uses import read_use_statement
+from compiler.ir.intrinsics import MODEL_INQUIRIES
+from compiler.scopes.numerical import LOGICAL_TYPES, NUMERIC_TYPES
 from compiler.source_analysis.array_assignments import (
     find_assigned_array,
     get_target,
@@ -93,6 +104,10 @@ from compiler.source_analysis.array_assignments import (
 )
 from compiler.source_analysis.associations import Scopes
 from compiler.source_analysis.callees import assigns_plain_values
+from compiler.source_analysis.change_summaries import (
+    ChangeSummaries,
+    summarize_changes,
+)
 from compiler.source_analysis.editing import (
     CHARACTER_LITERAL,
     INDENT,
@@ -120,17 +135,22 @@ from compiler.source_analysis.routines import (
     Rewrite,
     RoutinePatterns,
     collapse_blanks,
+    list_names_in,
     list_referenced_names,
     normalize,
     read_line_span,
 )
+from compiler.source_analysis.statement_effects import reads_only_names
 from compiler.source_analysis.syntax_queries import (
     MANY_ASSIGNING,
+    collect_assigned_scalars,
+    collect_inquired_arguments,
     is_whole_axis,
 )
 from compiler.source_analysis.value_types import Category, ValueTypes
 
 from .component_names import NamedComponents, name_components
+from .extents import Extents
 from .forms import Form, parse_strict_form
 from .specialize import Decider
 
@@ -241,10 +261,10 @@ def _collect_operands(
         if str(node).lower() not in reductions and names.read_rank(str(node)):
             found.append(node)
     elif kind == "Part_Ref":
-        if names.is_call(node) and not _is_section(node):
+        base = str(node.items[0])
+        if not names.is_array(base) and not _is_section(node):
             raise Unchanged("it may call a function: " + collapse_blanks(node))
 
-        base = str(node.items[0])
         if not names.read_rank(base):
             raise Unchanged(f"{base} is not an array")
 
@@ -567,6 +587,15 @@ def write_nest(
     body = rename_in_lines(chain.from_iterable(repeated), components)
     check_repeated_reads(body, at, names, {*variables, *reductions})
     lines = [*rename_in_lines(opening, components), *body, inner + "end do\n"]
+
+    # See the module's docstring for defined assignments and operators.
+    assignment = (
+        get_conditional_statement(at) if kind_of(at) == "Where_Stmt" else at
+    )
+    if not assigns_plain_values(assignment, Scopes(names.scope, names)):
+        raise Unchanged(
+            "only numbers assigned to numbers and LOGICAL values to LOGICAL variables become loops"
+        )
 
     if reshaping and otherwise is not None:
         flag = f"{prefix}{number}_fit"
@@ -973,6 +1002,93 @@ def _read_arguments(call: Base, keywords: Sequence[str]) -> dict[str, Base]:
     return found
 
 
+def _find_host_loops(
+    execution: Base, scopes: Scopes, summaries: ChangeSummaries
+) -> frozenset[int]:
+    """
+    Find the loops that can form no nest, since a CALL in them runs host code.
+
+    The result has their ids.
+    A loop whose calls may all reach a **Helper** is none of them: an entry
+    can hold it with the helper.
+    Neither is one that can leave the call out, as in
+    ``if (n < 1) call fail()``: the entry then runs where the test does not
+    hold (see ``DecidedBranches``).
+    """
+    found: set[int] = set()
+    for call in walk(execution, Fortran2003.Call_Stmt):
+        if not summaries.runs_host_code(call, scopes):
+            continue
+
+        # The conditions that decide each branch around the call.
+        branches: list[list[Base]] = []
+        for child, above in walk_parent_pairs(call):
+            if kind_of(above) == "If_Stmt":
+                branches.append([get_condition(above)])
+            elif kind_of(above) == "If_Construct":
+                branches.append(_list_branch_conditions(above, child))
+            elif kind_of(above) == LOOP and not any(
+                _leaves_alone(above, conditions, scopes)
+                for conditions in branches
+            ):
+                found.add(id(above))
+    return frozenset(found)
+
+
+def _list_branch_conditions(construct: Base, child: Base) -> list[Base]:
+    """
+    List the conditions that decide the branch of an IF construct with
+    ``child``.
+
+    An ELSE has those of all branches before it, and any other its own.
+    """
+    conditions: list[Base] = []
+    for item in construct.content:
+        if item is child:
+            break
+        if kind_of(item) in {"If_Then_Stmt", "Else_If_Stmt"}:
+            conditions.append(get_condition(item))
+        elif kind_of(item) == "Else_Stmt":
+            return conditions
+    return conditions[-1:]
+
+
+def _leaves_alone(
+    loop: Base, conditions: Iterable[Base], scopes: Scopes
+) -> bool:
+    """
+    Check whether conditions name nothing but scalars that a loop neither
+    changes nor hands to a CALL (see ``DecidedBranches.is_fixed``).
+    """
+    changed = collect_assigned_scalars([loop], passed=True)
+    return all(
+        reads_only_names(condition, scopes)
+        and all(
+            name not in changed
+            and (found := scopes.names.find(name)) is not None
+            and found.bounds is None
+            for name in list_names_in(condition)
+        )
+        for condition in conditions
+    )
+
+
+def _list_masked_in_nests(
+    execution: Base, host_loops: Container[int]
+) -> Iterator[Base]:
+    """List the one-line WHERE and FORALL statements that stand in nests."""
+    outside = {
+        id(inner)
+        for node in list_outside_nests(list_children(execution), host_loops)
+        for inner in walk(node)
+    }
+    for statement in walk(
+        execution, (Fortran2003.Where_Stmt, Fortran2003.Forall_Stmt)
+    ):
+        if id(statement) not in outside:
+            yield statement
+
+
 def _explain_missing_loops(statement: Base, top: Base) -> str | None:
     """
     Explain why no loop can replace a statement in a WHERE or FORALL below
@@ -998,9 +1114,10 @@ def lower_array_statements(
     routines: RoutinePatterns,
     sources: Sequence[str] = (),
     shaped: Collection[tuple[str, str]] = (),
+    summaries: ChangeSummaries | None = None,
 ) -> tuple[str, list[ArrayStatementRecord]]:
     """
-    Write the array assignments outside loops of one source as nests.
+    Write the array assignments outside nests of one source as nests.
 
     Only the selected routines are rewritten: ``routines`` are
     ``module::name`` values or globs, as in a selection.
@@ -1010,6 +1127,8 @@ def lower_array_statements(
     ``shaped`` are the ``(routine, array)`` pairs of the allocatable arrays
     that the source declares with their bounds: a statement that assigns one
     as a whole assigns values of its shape.
+    ``summaries`` are the change summaries of all the sources, if they are
+    available.
 
     Returns the new text and one record per array assignment found: its
     ``routine`` and ``line``, and the ``reason`` it stays, or ``lowered``
@@ -1018,11 +1137,15 @@ def lower_array_statements(
     An array that is working storage of the routine itself (one that it declares
     for itself without ALLOCATABLE, SAVE or TARGET) is not looked at.
     An assignment in a WHERE or FORALL that ``lower_section_operations`` records
-    gets no second record.
+    gets no second record. A one-line WHERE or FORALL in a nest stays with a
+    ``reason``.
     """
     rewrite = Rewrite.begin(text, routines)
     if rewrite is None:
         return text, []
+
+    if summaries is None:
+        summaries = summarize_changes([text, *sources])
 
     lines, edits = rewrite.lines, rewrite.edits
     records: list[ArrayStatementRecord] = []
@@ -1032,7 +1155,12 @@ def lower_array_statements(
         names = Names(scope, modules)
         own = {array for routine, array in shaped if routine == scope.qualified}
         added: list[str] = []
-        for node, condition, statement in list_assignments(execution.content):
+        host_loops = _find_host_loops(
+            execution, Scopes(scope, names), summaries
+        )
+        for node, condition, statement in list_assignments(
+            execution.content, host_loops
+        ):
             first, last = read_line_span(node)
             record: Place = {"routine": scope.qualified, "line": first}
             indent = read_indent(lines[first - 1])
@@ -1051,7 +1179,7 @@ def lower_array_statements(
             kept = _explain_missing_loops(statement, execution)
             if kept is not None:
                 assigned = find_assigned_array(target, names)
-                nested = _is_in_nest(node, execution)
+                nested = _is_in_loop(node, execution)
                 if assigned is not None and not _is_section_operation(
                     node, names, nested
                 ):
@@ -1109,6 +1237,15 @@ def lower_array_statements(
                 }
             )
 
+        records.extend(
+            {
+                "routine": scope.qualified,
+                "line": read_line_span(find_statement_of(statement))[0],
+                "reason": "no loops replace a one-line WHERE or FORALL in a nest",
+            }
+            for statement in _list_masked_in_nests(execution, host_loops)
+            if find_assigned_array(get_target(statement), names) is not None
+        )
         rewrite.declare(
             scope.node,
             [f"integer :: {', '.join(added)}"] if added else [],
@@ -1169,6 +1306,19 @@ class _Written(NamedTuple):
     # What became loops, as ``SectionOperationRecord`` has it.
     loops: list[str]
 
+    # Whether the order of the elements changes the result of a reduction.
+    ordered: bool = False
+
+
+def _is_named_constant(name: str, names: Names) -> bool:
+    """Check whether a name is a scalar **Named constant**."""
+    found = names.find(name)
+    return (
+        found is not None
+        and found.bounds is None
+        and "parameter" in found.attributes
+    )
+
 
 def _read_affine_form(text: str, names: Names) -> Form | None:
     """
@@ -1183,11 +1333,7 @@ def _read_affine_form(text: str, names: Names) -> Form | None:
         return None
 
     constants = {
-        name
-        for name in form.list_names()
-        if (found := names.find(name)) is not None
-        and found.bounds is None
-        and "parameter" in found.attributes
+        name for name in form.list_names() if _is_named_constant(name, names)
     }
     return form.substitute({name: Form() for name in constants})
 
@@ -1325,6 +1471,32 @@ def _read_element_type(arguments: Iterable[Base], names: Names) -> str:
     raise Unchanged(reason)
 
 
+def _read_reduction_arguments(call: Base, names: Names) -> dict[str, Base]:
+    """
+    Read the arguments of a reduction by their keywords (see
+    ``_read_arguments``).
+    """
+    keywords = _REDUCTIONS[get_reference_name(call)]
+    given = list_actual_arguments(call)
+    if (
+        keywords[1] == "dim"
+        and len(given) > 1
+        and kind_of(given[1]) != "Actual_Arg_Spec"
+        and ValueTypes(Scopes(names.scope, names)).find_category(given[1])
+        is Category.LOGICAL
+    ):
+        # The form without DIM: a LOGICAL second argument is the mask.
+        keywords = tuple(keyword for keyword in keywords if keyword != "dim")
+    return _read_arguments(call, keywords)
+
+
+def _is_known_to_front_end(function: str, arguments: Collection[str]) -> bool:
+    """Check whether the front end computes a reduction of fixed vectors."""
+    return function == "dot_product" or (
+        function == "sum" and "mask" not in arguments
+    )
+
+
 def _write_reduction(
     call: Base, names: Names, number: int, indent: str, alone: bool = False
 ) -> _Written | None:
@@ -1358,19 +1530,7 @@ def _write_reduction(
     In a nest, where that cannot be, it stays as it is.
     """
     function = get_reference_name(call)
-    keywords = _REDUCTIONS[function]
-    given = list_actual_arguments(call)
-    if (
-        keywords[1] == "dim"
-        and len(given) > 1
-        and kind_of(given[1]) != "Actual_Arg_Spec"
-        and ValueTypes(Scopes(names.scope, names)).find_category(given[1])
-        is Category.LOGICAL
-    ):
-        # The form without DIM: a LOGICAL second argument is the mask.
-        keywords = tuple(keyword for keyword in keywords if keyword != "dim")
-
-    arguments = _read_arguments(call, keywords)
+    arguments = _read_reduction_arguments(call, names)
     if "dim" in arguments or "kind" in arguments:
         raise Unchanged(
             f"{function} with DIM or KIND gives no scalar of its own type"
@@ -1399,9 +1559,7 @@ def _write_reduction(
 
     # The front end computes these two itself where their operands are fixed
     # vectors.
-    taken_if_fixed = function == "dot_product" or (
-        function == "sum" and parts[1] is None
-    )
+    taken_if_fixed = _is_known_to_front_end(function, arguments)
     if taken_if_fixed and not _runs_long(
         [item for found in operands for item in found], names
     ):
@@ -1514,7 +1672,9 @@ def _write_reduction(
         indent + INDENT * depth + "end do\n"
         for depth in reversed(range(len(ranges)))
     ]
-    return _Written([*lines, *again], variables, [declaration], [function])
+    return _Written(
+        [*lines, *again], variables, [declaration], [function], operator is None
+    )
 
 
 def _write_accumulation(
@@ -1656,6 +1816,154 @@ def _assigns_array(assignment: Base, names: Names) -> bool:
     )
 
 
+def _assigns_component_section(assignment: Base) -> bool:
+    """Check whether an assignment assigns a section such as ``d%u(:, i)``."""
+    target = get_assignment_target(assignment)
+    return kind_of(target) == "Data_Ref" and bool(
+        walk(target, Fortran2003.Subscript_Triplet)
+    )
+
+
+def _front_end_refuses(statement: Base, names: Names) -> bool:
+    """
+    Check whether the front end surely refuses an assignment in a nest.
+
+    It refuses a reduction that it does not know, such as COUNT, and an extent
+    that only the run decides, as in ``u(1:n, i) = 0`` or ``sum(w(:, i))``.
+    Whole dimensions of plain arrays outside a reduction get their loops from
+    it, unless another section of the statement names a bound.
+    """
+    # Only the sources tell whether ``d%on`` in ``sum(u, d%on)`` is a mask, so
+    # this asks before the components get names.
+    try:
+        known = all(
+            _is_known_to_front_end(
+                get_reference_name(call), _read_reduction_arguments(call, names)
+            )
+            for call in _list_outermost_reductions(
+                get_assignment_value(statement)
+            )
+        )
+    except Unchanged:
+        return False
+    if not known:
+        return True
+
+    named = name_components(statement, names)
+    extents = Extents(named.names)
+    reductions = _list_outermost_reductions(
+        get_assignment_value(named.assignment)
+    )
+    reduced = {id(item) for call in reductions for item in walk(call)}
+    references = list(_list_array_references(named.assignment, named.names))
+    open_shaped = [
+        reference
+        for reference in references
+        if _has_open_shape(reference, extents)
+    ]
+    if any(id(reference) in reduced for reference in open_shaped):
+        return True
+
+    others = [item for item in references if id(item) not in reduced]
+    return bool(open_shaped) and any(
+        read_base_name(reference) in named.components or _names_bound(reference)
+        for reference in others
+    )
+
+
+def _may_need_its_if(condition: Base, node: Base, names: Names) -> bool:
+    """
+    Check whether an entry may only exist without a one-line IF.
+
+    An entry can leave the statement out by a condition that no iteration
+    changes, together with the condition itself (see ``DecidedBranches``).
+    With loops in an IF construct, the condition stays in the nest. That
+    takes scalars that an entry can have, and named constants that are
+    numbers, but neither ``debug`` nor ``scheme == 'up'`` with a LOGICAL
+    constant and a CHARACTER variable.
+    """
+    loop = next(
+        above for above in walk_ancestors(node) if kind_of(above) == LOOP
+    )
+    scopes = Scopes(names.scope, names)
+    if not _leaves_alone(loop, [condition], scopes):
+        return False
+
+    values = ValueTypes(scopes)
+
+    def is_taken(operand: Base) -> bool:
+        kind = kind_of(operand)
+        types = NUMERIC_TYPES | LOGICAL_TYPES
+        if kind == "Name":
+            found = names.find(str(operand))
+            if found is not None and "parameter" in found.attributes:
+                types = NUMERIC_TYPES
+        elif kind == "Int_Literal_Constant":
+            # The front end refuses ``1_4``, although its type is known.
+            return get_literal_kind(operand) is None
+        elif kind != "Real_Literal_Constant":
+            return False
+        return values.read_type(operand).intrinsic in types
+
+    return not all(
+        is_taken(operand)
+        for operand in walk(condition)
+        if kind_of(operand) == "Name"
+        or kind_of(operand).endswith("_Literal_Constant")
+    )
+
+
+def _names_bound(reference: Base) -> bool:
+    """Check whether a section names a bound or a step, and not only ``:``."""
+    return kind_of(reference) == "Part_Ref" and any(
+        kind_of(item) == "Subscript_Triplet" and not is_whole_axis(item)
+        for item in list_subscripts(reference)
+    )
+
+
+def _list_array_references(node: Base, names: Names) -> Iterator[Base]:
+    """
+    List the sections and the whole arrays that a statement reads or assigns.
+
+    An array that is only asked for its size or its type, as in
+    ``size(a, 1)`` and ``epsilon(a)``, is none.
+    """
+    left_out = {
+        *collect_other_names(node),
+        *collect_inquired_arguments(node),
+        *(id(item.items[0]) for item in walk(node, Fortran2003.Part_Ref)),
+        *(
+            id(item)
+            for call in walk(node, Fortran2003.Intrinsic_Function_Reference)
+            if get_reference_name(call) in MODEL_INQUIRIES
+            for item in walk(call)
+        ),
+    }
+    for item in walk(node, (Fortran2003.Part_Ref, Fortran2003.Name)):
+        if id(item) in left_out:
+            continue
+        if _is_section(item) or (
+            kind_of(item) == "Name"
+            and (found := names.find(str(item))) is not None
+            and found.bounds is not None
+        ):
+            yield item
+
+
+def _has_open_shape(reference: Base, extents: Extents) -> bool:
+    """
+    Check whether surely only the run decides the shape of an array reference:
+    of ``u(1:n)``, but not of ``u(first(i):first(i) + 2)``.
+    """
+    name = read_base_name(reference)
+    if extents.has_constant_shape(name) and not _names_bound(reference):
+        return False
+    return kind_of(reference) == "Name" or any(
+        extents.is_open(section.first, section.last, section.step)
+        for section in _read_triplets(name, list_subscripts(reference))
+    )
+
+
 def _needs_loops(named: NamedComponents, reductions: Collection[str]) -> bool:
     """
     Check whether an assignment names a section that the front end cannot take.
@@ -1675,14 +1983,7 @@ def _needs_loops(named: NamedComponents, reductions: Collection[str]) -> bool:
     ]
     if not named.components:
         # The sections that name a bound or a step, and not only ``:``.
-        partial = [
-            section
-            for section in sections
-            if any(
-                kind_of(item) == "Subscript_Triplet" and not is_whole_axis(item)
-                for item in list_subscripts(section)
-            )
-        ]
+        partial = [section for section in sections if _names_bound(section)]
         return (
             _is_section(target) and bool(partial) and _runs_long(partial, names)
         )
@@ -1769,12 +2070,6 @@ def _write_section_loops(
         )
         if made is None:
             raise Unchanged("it assigns no array of this file")
-        if named.components and not assigns_plain_values(
-            statement, Scopes(names.scope, names)
-        ):
-            raise Unchanged(
-                "only numbers assigned to numbers and LOGICAL values to LOGICAL variables become loops"
-            )
 
         if reductions:
             _check_names(statement, names)
@@ -1795,6 +2090,7 @@ def _write_section_statement(
     reserved: set[int],
     indent: str,
     nested: bool = True,
+    alone: bool = False,
 ) -> _Written | None:
     """
     Write one assignment with its array operations of run-time extent as loops.
@@ -1802,10 +2098,11 @@ def _write_section_statement(
     Those are the operations that the front end cannot take.
     First come the loops of the statement's reductions (see
     ``_write_reduction``), then the statement with their scalars in place of
-    the reductions; in a nest (``nested``), an assignment to a section of
-    run-time extent becomes the loops it stands for in place of the statement.
-    Outside every nest the loops of a reduction are nests of their own, and
-    an array assignment is ``lower_array_statements``'s.
+    the reductions; with ``nested``, an assignment to a section of run-time
+    extent becomes the loops it stands for in place of the statement.
+    Outside every nest the loops of a reduction are nests of their own
+    (``alone``), and an array assignment is ``lower_array_statements``'s unless
+    it assigns a component.
 
     Returns None where the statement holds no such operation.
     Raises ``Unchanged``, with the reason, where one has to stay.
@@ -1820,9 +2117,7 @@ def _write_section_statement(
     text = collapse_blanks(statement)
     for call in _list_outermost_reductions(statement.items[2]):
         skip_reserved()
-        reduced = _write_reduction(
-            call, names, numbers.next, indent, alone=not nested
-        )
+        reduced = _write_reduction(call, names, numbers.next, indent, alone)
         if reduced is None:
             continue
 
@@ -1839,6 +2134,7 @@ def _write_section_statement(
             [*written.variables, *reduced.variables],
             [*written.declarations, *reduced.declarations],
             [*written.loops, *reduced.loops],
+            written.ordered or reduced.ordered,
         )
 
     if not nested:
@@ -1868,6 +2164,7 @@ def _write_section_statement(
             [*written.variables, *made.variables],
             written.declarations,
             [*written.loops, "assignment"],
+            written.ordered,
         )
 
     if not written.lines:
@@ -1876,6 +2173,40 @@ def _write_section_statement(
     return written._replace(
         lines=[*written.lines, *wrap_statement(text, indent)]
     )
+
+
+def _write_component_statement(
+    statement: Base,
+    names: Names,
+    numbers: Numbered,
+    reserved: set[int],
+    indent: str,
+) -> _Written | None:
+    """
+    Write an assignment to a section of a component in a loop around nests.
+
+    ``lower_array_statements`` takes no components, so the assignment gets its
+    loops here. Where it has to stay, its reductions still get theirs.
+    """
+    taken = numbers.taken
+    try:
+        return _write_section_statement(
+            statement, names, numbers, reserved, indent, alone=True
+        )
+    except Unchanged:
+        numbers.taken = taken
+        written = _write_section_statement(
+            statement,
+            names,
+            numbers,
+            reserved,
+            indent,
+            nested=False,
+            alone=True,
+        )
+        if written is None:
+            raise
+        return written
 
 
 def _is_section_operation(statement: Base, names: Names, nested: bool) -> bool:
@@ -1893,34 +2224,43 @@ def _is_section_operation(statement: Base, names: Names, nested: bool) -> bool:
 
     try:
         written = _write_section_statement(
-            statement, names, Numbered(Prefix.SECTION_LOOP), set(), "", nested
+            statement,
+            names,
+            Numbered(Prefix.SECTION_LOOP),
+            set(),
+            "",
+            nested,
+            alone=not nested,
         )
     except Unchanged:
         return True
     return written is not None
 
 
-def _is_in_nest(node: Base, top: Base) -> bool:
-    """
-    Check whether a statement stands in a loop below ``top`` that may be a nest.
+def _list_outermost_loops(node: Base) -> Iterator[Base]:
+    """List the loops below a node that stand in no other one."""
+    for child in list_children(node):
+        if kind_of(child) == LOOP:
+            yield child
+        elif isinstance(child, Base):
+            yield from _list_outermost_loops(child)
 
-    The loop may be one where the outermost loop around the statement holds
-    no CALL statement.
-    """
-    loops = [
-        above
+
+def _is_in_loop(node: Base, top: Base) -> bool:
+    """Check whether a statement stands in a loop below ``top``."""
+    return any(
+        kind_of(above) == LOOP
         for above in takewhile(
             lambda above: above is not top, walk_ancestors(node)
         )
-        if kind_of(above) == LOOP
-    ]
-    return bool(loops) and not any(
-        kind_of(item) == "Call_Stmt" for item in walk(loops[-1])
     )
 
 
 def lower_section_operations(
-    text: str, routines: RoutinePatterns, sources: Sequence[str] = ()
+    text: str,
+    routines: RoutinePatterns,
+    sources: Sequence[str] = (),
+    summaries: ChangeSummaries | None = None,
 ) -> tuple[str, list[SectionOperationRecord]]:
     """
     Write the array operations of run-time extent in nests as their loops.
@@ -1960,20 +2300,32 @@ def lower_section_operations(
     order of the elements changes the result (MAXVAL, MINVAL, COUNT, ANY,
     ALL, and a SUM or DOT_PRODUCT of integers), a ``!$fort reduction`` line
     before the nest says so; the order of a sum of reals is the source's to
-    leave free. An array assignment there is ``lower_array_statements``'s,
-    and a loop that calls a routine is host code. WHERE and FORALL constructs
-    allow no loop, so their assignments stay. The one-line forms stay without
-    a record here (see ``lower_array_statements``).
+    leave free. An array assignment there is ``lower_array_statements``'s.
+    WHERE and FORALL constructs allow no loop, so their assignments stay. The
+    one-line forms stay without a record here (see ``lower_array_statements``).
+
+    A loop with a CALL that runs host code is one of those that run around
+    nests, even where it holds none (see ``_find_host_loops``). Where it holds
+    none, a reduction whose elements have an order stays unless the statement
+    assigns an array: its loops would be a nest that stays on the host.
+
+    In a nest below a CALL, whatever the call runs, only a statement that the
+    front end surely refuses gets loops (see ``_front_end_refuses``). One that
+    it may take stays without a record.
 
     Only the selected routines of the source ``text`` are rewritten:
     ``routines`` are ``module::name`` values or globs, as in a selection.
-    ``sources`` are the texts of the project's other sources.
+    ``sources`` are the texts of the project's other sources, and
+    ``summaries`` the change summaries of all of them, if they are available.
     Returns the new text and a record per statement that holds such an
     operation: the ``loops`` it became, or the ``reason`` it stays as it is.
     """
     rewrite = Rewrite.begin(text, routines)
     if rewrite is None:
         return text, []
+
+    if summaries is None:
+        summaries = summarize_changes([text, *sources])
 
     lines, edits = rewrite.lines, rewrite.edits
     records: list[SectionOperationRecord] = []
@@ -1997,13 +2349,29 @@ def lower_section_operations(
 
         # The statements outside every nest, by their ids.
         # Those in WHERE and FORALL constructs are kept apart.
+        host_loops = _find_host_loops(
+            execution, Scopes(scope, names), summaries
+        )
         outside: set[int] = set()
         in_constructs: set[int] = set()
-        for item in list_outside_nests(execution.content):
+        for item in list_outside_nests(execution.content, host_loops):
             if kind_of(item) in MANY_ASSIGNING:
                 in_constructs.update(id(inner) for inner in walk(item))
             else:
                 outside.add(id(item))
+
+        # The statements of ``outside`` in a loop that holds a CALL and no nest.
+        beside_call = outside - {
+            id(item) for item in list_outside_nests(execution.content)
+        }
+
+        # What stands in an outermost loop that holds a CALL.
+        below_calls = {
+            id(item)
+            for loop in _list_outermost_loops(execution)
+            if walk(loop, Fortran2003.Call_Stmt)
+            for item in walk(loop)
+        }
 
         integers: list[str] = []
         declarations: list[str] = []
@@ -2017,44 +2385,76 @@ def lower_section_operations(
 
             # A statement of its own: not the action of a one-line IF (taken
             # with it), WHERE or FORALL.
-            nested = id(node) not in outside and id(node) not in in_constructs
             if (
                 kind_of(statement) != "Assignment_Stmt"
                 or getattr(node, "item", None) is None
-                or nested
-                and not _is_in_nest(node, execution)
             ):
                 continue
 
+            in_loop = _is_in_loop(node, execution)
+            alone = id(node) in outside or id(node) in in_constructs
+            if not alone and not in_loop:
+                continue
+            below_call = not alone and id(node) in below_calls
+            if below_call and not _front_end_refuses(statement, names):
+                continue
+
+            component = (
+                in_loop
+                and id(node) in outside
+                and _assigns_component_section(statement)
+            )
+
             first, last = read_line_span(node)
             indent = read_indent(lines[first - 1])
+            inner = indent + (INDENT if condition is not None else "")
             taken = numbers.taken
             try:
-                written = _write_section_statement(
-                    statement,
-                    names,
-                    numbers,
-                    reserved,
-                    indent + (INDENT if condition is not None else ""),
-                    nested,
-                )
+                if component:
+                    written = _write_component_statement(
+                        statement, names, numbers, reserved, inner
+                    )
+                else:
+                    written = _write_section_statement(
+                        statement,
+                        names,
+                        numbers,
+                        reserved,
+                        inner,
+                        nested=not alone,
+                        alone=alone,
+                    )
 
                 # A section assignment in a WHERE or FORALL construct beside a
                 # nest is written as in a nest, only to record why it stays.
-                if (
-                    written is None
-                    and id(node) in in_constructs
-                    and _is_in_nest(node, execution)
-                ):
-                    nested = True
+                if written is None and id(node) in in_constructs and in_loop:
                     written = _write_section_statement(
-                        statement, names, numbers, reserved, indent, nested
+                        statement, names, numbers, reserved, indent
                     )
 
                 if written is not None:
+                    if (
+                        below_call
+                        and condition is not None
+                        and _may_need_its_if(condition, node, names)
+                    ):
+                        raise Unchanged(
+                            "an entry may have to leave out its IF, and no loops can stand in a one-line IF"
+                        )
+
                     kept = _explain_missing_loops(node, execution)
                     if kept is not None:
                         raise Unchanged(kept)
+
+                    if (
+                        id(node) in beside_call
+                        and written.ordered
+                        and "assignment" not in written.loops
+                        and not _assigns_array(statement, names)
+                    ):
+                        raise Unchanged(
+                            f"the loops of {' and '.join(written.loops)} beside a CALL would stay on the host"
+                        )
 
                     if getattr(
                         node.item, "label", None

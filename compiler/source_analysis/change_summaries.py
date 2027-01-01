@@ -58,6 +58,13 @@ from compiler.frontend.changed_references import (
     list_changed_references,
     list_reassociated_objects,
 )
+from compiler.frontend.control_flow import (
+    JumpKind,
+    UnknownPart,
+    list_jumps,
+    read_jump_kind,
+)
+from compiler.frontend.dummies import read_passing
 from compiler.frontend.openmp import (
     LOOP_CONSTRUCTS,
     NAME,
@@ -77,6 +84,7 @@ from compiler.frontend.syntax import (
     get_parent,
     get_pointer_target,
     get_reference_name,
+    is_declared_pure,
     kind_of,
     list_children,
     list_implicit_statements,
@@ -87,7 +95,6 @@ from compiler.frontend.syntax import (
 from compiler.source_analysis.associations import (
     Change,
     Scopes,
-    calls_function,
     list_changed_names,
 )
 from compiler.source_analysis.callees import (
@@ -142,72 +149,14 @@ from compiler.source_analysis.routines import (
     list_routines,
     map_modules,
 )
-
-# The statements that the summary recognizes: those whose changes
-# ``associations.list_changed_names`` lists, and those that change nothing.
-_KNOWN_STATEMENTS = frozenset(
-    {
-        # Changing.
-        "Allocate_Stmt",
-        "Assignment_Stmt",
-        "Backspace_Stmt",
-        "Call_Stmt",
-        "Close_Stmt",
-        "Deallocate_Stmt",
-        "Endfile_Stmt",
-        "Flush_Stmt",
-        "Inquire_Stmt",
-        "Label_Do_Stmt",
-        "Nonlabel_Do_Stmt",
-        "Nullify_Stmt",
-        "Open_Stmt",
-        "Pointer_Assignment_Stmt",
-        "Read_Stmt",
-        "Rewind_Stmt",
-        "Wait_Stmt",
-        "Write_Stmt",
-        # Changing nothing.
-        "Continue_Stmt",
-        "Cycle_Stmt",
-        "Error_Stop_Stmt",
-        "Exit_Stmt",
-        "Print_Stmt",
-        "Return_Stmt",
-        "Stop_Stmt",
-        # Holding another statement, which counts for itself (see
-        # ``_HOLDING``).
-        "Forall_Stmt",
-        "If_Stmt",
-        "Where_Stmt",
-        # Opening, dividing and closing a construct, whose body counts for
-        # itself.
-        "Associate_Stmt",
-        "Block_Stmt",
-        "Case_Stmt",
-        "Else_If_Stmt",
-        "Else_Stmt",
-        "Elsewhere_Stmt",
-        "End_Associate_Stmt",
-        "End_Block_Stmt",
-        "End_Do_Stmt",
-        "End_Forall_Stmt",
-        "End_If_Stmt",
-        "End_Select_Stmt",
-        "End_Select_Type_Stmt",
-        "End_Where_Stmt",
-        "Forall_Construct_Stmt",
-        "If_Then_Stmt",
-        "Masked_Elsewhere_Stmt",
-        "Select_Case_Stmt",
-        "Select_Type_Stmt",
-        "Type_Guard_Stmt",
-        "Where_Construct_Stmt",
-        # The specifications of a BLOCK construct, whose variables are its own.
-        "Contiguous_Stmt",
-        "Type_Declaration_Stmt",
-        "Use_Stmt",
-    }
+from compiler.source_analysis.statement_effects import (
+    is_explicit_call,
+    list_explicit_calls,
 )
+from compiler.source_analysis.syntax_queries import LASTING, is_impure
+
+# The attributes of a variable that may outlive a call.
+_LASTING = re.compile(rf"\b(?:{'|'.join(sorted(LASTING))})\b")
 
 # The statements that hold another statement, which counts for itself:
 # ``if (k > 0) call set()`` makes the calls of ``k > 0`` alone.
@@ -777,6 +726,9 @@ class FunctionSummaries:
         self._specification_calls: dict[str, _Changes] = {}
         self._called: dict[str, frozenset[str]] = {}
         self._accessing_external_state: set[str] = set()
+
+        # Those of them that call **Outside code** themselves.
+        self._calling_outside: set[str] = set()
         self._summaries: dict[str, ChangeSummary] = {}
 
     def _read_body(self, qualified: str) -> _Routine:
@@ -786,8 +738,11 @@ class FunctionSummaries:
         self._called[qualified] = frozenset(
             call.callee for call in calls if call.callee in self._scopes
         )
-        if routine.own_changes.may_access_external_state or any(
-            call.calls_outside() for call in calls
+        if any(call.calls_outside() for call in calls):
+            self._calling_outside.add(qualified)
+        if (
+            routine.own_changes.may_access_external_state
+            or qualified in self._calling_outside
         ):
             self._accessing_external_state.add(qualified)
         return routine
@@ -866,8 +821,8 @@ class FunctionSummaries:
                 return True
 
             if routine in self._accessing_external_state or any(
-                kind_of(statement)
-                in INPUT_OUTPUT_STATEMENTS | {"Stop_Stmt", "Error_Stop_Stmt"}
+                kind_of(statement) in INPUT_OUTPUT_STATEMENTS
+                or read_jump_kind(statement) is JumpKind.STOP
                 or may_access_exposed_storage(statement, scopes)
                 for statement in list_own_statements(scopes.routine)
             ):
@@ -999,6 +954,67 @@ class ChangeSummaries(FunctionSummaries, Mapping[str, ChangeSummary]):
             callees.reason is not None
             or bool(callees.outside)
             or _has_pointer_result(callees, self.routines)
+        )
+
+    def runs_host_code(self, call: Base, scopes: Scopes) -> bool:
+        """
+        Tell whether a CALL surely runs a routine that can be no **Helper**.
+
+        That is **Outside code**, an intrinsic subroutine or a routine of the
+        sources that is surely not pure (see ``helper_closure.is_pure``).
+        False where the sources do not tell which routine it runs.
+        """
+        found = _Changes()
+        _add_calls(call, [call], scopes, self.routines, found)
+        return any(
+            item.calls_outside()
+            or item.callee == INTRINSIC + get_reference_name(call)
+            or (item.callee in self and not self._may_be_helper(item.callee))
+            for item in found.calls
+        )
+
+    def _may_be_helper(self, qualified: str) -> bool:
+        """
+        Tell whether a routine of the sources may be a **Helper**.
+
+        ``helper_closure.is_pure`` decides that later, from the prepared
+        sources. This is True where the summaries leave it open.
+        """
+        if is_declared_pure(self._scopes[qualified].routine.node):
+            return True
+        return not self[qualified].variables and all(
+            map(
+                self._may_be_pure,
+                walk_closure([qualified], self.list_called_routines),
+            )
+        )
+
+    def _may_be_pure(self, qualified: str) -> bool:
+        """
+        Tell whether a routine may be pure as far as its own statements and
+        declarations tell.
+        """
+        scopes = self._scopes[qualified]
+        node = scopes.routine.node
+        if is_declared_pure(node):
+            return True
+        if qualified in self._calling_outside or any(
+            map(is_impure, list_own_statements(scopes.routine))
+        ):
+            return False
+
+        # A **Dummy argument** needs an INTENT, and no other variable may
+        # outlive the call.
+        # The sources tell nothing of a variable without a declaration here.
+        dummies = read_passing(node)
+        return all(
+            declared is None
+            or (
+                dummies[name].is_stated()
+                if name in dummies
+                else not _LASTING.search(declared.attributes)
+            )
+            for name, declared in scopes.names.own_scope.variables.items()
         )
 
     def list_statement_changes(
@@ -1304,11 +1320,7 @@ def _find_read_reference(
 
     # A selector expression has a fixed value unless the call itself
     # designates a pointer target.
-    if kind_of(selector) not in DEFINED_OPERATIONS and calls_function(
-        selector, selector, scopes
-    ):
-        return selector
-    return None
+    return selector if scopes.may_name_function(selector, selector) else None
 
 
 def list_own_statements(routine: Routine) -> Iterator[Base]:
@@ -1355,7 +1367,9 @@ def _read_statement(
 
     changes = _Changes()
 
-    if kind not in _KNOWN_STATEMENTS:
+    # DATA gives a variable of a BLOCK a value that it keeps between calls.
+    unknown = list_jumps(statement)
+    if isinstance(unknown, UnknownPart) or kind == "Data_Stmt":
         changes.reasons.add(
             Reason(
                 qualified,
@@ -1411,12 +1425,10 @@ def _read_statement(
             Reason(qualified, ReasonKind.UNSEEN_VARIABLE, unknown)
         )
 
-    # A call changes what its callee changes.
-    changed = found.named if kind != "Call_Stmt" else []
     for change in [
         *(
             scopes.find_standing_for(change.name, change.at)
-            for change in changed
+            for change in found.named
         ),
         *(scopes.find_standing_for(name, statement) for name in found.objects),
     ]:
@@ -1867,13 +1879,6 @@ def _may_redefine(operator: str, redefinitions: Redefinitions) -> bool:
     )
 
 
-def list_explicit_calls(part: Base, scopes: Scopes) -> Iterator[Base]:
-    """Yield CALL statements and function references in a syntax tree."""
-    for node in walk_nodes(part):
-        if kind_of(node) == "Call_Stmt" or calls_function(node, node, scopes):
-            yield node
-
-
 def _add_calls(
     node_at: Base,
     parts: Sequence[Base],
@@ -2048,7 +2053,7 @@ def _read_actual(
     target: it goes through a pointer.
     """
     kind = kind_of(actual)
-    if calls_function(actual, at, scopes):
+    if is_explicit_call(actual, scopes, at):
         return _Actual(
             None,
             kind not in DEFINED_OPERATIONS

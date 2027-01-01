@@ -30,7 +30,6 @@ from compiler.source_analysis.syntax_queries import (
     GENERATED,
     HOST_C_IMPORTS,
     HOST_RUNTIME_IMPORT,
-    JUMPING,
 )
 
 # What stands in a generated block for the statements it replaces.
@@ -114,8 +113,9 @@ _BYTE = 8
 # The ways host statements use an array, each of which includes those before it.
 _ACCESSES = ("read", "write", "release")
 
-# The kinds of statements that surely replace or end what a release discards.
-_RELEASING = JUMPING | {"Assignment_Stmt", "Call_Stmt", "Deallocate_Stmt"}
+# The kinds of statements that surely replace or end what a release discards,
+# besides those through which control leaves.
+_RELEASING = frozenset({"Assignment_Stmt", "Call_Stmt", "Deallocate_Stmt"})
 
 # The kinds of statements that end a routine or a BLOCK construct.
 # CONTAINS ends the statements of a routine.
@@ -2153,7 +2153,7 @@ def _place_access(
     # still needs.
     # ALLOCATED(a) guarantees replacement for a alone in DEALLOCATE(a,b).
     kind = str(code.get("kind"))
-    if kind in _RELEASING or _CLOSING.fullmatch(kind):
+    if code.get("leaves") or kind in _RELEASING or _CLOSING.fullmatch(kind):
         return None, arrays
 
     tested = code.get("allocation_test") if kind == "If_Stmt" else None
@@ -2261,7 +2261,8 @@ def _merge_on_shared_lines(
                 ),
                 "statements",
             ),
-            "leaves": bool(last.get("leaves") or statement.get("leaves")),
+            # Control may leave through one of them and pass the other.
+            "leaves": False,
             "leave": bool(last.get("leave") or statement.get("leave")),
             "publish": bool(last.get("publish") or statement.get("publish")),
         }

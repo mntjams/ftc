@@ -68,6 +68,12 @@ from fparser.two import Fortran2003
 from fparser.two.utils import Base, walk
 
 from compiler.frontend.arguments import pair_arguments
+from compiler.frontend.control_flow import (
+    JumpKind,
+    UnknownPart,
+    list_leaving_jumps,
+    read_jump_kind,
+)
 from compiler.frontend.syntax import (
     DoCounter,
     find_do_counter,
@@ -88,7 +94,7 @@ from compiler.frontend.syntax import (
     walk_ancestors,
     walk_parent_pairs,
 )
-from compiler.source_analysis.associations import Scopes, calls_function
+from compiler.source_analysis.associations import Scopes
 from compiler.source_analysis.editing import (
     Edit,
     read_comment,
@@ -121,10 +127,10 @@ from compiler.source_analysis.segments import (
     read_private_names,
     write_private_marker,
 )
+from compiler.source_analysis.statement_effects import may_call
 from compiler.source_analysis.syntax_queries import (
     collect_assigned_names,
     find_target_base,
-    leaves_inner_construct,
 )
 from compiler.source_analysis.value_types import means_intrinsic
 
@@ -246,8 +252,9 @@ def _has_value(reference: Base, top: Base) -> bool:
     )
 
 
-# What may follow a nest that assigns a scratch array, in its block.
-_ACTIONS = NEST_STATEMENTS | {"Continue_Stmt", "Cycle_Stmt", "Comment"}
+# What may follow a nest that assigns a scratch array, in its block, besides a
+# CYCLE.
+_ACTIONS = NEST_STATEMENTS | {"Continue_Stmt", "Comment"}
 
 
 def _build_name_pattern(names: Iterable[str]) -> re.Pattern[str]:
@@ -747,6 +754,7 @@ class _Forwarding:
                 if (
                     getattr(part, "item", None) is not None
                     and kind_of(part) not in _ACTIONS
+                    and read_jump_kind(part) is not JumpKind.CYCLE
                 ):
                     raise Unchanged(
                         f"a {kind_of(part)} follows the nest that assigns it"
@@ -1160,12 +1168,13 @@ def _can_simplify(statement: Base, scopes: Scopes) -> bool:
         ):
             return False
 
-        if kind_of(node) == "Intrinsic_Function_Reference":
-            if not means_intrinsic(get_reference_name(node), statement, scopes):
-                return False
-        elif calls_function(node, statement, scopes):
+        if kind_of(
+            node
+        ) == "Intrinsic_Function_Reference" and not means_intrinsic(
+            get_reference_name(node), statement, scopes
+        ):
             return False
-    return True
+    return not may_call(statement, scopes)
 
 
 def _find_strips(
@@ -1269,12 +1278,16 @@ def _find_strips(
 
         node = inner[0] if inner else node
 
-    # An EXIT from a points loop must stop at this strip.
-    # An EXIT inside a nested loop can still leave just that loop.
-    innermost = points[-1].loop.node
-    if any(
-        not leaves_inner_construct(statement, innermost)
-        for statement in walk(innermost, Fortran2003.Exit_Stmt)
+    # An EXIT from the innermost loop must stop at this strip.
+    # Joined loops visit the points in another order, so nothing else may leave
+    # them early either.
+    # A CYCLE of the innermost loop skips one point in both.
+    innermost = points[-1].loop
+    jumps = list_leaving_jumps(innermost.list_body())
+    if isinstance(jumps, UnknownPart) or any(
+        jump.kind is not JumpKind.CYCLE
+        or jump.target is not innermost.statement
+        for jump in jumps
     ):
         return None
 

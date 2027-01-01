@@ -30,6 +30,7 @@ from compiler.resident.array_statements import (
     lower_array_statements,
     lower_section_operations,
 )
+from compiler.resident.associations import expand_associations
 from compiler.resident.cache_forms import forward_scratch_arrays, join_strips
 from compiler.resident.configure import configure_sources
 from compiler.resident.copies import CopyWriter
@@ -83,7 +84,6 @@ from compiler.scopes.resident_splice import (
     only_releases,
     splice_resident_entries,
 )
-from compiler.source_analysis.associations import expand_associations
 from compiler.source_analysis.change_summaries import (
     ChangeSummaries,
     summarize_changes,
@@ -1806,7 +1806,8 @@ def rewrite_sources(sources: _Sources, selection: Selection) -> _Rewrites:
     )
 
     # Specialization changes nothing that a summary counts.
-    # Summaries hold for each assumption and calls in private array loops.
+    # Summaries hold for each assumption, for calls in private array loops and
+    # for each CALL beside an array operation.
     if any(record.get("inlined") for record in inlined):
         summaries = summarize_changes(
             sources.texts.values(), selection.outside_code
@@ -1897,6 +1898,12 @@ def rewrite_sources(sources: _Sources, selection: Selection) -> _Rewrites:
             version = f"{callee.rpartition('::')[0]}::{record['version']}"
             versions[version] = callee
 
+    # Whether a CALL runs host code is asked of the versions too.
+    if versions:
+        summaries = summarize_changes(
+            sources.texts.values(), selection.outside_code
+        )
+
     selection = replace(
         selection,
         routines=(
@@ -1932,12 +1939,21 @@ def rewrite_sources(sources: _Sources, selection: Selection) -> _Rewrites:
             ),
             ("tag", "fields", "tables"),
         ),
-        _Pass("section_operations", apply_to_each(lower_section_operations)),
+        _Pass(
+            "section_operations",
+            apply_to_each(
+                partial(lower_section_operations, summaries=summaries)
+            ),
+        ),
         _Pass(
             "array_statements",
             # Kept automatic arrays have the shape of their declaration.
             apply_to_each(
-                partial(lower_array_statements, shaped=automatic_arrays)
+                partial(
+                    lower_array_statements,
+                    shaped=automatic_arrays,
+                    summaries=summaries,
+                )
             ),
             ("tag", "arrays", "text"),
         ),
@@ -2089,9 +2105,10 @@ def prepare(
     - ``section_operations``: the statements whose array operations of
       run-time extent became loops, or the ``reason`` they stay (see
       ``lower_section_operations``);
-    - ``array_statements``: the array assignments outside loops in the selected
-      routines, each ``lowered`` to its nest or with the ``reason`` it
-      stays host code (see ``compiler.resident.array_statements``);
+    - ``array_statements``: the array assignments outside nests in the selected
+      routines, and the one-line WHERE and FORALL statements in nests, each
+      ``lowered`` to its nest or with the ``reason`` it stays host code (see
+      ``compiler.resident.array_statements``);
     - ``reductions``: the nests that only accumulate scalars, each with
       ``compiled`` or the ``reason`` it stays on the host (see
       ``compiler.resident.reductions``), with ``element_accumulators``,

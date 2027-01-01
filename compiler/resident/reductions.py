@@ -148,7 +148,6 @@ from compiler.resident.switches import write_switch, write_switch_test
 from compiler.source_analysis.associations import Scopes
 from compiler.source_analysis.change_summaries import (
     FunctionSummaries,
-    list_explicit_calls,
     list_own_statements,
     may_access_exposed_storage,
 )
@@ -214,6 +213,10 @@ from compiler.source_analysis.segments import (
     parse_license,
     read_private_names,
     write_private_marker,
+)
+from compiler.source_analysis.statement_effects import (
+    list_explicit_calls,
+    may_call,
 )
 from compiler.source_analysis.syntax_queries import (
     DO_CONSTRUCT,
@@ -3270,6 +3273,7 @@ def _find_accumulated_elements(
     ):
         return None
 
+    scopes = Scopes(names.scope, names)
     assigned = scan.assigned
     written: dict[str, list[Base]] = {}
     for node in scan.assignments:
@@ -3303,7 +3307,8 @@ def _find_accumulated_elements(
             listed is not None
             and len({normalize(target) for target in targets}) == 1
             and not any(
-                kind_of(item) == "Subscript_Triplet" or not _is_plain(item)
+                kind_of(item) == "Subscript_Triplet"
+                or not _is_plain(item, scopes)
                 for item in list_subscripts(targets[0])
             )
             and not set(list_names_in(listed)) & assigned
@@ -3809,21 +3814,22 @@ _PLAIN_INTRINSICS = {
 }
 
 
-def _is_plain(expression: Base | None) -> bool:
+def _is_plain(expression: Base | None, scopes: Scopes) -> bool:
     """
     Tell whether an expression names only scalars: no element, no section and no
     call but of a numeric intrinsic.
     """
+    if expression is not None and may_call(expression, scopes):
+        return False
+
     for node in walk(expression):
         kind = kind_of(node)
         if kind in {
             "Part_Ref",
-            "Function_Reference",
             "Array_Constructor",
             "Structure_Constructor",
             "Array_Section",
             "Section_Subscript_List",
-            "Procedure_Designator",
         }:
             return False
 
@@ -3981,6 +3987,7 @@ def _find_decided_nests(
     execution: Base,
     lines: Sequence[str],
     end: int,
+    scopes: Scopes,
 ) -> _Decided | None:
     """
     Find the nests that a kept value decides: those of an IF construct whose
@@ -4010,7 +4017,7 @@ def _find_decided_nests(
     if (
         not named
         or not named <= set(cells)
-        or not _is_plain(opening.items[0])
+        or not _is_plain(opening.items[0], scopes)
         or not body
         or any(kind_of(item) != LOOP for item in body)
     ):
@@ -4024,17 +4031,19 @@ def _find_decided_nests(
     if any(
         control is None
         or control.items[1] is None
-        or not all(_is_plain(limit) for limit in control.items[1][1])
+        or not all(_is_plain(limit, scopes) for limit in control.items[1][1])
         for control in controls
     ) or any(
-        kind_of(item) in {"Call_Stmt", "Function_Reference"}
-        or (
-            kind_of(item) == "Assignment_Stmt"
-            and set(list_names_in(item.items[0])) & named
-        )
+        kind_of(item) == "Assignment_Stmt"
+        and set(list_names_in(item.items[0])) & named
         for item in statements
     ):
         return None
+
+    # A routine that the nests call may change the value.
+    if may_call(body, scopes):
+        return None
+
     span = (
         read_line_span(opening)[0],
         read_line_span(construct.content[-1])[1],
@@ -4083,7 +4092,9 @@ def _move_condition_into_nests(decided: _Decided, lines: Sequence[str]) -> Edit:
     return Edit(first, last, replacement)
 
 
-def _keep_on_device(text: str, kept: Mapping[str, Mapping[str, _Cell]]) -> str:
+def _keep_on_device(
+    text: str, kept: Mapping[str, Mapping[str, _Cell]], modules: Modules
+) -> str:
     """
     Write the variables ``kept`` names as the elements that hold them, and keep
     the host from asking for them.
@@ -4100,7 +4111,8 @@ def _keep_on_device(text: str, kept: Mapping[str, Mapping[str, _Cell]]) -> str:
       nothing but nests: the condition goes into each nest.
 
     Any other statement that names the variable is host code that names an
-    array, and gets its value where it stands.
+    array, and gets its value where it stands. ``modules`` are those whose names
+    the routines may use.
     """
     lines = text.splitlines(keepends=True)
     edits: list[Edit] = []
@@ -4143,6 +4155,7 @@ def _keep_on_device(text: str, kept: Mapping[str, Mapping[str, _Cell]]) -> str:
                     )
                 )
 
+        scopes = Scopes(scope, Names(scope, modules))
         decided: list[tuple[int, int]] = []
         for construct in walk(execution):
             found = _find_decided_nests(
@@ -4151,6 +4164,7 @@ def _keep_on_device(text: str, kept: Mapping[str, Mapping[str, _Cell]]) -> str:
                 execution,
                 lines,
                 read_line_span(scope.node)[1],
+                scopes,
             )
             if found is not None:
                 edits.append(_move_condition_into_nests(found, lines))
@@ -4160,7 +4174,7 @@ def _keep_on_device(text: str, kept: Mapping[str, Mapping[str, _Cell]]) -> str:
             if (
                 kind_of(statement.items[0]) != "Name"
                 or str(statement.items[0]).lower() not in cells
-                or not _is_plain(statement.items[2])
+                or not _is_plain(statement.items[2], scopes)
                 or find_parent_of_kind(statement, "If_Stmt") is not None
                 or is_inside(statement, {LOOP}, execution)
             ):
@@ -4989,5 +5003,7 @@ def lower_reductions(
 
     text = rewrite.write_result()
     return (
-        _keep_on_device(text, kept_values) if kept_values else text
+        _keep_on_device(text, kept_values, Modules.read(text, sources))
+        if kept_values
+        else text
     ), records

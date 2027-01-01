@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator
+from collections.abc import Container, Iterable, Iterator
 from typing import NamedTuple
 
 from fparser.two import Fortran2003
@@ -36,33 +36,39 @@ class Assignment(NamedTuple):
     statement: Base
 
 
-def list_outside_nests(nodes: Iterable[Base]) -> Iterator[Base]:
+def list_outside_nests(
+    nodes: Iterable[Base], host_loops: Container[int] = ()
+) -> Iterator[Base]:
     """
     List the statements and constructs that stand in no nest.
 
     Those are the ones outside every loop, in IF branches too, and those in the
-    body of a loop that holds a nest beside other statements. Other constructs,
+    body of a loop that holds a nest beside other statements or that is one of
+    ``host_loops``, the ids of loops that can form no nest. Other constructs,
     such as WHERE, are listed whole.
     """
     for node in nodes:
         if kind_of(node) == "If_Construct":
-            yield from list_outside_nests(node.content)
+            yield from list_outside_nests(node.content, host_loops)
         elif (loop := Loop.match(node)) is None:
             yield node
-        elif loop.runs_around_nests():
-            yield from list_outside_nests(node.content)
+        elif loop.runs_around_nests() or id(node) in host_loops:
+            yield from list_outside_nests(node.content, host_loops)
 
 
-def list_assignments(nodes: Iterable[Base]) -> Iterator[Assignment]:
+def list_assignments(
+    nodes: Iterable[Base], host_loops: Container[int] = ()
+) -> Iterator[Assignment]:
     """
     List the assignments that stand in no nest (see ``list_outside_nests``).
 
     A loop that holds a nest beside other statements runs around nests, and an
-    array assignment in its body is one more of them.
+    array assignment in its body is one more of them. So is one in the body of
+    a loop of ``host_loops``.
     Those in WHERE constructs, FORALL constructs and FORALL statements are
     listed too.
     """
-    for node in list_outside_nests(nodes):
+    for node in list_outside_nests(nodes, host_loops):
         condition, statement = (
             (get_condition(node), get_conditional_statement(node))
             if kind_of(node) == "If_Stmt"
@@ -79,9 +85,9 @@ def list_assignments(nodes: Iterable[Base]) -> Iterator[Assignment]:
 
 
 def get_target(statement: Base) -> Base:
-    """Get what an assignment or the one in a WHERE statement assigns."""
-    if kind_of(statement) == "Where_Stmt":
-        statement = get_conditional_statement(statement)
+    """Get what an assignment or the one in a WHERE or FORALL assigns."""
+    if kind_of(statement) in {"Where_Stmt", "Forall_Stmt"}:
+        (statement, *_) = walk(statement, Fortran2003.Assignment_Stmt)
     return get_assignment_target(statement)
 
 
@@ -116,8 +122,10 @@ def find_assigned_array(target: Base, names: Names) -> str | None:
 def list_array_assignments(execution: Base, names: Names) -> Iterator[Base]:
     """
     List the statements that ``array_statements.lower_array_statements`` may
-    write as nests: those outside loops that assign an array the sources
-    declare.
+    write as nests, since they assign an array that the sources declare.
+
+    It leaves out those that only a CALL in the loop around them puts outside
+    every nest.
     """
     for node, _, statement in list_assignments(list_children(execution)):
         if find_assigned_array(get_target(statement), names) is not None:

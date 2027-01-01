@@ -69,10 +69,8 @@ from compiler.scopes.numerical import (
     DEFAULT_INTEGER,
     DEFAULT_LOGICAL,
     GUARD_KIND,
-    LASTING,
     LOGICAL_TYPES,
     NUMERIC_TYPES,
-    REACHABLE,
     UNCERTAIN,
     DummyArgument,
     evaluate_constant_bounds,
@@ -113,6 +111,7 @@ from compiler.source_analysis.segments import (
     read_statement_span,
     wrap_fortran_lines,
 )
+from compiler.source_analysis.syntax_queries import LASTING, REACHABLE
 
 __all__ = [
     "EntryNestsExtraction",
@@ -1404,14 +1403,17 @@ def _check_scalar_writes(routine: Routine, effects: _Effects) -> None:
 
 
 def _collect_effects(
-    analysis: SourceEffects, routine: Routine, loops: Sequence[Base]
+    analysis: SourceEffects,
+    routine: Routine,
+    loops: Sequence[Base],
+    scopes: Scopes,
 ) -> _Effects:
     """
     Collect what the loops and the helpers they call use and change.
 
     Raises an error where an entry cannot take all of it.
     """
-    helpers = collect_helper_closure(analysis, routine, loops)
+    helpers = collect_helper_closure(analysis, routine, loops, scopes)
     bodies = [(routine, loop) for loop in loops] + [
         (helper, helper.execution) for helper in helpers.values()
     ]
@@ -2392,7 +2394,7 @@ def extract_entry_nests(
     loops = selection.loops
     _check_origin(routine, (*loops, *preceding))
 
-    effects = _collect_effects(analysis, routine, loops)
+    effects = _collect_effects(analysis, routine, loops, scopes)
     privacy = _collect_privacy(analysis, routine, scopes, loops, effects)
     interface = _classify_interface(
         analysis, routine, selection, effects, privacy, preceding
@@ -2400,7 +2402,7 @@ def extract_entry_nests(
     _name_captures(interface)
     _name_helpers(analysis, interface, effects.helpers)
 
-    rewriter = Rewriter(analysis, routine, effects.bodies, interface)
+    rewriter = Rewriter(analysis, routine, effects.bodies, interface, scopes)
     identity = _compute_entry_nests_identity(
         analysis, routine, selection, effects.helpers, interface.constants
     )

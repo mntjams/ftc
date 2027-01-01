@@ -5,7 +5,7 @@ pairs, in every call.
 
 from __future__ import annotations
 
-from collections.abc import Collection, Iterable, Sequence
+from collections.abc import Collection, Sequence
 from itertools import takewhile
 
 from fparser.two.Fortran2003 import (
@@ -20,6 +20,11 @@ from fparser.two.Fortran2003 import (
 )
 from fparser.two.utils import Base, walk
 
+from compiler.frontend.control_flow import (
+    JumpKind,
+    UnknownPart,
+    list_leaving_jumps,
+)
 from compiler.frontend.source_effects import Routine
 from compiler.frontend.syntax import (
     find_index_of,
@@ -34,7 +39,6 @@ from compiler.scopes.resident_facts import ExportFacts
 from compiler.scopes.resident_records import Temporary
 from compiler.source_analysis.reach import compute_closure
 from compiler.source_analysis.segments import read_statement_span
-from compiler.source_analysis.syntax_queries import DO_CONSTRUCT
 
 # What the domain lends storage for: arrays of this rank.
 _LENT_RANK = 3
@@ -59,26 +63,15 @@ _BRANCHES = frozenset(
 )
 
 
-def _leaves(nodes: Iterable[Base]) -> bool:
+def _may_go_on_outside(nodes: Sequence[Base]) -> bool:
     """
-    Tell whether an EXIT or CYCLE in the statements may go on outside them.
-
-    One does that is in no loop of the statements, or that names a construct.
+    Tell whether control may go on outside the statements, past those after
+    them. After a STOP, it goes on nowhere.
     """
-
-    def may_leave(node: Base, loops: int) -> bool:
-        kind = kind_of(node)
-        if kind in {"Exit_Stmt", "Cycle_Stmt"}:
-            return not loops or list_children(node)[1] is not None
-
-        loops += kind == DO_CONSTRUCT or kind == "Block_Label_Do_Construct"
-        return any(
-            may_leave(item, loops)
-            for item in list_children(node)
-            if isinstance(item, Base)
-        )
-
-    return any(may_leave(node, 0) for node in nodes)
+    jumps = list_leaving_jumps(nodes)
+    return isinstance(jumps, UnknownPart) or any(
+        jump.kind is not JumpKind.STOP for jump in jumps
+    )
 
 
 def _are_paired(
@@ -126,9 +119,9 @@ def _are_paired(
         between = siblings[
             find_index_of(siblings, first) + 1 : find_index_of(siblings, second)
         ]
-        if any(kind_of(item) in _BRANCHES for item in between) or _leaves(
-            between
-        ):
+        if any(
+            kind_of(item) in _BRANCHES for item in between
+        ) or _may_go_on_outside(between):
             return False
     return True
 
@@ -156,7 +149,7 @@ def _list_temporaries(
     """
     node = routine.scope.node
     execution = routine.execution
-    if any(kind_of(item) == "Return_Stmt" for item in walk(execution)):
+    if _may_go_on_outside(list_children(execution)):
         return []
 
     # What the internal routines name of this one's: not what they declare

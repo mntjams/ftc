@@ -1744,6 +1744,28 @@ SETTINGS = dedent("""\
     """)
 
 
+# Comparing `state` with a number runs a function that also reads `mode`.
+SETTINGS_WITH_OPERATOR = dedent("""\
+    module settings
+      implicit none
+      integer :: mode = 1
+      type flag
+        integer :: n = 1
+      end type
+      type(flag) :: state
+      interface operator(==)
+        module procedure match
+      end interface
+    contains
+      logical function match(a, n)
+        type(flag), intent(in) :: a
+        integer, intent(in) :: n
+        match = a%n == n .and. mode == 1
+      end function
+    end module
+    """)
+
+
 def write_settings_step(statement, condition, use, internal, routines):
     """
     Write `config::step`, which sets `v` by `condition` after `statement`.
@@ -2638,6 +2660,13 @@ HOLES_OF_153 = [
         prints="2",
         condition="get_mode() == 1",
     ),
+    list_settings_program(
+        "condition runs a redefined operator",
+        "mode = 2",
+        prints="2",
+        condition="state == 1",
+        settings=SETTINGS_WITH_OPERATOR,
+    ),
 ]
 
 
@@ -3112,7 +3141,7 @@ OPENMP_CLAUSES = [
     list_openmp_program(
         "reduction of parallel starts mode at identity",
         dedent("""\
-            !$omp parallel reduction(+:mode) reduction(+:s) num_threads(1)
+            !$omp parallel reduction(+:mode) reduction(+:s)
             if (mode == 1) then
               s = s + 1
             else
@@ -3121,7 +3150,7 @@ OPENMP_CLAUSES = [
             !$omp end parallel
             v = s
             """),
-        prints="10",
+        prints="20",
     ),
     list_openmp_program(
         "max reduction of parallel do starts mode at identity",
@@ -3157,7 +3186,7 @@ OPENMP_CLAUSES = [
     list_openmp_program(
         "reduction of scope starts mode at identity",
         dedent("""\
-            !$omp parallel num_threads(1)
+            !$omp parallel reduction(+:s)
             !$omp scope reduction(+:mode)
             if (mode == 1) then
               s = s + 1
@@ -3168,12 +3197,12 @@ OPENMP_CLAUSES = [
             !$omp end parallel
             v = s
             """),
-        prints="10",
+        prints="20",
     ),
     list_openmp_program(
         "in_reduction of task starts mode at identity",
         dedent("""\
-            !$omp parallel num_threads(1)
+            !$omp parallel
             !$omp single
             !$omp taskgroup task_reduction(+:mode)
             !$omp task in_reduction(+:mode) shared(s)
@@ -3288,7 +3317,7 @@ OPENMP_CLAUSES = [
               implicit none
               integer :: v
               integer(omp_event_handle_kind) :: done
-              !$omp parallel num_threads(2)
+              !$omp parallel
               !$omp single
               call step(0_omp_event_handle_kind, done, v)
               call omp_fulfill_event(done)
@@ -3835,7 +3864,7 @@ DEFERRED_TASKS = [
             program check
               use config
               implicit none
-              !$omp parallel num_threads(2)
+              !$omp parallel
               !$omp single
               call step()
               mode = 2

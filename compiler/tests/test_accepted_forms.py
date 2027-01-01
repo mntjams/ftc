@@ -24,6 +24,7 @@ pytestmark = pytest.mark.usefixtures("parse_anew")
 
 PROGRAM = RESIDENT / "refused_routines"
 WORK = PROGRAM / "work.f90"
+ORDERED_PROGRAM = RESIDENT / "ordering_clauses"
 
 # `flow::advance` runs an **Entry**.
 # `{module}`, `{declaration}` and `{statement}` add a form to the module or to
@@ -122,6 +123,15 @@ SOURCE_FORMS = {
     ),
 }
 
+
+def write_loop(directive):
+    return dedent("""\
+        {directive}
+        do i = 1, n
+          x(i) = i
+        end do""").format(directive=directive)
+
+
 # A **Routine** with one of these is not selected or followed.
 ROUTINE_FORMS = {
     "entry": Form("an ENTRY statement", "entry", statement="entry second(x)"),
@@ -218,6 +228,64 @@ ROUTINE_FORMS = {
         "type :: t(k)",
         declaration="type :: t(k)\ninteger, kind :: k\nend type",
     ),
+    "threads of loop": Form(
+        "an OpenMP NUM_THREADS clause",
+        "num_threads",
+        declaration="integer :: i",
+        statement=write_loop("!$omp parallel do private(i) num_threads(4)"),
+    ),
+    "threads of team": Form(
+        "an OpenMP NUM_THREADS clause",
+        "PARALLEL",
+        statement=dedent("""\
+            !$OMP PARALLEL Num_Threads (n)
+            x(1) = 1
+            !$OMP END PARALLEL"""),
+    ),
+    "condition of combined directive": Form(
+        "an OpenMP IF clause",
+        "parallel workshare",
+        statement=dedent("""\
+            !$omp parallel workshare shared(x) if(parallel: n > 1)
+            x = 1
+            !$omp end parallel workshare"""),
+    ),
+    "clause on continued directive": Form(
+        "an OpenMP IF clause",
+        "!$omp parallel do",
+        declaration="integer :: i",
+        statement=write_loop(
+            dedent("""\
+                !$omp parallel do private(i) & ! ordered
+                ! num_threads(1)
+                !$omp& schedule(static) i&
+                !$omp&f(.false.)""")
+        ),
+    ),
+    "directive in one word": Form(
+        "an OpenMP IF clause",
+        "paralleldo",
+        declaration="integer :: i",
+        statement=write_loop("!$omp paralleldo if(.false.)"),
+    ),
+    "ordered loop of team": Form(
+        "an OpenMP ORDERED clause",
+        "!$omp do",
+        declaration="integer :: i",
+        statement=dedent("""\
+            !$omp parallel private(i)
+            {loop}
+            !$omp end parallel""").format(loop=write_loop("!$omp do ordered")),
+    ),
+    "ordered loop inside loop": Form(
+        "an OpenMP ORDERED clause",
+        "!$omp dosimd",
+        declaration="integer :: i, k",
+        statement=dedent("""\
+            do k = 1, n
+            {loop}
+            end do""").format(loop=write_loop("!$omp dosimd ordered(1)")),
+    ),
 }
 
 
@@ -283,7 +351,7 @@ def test_pattern_leaves_out_and_reports_routine_with_refused_form(
     assert report["selection"]["entries"] == 1
 
     # The refused **Routine** keeps its statements.
-    statements = f"{form.declaration}\n{form.statement}".replace("!$", "  ")
+    statements = f"{form.declaration}\n{form.statement}".replace("!$ ", "   ")
     for line in statements.splitlines():
         assert line in texts["flow.f90"]
 
@@ -438,6 +506,149 @@ def test_forms_that_resemble_refused_ones_are_accepted(tmp_path):
         },
         ("flow::*",),
     )
+    assert report["refused"] == []
+
+
+def test_refused_internal_routine_keeps_directives_that_host_loses(tmp_path):
+    source = dedent("""\
+        module flow
+          implicit none
+        contains
+          subroutine step(x)
+            real(8), intent(inout) :: x(:)
+            integer :: i
+            !$omp parallel do private(i)
+            do i = 1, size(x)
+              x(i) = 2*x(i)
+            end do
+            call add_up()
+          contains
+            subroutine add_up()
+              integer :: k
+              !$omp parallel do private(k) num_threads(1)
+              do k = 2, size(x)
+                x(k) = x(k) + x(k-1)
+              end do
+            end subroutine
+          end subroutine
+        end module
+        """)
+    report, texts = prepare_sources(
+        tmp_path, {"flow.f90": source}, ("flow::step",)
+    )
+    (refused,) = report["refused"]
+    assert (refused["routine"], refused["line"]) == ("flow::step::add_up", 15)
+    assert report["selection"]["entries"] == 1
+
+    (directive,) = re.findall(r"!\$omp.*", texts["flow.f90"])
+    assert directive == "!$omp parallel do private(k) num_threads(1)"
+
+
+@pytest.mark.parametrize("routine", ["flow::advance", "flow::other"])
+@pytest.mark.parametrize("place", ["routine", "refused", "interface"])
+def test_string_continued_in_directive_stops_preparation_and_is_listed(
+    tmp_path, place, routine
+):
+    # Taken for a comment, the rest of the string would hide the clause.
+    loop = write_loop(
+        dedent("""\
+            !$omp parallel do schedule(static, len("a))&
+            !$omp&!")) num_threads(1)""")
+    )
+    statements = {
+        "routine": {"statement": loop},
+        "refused": {
+            "statement": f"select rank (x)\nrank (1)\n{loop}\nend select"
+        },
+        "interface": {
+            "module": dedent("""\
+                interface
+                  subroutine outside(n)
+                    !$omp declare variant(inside) &
+                    !$omp& match(implementation={vendor("a&
+                    !$omp&md")})
+                    integer, intent(in) :: n
+                  end subroutine
+                end interface""")
+        },
+    }
+    form = Form(
+        "an OpenMP directive whose continuation FTC cannot read",
+        "!$omp",
+        declaration="integer :: i",
+        **statements[place],
+    )
+    line = f"flow.f90:{form.find_line()}: "
+    with pytest.raises(ValueError, match=f"{line}.*{form.message}"):
+        prepare_sources(tmp_path, {"flow.f90": form.write_source()}, (routine,))
+
+    (tmp_path / "sources").mkdir()
+    (tmp_path / "sources/flow.f90").write_text(form.write_source())
+    listed = run_check(tmp_path / "sources").stdout.splitlines()
+    assert sum(item.endswith(f"{line}{form.message}") for item in listed) == 1
+
+
+@pytest.mark.cuda
+def test_routines_that_rely_on_one_thread_match_native(
+    tmp_path, resident_builder
+):
+    report, binaries = build_programs(
+        tmp_path,
+        resident_builder,
+        (ORDERED_PROGRAM / "work.f90",),
+        {"main": ORDERED_PROGRAM / "main.f90"},
+        ("work::*",),
+    )
+    assert [(item["routine"], item["form"]) for item in report["refused"]] == [
+        (f"work::{name}", "an OpenMP NUM_THREADS clause")
+        for name in ("tiles", "scalar_sum", "array_sum")
+    ]
+
+    # Only the tiles that may run in any order are joined and launch.
+    (joined,) = report["strips"]
+    assert joined["routine"] == "work::free_tiles"
+    check_queue_modes(binaries, "main", tmp_path, launches=3)
+
+
+def test_words_of_ordering_clauses_elsewhere_are_accepted(tmp_path):
+    source = FLOW.format(
+        module="",
+        declaration="integer :: i, ordered, num_threads",
+        statement=dedent("""\
+            !$omp parallel do private(i, ordered) ! num_threads(1) if(.false.)
+            do i = 1, n
+              x(i) = i !$omp parallel num_threads(1)
+            end do
+            !$omp parallel shared(num_threads)
+            !$omp do
+            do i = 1, n
+              !$omp cancel do if(x(i) > n)
+              x(i) = i
+            end do
+            !$omp end do
+            !$omp cancel parallel if(n > 9)
+            !$omp single
+            !$omp task if(n > 1)
+            x(1) = 1
+            !$omp end task
+            !$omp taskloop if(n > 1)
+            do i = 1, n
+              x(i) = i
+            end do
+            !$omp end single
+            !$omp end parallel
+            !$omp simd if(n > 1)
+            do i = 1, n
+              x(i) = i
+            end do
+            !$omp ordered
+            x(1) = 2
+            !$omp end ordered
+            !$fort stay if(n > 1)
+            call advance(x)
+            !$fort end stay"""),
+    )
+    report, _ = prepare_sources(tmp_path, {"flow.f90": source}, ("flow::*",))
     assert report["refused"] == []
 
 

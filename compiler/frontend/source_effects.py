@@ -126,6 +126,7 @@ def _attach_execution_directives(node: Base) -> None:
                 "Block_Label_Do_Construct",
                 "If_Construct",
                 "Associate_Construct",
+                "Case_Construct",
             }:
                 while child.content and kind_of(child.content[0]) == "Comment":
                     children.append(child.content.pop(0))

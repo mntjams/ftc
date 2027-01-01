@@ -51,8 +51,6 @@ from compiler.frontend.syntax import (
     declares_routine_pointers,
     find_header,
     find_kind_selector,
-    find_parent_begun_by,
-    find_parent_of_kind,
     find_parent_past,
     find_part,
     find_result_type_spec,
@@ -90,6 +88,7 @@ from compiler.source_analysis.routines import (
     list_dummy_names,
     list_names_in,
     list_written_in,
+    locate_routine,
     normalize,
     read_chain_scope_name,
     read_declarations,
@@ -220,9 +219,6 @@ DEFINED_OPERATIONS = frozenset({"Expr", "Level_1_Expr"})
 # The references that call a function whatever their names are: those that
 # cannot be an element, such as ``f()``, ``f(x = 1)`` or ``t%f()``.
 CALL_REFERENCES = frozenset({"Structure_Constructor", "Function_Reference"})
-
-# The nodes by which an expression calls a function whatever its names are.
-ALWAYS_CALLING = CALL_REFERENCES | DEFINED_OPERATIONS
 
 
 class Located(NamedTuple):
@@ -865,6 +861,9 @@ class Modules:
             lambda node: _read_scope(node, self.resolver.find_scope_names(node))
         )
 
+        # The names of each routine asked about by its node.
+        self._names = NodeCache(lambda node: Names(locate_routine(node), self))
+
         self._exposed_imports = NodeCache(self._read_exposed_imports)
         self._exposed_exports: dict[
             tuple[str, str], dict[str, _ExposedImport]
@@ -897,6 +896,10 @@ class Modules:
     def read_scope(self, node: Base) -> _Scope:
         """Read what a scope declares and brings."""
         return self._scopes.read(node)
+
+    def read_names(self, node: Base) -> Names:
+        """Read the names of a routine of the sources by its node."""
+        return self._names.read(node)
 
     def read_declaring(self, found: Declared) -> _Scope:
         """
@@ -2224,26 +2227,6 @@ class Names(VisibleNames):
         """
         found = self.find(name)
         return found is not None and found.bounds is not None
-
-    def is_call(self, node: Base) -> bool:
-        """
-        Tell whether a node is a reference with subscripts that calls a
-        function: ``f(x)`` or ``f(x)%a``, where ``f`` is no array that the
-        sources declare.
-
-        ``real :: f`` may declare the type of an external function, so ``f(x)``
-        is a call then too.
-        A part after ``%``, as ``f(x)`` of ``o%f(x)``, is none: what it selects
-        is a component (see ``locate_component``).
-        """
-        return (
-            kind_of(node) == "Part_Ref"
-            and (
-                find_parent_of_kind(node, "Data_Ref") is None
-                or find_parent_begun_by(node, "Data_Ref") is not None
-            )
-            and not self.is_array(get_reference_name(node))
-        )
 
     def read_rank(self, name: str) -> int:
         """

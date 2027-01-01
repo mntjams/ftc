@@ -131,7 +131,10 @@ class StatementForm(TypedDict):
     """
 
     kind: str
+
+    # Whether control surely goes on elsewhere, as after a RETURN.
     leaves: bool
+
     condition: NotRequired[str]
     action: NotRequired[str]
     condition_names: NotRequired[list[str]]

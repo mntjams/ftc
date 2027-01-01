@@ -54,6 +54,7 @@ from compiler.frontend.syntax import (
     unwrap_parentheses,
     walk_parent_pairs,
 )
+from compiler.frontend.uses import IEEE_MODULES, IEEE_NAMES
 from compiler.ir.intrinsics import INTRINSICS, REAL_MATH
 from compiler.ir.kinds import CHARACTER_KIND, DEFAULT_KIND, DOUBLE_KIND
 from compiler.source_analysis.names import (
@@ -507,13 +508,49 @@ def means_intrinsic(name: str, at: Base, scopes: Scopes) -> bool:
     return origins is not None and origins.is_empty()
 
 
-def may_be_redefined(operation: Base, scopes: Scopes) -> bool:
+def means_ieee_function(name: str, at: Base, scopes: Scopes) -> bool:
+    """
+    Tell whether a function reference ``name`` at ``at`` can only be one to a
+    function of an intrinsic IEEE module, which are all PURE.
+
+    ``ieee_is_nan`` is after ``use, intrinsic :: ieee_arithmetic``. A scope may
+    use a module that no source holds beside it: if that brought the name too,
+    no reference to it would be legal.
+    """
+    if scopes.is_associate_name(name, at):
+        return False
+
+    lookup = scopes.names.look_at(at)
+    for node in lookup.list_scopes():
+        origins = lookup.modules.resolver.find_origins((node,), name)
+        if origins is not None and origins.is_empty() and not origins.cyclic:
+            continue
+
+        # The innermost scope that may name it decides.
+        return (
+            origins is not None
+            and bool(origins.intrinsic_names)
+            and not (origins.declared or origins.cyclic)
+            and not any(item.listed for item in origins.outside_names)
+            and all(
+                item.module in IEEE_MODULES and item.original_name in IEEE_NAMES
+                for item in origins.intrinsic_names
+            )
+        )
+    return False
+
+
+def may_be_redefined(
+    operation: Base, scopes: Scopes, at: Base | None = None
+) -> bool:
     """
     Tell whether an interface that ``operation`` sees may redefine its
     intrinsic operator. A module that no source holds may bring one.
+
+    ``at`` stands for the operation where it is no part of the routine's tree.
     """
     visible = scopes.names.modules.read_redefinitions_at(
-        scopes.routine, operation
+        scopes.routine, operation if at is None else at
     )
     specs = read_generic_specs(f"operator({get_operator(operation)})")
     return visible.outside or bool(specs & visible.specs)
@@ -779,7 +816,7 @@ class ValueTypes(NamedTuple):
                 found = self.read_type(alias.selector, alias.construct)
                 return ValueType(found.rank) if alias.is_guarded else found
             return self._find_implicit_type(value, at)
-        return self.find_result(value) or self._find_constructed_type(value, at)
+        return self.find_result(value) or self.find_constructed_type(value, at)
 
     def _find_constructor_type(self, value: Base, at: Base) -> ValueType | None:
         """Without a **Type spec** all elements have the same type and kind."""
@@ -801,7 +838,7 @@ class ValueTypes(NamedTuple):
                 return element._replace(rank=1)
         return None
 
-    def _find_constructed_type(self, value: Base, at: Base) -> ValueType | None:
+    def find_constructed_type(self, value: Base, at: Base) -> ValueType | None:
         """
         Find the type of a structure constructor: ``type(box)`` for
         ``box(1, 2)``, where no generic interface shares the name.

@@ -61,7 +61,6 @@ from compiler.frontend.syntax import (
     get_item_span,
     get_parent,
     get_pointer_target,
-    get_reference_name,
     get_result_name,
     is_declared_pure,
     kind_of,
@@ -92,6 +91,7 @@ from compiler.source_analysis.callees import (
 )
 from compiler.source_analysis.names import CALL_REFERENCES
 from compiler.source_analysis.reach import compute_closure
+from compiler.source_analysis.statement_effects import read_called_name
 from compiler.source_analysis.syntax_queries import (
     OPAQUE,
     find_exit_statement,
@@ -345,8 +345,7 @@ def _find_value(
         # No entry keeps characters.
         or dummy.dtype == "character"
         # An argument that is absent.
-        or kind_of(value) in CALL_REFERENCES
-        and get_reference_name(value) == "null"
+        or (read_called_name(value) or "").lower() == "null"
     ):
         return None
 

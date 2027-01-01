@@ -25,6 +25,10 @@ from compiler.frontend.arguments import (
     Pairing,
     pair_arguments,
 )
+from compiler.frontend.changed_references import (
+    list_reassociated_objects,
+    list_transferred_items,
+)
 from compiler.frontend.dummies import read_passing
 from compiler.frontend.openmp import list_directives
 from compiler.frontend.resolver import (
@@ -51,7 +55,9 @@ from compiler.frontend.syntax import (
     get_header_binding,
     get_initial_target,
     get_keyword,
+    get_namelist_group,
     get_operator,
+    get_parent,
     get_reference_name,
     get_result_name,
     get_routine_interface,
@@ -79,7 +85,6 @@ from compiler.frontend.syntax import (
 from compiler.frontend.uses import OPENMP_MODULE, read_use_statement
 from compiler.source_analysis.associations import (
     Scopes,
-    calls_function,
 )
 from compiler.source_analysis.names import (
     ASSIGNMENT,
@@ -1332,7 +1337,7 @@ def list_calls(
     makes, each with the routines that it may run.
 
     The node is a CALL statement, a reference that may call a function (see
-    ``associations.calls_function``), or a defined operation.
+    ``Scopes.may_name_function``), or a defined operation.
     A name resolves to the routine that the sources define under it, to each
     specific routine of a generic interface, to an intrinsic routine, or to
     **Outside code**.
@@ -1733,7 +1738,10 @@ def _may_redefine_or_finalize(
         bool(operands)
         or kind_of(statement) == "Deallocate_Stmt"
         or any(
-            calls_function(node, node, scopes)
+            (
+                kind_of(node) in DEFINED_OPERATIONS
+                or scopes.may_name_function(node, node)
+            )
             and ValueTypes(scopes).read_operand_type(node, statement) is None
             for part in parts
             for node in walk_nodes(part)
@@ -1799,18 +1807,69 @@ def may_run_defined_assignment(statement: Base, scopes: Scopes) -> bool:
     )
 
 
-def _may_run_redefined_operator(node: Base, scopes: Scopes) -> bool:
+def may_run_redefined_operator(node: Base, at: Base, scopes: Scopes) -> bool:
     """
     Tell whether a node is an operation of an intrinsic operator that may run a
-    function.
+    function at ``at``.
 
     With an interface for ``operator(<)``, ``b < n`` may for a derived type
     ``b``. It never does for two INTEGER scalars.
     """
     return (
         kind_of(node) in INTRINSIC_OPERATIONS
-        and may_be_redefined(node, scopes)
-        and not ValueTypes(scopes).is_intrinsic_operation(node)
+        and may_be_redefined(node, scopes, at)
+        and not ValueTypes(scopes).is_intrinsic_operation(node, at)
+    )
+
+
+def may_run_defined_io(statement: Base, scopes: Scopes) -> bool:
+    """
+    Tell whether a READ, WRITE or PRINT statement may run a routine that a
+    derived type gives its input or output.
+
+    It may where an item, or an object of a namelist group, may have such a
+    type. ``print *, k`` of an INTEGER ``k`` runs none.
+    """
+    values = ValueTypes(scopes)
+    return get_namelist_group(statement) is not None or any(
+        values.read_operand_type(item) is None
+        for item in list_transferred_items(statement)
+    )
+
+
+def is_internal_file(unit: Base, scopes: Scopes) -> bool | None:
+    """
+    Tell whether the unit of an input or output statement is a variable that
+    holds the file, not a number. None where its type is not known.
+    """
+    typed = ValueTypes(scopes).read_operand_type(unit)
+    return None if typed is None else typed.category is Category.CHARACTER
+
+
+def may_finalize(statement: Base, scopes: Scopes) -> bool:
+    """
+    Tell whether a DEALLOCATE or an END BLOCK statement may run a finalizer.
+
+    It may where it ends an object whose type may come from a module that the
+    sources do not hold. Types of the sources have none.
+    """
+    kind = kind_of(statement)
+    modules = scopes.names.modules
+    if (
+        kind not in {"Deallocate_Stmt", "End_Block_Stmt"}
+        or not modules.read_redefinitions_at(scopes.routine, statement).outside
+    ):
+        return False
+
+    if kind == "End_Block_Stmt":
+        block = get_parent(statement)
+        return _may_have_implicit_objects(
+            (block, *scopes.routine.chain)
+        ) or any(_list_finalized(block, modules))
+    values = ValueTypes(scopes)
+    return any(
+        values.read_operand_type(item) is None
+        for item in list_reassociated_objects(statement)
     )
 
 
@@ -1823,7 +1882,8 @@ def assigns_plain_values(assignment: Base, scopes: Scopes) -> bool:
     assignments, for whole arrays too. False where a type is not known.
     """
     if any(
-        _may_run_redefined_operator(node, scopes) for node in walk(assignment)
+        may_run_redefined_operator(node, node, scopes)
+        for node in walk(assignment)
     ):
         return False
 
@@ -1835,6 +1895,21 @@ def assigns_plain_values(assignment: Base, scopes: Scopes) -> bool:
         Category.NUMERIC,
         Category.COMPLEX,
     }
+
+
+def compares_by_equality(values: Iterable[Base], scopes: Scopes) -> bool:
+    """
+    Tell whether ``==`` compares values that all have the same type.
+
+    It does for numbers and characters, while LOGICAL values need ``.eqv.``.
+    The first value of a known type decides. False where none is known.
+    """
+    types = ValueTypes(scopes)
+    categories = (
+        types.find_category(unwrap_parentheses(value)) for value in values
+    )
+    known = next((found for found in categories if found is not None), None)
+    return known in {Category.NUMERIC, Category.CHARACTER}
 
 
 def _find_operation_callees(
@@ -1875,8 +1950,8 @@ def make_value_types(scopes: Scopes, routines: SourceRoutines) -> ValueTypes:
         """Find the result of a call that may run one routine alone."""
         if kind_of(value) in INTRINSIC_OPERATIONS:
             callees = _find_operation_callees(value, scopes, routines)
-        elif kind_of(value) in DEFINED_OPERATIONS or calls_function(
-            value, value, scopes
+        elif kind_of(value) in DEFINED_OPERATIONS or scopes.may_name_function(
+            value, value
         ):
             callees = resolve_call(value, scopes, routines)
         else:

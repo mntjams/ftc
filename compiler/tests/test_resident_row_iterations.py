@@ -56,13 +56,8 @@ NESTS = {
     "promise": Nest(
         write_mean("x(i,j,merge(n,k-1,k==1))"), "[i,j,k]", directive=PROMISE
     ),
-    # One thread runs the iterations in order: its directive promises nothing.
     # From k = 3 on, each point reads the new value from two planes before it.
-    "one_thread": Nest(
-        write_mean("x(i,j,merge(n,k-2,k<=2))"),
-        "[i,j]",
-        directive=PROMISE + " num_threads(1)",
-    ),
+    "planes": Nest(write_mean("x(i,j,merge(n,k-2,k<=2))"), "[i,j]"),
     # At n = 2 a row still has several points where m is larger.
     "wide_promise": Nest(
         write_mean("x(i,j,merge(n,k-1,k==1))"),
@@ -179,10 +174,9 @@ def test_nests_match_native_at_several_sizes(tmp_path, resident_builder):
 
     for name, nest in NESTS.items():
         if not nest.has_condition and not nest.directive:
-            check(name, 8, 1, 2, 3, launches=4)
-
-    # The loop over k stays on the host and launches once for each k.
-    check("one_thread", 8, 1, 2, 3, launches=8 + 1 + 2 + 3)
+            # A loop over k that stays on the host launches once for each k.
+            launches = 4 if "k" in nest.mapped else 8 + 1 + 2 + 3
+            check(name, 8, 1, 2, 3, launches=launches)
 
     # At odd n, points of one colour read each other across the wrap in k, which
     # breaks the promise.

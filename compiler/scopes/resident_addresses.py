@@ -99,6 +99,7 @@ from compiler.source_analysis.routines import (
     normalize,
 )
 from compiler.source_analysis.source_types import SourceType
+from compiler.source_analysis.statement_effects import is_explicit_call
 
 # How the parser reads a reference with arguments.
 # A keyword argument makes one look like a constructor of a type.
@@ -581,7 +582,10 @@ def follow_use(
 
         if kind in _REFERENCES:
             # A constructor such as ``view(d%u)`` looks like a reference.
-            if kind != "Part_Ref" or scopes.names.is_call(above):
+            # An element such as ``v(d%u)`` only uses the value.
+            # A part after ``%`` is looked at with the whole path.
+            path = find_parent_of_kind(above, "Data_Ref") or above
+            if kind != "Part_Ref" or is_explicit_call(path, scopes):
                 yield None
             return
 

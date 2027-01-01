@@ -112,7 +112,7 @@ from collections.abc import (
     Mapping,
     Sequence,
 )
-from itertools import chain, count, dropwhile
+from itertools import chain, count
 from textwrap import dedent, indent
 from typing import Any, NamedTuple, NotRequired, TypedDict
 
@@ -140,6 +140,7 @@ from compiler.frontend.syntax import (
     is_inside,
     kind_of,
     list_children,
+    list_parts_past_comments,
     list_prefix_specs,
     parse_fortran,
 )
@@ -158,6 +159,7 @@ from compiler.resident.versions import (
     find_reason_against_version,
     write_version,
 )
+from compiler.source_analysis.associations import Scopes
 from compiler.source_analysis.calls import ModuleRoutines, find_called
 from compiler.source_analysis.editing import (
     Code,
@@ -173,8 +175,6 @@ from compiler.source_analysis.editing import (
 )
 from compiler.source_analysis.line_maps import GivenLines
 from compiler.source_analysis.names import (
-    CALL_REFERENCES,
-    DEFINED_OPERATIONS,
     Modules,
     Names,
     Unchanged,
@@ -200,6 +200,10 @@ from compiler.source_analysis.routines import (
     read_header,
     read_header_margin,
     read_line_span,
+)
+from compiler.source_analysis.statement_effects import (
+    CallKind,
+    read_call_kind,
 )
 from compiler.source_analysis.syntax_queries import (
     DO_STATEMENT,
@@ -1052,6 +1056,8 @@ def _check_only_reads(
                 "write its lists"
             )
 
+    scopes = Scopes(scope, names)
+    hidden = None
     for item in walk(nest):
         kind = kind_of(item)
         if kind in _CHANGING_STATEMENTS:
@@ -1068,16 +1074,25 @@ def _check_only_reads(
         if kind == "Assignment_Stmt":
             _check_assigned(get_assignment_target(item), reads, names, scope)
 
-        if kind in DEFINED_OPERATIONS:
-            raise Unchanged(
-                f"the nest calls a function through an operator: {item}"
-            )
-
         if _is_whole_reference(item):
             _check_object(item, reads, names)
 
-        if _is_call(item, scope, names):
+        call = read_call_kind(item, scopes)
+        if call is CallKind.FUNCTION:
             _check_called(item, scope, reachable, names, versioned_helpers)
+        elif call is CallKind.OPERATOR:
+            raise Unchanged(
+                f"the nest calls a function through an operator: {item}"
+            )
+        elif call is not None and hidden is None:
+            hidden = item
+
+    # A reason that names something in the statement says more.
+    if hidden is not None:
+        raise Unchanged(
+            "the nest may run a routine that an interface defines: "
+            + _read_first_line(hidden)
+        )
 
 
 def _check_field_kinds(
@@ -1107,26 +1122,6 @@ def _check_field_kinds(
                 f"the field {read.field} of {read.lists} is {type_spec}, "
                 "of a kind that an entry does not bind"
             )
-
-
-def _is_call(item: Base, scope: Routine, names: Names) -> bool:
-    """
-    Tell whether a node of the routine ``scope`` calls a function.
-
-    ``f(x)`` does where ``f`` is no array (see ``Names.is_call``), as does what
-    the parser takes for a function reference or a structure constructor.
-    What it takes for a reference to an intrinsic function does where a scope
-    of the routine may give that name another meaning.
-    """
-    kind = kind_of(item)
-    if kind == "Intrinsic_Function_Reference":
-        return (
-            names.resolver.find_meaning(
-                scope.list_scopes_at(item), get_reference_name(item)
-            )
-            is not None
-        )
-    return kind in CALL_REFERENCES or names.is_call(item)
 
 
 def _check_called(
@@ -1179,15 +1174,16 @@ def _may_read_lists(
         assert qualified is not None
         routine = routines[qualified]
         names = Names(routine, modules)
+        scopes = Scopes(routine, names)
         for item in walk(routine.node):
-            kind = kind_of(item)
-            if kind in DEFINED_OPERATIONS or (
-                kind == "Data_Ref" and _may_name_list(item, names)
+            call = read_call_kind(item, scopes)
+            if call not in {None, CallKind.CALL, CallKind.FUNCTION} or (
+                kind_of(item) == "Data_Ref" and _may_name_list(item, names)
             ):
                 yield None
                 return
 
-            if kind == "Call_Stmt" or _is_call(item, routine, names):
+            if call is not None:
                 called = reachable.find_called(
                     routine, item, get_reference_name(item), modules.resolver
                 )
@@ -1967,8 +1963,9 @@ def _collect_helper_calls(
 ) -> list[_HelperCall]:
     """List resolved calls inside ``node``."""
     found: list[_HelperCall] = []
+    scopes = Scopes(scope, names)
     for item in walk(node):
-        if not _is_call(item, scope, names):
+        if read_call_kind(item, scopes) is not CallKind.FUNCTION:
             continue
 
         name = get_reference_name(item)
@@ -2457,12 +2454,7 @@ def _find_preparation_span(
         if kind_of(item) != "If_Construct":
             continue
 
-        # The parser may put the comment lines before the construct in it.
-        children = list(
-            dropwhile(
-                lambda child: kind_of(child) == "Comment", list_children(item)
-            )
-        )
+        children = list_parts_past_comments(item)
         if not children or normalize(children[0]) != expected_test:
             continue
 

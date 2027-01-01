@@ -705,7 +705,6 @@ ARRAY_STATEMENTS = [
     KeptAssignment("reduction_in_forall_statement", 97, IN_FORALL_STATEMENT),
     KeptAssignment("beside_nest", 109, IN_WHERE),
     KeptAssignment("beside_nest", 112, IN_WHERE),
-    KeptAssignment("beside_nest_and_call", 130, IN_WHERE),
 ]
 
 # The assignments whose reductions or sections `lower_section_operations`
@@ -719,6 +718,7 @@ SECTION_OPERATIONS = [
         "sum with DIM or KIND gives no scalar of its own type",
     ),
     KeptAssignment("beside_nest", 115, IN_WHERE),
+    KeptAssignment("beside_nest_and_call", 130, IN_WHERE),
 ]
 
 

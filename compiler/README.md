@@ -79,9 +79,10 @@ See [why](../docs/adr/0001-supported-fortran.md).
 | --- | --- |
 | `FINAL` binding, submodule, separate module procedure, `INCLUDE` line, main program without a `PROGRAM` statement or module in the file of the main program | Preparation stops and names the line. |
 | `COMMON`, `EQUIVALENCE`, `VOLATILE` or a coarray outside every Routine | The same |
-| Code that FTC can't parse, such as `do concurrent (i = 1:n) shared(a)` | The same |
+| Code that FTC can't parse, such as `do concurrent (i = 1:n) shared(a)` or an OpenMP directive with a character constant that continues on the next line | The same |
 | A fixed-form line that starts with `C$OMP`, `C$`, `*$OMP` or `*$` | The same |
 | `ENTRY`, a branch to a label, `COMMON`, `VOLATILE`, a coarray, assumed rank, a statement function or `DATA` after an executable statement in a Routine | FTC doesn't select or follow the Routine and [ends the epoch](../docs/residency.md#host-access) before a call to it. |
+| `num_threads`, `if` or `ordered` on an OpenMP `parallel`, `do` or `do simd` directive in a Routine | The same. The Routine keeps its directives. |
 
 `refused` in `prepared.json` lists each refused Routine. Preparation stops if the description names one
 or if a stay may be open in it.
@@ -90,6 +91,8 @@ or if a stay may be open in it.
 - **Statement functions** — `f(i) = 2*i` as the first statement could also set an array element. If no
   declaration or `USE` list shows which it is, preparation stops. Declare `f` or add `IMPLICIT NONE`.
 - **`DATA`** — It is accepted among the declarations of a Routine or `BLOCK`.
+- **OpenMP clauses** — They count whatever their argument, also on a combined directive such as `parallel sections`.
+  On any other directive, such as `!$omp task if(n > 1)`, they are accepted.
 - **`EQUIVALENCE`** — It is accepted in a Routine, but a Nest that uses such storage stays on the host.
 - **`BLOCK DATA`** — It is accepted with its `COMMON`, as no accepted Routine can read that.
 - **`INCLUDE`** — Use `#include` instead, which FTC expands.

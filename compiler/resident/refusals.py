@@ -28,6 +28,7 @@ from typing import NamedTuple
 from fparser.two.utils import FortranSyntaxError
 
 from compiler.frontend.accepted_forms import Refusal, find_refusals
+from compiler.frontend.openmp import scan_directives
 from compiler.ir import CompilationError, FileLine
 from compiler.resident.configure import parse_configured, preprocess
 from compiler.source_analysis.editing import (
@@ -62,11 +63,20 @@ def list_refused_forms(text: str, line_map: LineMap) -> Iterator[RefusedForm]:
 
     The text comes from ``replace_openmp_sentinels``: a line that only OpenMP
     compiles, such as ``!$ goto 10``, is one like any other. A line of fixed
-    form that starts with ``C$`` is not, so it stops the preparation.
+    form that starts with ``C$`` is not, so it stops the preparation. So does a
+    directive whose lines cannot be joined, wherever it stands.
     """
-    for index, line in enumerate(text.splitlines()):
+    lines = text.splitlines()
+    for index, line in enumerate(lines):
         if _FIXED_SENTINEL.match(line):
             form = "an OpenMP line that starts with C$ or *$ in place of !$"
+            yield RefusedForm(form, line_map[index], None)
+            break
+
+    # What follows the first one may be the rest of it.
+    for index, directive in scan_directives(lines):
+        if directive is None:
+            form = "an OpenMP directive whose continuation FTC cannot read"
             yield RefusedForm(form, line_map[index], None)
             break
 

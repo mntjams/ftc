@@ -472,7 +472,12 @@ class _RoutineScan:
         return self._answers(
             "runs",
             nodes,
-            lambda: write_runs_condition(self.analysis, self.routine, nodes),
+            lambda: write_runs_condition(
+                self.analysis,
+                self.routine,
+                nodes,
+                self.facts.get_routine_scopes(self.routine),
+            ),
         )
 
     def _collect_structure_fields(
@@ -1250,7 +1255,12 @@ class _SelectedRoutine(_RoutineScan):
         if not shared:
             return
 
-        used = find_used_arrays(self.analysis, self.routine, nodes)
+        used = find_used_arrays(
+            self.analysis,
+            self.routine,
+            nodes,
+            self.facts.get_routine_scopes(self.routine),
+        )
         for resource in sorted(shared - used):
             section = sections.get(resource)
             if section is None or section["resource"] not in used:
