@@ -300,8 +300,11 @@ def test_extension_of_unknown_parent_may_override(uses, parent, outside_code):
     ).routines == ["boxes::plane_fill"]
 
 
-def test_generic_name_joins_bindings_of_parent_types():
-    source = dedent("""\
+@pytest.mark.parametrize(
+    ("actual", "target"), [("1", "put_one"), ("1.0", "put_two")]
+)
+def test_generic_name_joins_bindings_of_parent_types(actual, target):
+    source = dedent(f"""\
         module work
           implicit none
           type :: base
@@ -323,14 +326,11 @@ def test_generic_name_joins_bindings_of_parent_types():
           end subroutine
           subroutine step(c)
             type(child) :: c
-            call c%put(1)
+            call c%put({actual})
           end subroutine
         end module
         """)
-    assert resolve_in("work::step", source).routines == [
-        "work::put_one",
-        "work::put_two",
-    ]
+    assert resolve_in("work::step", source).routines == [f"work::{target}"]
 
 
 @pytest.mark.parametrize(

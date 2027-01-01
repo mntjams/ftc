@@ -55,6 +55,10 @@ ROWS = [
     Row("[real(rp) :: 1, 2]", "real 8", 1),
     Row("[p, p]", "type(point)", 1),
     Row("real(i, rp)", "real 8", 0),
+    # A constant of an intrinsic module, and a value of unknown type.
+    Row("real(x, real32)", "real 4", 0),
+    Row("real(secret, kind=real64)", "real 8", None),
+    Row("nint(x, int64)", "integer 8", 0),
     Row("max(i, 1)", "integer 4", 0),
     Row("abs(a)", "real 8", 2),
     Row("sqrt(x)", "real 8", 0),
@@ -81,7 +85,7 @@ ROWS = [
 
 DECLARATIONS = dedent("""\
     module shapes
-      use, intrinsic :: iso_fortran_env, only: real32, real64
+      use, intrinsic :: iso_fortran_env, only: int64, real32, real64
       implicit none
       integer, parameter :: rp = kind(1.0d0)
       type :: point
@@ -284,3 +288,32 @@ def test_kind_that_only_constant_names_is_one_kind() -> None:
     assert isinstance(found.intrinsic, IntrinsicType)
     assert not isinstance(found.intrinsic.kind, int)
     assert takes_value(model, "take", call)
+
+
+@pytest.mark.parametrize(
+    ("header", "declaration"),
+    [
+        ("real(rp) function total()", ""),
+        ("function total()", "real(rp) :: total"),
+        ("real(rp) function measure() result(total)", ""),
+    ],
+)
+def test_result_has_type_of_header(header: str, declaration: str) -> None:
+    source = dedent(f"""\
+        module shapes
+          integer, parameter :: rp = kind(1d0)
+        contains
+          {header}
+            {declaration}
+            total = 1
+            call consume(total)
+          end function
+        end module
+        """)
+    tree = parse_fortran(source)
+    model = read_call_model([source], [tree], ())
+    (call,) = walk_nodes(tree, Call_Stmt)
+    (value,) = list_actual_arguments(call)
+    (scopes,) = model.scopes.values()
+    found = make_value_types(scopes, model.routines).read_type(value)
+    assert (write_type(found), found.rank) == ("real 8", 0)

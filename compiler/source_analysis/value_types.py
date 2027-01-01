@@ -38,6 +38,7 @@ from compiler.frontend.resolver import (
 )
 from compiler.frontend.syntax import (
     INTRINSIC_FUNCTIONS,
+    find_header,
     find_part,
     find_result_type_spec,
     get_actual_value,
@@ -460,6 +461,35 @@ class _Reference(NamedTuple):
     owner: VisibleNames
 
 
+def _find_declared(name: str, owner: VisibleNames) -> _Reference | None:
+    """
+    Find the type and the rank that the innermost scope of ``owner`` gives a
+    variable, also those of a function's result in its **Header**.
+    """
+    body = owner.innermost
+    scope = owner.modules.read_scope(body)
+    declared = scope.find_type_and_shape(name)
+    if declared is not None:
+        return _Reference(declared.dtype, _read_rank(declared), owner)
+
+    header = find_header(body)
+    if (
+        header is None
+        or name in scope.declarations
+        or kind_of(header) != "Function_Stmt"
+        or name != get_result_name(header)
+    ):
+        return None
+    spec = find_result_type_spec(header)
+    return (
+        None
+        if spec is None
+        else _Reference(
+            str(spec), None if name in scope.separate_bounds else 0, owner
+        )
+    )
+
+
 def find_dim_argument(
     arguments: Sequence[Base], position: int = 1
 ) -> Base | None:
@@ -616,6 +646,27 @@ def _find_argument(
         ),
         None,
     )
+
+
+def _list_dummies(name: str) -> tuple[str, ...]:
+    """List the keywords of an elemental intrinsic function, if known."""
+    if name == "logical":
+        return ("l", "kind")
+    return INTRINSICS[name].keywords if name in INTRINSICS else ()
+
+
+def _list_elements(name: str, actuals: Sequence[Base]) -> list[Base]:
+    """
+    List the arguments of an elemental intrinsic function but for KIND, which
+    only selects the kind of the result.
+    """
+    kind = _find_argument(actuals, _list_dummies(name), "kind")
+    return [
+        value
+        for item in actuals
+        if (value := get_actual_value(item)) is not kind
+        and (get_keyword(item) or "").lower() != "kind"
+    ]
 
 
 def _combine_ranks(ranks: Iterable[OperandRank]) -> OperandRank:
@@ -1076,19 +1127,8 @@ class ValueTypes:
         origin = self.scopes.find_declaration(name, at)
         if not isinstance(origin, Declared):
             return None
-        modules = self.scopes.names.modules
-        declared = modules.read_declaring(origin).find_type_and_shape(
-            origin.name
-        )
-        return (
-            None
-            if declared is None
-            else _Reference(
-                declared.dtype,
-                _read_rank(declared),
-                self.scopes.names.look_at(at).enter_declaration(origin),
-            )
-        )
+        owner = self.scopes.names.look_at(at).enter_declaration(origin)
+        return _find_declared(origin.name, owner)
 
     def _read_selected_rank(
         self, reference: Base, rank: int, at: Base
@@ -1167,15 +1207,18 @@ class ValueTypes:
         if name in _INTEGER_INQUIRIES:
             return make("integer", DEFAULT_KIND)
 
+        dummies = _list_dummies(name)
+        kind = _find_argument(actuals, dummies, "kind")
         given = [
-            self.read_type(get_actual_value(item), at).intrinsic
-            for item in actuals
-            if (get_keyword(item) or "").lower() != "kind"
+            self.read_type(value, at).intrinsic
+            for value in _list_elements(name, actuals)
         ]
         known = [item for item in given if item is not None]
         if not known or len(known) != len(given):
             if name in _ROUNDINGS:
-                return make("integer", read_kind(INTRINSICS[name].keywords))
+                return make("integer", read_kind(dummies))
+            if name in {"real", "logical"} and kind is not None:
+                return make(name, read_kind(dummies))
             return None
 
         if name in {"matmul", "dot_product"}:
@@ -1202,21 +1245,13 @@ class ValueTypes:
         if name == "dble":
             return make("real", DOUBLE_KIND)
         if name in _ROUNDINGS:
-            return make("integer", read_kind(INTRINSICS[name].keywords))
+            return make("integer", read_kind(dummies))
         if name in {"real", "logical"}:
-            dummies = (
-                INTRINSICS[name].keywords if name == "real" else ("l", "kind")
-            )
-            kind = read_kind(dummies)
-
             # REAL of a complex value preserves the kind of its real part.
-            if (
-                name == "real"
-                and first.base == "complex"
-                and _find_argument(actuals, dummies, "kind") is None
-            ):
-                kind = first.kind
-            return make(name, kind)
+            preserves = (
+                name == "real" and first.base == "complex" and kind is None
+            )
+            return make(name, first.kind if preserves else read_kind(dummies))
         return None
 
     def _infer_reduction_rank(
@@ -1388,7 +1423,8 @@ class ValueTypes:
             return mold
         if name in _OPERAND_ELEMENTALS:
             return _combine_ranks(
-                self.infer_rank(get_actual_value(item), at) for item in actuals
+                self.infer_rank(value, at)
+                for value in _list_elements(name, actuals)
             )
         return _UNKNOWN_RANK
 
@@ -1506,26 +1542,16 @@ def read_routine_types(lookup: VisibleNames) -> RoutineTypes:
     )
 
     def read_declared(name: str) -> ValueType:
-        found = declared.find_type_and_shape(name)
+        found = _find_declared(name, lookup)
         return (
             ValueType()
             if found is None
-            else read_type_spec(found.dtype, _read_rank(found), lookup)
+            else read_type_spec(found.dtype, found.rank, lookup)
         )
 
     result = None
     if kind_of(header) == "Function_Stmt":
-        name = get_result_name(header)
-        spec = find_result_type_spec(header)
-        result = (
-            read_type_spec(
-                str(spec),
-                None if name in declared.separate_bounds else 0,
-                lookup,
-            )
-            if spec is not None and name not in declared.declarations
-            else read_declared(name)
-        )
+        result = read_declared(get_result_name(header))
 
     return RoutineTypes(
         {
