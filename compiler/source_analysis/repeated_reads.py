@@ -33,8 +33,8 @@ from compiler.frontend.syntax import (
     walk_ancestors,
 )
 from compiler.source_analysis.associations import Change, Scopes
+from compiler.source_analysis.evaluations import Between
 from compiler.source_analysis.names import (
-    Named,
     Names,
     Reach,
     Unchanged,
@@ -45,8 +45,6 @@ from compiler.source_analysis.names import (
 from compiler.source_analysis.routines import (
     collapse_blanks,
     collect_escaping_names,
-    is_module,
-    list_dummy_names,
     list_names_in,
     list_written_in,
     read_declarations,
@@ -54,16 +52,15 @@ from compiler.source_analysis.routines import (
 )
 from compiler.source_analysis.statement_effects import (
     CallKind,
+    ReadKind,
+    VariableRead,
     is_explicit_call,
     may_call,
     read_call_kind,
     read_called_name,
 )
 from compiler.source_analysis.syntax_queries import (
-    Reachable,
     collect_inquired_arguments,
-    may_share_storage,
-    read_storage_family,
 )
 
 
@@ -128,6 +125,8 @@ def check_repeated_reads(
     (assignment,) = walk(body, Fortran2003.Assignment_Stmt)
     assigned = _read_reference(get_assignment_target(assignment), names)
 
+    between = Between(statement, scopes, pure=True)
+
     # An inquiry such as ``size(k, 1)`` reads no element of ``k``.
     inquired = collect_inquired_arguments(body)
     excluded = collect_other_names(body)
@@ -150,7 +149,17 @@ def check_repeated_reads(
         read = _read_reference(reference, names)
         shared = min(len(read.identity), len(assigned.identity))
         if read.identity[:shared] != assigned.identity[:shared]:
-            _check_storage(read, assigned, statement, scopes)
+            kind = (
+                ReadKind.INQUIRY
+                if id(reference) in inquired
+                else ReadKind.VALUE
+            )
+            if between.find_change_of(
+                VariableRead(read.path[0], reference, kind), scopes, statement
+            ):
+                raise Unchanged(
+                    f"{read.text} may share storage with {assigned.text}"
+                )
         elif id(reference) in inquired:
             continue
         elif read.path != assigned.path:
@@ -293,108 +302,4 @@ def _reads_only_arguments(function: Base, names: Names) -> bool:
             ],
             scopes,
         )
-    )
-
-
-def _check_storage(
-    read: _Read, assigned: _Read, at: Base, scopes: Scopes
-) -> None:
-    """
-    Check that a variable is no part of the array that loops assign.
-
-    Raises ``Unchanged`` where it may be, and where the sources do not show it.
-    """
-    families = {_read_type_family(one, at, scopes) for one in (read, assigned)}
-    if len(families) == 2 and None not in families:
-        return
-
-    if scopes.goes_through_pointer_component(read.reference, at):
-        raise Unchanged(
-            f"{read.text} is a pointer and may share storage with another array"
-        )
-
-    # Two components of one object are apart.
-    if read.identity[0] == assigned.identity[0]:
-        return
-
-    if scopes.may_designate_pointer(read.reference, at):
-        raise Unchanged(
-            f"{read.path[0]} is a pointer and may share storage with another array"
-        )
-    if _may_be_one(read, assigned, at, scopes):
-        raise Unchanged(f"{read.text} may share storage with {assigned.text}")
-
-
-def _read_type_family(one: _Read, at: Base, scopes: Scopes) -> str | None:
-    """
-    Read which types share storage with that of a variable.
-
-    A pointer or a dummy argument has the type of what it stands for: an
-    INTEGER variable is no part of a REAL array.
-    Returns None for a derived type, whose components have any type.
-    """
-    if len(one.path) > 1:
-        component = scopes.find_component(one.path, at)
-        type_spec = None if component is None else component.dtype
-    else:
-        # Past ``associate (n => n)``, which leaves the name its meaning.
-        meant = scopes.find_reference(one.path[0], at)
-        assert isinstance(meant, Change)
-        variable = scopes.find(meant.name, meant.at)
-        type_spec = variable.type_spec if isinstance(variable, Named) else None
-
-    if type_spec is None:
-        raise Unchanged(_explain_undeclared(one.text))
-
-    return read_storage_family(type_spec)
-
-
-def _explain_undeclared(name: str) -> str:
-    """Write the reason that ``Names.read_rank`` gives for such a name."""
-    return f"{name} is not declared in the project's sources with all its attributes"
-
-
-def _may_be_one(read: _Read, assigned: _Read, at: Base, scopes: Scopes) -> bool:
-    """
-    Tell whether a variable may share storage with the assigned array.
-
-    The variable is no pointer. The array may belong to the target of one.
-    """
-    found = _read_reachable(read, at, scopes)
-    if scopes.may_designate_pointer(assigned.reference, at):
-        return found.is_target
-    return may_share_storage(found, _read_reachable(assigned, at, scopes))
-
-
-def _read_reachable(one: _Read, at: Base, scopes: Scopes) -> Reachable:
-    """Read how another name can stand for a variable."""
-    name = one.path[0]
-    return Reachable(
-        is_target=scopes.may_designate_target(one.reference, at),
-        is_dummy=_is_dummy(name, scopes.names),
-        outlives_call=_may_outlive_call(name, scopes.names),
-    )
-
-
-def _is_dummy(name: str, names: Names) -> bool:
-    """Tell whether a name is a dummy argument of the routine or a host."""
-    found = names.resolver.find_declared(names.chain, name)
-    return (
-        found is not None
-        and found.node is not None
-        and not is_module(found.node)
-        and found.name in list_dummy_names(found.node)
-    )
-
-
-def _may_outlive_call(name: str, names: Names) -> bool:
-    """
-    Tell whether a variable may exist before a call of the routine.
-
-    A dummy argument can stand for no other variable.
-    """
-    return (
-        name not in names.own
-        or name in names.dummies
-        or names.keeps_value(names.own[name])
     )
