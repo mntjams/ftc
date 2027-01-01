@@ -273,8 +273,8 @@ READ = {
         integer :: p
         """,
     ),
-    # These run the ``fetch`` of the module, though FTC finds the one that USE
-    # brings, which takes other arguments.
+    # These run the ``fetch`` of the module.
+    # The one that USE brings takes other arguments.
     "generic_name_with_other_arguments": Example(
         """\
         do i = 1, 5
@@ -284,6 +284,7 @@ READ = {
         y(1) = p
         """,
         y=3,
+        launches=1,
         declarations="""\
         use ones
         integer :: p
@@ -301,6 +302,7 @@ READ = {
         y(1) = p
         """,
         y=4,
+        launches=1,
     ),
     "generic_name_after_other_loop": Example(
         """\
@@ -314,6 +316,7 @@ READ = {
         y(1) = p
         """,
         y=6,
+        launches=1,
         declarations="""\
         use ones
         integer :: p
@@ -331,6 +334,7 @@ READ = {
         end if
         """,
         y=0,
+        launches=1,
         declarations="""\
         use ones
         integer :: p
@@ -624,6 +628,7 @@ READ["calls_generic_name_in_other_branch"] = Example(
     call generic_name_in_other_branch(x, y, s, hist, 2)
     """,
     y=14,
+    launches=1,
 )
 
 # Nothing reads the values that these Nests leave.
@@ -1094,6 +1099,12 @@ def test_device_run_gives_original_values(tmp_path, resident_builder):
     examples = {
         "case_of_first_trip": READ["case_of_first_trip"],
         "part_of_array": READ["part_of_array"],
+        "generic_name_with_other_arguments": READ[
+            "generic_name_with_other_arguments"
+        ],
+        "generic_name_with_other_keywords": READ[
+            "generic_name_with_other_keywords"
+        ],
         "variable_of_loop": UNREAD["variable_of_loop"],
         "whole_array": UNREAD["whole_array"],
     }

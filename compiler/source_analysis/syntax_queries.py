@@ -8,7 +8,7 @@ readings of a loop, a reference or a list of statements that they share.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Collection, Iterator
+from collections.abc import Callable, Collection
 from hashlib import sha256
 from typing import NamedTuple
 
@@ -25,7 +25,6 @@ from compiler.frontend.arguments import find_sole_actual, pair_arguments
 from compiler.frontend.control_flow import MANY_ASSIGNING
 from compiler.frontend.syntax import (
     NodeOrSequence,
-    collect_other_names,
     find_do_counter,
     find_part,
     find_statement_of,
@@ -44,11 +43,7 @@ from compiler.frontend.syntax import (
 )
 from compiler.ir.intrinsics import ARRAY_INQUIRIES, INTRINSICS
 from compiler.source_analysis.editing import LITERAL_OR_COMMENT
-from compiler.source_analysis.source_effects import (
-    Binding,
-    Routine,
-    SourceEffects,
-)
+from compiler.source_analysis.source_scopes import Binding
 
 DO_CONSTRUCT = "Block_Nonlabel_Do_Construct"
 DO_STATEMENT = "Nonlabel_Do_Stmt"
@@ -302,32 +297,6 @@ def list_subscripts_of(reference: Base) -> tuple[Base, ...]:
     """
     listed = reference.items[1]
     return tuple(listed.items) if kind_of(listed) == SUBSCRIPTS else (listed,)
-
-
-class NamedArray(NamedTuple):
-    """A name in a statement and the array that it is."""
-
-    name: Name
-    binding: Binding
-
-
-def list_named_arrays(
-    analysis: SourceEffects, routine: Routine, node: Base
-) -> Iterator[NamedArray]:
-    """
-    List the names in ``node`` that are arrays the routine can name.
-
-    The names of ``collect_other_names`` are left out: ``t`` is no array in
-    ``b%t`` and in ``twice(t=1)``.
-    """
-    others = collect_other_names(node)
-    for name in walk_nodes(node, Name):
-        if id(name) in others:
-            continue
-
-        binding = analysis._find_binding(routine.scope, name)
-        if binding is not None and binding.rank:
-            yield NamedArray(name, binding)
 
 
 def find_do_variable(statement: Base) -> str | None:

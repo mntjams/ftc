@@ -148,8 +148,7 @@ def _is_surely_intrinsic(
     Nothing else is called so there.
     """
     return not (
-        analysis._find_binding(scope, name)
-        or analysis._list_candidates(scope, name)
+        analysis.has_meaning(scope, name)
         or analysis._has_unknown_exports(scope)
     )
 

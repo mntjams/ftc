@@ -23,6 +23,7 @@ from compiler.frontend.resolver import NAMING_CONSTRUCTS, opens_naming_construct
 from compiler.frontend.syntax import (
     KEYWORD_ARGUMENTS,
     NodeOrSequence,
+    collect_other_names,
     find_entity_initializer,
     find_part,
     get_association_header,
@@ -35,6 +36,7 @@ from compiler.frontend.syntax import (
     list_type_parameters,
     parse_alone,
     walk_ancestors,
+    walk_nodes,
 )
 from compiler.ir import CompilationError, FileLine, SourceLocation
 from compiler.ir.integers import fits_integer
@@ -1393,3 +1395,29 @@ def _list_references(
                 else scope,
                 child,
             )
+
+
+class NamedArray(NamedTuple):
+    """A name in a statement and the array that it is."""
+
+    name: Fortran2003.Name
+    binding: Binding
+
+
+def list_named_arrays(
+    analysis: SourceEffects, routine: Routine, node: Base
+) -> Iterator[NamedArray]:
+    """
+    List the names in ``node`` that are arrays the routine can name.
+
+    The names of ``collect_other_names`` are left out: ``t`` is no array in
+    ``b%t`` and in ``twice(t=1)``.
+    """
+    others = collect_other_names(node)
+    for name in walk_nodes(node, Fortran2003.Name):
+        if id(name) in others:
+            continue
+
+        binding = analysis._find_binding(routine.scope, name)
+        if binding is not None and binding.rank:
+            yield NamedArray(name, binding)

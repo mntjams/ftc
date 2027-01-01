@@ -49,6 +49,7 @@ from compiler.scheduling import schedule_plan
 from compiler.scopes.resident_calls import find_called_routine
 from compiler.scopes.resident_entries import export_resident_entries
 from compiler.scopes.resident_facts import ExportFacts
+from compiler.source_analysis.callees import find_only_routine
 from compiler.source_analysis.change_summaries import summarize_changes
 from compiler.source_analysis.component_bindings import (
     find_source_scope,
@@ -348,7 +349,7 @@ def test_empty_use_only_is_not_wildcard(tmp_path: Path):
     se = SourceEffects([p])
     mod = se.modules["m2"]
     assert se.variables.resolve(mod, "g") is None
-    assert "ieee_exceptions" not in mod.intrinsic_wildcards
+    assert se.look_in(mod).find_meaning("ieee_overflow") is None
 
 
 def test_unsupported_associate_does_not_leak_enclosing_scope(tmp_path: Path):
@@ -413,8 +414,9 @@ def test_unsupported_associate_alias_hides_routine_of_same_name(
     # Inside the construct the alias is neither a variable nor the module's
     # routine.
     assert se._find_binding(inner, "take") is None
-    assert se._list_candidates(inner, "take") == []
-    assert se._list_candidates(routine.scope, "take") == ["m::take"]
+    assert se.resolve_routine(inner, "take") is None
+    found = se.resolve_routine(routine.scope, "take")
+    assert find_only_routine(found) == "m::take"
 
 
 def test_associate_alias_leaves_called_routine_known(tmp_path: Path):
@@ -507,10 +509,11 @@ def test_name_that_begins_like_ieee_name_is_still_modules_own(
     scope = analysis.routines["m::s"].scope
     binding = narrow(analysis._find_binding(scope, "ieee_scale"), Binding)
     assert binding.root == "m::ieee_scale"
-    assert analysis._list_candidates(scope, "ieee_helper") == ["m::ieee_helper"]
-    assert analysis._list_candidates(scope, "ieee_is_nan")[0].endswith(
-        "ieee_arithmetic::ieee_is_nan"
-    )
+    found = analysis.resolve_routine(scope, "ieee_helper")
+    assert find_only_routine(found) == "m::ieee_helper"
+    origins = analysis.look_in(scope).find_origins("ieee_is_nan")
+    assert origins is not None
+    assert origins.intrinsic == {"ieee_is_nan"}
 
 
 def test_rank_of_component_is_number_of_its_dimensions(

@@ -973,29 +973,30 @@ class Resolver:
         # it may bring names that the sources do not show, once asked.
         self._offered: dict[tuple[str, str, bool], Origins | None] = {}
         self._unknown: dict[str, bool] = {}
-        self._is_local: Callable[[str, str], bool] | None = None
         self._may_bring_intrinsic = may_bring_intrinsic_name
-        self._can_reexport: Callable[[Origins], bool] | None = None
+        self._skips_unknown = False
 
     def copy_with_lookup_rules(
         self,
         *,
-        is_local: Callable[[str, str], bool] | None = None,
-        can_reexport: Callable[[Origins], bool] | None = None,
         may_bring_intrinsic: Callable[
             [str, str], bool
         ] = may_bring_intrinsic_name,
+        skips_unknown: bool = False,
     ) -> Resolver:
         """
-        Apply local and intrinsic lookup rules through re-exports.
+        Apply lookup rules through re-exports.
+
+        With ``skips_unknown``, ``find_origins`` lists the meanings that the
+        sources show also where they do not show all. It is for a caller that
+        asks what a name may mean, never for one that asks what it means.
 
         Share what was read of each module, but keep answers for this rule
         separate from other lookups.
         """
         resolver = copy(self)
-        resolver._is_local = is_local
-        resolver._can_reexport = can_reexport
         resolver._may_bring_intrinsic = may_bring_intrinsic
+        resolver._skips_unknown = skips_unknown
         resolver._offered = {}
         return resolver
 
@@ -1260,8 +1261,7 @@ class Resolver:
         listed: tuple[str, str] | None = None
         for brought in list_brought_from(imports, name):
             module, original = brought.module, brought.original_name
-            held = self._uses_held(brought)
-            if held:
+            if self._uses_held(brought):
                 found = self._find_offered_origins(
                     module, original, type_name=type_name
                 )
@@ -1279,16 +1279,12 @@ class Resolver:
                     else _EMPTY
                 )
 
-            if found is None:
+            # A module offers nothing of a name that an ONLY list names, or
+            # does not show what it offers.
+            if found is None or brought.listed and found.is_empty():
+                if self._skips_unknown:
+                    continue
                 return None
-
-            # An ONLY list can name a public entity even when the module
-            # supplies no call candidates for it.
-            if brought.listed and found.is_empty():
-                if self._can_reexport is None or not held:
-                    return None
-                if not self.is_exported(module, original):
-                    return None
 
             origins = origins.join(found)
             if brought.listed and not self.means_intrinsic_module(brought):
@@ -1323,21 +1319,11 @@ class Resolver:
             found = None
         elif not read.access.shows(name):
             found = _EMPTY
-        elif self._is_local and self._is_local(module, name):
-            found = Origins((Declared(module, name),))
         else:
             self._offered[key] = _CYCLE
             found = self._find_within(
                 read, Declared(module, name), type_name=type_name
             )
-
-            # An unresolved call within a module contributes no candidates.
-            # An INCLUDE in the module itself leaves its exports unknown.
-            if self._can_reexport:
-                if found is None:
-                    found = _EMPTY
-                elif not self._can_reexport(found):
-                    found = _CYCLE if found.cyclic else _EMPTY
 
             if found is not None and found.cyclic:
                 # The answer depends on where the lookup started.

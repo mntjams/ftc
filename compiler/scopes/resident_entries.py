@@ -116,6 +116,7 @@ def _list_programs(routines: Iterable[str]) -> tuple[str, ...]:
 def _build_analysis(
     paths: Sequence[Path],
     programs: Sequence[str],
+    outside_code: Sequence[str] = (),
     *,
     shares_trees: bool = False,
 ) -> SourceEffects:
@@ -127,7 +128,10 @@ def _build_analysis(
     it, is asked for by name.
     """
     analysis = SourceEffects(
-        paths, program_roots=tuple(programs), shares_trees=shares_trees
+        paths,
+        program_roots=tuple(programs),
+        shares_trees=shares_trees,
+        outside_code=outside_code,
     )
 
     # The body of a module function holds nests like any subroutine's.
@@ -174,8 +178,10 @@ def list_reached_routines(
     (see ``find_reached_selection``). One thread must run what is selected: a
     routine that the threads of a construct elsewhere call is not among them.
     """
-    analysis = _build_analysis(tuple(paths), _list_programs(routines))
-    facts = ExportFacts(analysis, outside_code)
+    analysis = _build_analysis(
+        tuple(paths), _list_programs(routines), outside_code
+    )
+    facts = ExportFacts(analysis)
     return find_reached_selection(facts, _resolve_routines(analysis, routines))
 
 
@@ -216,11 +222,12 @@ def list_threaded_routines(
 
         # The passes read these sources next.
         analysis = _build_analysis(
-            paths, sorted(_read_program_names(paths)), shares_trees=True
+            paths,
+            sorted(_read_program_names(paths)),
+            (*outside_code, "omp_*"),
+            shares_trees=True,
         )
-    return find_threaded_routines(
-        ExportFacts(analysis, (*outside_code, "omp_*"))
-    )
+    return find_threaded_routines(ExportFacts(analysis))
 
 
 def _find_reentering_callees(
@@ -463,9 +470,9 @@ def export_resident_entries(
         # main program, which may open one.
         programs = tuple(sorted({*programs, *_read_program_names(paths)}))
 
-    analysis = _build_analysis(paths, programs)
+    analysis = _build_analysis(paths, programs, outside_code)
     directory.mkdir(parents=True, exist_ok=False)
-    facts = ExportFacts(analysis, outside_code)
+    facts = ExportFacts(analysis)
     requested = _resolve_routines(analysis, routines)
     facts.ending_arrays = collect_ending_arrays(facts)
 

@@ -39,6 +39,7 @@ from compiler.scopes.resident_facts import ExportFacts
 from compiler.scopes.resident_parts import is_plain_integer
 from compiler.scopes.resident_tree_edits import TreeEdits
 from compiler.scopes.resident_uses import ArrayUses
+from compiler.source_analysis.component_bindings import list_named_arrays
 from compiler.source_analysis.evaluations import Evaluation, decides_ahead
 from compiler.source_analysis.source_effects import (
     Binding,
@@ -48,7 +49,6 @@ from compiler.source_analysis.source_effects import (
 from compiler.source_analysis.syntax_queries import (
     ABSENT,
     GENERATED,
-    list_named_arrays,
     list_subscripts_of,
     normalize_text_of,
     write_text_of,

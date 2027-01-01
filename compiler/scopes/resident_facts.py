@@ -8,7 +8,6 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from functools import cached_property
-from importlib.resources import files
 from typing import TYPE_CHECKING, NamedTuple, cast
 
 from fparser.two.utils import Base, walk
@@ -26,10 +25,9 @@ from compiler.frontend.syntax import (
     list_children,
     list_declared_names,
     list_operands,
-    parse_fortran,
 )
-from compiler.frontend.uses import read_use_statement
 from compiler.source_analysis.associations import Scopes
+from compiler.source_analysis.call_model import CallModel
 from compiler.source_analysis.callees import (
     INTRINSIC,
     Call,
@@ -37,7 +35,6 @@ from compiler.source_analysis.callees import (
     DummyRoutine,
     make_value_types,
 )
-from compiler.source_analysis.change_summaries import CallModel, read_call_model
 from compiler.source_analysis.names import list_specific_names
 from compiler.source_analysis.source_effects import SourceEffects
 from compiler.source_analysis.syntax_queries import (
@@ -128,8 +125,6 @@ class ExportFacts:
 
     analysis: SourceEffects
 
-    outside_code: Sequence[str] = ()
-
     # An Opaque call may reach an unguarded caller of an Entry.
     unguarded_reentry: bool = False
 
@@ -164,30 +159,9 @@ class ExportFacts:
     # (``resident_loops``).
     answers: NodeAnswers = field(default_factory=NodeAnswers)
 
-    _model: CallModel | None = field(default=None, init=False)
-
     def get_call_model(self) -> CallModel:
         """Read the scopes and call targets of the prepared sources once."""
-        if self._model is not None:
-            return self._model
-        texts, trees = self.analysis.texts, self.analysis.trees
-        # Direct device clients import the runtime's types and C interfaces.
-        # An erroneous publication here would invalidate live device handles.
-        if "fort_scoped_memory" not in self.analysis.modules and any(
-            read_use_statement(node).module == "fort_scoped_memory"
-            for tree in trees
-            for node in walk(tree)
-            if kind_of(node) == "Use_Stmt"
-        ):
-            interface = (
-                files("compiler.runtime")
-                .joinpath("scoped_memory.f90")
-                .read_text()
-            )
-            texts = (*texts, interface)
-            trees = [*trees, parse_fortran(interface)]
-        self._model = read_call_model(texts, trees, self.outside_code)
-        return self._model
+        return self.analysis.call_model
 
     def get_routine_scopes(self, routine: Routine) -> Scopes:
         """Look up the scopes of a source Routine in the call model."""

@@ -23,13 +23,12 @@ from compiler.frontend.control_flow import (
     Effects,
     UnknownPart,
 )
-from compiler.frontend.resolver import UNKNOWN, read_scope_names
+from compiler.frontend.resolver import read_scope_names
 from compiler.frontend.syntax import (
     DoCounter,
     find_do_counter,
     find_part,
     get_assignment_target,
-    get_designator,
     kind_of,
     list_children,
     list_entity_names,
@@ -41,7 +40,6 @@ from compiler.scopes.helper_closure import (
     find_helper_of,
     resolve_helper_actuals,
 )
-from compiler.scopes.resident_calls import list_scope_nodes
 from compiler.source_analysis.associate_names import find_selected_variable
 from compiler.source_analysis.associations import Scopes
 from compiler.source_analysis.component_bindings import (
@@ -323,28 +321,6 @@ def _describe_counter(
     return Effects(reads, {index.root} if index else set())
 
 
-def _names_one_routine(
-    analysis: SourceEffects, routine: Routine, call: Base
-) -> bool:
-    """
-    Tell whether a CALL surely runs the routine that ``find_helper_of`` finds,
-    if it finds one.
-
-    For the generic name in ``call put(p)``, it may run another one, since
-    ``find_helper_of`` looks at the interfaces of one scope, and USE or a host
-    may add routines to them. For a type-bound one, as in ``call b%put(p)``, it
-    finds none.
-    """
-    resolver = analysis.resolver
-    found = resolver.find_meaning(
-        list_scope_nodes(find_source_scope(analysis, call, routine.scope)),
-        str(get_designator(call)).lower(),
-    )
-    return (
-        found is None or found is not UNKNOWN and not resolver.is_generic(found)
-    )
-
-
 def _collect_replaced(
     analysis: SourceEffects, routine: Routine, call: Base
 ) -> set[str]:
@@ -432,21 +408,9 @@ def collect_later_reads(
     procedure pointer can run that one unseen. ``scopes`` are those of the
     routine.
 
-    Raises if the arguments of a CALL do not fit the routine that FTC finds for
-    it. That counts anywhere in the routine for a generic name, and only where
-    the CALL may follow the entry nests for any other name.
+    Raises if the arguments of a CALL that may follow the entry nests do not
+    fit the routine that FTC finds for it.
     """
-    # Host access takes a CALL for the routine that FTC finds.
-    # For a generic name, arguments that do not fit show that another routine
-    # may run, so Host access may miss what that one reads or sets.
-    # Such a CALL counts anywhere, since the next call of this routine may
-    # reach it.
-    for call in walk(routine.execution, F.Call_Stmt):
-        if not _names_one_routine(analysis, routine, call):
-            resolve_helper_actuals(
-                analysis, routine, call, allow_omitted_optional=True
-            )
-
     always = _collect_kept(analysis, routine) | {
         binding.root
         for name, binding in routine.scope.bindings.items()
@@ -461,7 +425,7 @@ def collect_later_reads(
                 analysis, routine, (part,), scopes
             )
             return Effects(reads.keys(), sets)
-        if kind == "Call_Stmt" and _names_one_routine(analysis, routine, part):
+        if kind == "Call_Stmt":
             reads, _ = _collect_reads_and_sets(
                 analysis, routine, (part,), scopes
             )

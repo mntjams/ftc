@@ -42,6 +42,7 @@ from compiler.source_analysis.callees import (
     Callees,
     DummyRoutine,
     find_declared_interface,
+    find_only_routine,
     join_callees,
     list_calls,
     list_changed_dummies,
@@ -77,10 +78,7 @@ from compiler.source_analysis.syntax_queries import (
 
 def list_scope_nodes(scope: Scope) -> Iterator[Base]:
     """List the scopes for name resolution, innermost first."""
-    yield scope.node
-    while scope.parent is not None:
-        scope = scope.parent
-        yield scope.node
+    return scope.list_nodes()
 
 
 class DeclaredType(NamedTuple):
@@ -342,7 +340,8 @@ def _find_target_name(
         local
         for unit in lookup.list_scopes()
         for local in list_listed_names(lookup.modules.read_scope(unit).imports)
-        if target in facts.analysis._list_candidates(scope, local)
+        if (found := facts.analysis.resolve_routine(scope, local)) is not None
+        and target in {callee.routine for callee in found.routines}
     }
     if len(denoting) != 1:
         return None
@@ -397,11 +396,10 @@ def calls_pure_scalar_function(
     if interface is None or kind_of(site.node) == "Call_Stmt":
         return False
 
-    candidates = analysis._list_candidates(routine.scope, interface)
-    if len(candidates) != 1:
-        return False
-
-    target = find_routine(analysis, candidates[0])
+    found = find_only_routine(
+        analysis.resolve_routine(routine.scope, interface)
+    )
+    target = None if found is None else find_routine(analysis, found)
     if (
         target is None
         or kind_of(target.scope.node) != "Function_Subprogram"

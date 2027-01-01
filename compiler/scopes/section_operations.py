@@ -223,9 +223,7 @@ def expand_full_sections(
     iterators: list[str] = []
     for _axis in axes:
         name = _INDEX_PREFIX + str(len(variables) + 1)
-        if analysis._find_binding(
-            routine.scope, name
-        ) or analysis._list_candidates(routine.scope, name):
+        if analysis.has_meaning(routine.scope, name):
             raise CompilationError(
                 "nested array operation iterator conflicts with original source"
             )
@@ -345,9 +343,7 @@ def expand_full_sections(
 
         if kind == "Intrinsic_Function_Reference":
             name = str(item.items[0]).lower()
-            if analysis._find_binding(
-                routine.scope, name
-            ) or analysis._list_candidates(routine.scope, name):
+            if analysis.has_meaning(routine.scope, name):
                 raise CompilationError(
                     "nested array expression intrinsic is shadowed"
                 )

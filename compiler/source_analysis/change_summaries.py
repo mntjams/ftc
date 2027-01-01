@@ -40,7 +40,6 @@ each such line the statement it holds (see ``editing.uncomment_openmp_lines``).
 from __future__ import annotations
 
 import re
-from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import Enum
@@ -77,7 +76,6 @@ from compiler.frontend.openmp import (
 )
 from compiler.frontend.resolver import (
     Declared,
-    Resolver,
     Unknown,
     list_constructs_at,
     read_scope_names,
@@ -105,6 +103,7 @@ from compiler.source_analysis.associations import (
     Change,
     Scopes,
 )
+from compiler.source_analysis.call_model import read_call_model
 from compiler.source_analysis.callees import (
     DESCRIBED_OUTSIDE,
     INTRINSIC,
@@ -118,11 +117,9 @@ from compiler.source_analysis.callees import (
     list_calls,
     list_changed_dummies,
     list_hidden_calls,
-    list_scope_lookups,
     list_value_dummies,
     match_calls,
     read_redefinitions,
-    read_source_routines,
     resolve_call,
     resolve_end,
     resolve_name_at,
@@ -134,11 +131,8 @@ from compiler.source_analysis.editing import (
 )
 from compiler.source_analysis.names import (
     DEFINED_OPERATIONS,
-    Modules,
-    Names,
     Redefinitions,
     Variable,
-    VisibleNames,
     list_entry_specifications,
     read_generic_specs,
 )
@@ -151,8 +145,6 @@ from compiler.source_analysis.routines import (
     collect_escaping_names,
     is_module,
     list_names_in,
-    list_routines,
-    map_modules,
 )
 from compiler.source_analysis.statement_effects import (
     is_explicit_call,
@@ -663,51 +655,6 @@ class _Routine(NamedTuple):
 
     # What its own statements may change, before its calls are followed.
     own_changes: _Changes
-
-
-class CallModel(NamedTuple):
-    """The scopes and routines needed for call resolution, before summaries."""
-
-    modules: Modules
-    scopes: dict[str, Scopes]
-    routines: SourceRoutines
-    units: Mapping[str, Base]
-    lookups: Sequence[VisibleNames]
-
-
-def read_call_model(
-    texts: Sequence[str], trees: Sequence[Base], outside_code: Sequence[str]
-) -> CallModel:
-    """Read call targets from the same trees that the caller will walk."""
-    units = map_modules(trees)
-    modules = Modules(Resolver(units.get, outside_code))
-    named = [
-        Scopes(routine, Names(routine, modules))
-        for tree in trees
-        for routine in list_routines(tree)
-    ]
-    repeated = sorted(
-        qualified
-        for qualified, count in Counter(
-            scopes.routine.qualified for scopes in named
-        ).items()
-        if count > 1
-    )
-    if repeated:
-        raise ValueError(
-            "Expected one routine of each qualified name, found more of "
-            + ", ".join(repeated)
-        )
-    lookups = list_scope_lookups(units, named, modules)
-    return CallModel(
-        modules,
-        {scopes.routine.qualified: scopes for scopes in named},
-        read_source_routines(
-            texts, trees, units, named, modules, lookups, outside_code
-        ),
-        units,
-        lookups,
-    )
 
 
 class FunctionSummaries:

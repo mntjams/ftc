@@ -27,7 +27,6 @@ from compiler.frontend.syntax import (
     find_parent_of_kind,
     find_part,
     get_argument_list,
-    get_designator,
     get_first_line,
     get_header_prefix,
     get_parent,
@@ -47,7 +46,6 @@ from compiler.scopes.constant_parameters import (
     evaluate_integer_constant,
 )
 from compiler.scopes.helper_closure import (
-    is_intrinsic_shadowed,
     is_same_named,
     resolve_helper_actuals,
 )
@@ -928,13 +926,16 @@ class Rewriter:
         if get_reference_name(value) != "ieee_is_nan" or argument is None:
             return None
 
-        found = self.analysis._list_candidates(
-            find_source_scope(self.analysis, value, owner.scope),
-            get_designator(value),
-        )
-        if not found or not all(
-            item.removeprefix("$intrinsic::").startswith("ieee_arithmetic::")
-            for item in found
+        scope = find_source_scope(self.analysis, value, owner.scope)
+        origins = self.analysis.look_in(scope).find_origins("ieee_is_nan")
+        if (
+            origins is None
+            or origins.is_empty()
+            or origins.outside_names
+            or not all(
+                item.module == "ieee_arithmetic"
+                for item in (*origins.intrinsic_names, *origins.declared)
+            )
         ):
             return None
 
@@ -1007,7 +1008,7 @@ class Rewriter:
         the source has the name of the intrinsic function.
         """
         intrinsic = str(value.items[0]).lower()
-        if is_intrinsic_shadowed(self.analysis, owner, intrinsic):
+        if self.analysis.has_meaning(owner.scope, intrinsic):
             raise CompilationError(
                 "inline numerical intrinsic is shadowed: " + intrinsic
             )
@@ -1212,7 +1213,7 @@ class Rewriter:
             if nan_test is not None:
                 return nan_test
 
-            if is_intrinsic_shadowed(self.analysis, owner, name):
+            if self.analysis.has_meaning(owner.scope, name):
                 raise CompilationError(
                     "inline numerical intrinsic is shadowed: " + name
                 )

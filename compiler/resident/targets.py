@@ -56,6 +56,7 @@ from compiler.source_analysis.associations import (
     ReceiverExpression,
     Scopes,
 )
+from compiler.source_analysis.call_model import CallModel, read_call_model
 from compiler.source_analysis.callees import (
     INTRINSIC,
     Call,
@@ -74,11 +75,7 @@ from compiler.source_analysis.callees import (
     resolve_c_binding,
     takes_arguments,
 )
-from compiler.source_analysis.change_summaries import (
-    CallModel,
-    list_explicit_calls,
-    read_call_model,
-)
+from compiler.source_analysis.change_summaries import list_explicit_calls
 from compiler.source_analysis.names import (
     DEFINED_OPERATIONS,
     DerivedType,

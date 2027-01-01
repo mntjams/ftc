@@ -224,11 +224,7 @@ def read_routine_argument(
         name = str(value).lower()
         if name in routine.arguments or name in facts.routine_pointers:
             return _find_targets(facts, scope, value, routine)
-        return {
-            target
-            for target in analysis._list_candidates(scope, value)
-            if find_routine(analysis, target)
-        }
+        return set()
 
     if kind == "Data_Ref":
         component = str(list_reference_parts(value)[-1]).lower()
@@ -321,10 +317,13 @@ def _find_targets(
 ) -> set[str]:
     """Keep known routines alongside the possibility of another target."""
     analysis = facts.analysis
+    found = analysis.resolve_routine(scope, target)
     names = {
-        name if find_routine(analysis, name) else REENTRANT
-        for name in analysis._list_candidates(scope, target)
+        callee.routine if find_routine(analysis, callee.routine) else REENTRANT
+        for callee in (found.routines if found is not None else ())
     }
+    if found is not None and (found.reason is not None or found.outside):
+        names.add(REENTRANT)
     names.update(
         list_given_routines(facts, routine.qualified, str(target).lower())
     )

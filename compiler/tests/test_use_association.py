@@ -227,20 +227,18 @@ def test_intrinsic_wildcard_preserves_host_kind(tmp_path, module, name):
 
 
 @pytest.mark.parametrize(
-    ("other", "include", "observed"),
+    ("other", "include"),
     [
-        ("use lib", True, False),
-        ("use lib, only: read_flags", True, False),
-        ("use vendor, only: read_flags", True, True),
-        ("use wrapper, only: read_flags", True, True),
-        ("use outer, only: read_flags => observe", True, True),
-        ("use wrapper, only: read_flags", False, True),
-        ("use diamond, only: read_flags", False, True),
+        ("use lib", True),
+        ("use lib, only: read_flags", True),
+        ("use vendor, only: read_flags", True),
+        ("use wrapper, only: read_flags", True),
+        ("use outer, only: read_flags => observe", True),
+        ("use wrapper, only: read_flags", False),
+        ("use diamond, only: read_flags", False),
     ],
 )
-def test_listed_reexport_keeps_sibling_call_candidates(
-    tmp_path, other, include, observed
-):
+def test_import_beside_unknown_one_may_be_observer(tmp_path, other, include):
     path = tmp_path / "host.f90"
     path.write_text(
         dedent(f"""\
@@ -260,7 +258,6 @@ def test_listed_reexport_keeps_sibling_call_candidates(
     if include:
         sources.append(inputs / "lib.f90")
 
-    observer = "host::step calls $intrinsic::ieee_exceptions::ieee_get_status"
     assert SourceEffects(sources).exception_observers == (
-        (observer,) if observed else ()
+        "host::step calls $intrinsic::ieee_exceptions::ieee_get_status",
     )

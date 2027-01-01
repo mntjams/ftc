@@ -52,7 +52,6 @@ from compiler.scopes.helper_closure import (
     collect_helper_closure,
     is_handed_on,
     is_host_only,
-    is_intrinsic_shadowed,
     read_helper_lower,
     resolve_helper_actuals,
 )
@@ -609,7 +608,7 @@ def _untile(
         ):
             return loop, ()
 
-        if is_intrinsic_shadowed(analysis, routine, "min"):
+        if analysis.has_meaning(routine.scope, "min"):
             raise CompilationError("inline tile clipping intrinsic is shadowed")
 
         arguments = list_children(ceiling.items[1])
@@ -648,7 +647,7 @@ def _untile(
                         "inline tile bound exceeds the INTEGER ABI"
                     )
 
-        if is_intrinsic_shadowed(analysis, routine, "int"):
+        if analysis.has_meaning(routine.scope, "int"):
             raise CompilationError(
                 "inline tile guard conversion intrinsic is shadowed"
             )
@@ -748,7 +747,7 @@ def _check_allocation(
             "inline local allocation may escape or have uncertain association"
         )
 
-    if is_intrinsic_shadowed(analysis, routine, "allocated"):
+    if analysis.has_meaning(routine.scope, "allocated"):
         raise CompilationError("inline allocation guard intrinsic is shadowed")
 
     if not any(

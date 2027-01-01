@@ -28,6 +28,7 @@ from compiler.scopes.numerical import NUMERIC_TYPES
 from compiler.scopes.resident_calls import follow_nests
 from compiler.scopes.resident_facts import ExportFacts
 from compiler.scopes.resident_tree_edits import TreeEdits, replace_part
+from compiler.source_analysis.component_bindings import list_named_arrays
 from compiler.source_analysis.evaluations import Evaluation
 from compiler.source_analysis.source_effects import (
     Binding,
@@ -40,7 +41,6 @@ from compiler.source_analysis.syntax_queries import (
     PLAIN,
     SUBSCRIPTS,
     is_whole_axis,
-    list_named_arrays,
     list_subscripts_of,
     normalize_text_of,
     write_text_of,

@@ -8,7 +8,7 @@ Which scope gives a name its meaning is what ``resolver.Resolver`` says.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
@@ -187,24 +187,7 @@ class Scope:
     kinds: KindScope = field(default_factory=KindScope)
     bindings: dict[str, Binding] = field(default_factory=lambda: {})
 
-    # The names to which two USE statements of intrinsic modules give
-    # different routines.
-    ambiguous_imports: set[str] = field(default_factory=lambda: set())
-
-    generics: dict[str, list[tuple[str, str]]] = field(
-        default_factory=lambda: {}
-    )
     issues: list[str] = field(default_factory=lambda: [])
-
-    externals: set[str] = field(default_factory=lambda: set())
-    routine_arguments: set[str] = field(default_factory=lambda: set())
-
-    # Lexical routine bindings are distinct from module exports.
-    # In particular, equal helper names in two CONTAINS owners must not collide.
-    routines: dict[str, str] = field(default_factory=lambda: {})
-
-    intrinsic_routines: dict[str, str] = field(default_factory=lambda: {})
-    intrinsic_wildcards: set[str] = field(default_factory=lambda: set())
 
     # The routine or construct a scope is, as ``module::routine...``; a
     # module's scope has none.
@@ -222,6 +205,12 @@ class Scope:
         return requires_explicit_external(
             find_part(self.node, "Specification_Part")
         ) or (self.parent is not None and self.parent.requires_external)
+
+    def list_nodes(self) -> Iterator[Base]:
+        """List the nodes of this scope and of those around it."""
+        yield self.node
+        if self.parent is not None:
+            yield from self.parent.list_nodes()
 
     def evaluate_constant(self, node: KindValue) -> int:
         """
@@ -309,8 +298,8 @@ class Lookup[Found]:
     Where it gives nothing, the resolver decides which scope gives the name
     its meaning (see ``resolver.Resolver.find_in_scope``): a module that the
     scope uses, or one of the scopes around.
-    The name means nothing of this kind where ``closed`` tells that the scope
-    gives it another meaning, or where the scope names it as something else.
+    The name means nothing of this kind where the scope names it as something
+    else.
     ``visit`` is called with the depth of every lookup that is made.
     """
 
@@ -320,12 +309,11 @@ class Lookup[Found]:
         modules: Mapping[str, Scope],
         local: Callable[[Scope, str], Found | None],
         *,
-        closed: Callable[[Scope, str], bool] = lambda scope, name: False,
         visit: Callable[[int], None] = lambda depth: None,
         type_names: bool = False,
     ):
         self.resolver, self.modules, self.local = resolver, modules, local
-        self.closed, self.visit = closed, visit
+        self.visit = visit
 
         # Whether the names are of derived types (see
         # ``resolver.Resolver.find_in_scope``).
@@ -391,9 +379,6 @@ class Lookup[Found]:
         local = self.local(scope, name)
         if local is not None:
             return local
-
-        if self.closed(scope, name):
-            return None
 
         found = self.resolver.find_in_scope(
             scope.node, name, type_name=self.type_names

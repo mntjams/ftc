@@ -15,6 +15,7 @@ import pytest
 from compiler.frontend.resolver import UNKNOWN, Declared, Resolver
 from compiler.frontend.syntax import parse_fortran, parse_fortran_once
 from compiler.source_analysis.associations import Scopes
+from compiler.source_analysis.callees import find_only_routine
 from compiler.source_analysis.named_constants import collect_integer_constants
 from compiler.source_analysis.names import Modules, Names, Variable
 from compiler.source_analysis.routines import Routine, list_routines
@@ -445,9 +446,8 @@ def test_renamed_ieee_routine_leaves_host_routine_to_its_name(tmp_path):
             """),
     )
     scope = analysis.routines["host::s"].scope
-    assert analysis._list_candidates(scope, "ieee_is_nan") == [
-        "host::ieee_is_nan"
-    ]
+    found = analysis.resolve_routine(scope, "ieee_is_nan")
+    assert find_only_routine(found) == "host::ieee_is_nan"
 
 
 def test_routine_of_module_that_includes_file_is_no_known_routine(tmp_path):
@@ -456,7 +456,7 @@ def test_routine_of_module_that_includes_file_is_no_known_routine(tmp_path):
     ).replace("a = 1", "a = f()")
     analysis = _analyze(tmp_path, KINDS, host)
     scope = analysis.routines["host::s"].scope
-    assert analysis._list_candidates(scope, "f") == []
+    assert find_only_routine(analysis.resolve_routine(scope, "f")) is None
 
 
 # A module that gives a derived type of another module a generic constructor

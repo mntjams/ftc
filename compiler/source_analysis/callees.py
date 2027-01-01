@@ -1546,6 +1546,24 @@ def resolve_call(
     )
 
 
+def find_only_routine(found: Callees | None) -> str | None:
+    """
+    Find the one routine of the sources that a call surely runs, by its
+    qualified name: ``flow::scale``.
+
+    None where the call may run another one, and where nothing runs.
+    """
+    if (
+        found is None
+        or found.reason is not None
+        or found.outside
+        or len(found.routines) != 1
+    ):
+        return None
+    (callee,) = found.routines
+    return None if callee.routine.startswith(INTRINSIC) else callee.routine
+
+
 def resolve_name_at(
     name: str, at: Base, scopes: Scopes, routines: SourceRoutines
 ) -> Callees | None:
@@ -1563,12 +1581,19 @@ def resolve_name_at(
 def resolve_name_in(
     name: str, lookup: VisibleNames, routines: SourceRoutines
 ) -> Callees | None:
-    """Resolve a callback name in a routine or a type's declaring scope."""
+    """
+    Resolve the name of a routine in a routine or a type's declaring scope.
+
+    Returns None where the name is no routine's (see ``resolve_name_at``). One
+    that no scope names may be that of an external routine of the sources.
+    """
     found = lookup.find_meaning(name)
+    if found is None:
+        return _resolve_external(name, routines)
     if isinstance(found, Declared):
         meanings: Sequence[Declared] = [found]
     else:
-        origins = lookup.find_origins(name) if found is not None else None
+        origins = lookup.find_origins(name)
         meanings = () if origins is None else origins.declared
 
     for meaning in meanings:
@@ -2058,14 +2083,10 @@ def make_value_types(scopes: Scopes, routines: SourceRoutines) -> ValueTypes:
         else:
             return None
 
-        if (
-            callees is None
-            or callees.reason is not None
-            or callees.outside
-            or len(callees.routines) != 1
-        ):
+        routine = find_only_routine(callees)
+        if routine is None:
             return None
-        signature = routines.signatures.get(callees.routines[0].routine)
+        signature = routines.signatures.get(routine)
         if signature is None or signature.result is None:
             return None
         return (

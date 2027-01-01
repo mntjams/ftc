@@ -41,10 +41,10 @@ from compiler.frontend.syntax import (
 from compiler.ir import CompilationError
 from compiler.scopes.numerical import DEFAULT_INTEGER
 from compiler.source_analysis.associations import Scopes
+from compiler.source_analysis.callees import find_only_routine
 from compiler.source_analysis.component_bindings import find_source_scope
 from compiler.source_analysis.source_effects import (
     Routine,
-    Scope,
     SourceEffects,
 )
 from compiler.source_analysis.statement_effects import (
@@ -59,37 +59,15 @@ def find_helper_of(
     analysis: SourceEffects, routine: Routine, name: Base
 ) -> Routine | None:
     """
-    Find the helper that a name of a routine calls, where only one is a
-    candidate.
+    Find the helper that a name of a routine surely calls.
 
-    Returns None for any other name. A BLOCK around the name may give it another
-    meaning than the routine does. A generic name may call a routine that is
-    missing among the candidates (see ``SourceEffects._list_candidates``).
+    Returns None for any other name, and for a generic name with several
+    routines. A construct around the name may give it another meaning than the
+    routine does.
     """
     scope = find_source_scope(analysis, name, routine.scope)
-    candidates = analysis._list_candidates(scope, name)
-    if len(candidates) != 1:
-        return None
-    return analysis.numerical_helpers.get(candidates[0])
-
-
-def is_intrinsic_shadowed(
-    analysis: SourceEffects, routine: Routine, name: str
-) -> bool:
-    """
-    Tell whether the name of an intrinsic routine may mean something else in a
-    routine.
-    """
-    scope: Scope | None = routine.scope
-    while scope is not None:
-        if name in scope.externals or name in scope.routine_arguments:
-            return True
-
-        scope = scope.parent
-    return bool(
-        analysis._find_binding(routine.scope, name)
-        or analysis._list_candidates(routine.scope, name)
-    )
+    found = find_only_routine(analysis.resolve_routine(scope, name))
+    return None if found is None else analysis.numerical_helpers.get(found)
 
 
 def is_host_only(
