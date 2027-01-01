@@ -25,13 +25,7 @@ from fparser.two.Fortran2003 import (
 from fparser.two.Fortran2008.intrinsics_f08 import Intrinsic_Name
 from fparser.two.utils import Base, walk
 
-from compiler.frontend.arguments import pair_actuals
-from compiler.frontend.call_bindings import (
-    OriginalActualType,
-    find_operand_type,
-    has_separate_shape,
-    matches_assignment,
-)
+from compiler.frontend.arguments import pair_arguments
 from compiler.frontend.changed_references import (
     ChangeKind,
     list_changed_references,
@@ -48,7 +42,6 @@ from compiler.frontend.component_bindings import (
     holds_unlisted_array,
     list_array_components,
     list_type_hierarchy,
-    may_call_component_assignment,
 )
 from compiler.frontend.control_flow import JumpKind, read_jump_kind
 from compiler.frontend.resolver import Declared, Origins, Unknown
@@ -69,7 +62,6 @@ from compiler.frontend.syntax import (
     get_assignment_target,
     get_assignment_value,
     get_namelist_group,
-    get_result_name,
     get_specifier,
     kind_of,
     list_actual_arguments,
@@ -77,9 +69,7 @@ from compiler.frontend.syntax import (
     list_children,
     list_names_given_values,
     list_operands,
-    list_prefix_specs,
     list_reference_parts,
-    require_header,
     unwrap_parentheses,
     unwrap_substring,
     walk_nodes,
@@ -93,7 +83,6 @@ from compiler.scopes.resident_addresses import (
 from compiler.scopes.resident_calls import (
     bind_actuals,
     calls_pure_scalar_function,
-    find_expression_call,
     find_routine,
     list_call_sites,
     list_scope_nodes,
@@ -117,8 +106,6 @@ from compiler.source_analysis.callees import (
     INTRINSIC,
     INTRINSIC_ROUTINES,
     Callee,
-    OperandRanks,
-    means_intrinsic,
 )
 from compiler.source_analysis.names import (
     Variable,
@@ -152,6 +139,11 @@ from compiler.source_analysis.syntax_queries import (
     read_resource_owner,
     write_text_of,
 )
+from compiler.source_analysis.value_types import (
+    ValueType,
+    match_type,
+    means_intrinsic,
+)
 
 # With a plain USE, fparser can read an imported array element such as
 # all(1) as an intrinsic function reference.
@@ -182,8 +174,20 @@ def _takes_sections(dummy: Binding) -> bool:
     )
 
 
+def _asks_for_itself(dummy: Binding) -> bool:
+    """
+    Tell whether the routine gets the array itself with its values, so that its
+    own **Host access** covers what it does.
+
+    INTENT(OUT) can free an allocation on entry, before the routine asks, and
+    VALUE makes a copy at the call.
+    """
+    intent = dummy.passing
+    return intent.may_read() and not intent.is_value
+
+
 def _is_section_in_place(
-    analysis: SourceEffects, scope: Scope, reference: Base
+    facts: ExportFacts, routine: Routine, reference: Base
 ) -> bool:
     """
     Tell whether a reference is a section that stands in memory as it is.
@@ -196,7 +200,7 @@ def _is_section_in_place(
         kind_of(item) == "Subscript_Triplet" for item in subscripts
     ) and all(
         kind_of(item) == "Subscript_Triplet"
-        or is_one_index(analysis, scope, item)
+        or is_one_index(facts, routine, item)
         for item in subscripts
     )
 
@@ -885,7 +889,7 @@ class _ArrayUses:
             # count as local uses until the call is resolved.
             if not site.call.actuals:
                 continue
-            if may_change_actual(self.facts, callee, dummy):
+            if may_change_actual(dummy):
                 self._note_written_argument(value)
             if scalar:
                 named = (
@@ -902,8 +906,7 @@ class _ArrayUses:
                     and len(site.call.callees.routines) == 1
                     and dummy is not None
                     and _takes_sections(dummy)
-                    and dummy.intent != "out"
-                    and "value" not in dummy.attributes
+                    and _asks_for_itself(dummy)
                     and (access := self.find_access(value)) is not None
                     and "list" in access.binding.attributes
                 ):
@@ -949,14 +952,14 @@ class _ArrayUses:
                 self.passed.add(id(named))
                 continue
 
-            if is_whole_part(analysis, self.routine.scope, binding, part):
+            if is_whole_part(self.facts, self.routine, binding, part):
                 self.passed.add(id(named))
             elif (
                 binding is not None
                 and binding.rank
                 and dummy is not None
                 and _takes_sections(dummy)
-                and _is_section_in_place(analysis, self.routine.scope, part)
+                and _is_section_in_place(self.facts, self.routine, part)
             ):
                 self.passed.add(id(named))
                 self.sectioned.add(id(named))
@@ -996,10 +999,10 @@ class _ArrayUses:
         """
         given = {
             name: value
-            for value, name in pair_actuals(
+            for value, name in pair_arguments(
                 INTRINSIC_ROUTINES["move_alloc"].dummies,
                 list_actual_arguments(call),
-            )
+            ).actuals
             if name is not None
         }
         if not (
@@ -1034,42 +1037,45 @@ class _ArrayUses:
             and self._find_held_array(node) is not None
         )
 
-    def _find_operand_type(self, value: Base) -> OriginalActualType | None:
-        """Resolve a function result before matching assignment operands."""
-        value = unwrap_parentheses(value)
-        site = find_expression_call(self.facts, self.routine, value)
-        if site is not None:
-            targets = site.list_source_targets()
-            if len(targets) != 1:
-                return None
-            function = find_routine(self.analysis, targets[0])
+    def _matches_assignment(
+        self, item: Callee, left: ValueType, right: ValueType
+    ) -> bool | None:
+        """
+        Tell whether a routine of a defined assignment takes both sides.
+
+        Returns None where the sources do not tell.
+        """
+        known = self.facts.get_call_model().routines
+        signature = known.signatures.get(item.routine)
+        if signature is None or len(signature.dummies) != 2:
+            return None
+
+        matches: list[bool | None] = []
+        for given, (name, dummy) in zip(
+            (left, right), signature.dummies.items(), strict=True
+        ):
+            matches.append(
+                match_type(
+                    given, dummy, known.types, elemental=signature.elemental
+                )
+            )
             if (
-                function is None
-                or kind_of(function.scope.node) != "Function_Subprogram"
+                item.assignment is not None
+                and item.assignment.dummy == name
+                and given.derived is not None
+                and given.derived.definition is not None
             ):
-                return None
-            header = require_header(function.scope.node)
-            binding = function.scope.bindings.get(get_result_name(header))
-            if binding is None:
-                return None
-            result = find_operand_type(self.analysis, function.scope, binding)
-            if result is None or "elemental" not in list_prefix_specs(header):
-                return result
-
-            # An elemental function declares a scalar result even for a
-            # call on an array.
-            arguments = site.list_argument_values(include_receiver=True)
-            rank = self._get_operand_ranks().infer_elemental_rank(arguments)
-            return replace(result, rank=rank.minimum) if rank.exact else None
-
-        scope = find_source_scope(self.analysis, value, self.routine.scope)
-        return find_operand_type(self.analysis, scope, value)
-
-    def _get_operand_ranks(self) -> OperandRanks:
-        return OperandRanks(
-            self.facts.get_routine_scopes(self.routine),
-            self._find_operand_type,
-        )
+                # A child can introduce an assignment generic for a Routine
+                # inherited from its parent.
+                # The parent's objects still lack that generic.
+                matches.append(
+                    known.types.has_ancestor(
+                        given.derived.definition, item.assignment.owner
+                    )
+                )
+        if False in matches:
+            return False
+        return None if None in matches else True
 
     def _resolve_assignment(self, site: CallSite) -> CallSite | None:
         """Return the possible call, or None for intrinsic assignment alone."""
@@ -1079,21 +1085,13 @@ class _ArrayUses:
 
         found = site.call.callees
         operands = list_operands(site.node)
-        left, right = (self._find_operand_type(value) for value in operands)
-        routines = {
-            item: find_routine(self.analysis, item.routine)
+        values = self.facts.make_value_types(self.routine)
+        types = self.facts.get_call_model().routines.types
+        left, right = map(values.read_type, operands)
+        applicable = {
+            item: self._matches_assignment(item, left, right)
             for item in found.routines
         }
-
-        def matches(
-            item: Callee, rhs: OriginalActualType | None
-        ) -> bool | None:
-            """Check both operands against one assignment Routine."""
-            return matches_assignment(
-                self.analysis, routines[item], (left, rhs), item.assignment
-            )
-
-        applicable = {item: matches(item, right) for item in routines}
 
         defined = True in applicable.values()
         uncertain = None in applicable.values()
@@ -1102,10 +1100,12 @@ class _ArrayUses:
             # the same type.
             # If an overload takes that pair too, only defined assignment
             # is possible even for an unknown result.
-            value = unwrap_parentheses(get_assignment_value(site.node))
-            defined = self._get_operand_ranks().excludes_scalar_object(
-                value
-            ) or any(matches(item, left) for item in routines)
+            defined = values.excludes_scalar_object(
+                get_assignment_value(site.node)
+            ) or any(
+                self._matches_assignment(item, left, left)
+                for item in found.routines
+            )
 
         if not defined:
             # Intrinsic assignment of an enclosing object can still call
@@ -1115,10 +1115,13 @@ class _ArrayUses:
                 or found.reason
                 or found.outside
                 or (
-                    left is not None
-                    and left.schema is not None
-                    and may_call_component_assignment(
-                        self.analysis, left.schema
+                    left.derived is not None
+                    and (
+                        left.derived.definition is None
+                        or types.may_assign_parts(
+                            left.derived.definition,
+                            self.analysis.assignment_owners,
+                        )
                     )
                 )
             ):
@@ -1206,16 +1209,15 @@ class _ArrayUses:
                     target.routine in self.asking
                     and kind_of(call.receiver) == "Part_Ref"
                     and dummy is not None
-                    and dummy.intent in {"in", "inout"}
-                    and "value" not in dummy.attributes
+                    and _asks_for_itself(dummy)
                     and all(
-                        is_one_index(self.analysis, self.routine.scope, index)
+                        is_one_index(self.facts, self.routine, index)
                         for index in list_subscripts_of(call.receiver)
                     )
                 ):
                     continue
                 held = self.note_handed_object(call.receiver)
-                if may_change_actual(self.facts, callee, dummy):
+                if may_change_actual(dummy):
                     self.written.update(held)
 
     def _note_declarations(self, site: CallSite, target: Callee) -> None:
@@ -1496,8 +1498,6 @@ class _ArrayUses:
         Returns None where:
 
         - the sources do not show the variable;
-        - a separate statement gives its bounds, such as ``dimension v(10)``,
-          which its binding leaves out;
         - it has arrays but none of ``names`` means it at the statement;
         - it may hold an array that this does not list: ``flow%u`` of an
           allocatable ``flow``, or ``tab(2)%u``, which an access to ``tab``
@@ -1509,7 +1509,7 @@ class _ArrayUses:
         module = self.analysis.modules.get(variable.scope)
         routine = find_routine(self.analysis, variable.scope)
         declaring = module or (routine.scope if routine is not None else None)
-        if declaring is None or has_separate_shape(declaring, variable.name):
+        if declaring is None:
             return None
 
         binding = declaring.bindings.get(variable.name)
@@ -2044,7 +2044,7 @@ def is_askable_pointer(binding: Binding, assigned: Collection[str]) -> bool:
 
     scope = binding.declaring_scope
     return may_point_at_kept(binding, binding.name, assigned) and (
-        (is_dummy_resource(binding.root) and binding.intent != "out")
+        (is_dummy_resource(binding.root) and binding.passing.may_read())
         or (
             scope is not None
             and binding.root.rsplit("::", 1)[-1]

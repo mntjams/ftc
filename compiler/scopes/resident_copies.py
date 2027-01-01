@@ -48,7 +48,6 @@ from fparser.two.Fortran2003 import (
 )
 from fparser.two.utils import Base, walk
 
-from compiler.frontend.call_bindings import has_separate_shape
 from compiler.frontend.component_bindings import find_member, find_source_scope
 from compiler.frontend.source_effects import (
     Binding,
@@ -88,7 +87,6 @@ from compiler.source_analysis.associate_names import (
 )
 from compiler.source_analysis.callees import (
     OPERATIONS,
-    OperandRanks,
     pair_call_arguments,
 )
 from compiler.source_analysis.names import CALL_REFERENCES
@@ -102,6 +100,7 @@ from compiler.source_analysis.syntax_queries import (
     normalize_text_of,
     write_text_of,
 )
+from compiler.source_analysis.value_types import OperandRank, ValueTypes
 
 # The types of the arrays a call points at, and of the values it copies into a
 # temporary of its own, declared as ``type(kind(array))``.
@@ -272,7 +271,7 @@ def _read_reference(value: Base) -> Base:
 
 
 def _find_actual(
-    analysis: SourceEffects, routine: Routine, scope: Scope, value: Base
+    facts: ExportFacts, routine: Routine, scope: Scope, value: Base
 ) -> _Actual | None:
     """
     Find the array an actual argument hands over where a copy may be made.
@@ -282,6 +281,7 @@ def _find_actual(
     contiguous array that is handed over as it stands (see
     ``_find_handed_part``). An array component of one object counts as an array.
     """
+    analysis = facts.analysis
     kind = kind_of(value)
     if kind == "Name":
         binding = _find_array(analysis, routine, scope, value)
@@ -294,7 +294,7 @@ def _find_actual(
         binding = _find_array(analysis, routine, scope, value.items[0])
         return (
             _find_handed_part(
-                analysis, scope, binding, value, str(value.items[0])
+                facts, routine, binding, value, str(value.items[0])
             )
             if binding is not None
             else None
@@ -326,7 +326,7 @@ def _find_actual(
                 False, access.binding, write_text_of(value), access.binding.rank
             )
         return _find_handed_part(
-            analysis, scope, access.binding, last, write_text_of(whole)
+            facts, routine, access.binding, last, write_text_of(whole)
         )
     return None
 
@@ -351,12 +351,15 @@ def _find_value(
 
     value = _read_reference(value)
     text = write_text_of(value)
-    ranks = OperandRanks(facts.get_routine_scopes(routine))
-    reads_field = _reads_element_field(facts.analysis, routine, value, ranks)
+
+    # A copy is declared by KIND of the value, which may call no function.
+    # So the rank of what a function gives counts as unknown.
+    values = ValueTypes(facts.get_routine_scopes(routine))
+    reads_field = _reads_element_field(facts.analysis, routine, value, values)
     leave = ""
     if _runs_function(facts, routine, value):
         leave = f"a function returns {text}"
-    elif reads_field and dummy.intent != "in":
+    elif reads_field and dummy.passing.may_change():
         leave = f"the callee may change {text}"
     elif not reads_field and kind_of(value) in {
         *CALL_REFERENCES,
@@ -370,7 +373,7 @@ def _find_value(
         # keeps the copy.
         return None
 
-    rank = ranks.infer_rank(value)
+    rank = values.infer_rank(value)
     if rank.is_scalar():
         # Another routine of a generic interface takes it.
         return None
@@ -421,7 +424,7 @@ def _runs_function(facts: ExportFacts, routine: Routine, value: Base) -> bool:
 
 
 def _reads_element_field(
-    analysis: SourceEffects, routine: Routine, value: Base, ranks: OperandRanks
+    analysis: SourceEffects, routine: Routine, value: Base, values: ValueTypes
 ) -> bool:
     """
     Tell whether a value is a component of several elements of an array.
@@ -453,7 +456,7 @@ def _reads_element_field(
             kind_of(part) != "Part_Ref"
             or any(
                 kind_of(item) == "Subscript_Triplet"
-                or ranks.infer_rank(item).minimum
+                or values.infer_rank(item).minimum
                 for item in list_subscripts_of(part)
             )
         ):
@@ -464,8 +467,8 @@ def _reads_element_field(
 
 
 def _find_handed_part(
-    analysis: SourceEffects,
-    scope: Scope,
+    facts: ExportFacts,
+    routine: Routine,
     binding: Binding,
     reference: Base,
     name: str,
@@ -482,21 +485,34 @@ def _find_handed_part(
     if len(subscripts) != binding.rank:
         return None
 
-    rank = sum(not is_one_index(analysis, scope, item) for item in subscripts)
+    values = facts.make_value_types(routine)
+    ranks = [
+        OperandRank(1)
+        if kind_of(item) == "Subscript_Triplet"
+        else values.infer_rank(item)
+        for item in subscripts
+    ]
+    rank = sum(item.minimum for item in ranks)
+    known = all(item.exact for item in ranks)
     section = not all(is_whole_axis(item) for item in subscripts)
-    if (
+    if known and (
         not rank
         or section
         and _is_contiguous(binding)
-        and _is_simply_contiguous(analysis, scope, subscripts)
+        and _is_simply_contiguous(facts, routine, subscripts)
     ):
         return None
-    leave = f"it hands a section of {name}" if section else ""
+
+    leave = ""
+    if not known:
+        leave = f"the rank of {write_text_of(reference)} is not known"
+    elif section:
+        leave = f"it hands a section of {name}"
     return _Actual(section, binding, name, rank, leave)
 
 
 def _is_simply_contiguous(
-    analysis: SourceEffects, scope: Scope, subscripts: tuple[Base, ...]
+    facts: ExportFacts, routine: Routine, subscripts: tuple[Base, ...]
 ) -> bool:
     """
     Tell whether the subscripts of a section make it simply contiguous.
@@ -519,30 +535,41 @@ def _is_simply_contiguous(
         all(is_whole_axis(item) for item in subscripts[:last])
         and subscripts[last].items[2] is None
         and all(
-            is_one_index(analysis, scope, item)
+            is_one_index(facts, routine, item)
             for item in subscripts[last + 1 :]
         )
     )
 
 
-def _find_reached_routines(
+class _ReachedRoutine(NamedTuple):
+    """A routine that a call may run, and what the call hands it."""
+
+    routine: Routine
+
+    # The written arguments, without the object that PASS passes.
+    # None where they do not fit the **Dummy arguments**: it may get any of
+    # them in any place.
+    arguments: dict[str, Base] | None
+
+
+def _list_reached_routines(
     analysis: SourceEffects, site: CallSite
-) -> Iterator[tuple[Routine, dict[str, Base]]]:
-    """Match the written arguments after removing the passed object by name."""
-    for target in site.call.callees.routines:
-        callee = find_routine(analysis, target.routine)
-        if callee is None:
-            continue
-        actuals = site.list_written_arguments()
-        associated: dict[str, Base] = {}
-        for value, dummy in pair_call_arguments(
-            callee.arguments, actuals, target
-        ):
-            if dummy is None:
-                break
-            associated[dummy] = value
-        else:
-            yield callee, associated
+) -> list[_ReachedRoutine]:
+    """
+    List the routines that a call may run and that have an analysis.
+
+    A call that may run another one has a reason in its callees.
+    """
+    return [
+        _ReachedRoutine(
+            callee,
+            pair_call_arguments(
+                callee.arguments, site.list_written_arguments(), target
+            ).find_matched(),
+        )
+        for target in site.call.callees.routines
+        if (callee := find_routine(analysis, target.routine)) is not None
+    ]
 
 
 def _find_pointer_root(
@@ -693,25 +720,20 @@ def _list_untracked_reach(facts: ExportFacts, callees: list[str]) -> list[str]:
     return sorted(compute_closure(callees or [OPAQUE], visit))
 
 
-def _may_take_integer_array(
-    routine: Routine, name: str, dummy: Binding | None
-) -> bool:
+def _may_take_integer_array(dummy: Binding | None) -> bool:
     """Tell whether a Dummy argument can receive an INTEGER array."""
-    if dummy is not None:
-        if dummy.dtype not in {"integer", "class(*)"}:
-            return False
-        if dummy.rank:
-            return True
-
-    # DIMENSION can give the shape separately, even for an implicitly
-    # typed Dummy argument with no binding.
-    return has_separate_shape(routine.scope, name)
+    return (
+        dummy is not None
+        and dummy.dtype in {"integer", "class(*)"}
+        and bool(dummy.rank)
+    )
 
 
 def _is_polymorphic_field(
-    analysis: SourceEffects, routine: Routine, scope: Scope, value: Base
+    facts: ExportFacts, routine: Routine, scope: Scope, value: Base
 ) -> bool:
     """An Element field can be strided even for an allocatable owner."""
+    analysis = facts.analysis
     if kind_of(value) not in {"Name", "Part_Ref", "Data_Ref"}:
         return False
 
@@ -731,7 +753,7 @@ def _is_polymorphic_field(
         and (
             kind_of(first) == "Name"
             or any(
-                not is_one_index(analysis, scope, index)
+                not is_one_index(facts, routine, index)
                 for index in list_subscripts_of(first)
             )
         )
@@ -773,7 +795,11 @@ def _find_handing_calls(
 
             found = site.call.callees
             operation = site.call.implicit_binding
-            if operation or found.reason:
+            targets_reached = _list_reached_routines(analysis, site)
+            unsure = found.reason is not None or any(
+                target.arguments is None for target in targets_reached
+            )
+            if operation or unsure:
                 values = site.list_argument_values()
                 if (
                     kind_of(site.node) == "Assignment_Stmt"
@@ -787,7 +813,10 @@ def _find_handing_calls(
                         untracked.append(write_text_of(value))
 
             plans: list[dict[int, _Handed]] = []
-            for target, associated in _find_reached_routines(analysis, site):
+            for target, associated in targets_reached:
+                if associated is None:
+                    continue
+
                 plan: dict[int, _Handed] = {}
                 plans.append(plan)
                 callee = target.qualified
@@ -798,7 +827,7 @@ def _find_handing_calls(
                     # argument when Host access cannot track the same storage.
                     if (
                         not operation
-                        and _may_take_integer_array(target, key, dummy)
+                        and _may_take_integer_array(dummy)
                         and _cannot_track_component(
                             analysis,
                             routine,
@@ -836,18 +865,21 @@ def _find_handing_calls(
 
                     # A copy of poly%x can expire before an Entry gives
                     # its values back, even when poly itself is contiguous.
-                    if _is_polymorphic_field(analysis, routine, scope, value):
+                    if _is_polymorphic_field(facts, routine, scope, value):
                         untracked.append(write_text_of(value))
                         reached[callee] = None
                         continue
 
-                    actual = _find_actual(analysis, routine, scope, value)
+                    actual = _find_actual(facts, routine, scope, value)
                     if (
                         actual is None
                         or not actual.section
                         and _is_contiguous(actual.binding)
                         or actual.section
-                        and (dummy.intent != "in" or callee not in launching)
+                        and (
+                            dummy.passing.may_change()
+                            or callee not in launching
+                        )
                     ):
                         continue
 
@@ -865,7 +897,7 @@ def _find_handing_calls(
                 safe = (
                     not operation
                     and kind_of(site.node) != "Data_Ref"
-                    and not found.reason
+                    and not unsure
                     and not found.outside
                     and len(plans) == len(found.routines)
                     and all(plan == handed for plan in plans)
@@ -877,7 +909,7 @@ def _find_handing_calls(
                     record["untracked"] = sorted(set(untracked))
                     record["untracked_reaches"] = _list_untracked_reach(
                         facts,
-                        [] if found.reason else site.list_source_targets(),
+                        [] if unsure else site.list_source_targets(),
                     )
                 yield record
 

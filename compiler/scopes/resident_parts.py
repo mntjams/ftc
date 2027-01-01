@@ -20,11 +20,9 @@ from compiler.frontend.source_effects import (
     Binding,
     PartRecord,
     Routine,
-    Scope,
     SourceEffects,
 )
 from compiler.frontend.syntax import (
-    find_parent_begun_by,
     find_parent_of_kind,
     find_parent_past,
     get_parent,
@@ -53,8 +51,8 @@ PART_NAME = GENERATED + "part_"
 
 
 def is_whole_part(
-    analysis: SourceEffects,
-    scope: Scope,
+    facts: ExportFacts,
+    routine: Routine,
     binding: Binding | None,
     reference: Base,
 ) -> bool:
@@ -88,34 +86,21 @@ def is_whole_part(
         leading > 0
         and not any(whole[leading:])
         and all(
-            is_one_index(analysis, scope, item) for item in subscripts[leading:]
+            is_one_index(facts, routine, item) for item in subscripts[leading:]
         )
     )
 
 
-def is_one_index(
-    analysis: SourceEffects, scope: Scope, subscript: Base
-) -> bool:
+def is_one_index(facts: ExportFacts, routine: Routine, subscript: Base) -> bool:
     """
-    Tell whether a subscript is one index.
+    Tell whether a subscript of ``routine`` is surely one index.
 
-    No section, array constructor or array named whole stands in it: ``k``
-    and ``cells(k)`` are one index, ``1:n``, ``[1, 2]`` and an array
-    ``cells`` are not.
+    ``k`` and ``cells(k)`` are, ``1:n``, ``[1, 2]`` and an array ``cells`` are
+    not (see ``value_types.ValueTypes``).
     """
-    for node in walk(subscript):
-        kind = kind_of(node)
-        if kind in {"Subscript_Triplet", "Array_Constructor"}:
-            return False
-
-        if (
-            kind == "Name"
-            and find_parent_begun_by(node, "Part_Ref") is None
-            and (binding := analysis._find_binding(scope, node)) is not None
-            and binding.rank
-        ):
-            return False
-    return True
+    return kind_of(subscript) != "Subscript_Triplet" and (
+        facts.make_value_types(routine).infer_rank(subscript).is_scalar()
+    )
 
 
 def is_handed(
@@ -191,7 +176,7 @@ def find_handed_parts(facts: ExportFacts, routine: Routine) -> set[str]:
             if (
                 binding is not None
                 and len(parts) == binding.rank
-                and is_whole_part(analysis, owner.scope, binding, value)
+                and is_whole_part(facts, owner, binding, value)
                 and is_handed(analysis, owner, value)
             ):
                 found.add(binding.root)

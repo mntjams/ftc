@@ -4,7 +4,7 @@ from collections.abc import Collection
 
 from fparser.two.utils import Base, walk
 
-from compiler.frontend.arguments import pair_actuals
+from compiler.frontend.arguments import pair_arguments
 from compiler.frontend.syntax import unwrap_parentheses
 from compiler.scopes.resident_calls import (
     list_called,
@@ -95,9 +95,9 @@ def collect_callbacks(
             for outside in possible:
                 code = read_outside_call(outside, model.modules)
                 pool = described if code.described else other
-                for value, dummy in pair_actuals(
+                for value, dummy in pair_arguments(
                     code.dummies, site.call.actuals
-                ):
+                ).actuals:
                     pool.update(
                         _read_callbacks(
                             facts, scopes, value, dummy in code.c_funptrs

@@ -35,6 +35,7 @@ from compiler.source_analysis.callees import (
     Call,
     Callees,
     DummyRoutine,
+    make_value_types,
 )
 from compiler.source_analysis.change_summaries import CallModel, read_call_model
 from compiler.source_analysis.names import list_specific_names
@@ -42,6 +43,7 @@ from compiler.source_analysis.syntax_queries import (
     DERIVED_TYPE,
     read_resource_owner,
 )
+from compiler.source_analysis.value_types import ValueTypes
 
 if TYPE_CHECKING:
     from compiler.frontend.source_effects import Binding, Routine
@@ -157,9 +159,8 @@ class ExportFacts:
     given: dict[DummyRoutine, Callees] | None = None
     complete_callbacks: set[DummyRoutine] = field(default_factory=set)
 
-    # What a call may reach (``resident_calls.list_callees``), what a loop is
-    # (``resident_loops``), and the **Dummy arguments** through which a routine
-    # may change its caller's variables (``resident_calls.may_change_actual``).
+    # What a call may reach (``resident_calls.list_callees``) and what a loop is
+    # (``resident_loops``).
     answers: NodeAnswers = field(default_factory=NodeAnswers)
 
     _model: CallModel | None = field(default=None, init=False)
@@ -190,6 +191,12 @@ class ExportFacts:
     def get_routine_scopes(self, routine: Routine) -> Scopes:
         """Look up the scopes of a source Routine in the call model."""
         return self.get_call_model().scopes[routine.qualified]
+
+    def make_value_types(self, routine: Routine) -> ValueTypes:
+        """Make the inference of value types in a source Routine."""
+        return make_value_types(
+            self.get_routine_scopes(routine), self.get_call_model().routines
+        )
 
     def shares_storage(self, binding: Binding) -> bool:
         """Tell whether an EQUIVALENCE statement lists a variable."""

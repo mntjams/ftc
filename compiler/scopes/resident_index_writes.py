@@ -23,7 +23,6 @@ from fparser.two.Fortran2003 import (
 )
 from fparser.two.utils import Base, walk
 
-from compiler.frontend.call_bindings import resolve_original_call
 from compiler.frontend.component_bindings import find_source_scope
 from compiler.frontend.control_flow import list_leaving_jumps
 from compiler.frontend.source_effects import Binding, Routine, SourceEffects
@@ -59,7 +58,10 @@ from compiler.scopes.helper_closure import (
 )
 from compiler.scopes.numerical import ARRAY_INQUIRIES, find_known_access
 from compiler.scopes.regions import read_promise
-from compiler.scopes.resident_calls import list_writable_actuals
+from compiler.scopes.resident_calls import (
+    find_called_routine,
+    list_writable_actuals,
+)
 from compiler.scopes.resident_facts import ExportFacts
 from compiler.scopes.resident_records import (
     CheckedTuple,
@@ -1667,36 +1669,14 @@ def _list_names_set_otherwise(
     """
 
     def list_changed(call: Base) -> Iterator[str]:
-        callee = _find_callee(facts.analysis, routine, call)
-        for value in list_writable_actuals(
-            facts, callee, list_actual_arguments(call)
-        ):
+        callee = find_called_routine(facts, routine, call)
+        for value in list_writable_actuals(callee, list_actual_arguments(call)):
             if (name := _read_written_name(value)) is not None:
                 yield name
 
     return collect_assigned_names(
         [loop], target=None, loops=DO_CONSTRUCT, passed=list_changed
     )
-
-
-def _find_callee(
-    analysis: SourceEffects, routine: Routine, call: Base
-) -> Routine | None:
-    """
-    Find the routine that a CALL statement of ``routine`` calls by its name.
-
-    None where the statement calls through a component, or where its arguments
-    do not decide one routine.
-    """
-    if kind_of(get_designator(call)) != "Name":
-        return None
-
-    try:
-        return resolve_original_call(
-            analysis, find_source_scope(analysis, call, routine.scope), call
-        )
-    except CompilationError:
-        return None
 
 
 def _list_arrays_set(loop: Base) -> set[str]:
@@ -2695,10 +2675,8 @@ def _record_helper_writes(
                 nest.checks.refused.add(resolved.root)
 
     for call in walk(execution, Call_Stmt):
-        callee = _find_callee(nest.analysis, frame.routine, call)
-        for value in list_writable_actuals(
-            nest.facts, callee, list_actual_arguments(call)
-        ):
+        callee = find_called_routine(nest.facts, frame.routine, call)
+        for value in list_writable_actuals(callee, list_actual_arguments(call)):
             if kind_of(value) not in {"Name", "Part_Ref"}:
                 continue
 

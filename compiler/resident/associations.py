@@ -31,7 +31,7 @@ target, could point that pointer elsewhere (see ``_may_repoint``). A name with
 subscripts in a selector is an element only where the innermost scope that
 names it, in this source or in the project's others, makes it an array (see
 ``Scopes``) and each of its subscripts is a scalar that the scopes show (see
-``Scopes.is_scalar``): a whole **Index array** ``idx`` makes ``a(idx)`` a
+``value_types.ValueTypes``): a whole **Index array** ``idx`` makes ``a(idx)`` a
 section. Any other name may be a function, which each use of the associate name
 would call again, and so may the name of an intrinsic function where a scope
 names it. A construct with another selector (a section, an expression, a name

@@ -68,7 +68,7 @@ from typing import NamedTuple, NotRequired
 from fparser.two import Fortran2003
 from fparser.two.utils import Base, walk
 
-from compiler.frontend.arguments import map_actual_arguments
+from compiler.frontend.arguments import pair_arguments
 from compiler.frontend.syntax import (
     collect_other_names,
     get_assignment_target,
@@ -128,6 +128,7 @@ from compiler.source_analysis.syntax_queries import (
     MANY_ASSIGNING,
     is_whole_axis,
 )
+from compiler.source_analysis.value_types import Category, ValueTypes
 
 from .component_names import NamedComponents, name_components
 from .forms import Form, parse_strict_form
@@ -963,7 +964,7 @@ def _read_arguments(call: Base, keywords: Sequence[str]) -> dict[str, Base]:
     keyword that is not among ``keywords``, an argument given twice, or a
     positional argument that has no place.
     """
-    found = map_actual_arguments(keywords, list_actual_arguments(call))
+    found = pair_arguments(keywords, list_actual_arguments(call)).find_matched()
     if found is None:
         raise Unchanged(
             "an intrinsic has arguments it does not take: "
@@ -1139,27 +1140,6 @@ _ORDER_FREE = {
     "minval": "min",
 }
 
-# The intrinsic functions whose result has the type of their arguments, element
-# by element.
-_TYPE_KEEPING = frozenset(
-    {
-        "abs",
-        "min",
-        "max",
-        "sqrt",
-        "exp",
-        "log",
-        "log10",
-        "sin",
-        "cos",
-        "tan",
-        "sign",
-        "mod",
-        "modulo",
-        "spread",
-    }
-)
-
 
 class SectionOperationRecord(Place):
     """
@@ -1305,93 +1285,44 @@ def _read_element_type(arguments: Iterable[Base], names: Names) -> str:
     Read the type of a scalar that holds what the elements of array
     expressions combine to.
 
-    ``arguments`` are the expressions.
-    The type is that of the variables they name, as a declaration writes it,
-    such as ``REAL(KIND = knd)``; REAL where they name a REAL variable,
-    INTEGER otherwise.
+    ``arguments`` are the expressions, whose elements are multiplied where
+    there are several.
+    The type is that of a variable that they name, as its declaration writes
+    it, such as ``REAL(KIND = knd)``.
 
-    Raises ``Unchanged`` where the type cannot be told: for variables of other
-    types or of different kinds, for an intrinsic function whose result has
-    not the type of its arguments, and for a kind whose name may mean
-    something else in the routine.
+    Raises ``Unchanged`` where the sources do not show the type, where it is
+    neither REAL nor INTEGER, where no variable has it, as for ``k * 0.5`` with
+    an INTEGER ``k``, and where the name of its kind may mean something else in
+    the routine.
     """
-    reals: list[str] = []
-    integers: list[str] = []
-    literal = False
+    arguments = list(arguments)
+    values = ValueTypes(Scopes(names.scope, names))
+    combined = values.find_product_type(arguments)
+    if combined is None or combined.kind is None:
+        raise Unchanged("the sources do not show the type of the elements")
+    if combined.base not in {"real", "integer"}:
+        raise Unchanged("the elements are no numbers")
 
-    def visit(node: Base) -> None:
-        nonlocal literal
-        kind = kind_of(node)
-        if kind == "Real_Literal_Constant":
-            literal = True
-        elif kind in {"Name", "Part_Ref"}:
-            name = str(node if kind == "Name" else node.items[0]).lower()
-            located = names.locate(name)
-            if located is None:
-                raise Unchanged(
-                    f"{name} is not declared in the project's sources with all its attributes"
-                )
+    reason = "the elements have the type of no variable that they name"
+    for node in walk(arguments, Fortran2003.Name):
+        located = names.locate(str(node).lower())
+        if (
+            located is None
+            or values.read_type(node, arguments[0]).intrinsic != combined
+        ):
+            continue
 
-            dtype = located.declaration.dtype
-            if normalize(dtype).startswith(("real", "doubleprecision")):
-                reals.append(dtype)
-            elif normalize(dtype).startswith("integer"):
-                integers.append(dtype)
-            else:
-                raise Unchanged(
-                    f"{name} is of a type a sum of its elements is not written for: {dtype}"
-                )
-
-            changed = names.find_changed_kind(
-                Fortran2003.Intrinsic_Type_Spec(dtype),
-                located.module,
-                variable=name,
-            )
-            if changed is not None:
-                raise Unchanged(
-                    f"the kind {changed} of {name} may mean something else in {names.qualified}"
-                )
-        elif kind == "Intrinsic_Function_Reference":
-            function = str(node.items[0]).lower()
-            if function not in _TYPE_KEEPING:
-                raise Unchanged(
-                    f"the type of what the intrinsic {function} gives is not followed"
-                )
-
-            # Of a SPREAD only the first argument gives elements.
-            arguments = (
-                getattr(node.items[1], "items", ())
-                if node.items[1] is not None
-                else ()
-            )
-            for item in arguments[:1] if function == "spread" else arguments:
-                visit(
-                    item.items[1]
-                    if kind_of(item) == "Actual_Arg_Spec"
-                    else item
-                )
-        elif kind in ELEMENTWISE_OPERATIONS or kind == "Actual_Arg_Spec":
-            for item in node.items:
-                if isinstance(item, Base):
-                    visit(item)
-
-    for argument in arguments:
-        visit(argument)
-
-    for found in (reals, integers):
-        if found:
-            if len({normalize(dtype) for dtype in found}) != 1:
-                raise Unchanged(
-                    "the elements combine numbers of different kinds"
-                )
-
-            return found[0]
-
-    raise Unchanged(
-        "the elements have no type of a declared variable"
-        if literal
-        else "the elements are no numbers"
-    )
+        dtype = located.declaration.dtype
+        name = str(node).lower()
+        changed = names.find_changed_kind(
+            Fortran2003.Intrinsic_Type_Spec(dtype),
+            located.module,
+            variable=name,
+        )
+        if changed is None:
+            return dtype
+        reason = f"the kind {changed} of {name} may mean something else in {names.qualified}"
+    raise Unchanged(reason)
 
 
 def _write_reduction(
@@ -1433,7 +1364,8 @@ def _write_reduction(
         keywords[1] == "dim"
         and len(given) > 1
         and kind_of(given[1]) != "Actual_Arg_Spec"
-        and _is_logical(given[1], names)
+        and ValueTypes(Scopes(names.scope, names)).find_category(given[1])
+        is Category.LOGICAL
     ):
         # The form without DIM: a LOGICAL second argument is the mask.
         keywords = tuple(keyword for keyword in keywords if keyword != "dim")
@@ -1585,35 +1517,6 @@ def _write_reduction(
     return _Written([*lines, *again], variables, [declaration], [function])
 
 
-def _is_logical(node: Base, names: Names) -> bool:
-    """
-    Check whether an expression is LOGICAL.
-
-    It is where it is a comparison, a logical operation or constant, or a
-    LOGICAL variable.
-    """
-    kind = kind_of(node)
-    if kind == "Parenthesis":
-        return _is_logical(node.items[1], names)
-
-    if kind in {
-        "Level_4_Expr",
-        "And_Operand",
-        "Or_Operand",
-        "Equiv_Operand",
-        "Logical_Literal_Constant",
-    }:
-        return True
-
-    if kind in {"Name", "Part_Ref"}:
-        found = names.find(str(node if kind == "Name" else node.items[0]))
-        return found is not None and normalize(found.dtype).startswith(
-            "logical"
-        )
-
-    return False
-
-
 def _write_accumulation(
     function: str, value: str, element: str, integer: bool
 ) -> tuple[str, str]:
@@ -1699,7 +1602,8 @@ def _check_names(statement: Base, names: Names) -> None:
         if (
             kind is not None
             and not kind.isdigit()
-            and names.find_kind_source(kind.lower(), names.chain) is None
+            and names.modules.constants.find_meaning(kind.lower(), names.chain)
+            is None
         ):
             names.read_rank(kind)
 

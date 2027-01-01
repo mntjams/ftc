@@ -22,15 +22,14 @@ from compiler.analysis.semantics import validate_block
 from compiler.frontend.arguments import (
     MisplacedArgument,
     find_sole_actual,
-    match_actuals_to_dummies,
+    pair_arguments,
 )
 from compiler.frontend.kinds import (
-    INTRINSIC_KINDS,
-    DirectKinds,
+    INTRINSIC_CONSTANTS,
+    ConstantEvaluator,
     KindScope,
     convert_intrinsic_type_spec,
     is_double_literal,
-    make_kind_resolver,
 )
 from compiler.frontend.resolver import Resolver
 from compiler.frontend.syntax import (
@@ -52,6 +51,7 @@ from compiler.frontend.syntax import (
     open_file_reader,
     read_attribute_entities,
     read_implicit_types,
+    read_intent,
     require_header,
     run_parser,
     walk_ancestors,
@@ -864,14 +864,13 @@ class _Lowerer:
         modules = [
             node for node in list_children(tree) if kind_of(node) == "Module"
         ]
-        resolver = make_kind_resolver(
+        constants = ConstantEvaluator(
             Resolver({get_module_name(node): node for node in modules}.get)
         )
         for module in modules:
             module_name = get_module_name(module, lower=False)
             self.module_kinds[module_name.lower()] = KindScope(
-                find_part(module, "Specification_Part"),
-                direct=DirectKinds(module, resolver, self.module_kinds),
+                constants, (module,)
             )
             for subprogram in list_written_in(module):
                 self.register_routine(subprogram, module_name, None)
@@ -954,7 +953,7 @@ class _Lowerer:
             if parent
             else self.module_kinds[module.lower()]
         )
-        kinds = parent_kinds.read_routine_kinds(node)
+        kinds = parent_kinds.enter(node)
 
         declarations: list[_Declaration] = []
         execution: tuple[Base, ...] = ()
@@ -1148,7 +1147,7 @@ class _Lowerer:
                 contiguous.update(read_attribute_entities(child))
             elif kind == "Use_Stmt" and (
                 use := read_use_statement(child)
-            ).module in {*INTRINSIC_KINDS, *IEEE_MODULES}:
+            ).module in {*INTRINSIC_CONSTANTS, *IEEE_MODULES}:
                 if use.nature == "non_intrinsic":
                     raise self.make_error(
                         "non-intrinsic module imports are unsupported", child
@@ -1249,7 +1248,7 @@ class _Lowerer:
                             "duplicate INTENT attributes", node
                         )
 
-                    intent = str(attribute.items[1]).lower()
+                    intent = read_intent(attribute)
                 case "Dimension_Attr_Spec", _:
                     dimension = attribute
                 case "Attr_Spec", "CONTIGUOUS":
@@ -1328,6 +1327,9 @@ class _Lowerer:
             # A dummy argument declared without INTENT, such as `a` in
             # `real(8) :: a(:)`, is read and written if it is an array.
             # A scalar one is only read, and a write to it is an error.
+            # This is the policy of direct compilation.
+            # Any other pass takes such a scalar for one that a call may
+            # change (see `dummies.Passing`).
             if intent is None:
                 intent = "inout" if rank else "in"
         elif attributes.intent is not None:
@@ -2730,7 +2732,9 @@ class _Lowerer:
         actual_nodes = list_children(argument_list)
 
         try:
-            ordered = match_actuals_to_dummies(callee.arguments, actual_nodes)
+            ordered = pair_arguments(
+                callee.arguments, actual_nodes
+            ).require_matched()
         except MisplacedArgument as error:
             raise CompilationError(
                 error.describe(callee.name), location
@@ -3792,7 +3796,7 @@ class _Lowerer:
             dummies = tuple(f"a{index + 1}" for index in range(len(source)))
 
         try:
-            given = match_actuals_to_dummies(dummies, source)
+            given = pair_arguments(dummies, source).require_matched()
         except MisplacedArgument as error:
             raise CompilationError(
                 error.describe(name, intrinsic=True), location
@@ -4349,8 +4353,9 @@ class _Lowerer:
           iteration: its value in this iteration, such as `2`
         - any other variable: a reference to it
         """
-        if str(node).lower() not in bindings and self.active_kinds.has_constant(
-            str(node).lower()
+        name = str(node).lower()
+        if name not in bindings and self.active_kinds.names_default_integer(
+            name
         ):
             return make_integer(
                 self.active_kinds.evaluate_constant(node, location)

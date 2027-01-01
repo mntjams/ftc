@@ -24,7 +24,7 @@ from compiler.frontend.component_bindings import (
     find_component_access,
     find_source_scope,
 )
-from compiler.frontend.kind_imports import evaluate_integer_literal_kind
+from compiler.frontend.dummies import Passing
 from compiler.frontend.source_effects import Binding, Routine, SourceEffects
 from compiler.frontend.syntax import (
     find_dimension,
@@ -305,9 +305,8 @@ class _Flag(NamedTuple):
     # ``mask((i) - fort_region_lb_mask_1 + 1)``.
     word: str
 
-    # The INTENT of the dummy argument that the call hands the word to: "out"
-    # or "inout", and "inout" where the dummy argument declares none.
-    intent: str
+    # Whether the call may use the value that the word has before it.
+    is_read: bool
 
 
 @dataclass
@@ -812,15 +811,10 @@ class Rewriter:
                 else None
             )
             declared = helper.scope.bindings.get(dummy)
-            if word is not None and (
-                declared is None or declared.intent != "in"
-            ):
+            intent = Passing() if declared is None else declared.passing
+            if word is not None and intent.may_change():
                 flags[id(actual)] = _Flag(
-                    self._make_flag_name(),
-                    word,
-                    declared.intent
-                    if declared is not None and declared.intent
-                    else "inout",
+                    self._make_flag_name(), word, intent.may_read()
                 )
                 self.flag_variables.append(flags[id(actual)].name)
 
@@ -866,7 +860,7 @@ class Rewriter:
                     *(
                         f"{flag.name} = ({flag.word} /= 0)"
                         for flag in flags.values()
-                        if flag.intent != "out"
+                        if flag.is_read
                     ),
                     str(call),
                     *(
@@ -1284,7 +1278,7 @@ class Rewriter:
             return F.Name(self.interface.helper_names[owner.qualified])
 
         binding = self.analysis._find_binding(owner.scope, value)
-        if binding is None and owner.scope.kinds.has_constant(
+        if binding is None and owner.scope.kinds.names_default_integer(
             str(value).lower()
         ):
             # A kind of an intrinsic module (``real32``): the entry's own
@@ -1326,16 +1320,8 @@ class Rewriter:
         if selector is None:
             return None
 
-        kind = (
-            evaluate_integer_literal_kind(
-                self.analysis.resolver, owner.scope, selector
-            )
-            if kind_of(value) == "Int_Literal_Constant"
-            and not selector.isdigit()
-            else owner.scope.evaluate_constant(selector)
-        )
         result = copy.copy(value)
-        result.items = (digits, str(kind))
+        result.items = (digits, str(owner.scope.evaluate_constant(selector)))
         return result
 
     def _rewrite_children(self, value: Base, owner: Routine) -> object:

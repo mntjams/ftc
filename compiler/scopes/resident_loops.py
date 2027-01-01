@@ -434,7 +434,7 @@ def _is_over_parts(
             kind_of(subscripts[0]) == "Subscript_Triplet"
             and kind_of(subscripts[-1]) != "Subscript_Triplet"
             and names_variable(subscripts[-1])
-            and is_whole_part(analysis, routine.scope, binding, reference)
+            and is_whole_part(facts, routine, binding, reference)
             and is_handed(analysis, routine, reference)
         ):
             found = True

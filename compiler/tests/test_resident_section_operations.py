@@ -171,11 +171,11 @@ def test_masked_sums_products_and_logical_reductions_are_loops_too(
             "sum(sum(a, dim=1))",
             "the intrinsic sum is not applied element by element",
         ),
-        # The elements combine reals of two kinds.
+        # The elements are REAL, but no variable that they name is.
         (
             "sum(a(:,k))",
-            "sum(a(:,k) * real(k, 4))",
-            "the type of what the intrinsic real gives is not followed",
+            "sum(kinds(1:nx,1,k) * 0.5)",
+            "the elements have the type of no variable that they name",
         ),
         # A function of the elements that is not one element by element.
         (

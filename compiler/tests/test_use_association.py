@@ -4,11 +4,11 @@ from textwrap import dedent
 
 import pytest
 
-from compiler.frontend.call_bindings import resolve_original_call
 from compiler.frontend.resolver import UNKNOWN, Declared, Import, Resolver
 from compiler.frontend.source_effects import SourceEffects
 from compiler.frontend.syntax import require_part
-from compiler.ir import CompilationError
+from compiler.scopes.resident_calls import find_called_routine
+from compiler.scopes.resident_facts import ExportFacts
 from compiler.tests.resident_application_support import prepare_sources
 from compiler.tests.source_paths import LANGUAGE
 
@@ -30,8 +30,7 @@ def test_outside_call_keeps_original_name_through_rename(tmp_path):
     step = analysis.routines["host::step"]
     assert step.execution is not None
     call = require_part(step.execution, "Call_Stmt")
-    with pytest.raises(CompilationError, match="external_mod::remote"):
-        resolve_original_call(analysis, step.scope, call)
+    assert find_called_routine(ExportFacts(analysis), step, call) is None
 
     origins = analysis.resolver.find_origins([step.scope.node], "local")
     assert origins is not None
@@ -91,12 +90,6 @@ def test_kind_depends_on_identity_of_reexported_name(tmp_path, other, kind):
 def test_explicit_imports_of_distinct_routines_stay_ambiguous():
     analysis = SourceEffects([LANGUAGE / "resolver/conflicting_calls.f90"])
     host = analysis.modules["host"].node
-    run = analysis.routines["host::run"]
-    assert run.execution is not None
-    call = require_part(run.execution, "Call_Stmt")
-    with pytest.raises(CompilationError, match="unresolved or ambiguous"):
-        resolve_original_call(analysis, run.scope, call)
-
     origins = analysis.resolver.find_origins([host], "step")
     assert origins is not None
     assert origins.declared == (

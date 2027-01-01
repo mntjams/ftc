@@ -131,7 +131,7 @@ def test_function_may_end_epoch_before_deallocation(
         tmp_path,
         resident_builder,
         {
-            "solver.f90": write_solver("integer(c_int)"),
+            "solver.f90": write_solver("integer(kind(c_int))"),
             SOURCE.name: source,
         },
         {"smoother": MAIN},

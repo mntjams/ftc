@@ -51,7 +51,7 @@ from fparser.two import Fortran2003
 from fparser.two.utils import Base, walk
 
 from compiler.frontend.arguments import (
-    map_actual_arguments,
+    pair_arguments,
 )
 from compiler.frontend.changed_references import (
     ChangeKind,
@@ -291,9 +291,6 @@ class ReasonKind(Enum):
 
     # A change of a variable that the sources do not show.
     UNSEEN_VARIABLE = "unseen variable"
-
-    # A call whose **Actual arguments** match no **Dummy arguments**.
-    UNMATCHED_ARGUMENTS = "unmatched arguments"
 
 
 class Reason(NamedTuple):
@@ -1124,7 +1121,7 @@ def _read_routine(scopes: Scopes, routines: SourceRoutines) -> _Routine:
 
     return _Routine(
         qualified=scopes.routine.qualified,
-        changed_dummies=list_changed_dummies(names.node, names.modules),
+        changed_dummies=list_changed_dummies(names.node),
         escaping=escaping,
         outliving=frozenset(
             {
@@ -1839,9 +1836,8 @@ def _add_call(
     It runs its routines, with what their **Actual arguments** designate, or
     gives the reason why it may run another.
 
-    A routine whose **Dummy arguments** the actual arguments cannot match,
-    by their number or their keywords, is none that the call runs: a
-    generic interface may have such specific routines.
+    Where the arguments fit no routine, ``callees`` has given the call a reason
+    already.
     Where a routine of the sources takes the actual arguments by their
     types, no **Outside code** that the name may also bring runs (see
     ``callees.takes_arguments``).
@@ -1867,13 +1863,7 @@ def _add_call(
     outside = [
         (code, found)
         for code in callees.outside
-        if (
-            found := _match_actuals(
-                code.list_written_dummies(),
-                call.actuals,
-            )
-        )
-        is not None
+        if (found := _match_outside(code, call.actuals)) is not None
     ]
     if call.receiver is None and any(
         takes_arguments(callee.routine, found, at, scopes, routines)
@@ -1888,15 +1878,6 @@ def _add_call(
                 found["passed object"] = call.receiver
             elif code.passed is not None:
                 found[code.passed] = call.receiver
-    if (callees.routines or callees.outside) and not (matched or outside):
-        changes.reasons.add(
-            Reason(
-                qualified,
-                ReasonKind.UNMATCHED_ARGUMENTS,
-                "calls a routine whose dummy arguments its arguments do not"
-                " match: " + collapse_blanks(at),
-            )
-        )
 
     for callee, found in matched:
         changes.calls.append(
@@ -1912,23 +1893,24 @@ def _add_call(
         _add_outside_call(code, found, at, scopes, routines, changes)
 
 
-def _match_actuals(
-    dummies: Sequence[str] | None, actuals: Sequence[Base]
+def _match_outside(
+    code: OutsideCode, actuals: Sequence[Base]
 ) -> dict[str, Base] | None:
     """
-    Match the **Actual arguments** of a call to the **Dummy arguments**
-    ``dummies`` (see ``arguments.match_actuals_to_dummies``).
+    Match the **Actual arguments** of a call to the **Dummy arguments** of
+    **Outside code** (see ``arguments.pair_arguments``).
 
-    Without ``dummies``, each actual argument is for one of its own, by its
+    Without an interface, each actual argument is for one of its own, by its
     place.
     Returns None where they do not match.
     """
+    dummies = code.list_written_dummies()
     if dummies is None:
         return {
             str(place): get_actual_value(actual)
             for place, actual in enumerate(actuals)
         }
-    return map_actual_arguments(dummies, actuals)
+    return pair_arguments(dummies, actuals).find_matched()
 
 
 def _add_outside_call(
@@ -1959,7 +1941,7 @@ def _add_outside_call(
     )
     interface = code.interface
     if interface is not None:
-        changed = list_changed_dummies(interface, scopes.names.modules)
+        changed = list_changed_dummies(interface)
     else:
         changed = frozenset() if code.defines_operation else matched.keys()
     copied = frozenset() if interface is None else list_value_dummies(interface)

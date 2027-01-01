@@ -222,8 +222,8 @@ def test_calls_of_statements(statements, calls):
         ),
         pytest.param(
             "associate (z => a(k))\n  z = m\nend associate",
-            "a k z m",
-            "z:hand",
+            "a k m",
+            "z",
             id="associate",
         ),
         pytest.param("goto 10\n10 m = k", UNKNOWN, UNKNOWN, id="goto"),

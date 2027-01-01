@@ -13,7 +13,7 @@ from compiler.analysis.iteration_space import (
     has_initial_reads,
     make_iteration_set,
 )
-from compiler.frontend.arguments import map_actual_arguments
+from compiler.frontend.arguments import pair_arguments
 from compiler.frontend.syntax import (
     get_operator,
     get_reference_name,
@@ -23,9 +23,9 @@ from compiler.frontend.syntax import (
     unwrap_parentheses,
 )
 from compiler.source_analysis.associations import Scopes
-from compiler.source_analysis.callees import means_intrinsic
 from compiler.source_analysis.names import Unchanged, list_subscripts
 from compiler.source_analysis.routines import Loop, normalize
+from compiler.source_analysis.value_types import means_intrinsic
 
 
 def read_value(node: Base, scopes: Scopes) -> Affine:
@@ -63,7 +63,9 @@ def read_value(node: Base, scopes: Scopes) -> Affine:
         and get_reference_name(node) == "mod"
         and means_intrinsic("mod", node, scopes)
     ):
-        args = map_actual_arguments(("a", "p"), list_actual_arguments(node))
+        args = pair_arguments(
+            ("a", "p"), list_actual_arguments(node)
+        ).find_matched()
         if (
             args
             and len(args) == 2

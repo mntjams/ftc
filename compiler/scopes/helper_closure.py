@@ -19,7 +19,7 @@ from fparser.two.utils import Base, walk
 from compiler.frontend.arguments import (
     Misplaced,
     MisplacedArgument,
-    match_actuals_to_dummies,
+    pair_arguments,
 )
 from compiler.frontend.component_bindings import find_source_scope
 from compiler.frontend.control_flow import (
@@ -28,7 +28,6 @@ from compiler.frontend.control_flow import (
     read_jump_kind,
 )
 from compiler.frontend.source_effects import (
-    Binding,
     Routine,
     Scope,
     SourceEffects,
@@ -187,7 +186,7 @@ def is_pure(
     own = helper.qualified + "::"
     for name, binding in helper.scope.bindings.items():
         if name in helper.arguments:
-            if binding.intent is None and not binding.attributes & {"value"}:
+            if not binding.passing.is_stated():
                 return False
         elif binding.root.startswith(own) and binding.attributes & LASTING:
             return False
@@ -244,22 +243,13 @@ def is_pure(
             return False
         if any(
             actual is not None
-            and _changes(child.scope.bindings[dummy])
+            and child.scope.bindings[dummy].passing.may_change()
             and not _is_its_own(analysis, helper, actual)
             for dummy, actual in zip(child.arguments, actuals, strict=True)
             if kind_of(actual) in {"Name", "Part_Ref", "Data_Ref"}
         ):
             return False
     return True
-
-
-def _changes(dummy: Binding) -> bool:
-    """
-    Tell whether a routine may change what its call hands a dummy argument.
-
-    An argument passed by VALUE is the routine's own copy.
-    """
-    return dummy.intent != "in" and "value" not in dummy.attributes
 
 
 def _is_its_own(analysis: SourceEffects, helper: Routine, target: Base) -> bool:
@@ -314,9 +304,9 @@ def resolve_helper_actuals(
         return None, ()
 
     try:
-        actuals = match_actuals_to_dummies(
+        actuals = pair_arguments(
             helper.arguments, list_actual_arguments(node)
-        )
+        ).require_matched()
     except MisplacedArgument as error:
         if error.reason in {
             Misplaced.TOO_MANY,
@@ -455,13 +445,12 @@ def read_helper_lower(
         bound = helper.scope.bindings.get(name)
         if (
             bound is not None
-            and bound.intent == "in"
+            and bound.passing.is_fixed()
             and bound.rank == 0
             and bound.dtype == "integer"
             and (
                 for_index_check or (bound.dtype, bound.kind) == DEFAULT_INTEGER
             )
-            and "pointer" not in bound.attributes
         ):
             return name
 

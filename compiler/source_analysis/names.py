@@ -28,9 +28,10 @@ from functools import cached_property
 from itertools import dropwhile
 from typing import Literal, NamedTuple
 
-from fparser.two.utils import Base, walk
+from fparser.two.Fortran2003 import Expr
+from fparser.two.utils import Base, NoMatchError, walk
 
-from compiler.frontend.kinds import INTRINSIC_KINDS
+from compiler.frontend.kinds import ConstantEvaluator
 from compiler.frontend.resolver import (
     UNKNOWN,
     Declared,
@@ -71,6 +72,7 @@ from compiler.frontend.syntax import (
     list_parts,
     list_prefix_specs,
     list_procedure_statement_names,
+    parse_alone,
     read_generic_binding,
     read_specific_binding,
     require_part,
@@ -851,6 +853,9 @@ class Modules:
     def __init__(self, resolver: Resolver):
         self.resolver = resolver
 
+        # The INTEGER constants of the scopes.
+        self.constants = ConstantEvaluator(resolver)
+
         # What each scope declares and brings.
         self._scopes = NodeCache(
             lambda node: _read_scope(node, self.resolver.find_scope_names(node))
@@ -1030,6 +1035,20 @@ class Modules:
                 )
             self._redefining[key] = redefinitions
         return self._redefining[key]
+
+    def read_redefinitions_at(
+        self, routine: Routine, at: Base
+    ) -> Redefinitions:
+        """
+        Read what may call, at a node of ``routine``, a routine that no name
+        shows, also by the BLOCK constructs around the node.
+        """
+        redefinitions = self.read_redefinitions(routine)
+        for block in routine.list_blocks_at(at):
+            redefinitions = redefinitions.join(
+                self.read_redefinitions_in(block)
+            )
+        return redefinitions
 
     def read_redefinitions_in(self, block: Base) -> Redefinitions:
         """
@@ -1330,6 +1349,17 @@ class VisibleNames:
     def find_meaning(self, name: str) -> Resolution:
         """Find what this name means here."""
         return self.modules.resolver.find_meaning(self.list_scopes(), name)
+
+    def find_constant_value(self, text: str) -> int | None:
+        """
+        Find the value of an INTEGER constant expression here, None where it
+        has none or the sources do not show it.
+        """
+        try:
+            expression = parse_alone(Expr, text)
+        except NoMatchError:
+            return None
+        return self.modules.constants.find_value(expression, self.list_scopes())
 
     def find_origins(
         self, name: str, *, type_name: bool = False
@@ -1689,7 +1719,7 @@ class Names(VisibleNames):
         value.
         An enumerator or an unknown import gives no proof.
         """
-        found = self.find_kind_source(name, chain)
+        found = self.modules.constants.find_meaning(name, chain)
         if not isinstance(found, Declared):
             return found
 
@@ -1698,39 +1728,6 @@ class Names(VisibleNames):
         if declaration is None or "parameter" not in declaration.attributes:
             return None
         return Variable(self.read_scope_name(found), found.name)
-
-    def find_kind_source(
-        self, name: str, chain: Sequence[Base]
-    ) -> Declared | int | None:
-        """
-        Find the first visible declaration or intrinsic module kind value.
-
-        Follow renames and imports through other modules.
-        Return None where the origin is uncertain.
-        """
-        for node in chain:
-            found = self.resolver.find_in_scope(node, name)
-            if found is UNKNOWN:
-                break
-            if found is not None:
-                return found
-        else:
-            return None
-
-        origins = self.resolver.find_origins((node,), name)
-        if (
-            origins is None
-            or origins.declared
-            or origins.outside
-            or len(origins.intrinsic) != 1
-        ):
-            return None
-
-        (original,) = origins.intrinsic
-        for kinds in INTRINSIC_KINDS.values():
-            if original in kinds:
-                return kinds[original]
-        return None
 
     def find_module_variable(self, name: str) -> Entity | None:
         """

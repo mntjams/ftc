@@ -62,8 +62,10 @@ from typing import NamedTuple, TypedDict
 from fparser.two import Fortran2003
 from fparser.two.utils import Base, NoMatchError, walk
 
+from compiler.frontend.arguments import Actual, pair_arguments
 from compiler.frontend.changed_references import ChangeKind
 from compiler.frontend.control_flow import UnknownPart, list_jumps
+from compiler.frontend.dummies import read_passing
 from compiler.frontend.resolver import UNKNOWN, Declared, Resolver
 from compiler.frontend.syntax import (
     ASSOCIATION_HEADERS,
@@ -75,6 +77,7 @@ from compiler.frontend.syntax import (
     get_assignment_target,
     get_assignment_value,
     get_construct_name,
+    get_keyword,
     get_parent,
     get_reference_name,
     kind_of,
@@ -292,11 +295,10 @@ class _Callee:
             self.reason = "it has more than declarations and statements"
             return
 
+        passing = read_passing(node)
         for name, found in self.declared.items():
-            if name in self.dummies:
-                if found.bounds is None and "intent(in)" not in normalize(
-                    found.attributes
-                ):
+            if name in passing:
+                if found.bounds is None and not passing[name].is_fixed():
                     self.reason = (
                         f"its scalar argument {name} is not INTENT(IN)"
                     )
@@ -992,10 +994,10 @@ def _bind_arguments(
     given = _Arguments({}, {}, [])
     scalars = {
         dummy: _parenthesize_argument(collapse_blanks(actual))
-        for dummy, actual in zip(callee.dummies, arguments, strict=False)
+        for dummy, actual in zip(callee.dummies, arguments, strict=True)
         if callee.declared[dummy].bounds is None
     }
-    for dummy, actual in zip(callee.dummies, arguments, strict=False):
+    for dummy, actual in zip(callee.dummies, arguments, strict=True):
         declaration = callee.declared[dummy]
         if declaration.bounds is not None:
             _check_dummy_bounds(dummy, callee)
@@ -1144,7 +1146,7 @@ def _write_statements(
 
 def _keeps_nest_on_host(
     call: Base,
-    arguments: Sequence[Base],
+    arguments: Sequence[Actual],
     target: Routine,
     scope: Routine,
     lines: Sequence[str],
@@ -1160,7 +1162,7 @@ def _keeps_nest_on_host(
     decides and which a loop around the call makes private.
 
     ``target`` is the routine called and ``arguments`` are the actual arguments
-    of the call.
+    of the call, each with its dummy argument.
     """
     if not target.is_internal() or target.node is scope.node:
         return False
@@ -1189,9 +1191,10 @@ def _keeps_nest_on_host(
     # A bound that names nothing but constants that the caller sees is the
     # source's.
     known = constants.find_values(scope)
-    for dummy, actual in zip(
-        list_dummy_names(target.node), arguments, strict=False
-    ):
+    for actual, dummy in arguments:
+        if dummy is None:
+            continue
+
         kind = kind_of(actual)
         if (
             kind == "Part_Ref"
@@ -1541,13 +1544,10 @@ def inline_calls(
             if target is None:
                 continue
 
-            arguments = (
-                list(getattr(call.items[1], "items", ()))
-                if call.items[1] is not None
-                else []
-            )
+            arguments = list_actual_arguments(call)
+            pairing = pair_arguments(list_dummy_names(target.node), arguments)
             if target.qualified not in inlined and not _keeps_nest_on_host(
-                call, arguments, target, scope, lines, constants
+                call, pairing.actuals, target, scope, lines, constants
             ):
                 continue
 
@@ -1580,8 +1580,10 @@ def inline_calls(
                 ):
                     raise Unchanged("the call is not a statement of its own")
 
-                if len(arguments) != len(callee.dummies) or any(
-                    kind_of(item) == "Actual_Arg_Spec" for item in arguments
+                if (
+                    pairing.misplaced is not None
+                    or pairing.missing
+                    or any(get_keyword(item) is not None for item in arguments)
                 ):
                     raise Unchanged(
                         "the arguments are not all given, by position"

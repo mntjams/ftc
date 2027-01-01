@@ -50,7 +50,10 @@ Don't list jumps or call-like nodes in a pass. A pass may still list the stateme
 | Can later statements read what a reduction leaves in a scalar? | `source_analysis.later_reads.LaterReads` | One Routine's own scalars, by name. Ask `may_be_hidden` first for reads that no name shows. |
 | Can later statements read what an Entry keeps to itself? | `scopes.liveness.collect_later_reads` | One Routine's scalars and private arrays. An unknown answer counts as a read, and so does a variable that an internal Routine names, whatever calls that Routine, or that `DATA` or a statement of its `BLOCK` such as `SAVE` keeps until the next call. A CALL of a generic name reads all that it names and sets nothing. Raises for a CALL whose arguments do not fit the Routine that FTC finds: by a generic name anywhere in the Routine, by another name only where it may follow the Nests. |
 | Which names can change? | `source_analysis.associations.list_changed_names` | Names as written, each with its reference. Adds namelist `READ` objects. `describe` adds what calls may change. |
-| Through which Dummy arguments can a call change its Actual arguments? | `source_analysis.callees.list_changed_dummies` | A Routine or interface body. A Dummy argument with attributes in a separate statement counts. |
+| Through which Dummy arguments can a call change or read its Actual arguments? | `frontend.dummies.read_passing`, or `Binding.passing` for a variable of `SourceEffects` | A Routine or interface body, with attributes from any statement. See [the rule](#may-a-call-change-an-actual-argument). |
+| Which Actual argument is for which Dummy argument? | `frontend.arguments.pair_arguments`, or `source_analysis.callees.pair_call_arguments` with `PASS` and the caller's interface | One reference. The result has the pairs, the first misplaced argument with its reason, and the missing Dummy arguments. |
+| What type, kind and rank does a value have? | `source_analysis.value_types.ValueTypes` | A Routine's scopes. What the sources do not show is None. `callees.make_value_types` adds the results of source functions. |
+| What value does an INTEGER constant expression have? | `frontend.kinds.ConstantEvaluator` | Any scope of the sources. Literals, named constants, `+`, `-`, `*`, `/`, `**`, `KIND` of a literal and the `SELECTED_*_KIND` functions. Any other expression has no value. |
 
 - **Reach** — `Names.find_reach` may return `CALLS` or `ANYTHING` without following calls.
 - **Exposure and aliasing** — `find_exposure`, `read_aliasing` and `may_redefine`.
@@ -74,8 +77,8 @@ Callers choose which targets, `DO` variables and `CALL` arguments count.
 `scopes.resident_index_writes.list_indirect_writes` counts assignments to plain names
 for forwarding. A `DO` variable or an Actual argument such as `k` or `cfg%limit` can
 invalidate forwarding of `k` or `cfg`. The assignment walk exempts an Actual argument
-only when `list_changed_dummies` leaves out its Dummy argument: one with `VALUE`, or with
-`INTENT(IN)` and no `POINTER`. A separate walk follows pure Helpers to translate their
+only when [the call cannot change it](#may-a-call-change-an-actual-argument).
+A separate walk follows pure Helpers to translate their
 array reads and check for writes.
 
 ### Can a function read Lists during gathering?
@@ -94,18 +97,37 @@ and flag calls that might reach unknown code.
 | Change by | Read from |
 | --- | --- |
 | Assignment, `READ` item, status or other specifier, `ALLOCATE`, `DEALLOCATE` | `list_changed_references` |
-| Call | `list_changed_dummies` of each known target. An unknown target may change every Actual argument. |
+| Call | `Passing.may_change` for each Dummy argument of each known target. An unknown target may change every Actual argument. |
 | `READ` of a namelist group | `Names.list_namelist_variables`. `WRITE` reads the same variables. |
 
 A namelist group makes the statement `publish` where:
 
 - the sources do not show a variable of it;
-- a separate statement gives the bounds of one, such as `dimension v(10)`;
 - the Routine cannot name one that has arrays;
 - one is a pointer that may be undefined and may point at values that Entries keep,
   such as `p` where the sources have `integer, pointer :: p(:)`, without `=> null()`, and `p => a`;
 - one may hold an array that export does not list, such as `flow%u` of an allocatable `flow`,
   or `box%pts` for `type(point) :: pts(10)`.
+
+### May a call change an Actual argument?
+
+`frontend.dummies.Passing` has the one rule. An attribute counts wherever it stands, in the type
+declaration or in a statement such as `intent(in) :: x`.
+
+| Dummy argument | May change it | May use its value |
+| --- | --- | --- |
+| No `INTENT` | Yes | Yes |
+| `INTENT(IN)`, or `VALUE` | No | Yes |
+| `INTENT(IN)` with `POINTER` | Yes, its target | Yes |
+| `INTENT(OUT)` | Yes | No |
+| `INTENT(INOUT)` | Yes | Yes |
+| Not known | Yes | Yes |
+
+Two callers add a policy:
+
+- **Helpers** must state `INTENT` or `VALUE` for each Dummy argument, as a `PURE` Routine does.
+- **Direct compilation** takes an Entry's scalar without `INTENT` for `INTENT(IN)` and its array for
+  `INTENT(INOUT)`. A write to such a scalar is an error.
 
 ## Changes across Routines
 
@@ -139,6 +161,10 @@ directly while another passes a pointer to a Routine.
   `source_analysis.callees.list_calls` and `list_hidden_calls` cover generic specifics, type bindings,
   defined operations, assignments, intrinsics and Outside code. `resolve_call` joins explicit targets.
   Export keeps the passed object's Dummy argument by name.
+- **Arguments** — A call drops the targets whose Dummy arguments its arguments cannot be for, by number,
+  keyword or a missing required one. If they fit none, all targets stay and the call may run another
+  Routine, with the first mismatch as the reason. `takes_arguments` then matches types, kinds and ranks:
+  yes, no, or None where the sources do not tell.
 - **Receivers** — The declared type of a Receiver excludes bindings that a type-bound call cannot run.
   See [which bindings remain](#which-bindings-can-a-receiver-run).
 - **Forwarded Dummy arguments** — When a caller forwards a Dummy argument naming a Routine,
@@ -153,7 +179,7 @@ directly while another passes a pointer to a Routine.
 ### Which bindings can a Receiver run?
 
 `source_analysis.source_types` knows each derived type by its definition, so types renamed on `USE` and
-types of one name in two scopes stay apart. Keywords then filter the bindings that remain.
+types of one name in two scopes stay apart. The arguments then filter the bindings that remain.
 
 | Receiver | Bindings |
 | --- | --- |

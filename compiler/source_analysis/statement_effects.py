@@ -70,13 +70,11 @@ from compiler.frontend.syntax import (
 from compiler.source_analysis.associations import Change, Scopes
 from compiler.source_analysis.callees import (
     TRANSFERRING,
-    is_constructor,
     is_internal_file,
     may_finalize,
     may_run_defined_assignment,
     may_run_defined_io,
     may_run_redefined_operator,
-    means_intrinsic,
 )
 from compiler.source_analysis.names import CALL_REFERENCES, DEFINED_OPERATIONS
 from compiler.source_analysis.syntax_queries import (
@@ -84,6 +82,7 @@ from compiler.source_analysis.syntax_queries import (
     collect_allocation_shapes,
     collect_inquired_arguments,
 )
+from compiler.source_analysis.value_types import ValueTypes, means_intrinsic
 
 
 class CallKind(Enum):
@@ -236,9 +235,7 @@ def _runs_none(reference: Base, scopes: Scopes, at: Base) -> bool:
     """
     if kind_of(reference) == "Intrinsic_Function_Reference":
         return means_intrinsic(get_reference_name(reference), at, scopes)
-    return kind_of(reference) != "Data_Ref" and is_constructor(
-        reference, at, scopes
-    )
+    return ValueTypes(scopes).find_constructed_type(reference, at) is not None
 
 
 def is_explicit_call(

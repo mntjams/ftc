@@ -18,7 +18,6 @@ from typing import TYPE_CHECKING, Literal, NamedTuple, overload
 from fparser.two import Fortran2003
 from fparser.two.utils import Base
 
-from compiler.frontend.kind_imports import KindImports
 from compiler.frontend.kinds import NUMERIC_TYPES, PLAIN_TYPES
 from compiler.frontend.source_scopes import (
     Binding,
@@ -26,7 +25,6 @@ from compiler.frontend.source_scopes import (
     ComponentSchema,
     Routine,
     Scope,
-    evaluate_kinds,
 )
 from compiler.frontend.syntax import (
     KEYWORD_ARGUMENTS,
@@ -64,7 +62,6 @@ __all__ = [
     "holds_unlisted_array",
     "list_array_components",
     "list_type_hierarchy",
-    "may_call_component_assignment",
     "register_associates",
     "register_types",
     "resolve_binding",
@@ -292,43 +289,6 @@ def _read_typename(dtype: Base | str) -> str | None:
 
 def _read_classname(dtype: Base | str) -> str | None:
     return _read_derived_name("class", dtype)
-
-
-def may_call_component_assignment(
-    analysis: SourceEffects, schema: ComponentSchema
-) -> bool:
-    """Check for assignment bindings of components within a whole object."""
-    owners = analysis.assignment_owners
-    if not owners:
-        return False
-
-    resolve = analysis.derived_types.resolve
-    pending = list(list_type_hierarchy(schema, resolve))
-
-    # Intrinsic assignment also assigns the implicit parent component.
-    if any(
-        parent is not schema and id(parent.node) in owners for parent in pending
-    ):
-        return True
-
-    seen: set[int] = set()
-    while pending:
-        current = pending.pop()
-        if id(current.node) in seen:
-            continue
-        seen.add(id(current.node))
-        for component in current.members.values():
-            name = _read_typename(component.dtype)
-            if name is None or "pointer" in component.flags:
-                continue
-            nested = resolve(current.scope, name)
-            if nested is None:
-                return True
-            for ancestor in list_type_hierarchy(nested, resolve):
-                if id(ancestor.node) in owners:
-                    return True
-                pending.append(ancestor)
-    return False
 
 
 def list_array_components(
@@ -1274,12 +1234,9 @@ class _ConstructScopes:
         child.qualified = (
             self.routine.qualified + "$block:" + ".".join(map(str, path))
         )
-        start = len(self.analysis.kind_expressions)
         child.issues = self.analysis._read_specification(
             child, qualified=child.qualified
         )
-        KindImports(self.analysis).import_into(child)
-        evaluate_kinds(self.analysis.kind_expressions[start:])
         return child
 
     def build_association_scope(

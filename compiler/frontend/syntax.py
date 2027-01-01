@@ -1336,11 +1336,10 @@ def list_access_names(statement: Base) -> list[str] | None:
     ]
 
 
-def list_attributes(statement: Base) -> list[str]:
+def list_attribute_specs(statement: Base) -> list[Base]:
     """
-    List the attributes that a declaration gives, as written.
+    List the attributes that a declaration gives.
 
-    ``["PRIVATE", "POINTER"]`` for ``procedure(shape), private, pointer :: p``.
     Reads a type declaration, a PROCEDURE declaration or a derived type's
     TYPE statement.
     """
@@ -1349,7 +1348,17 @@ def list_attributes(statement: Base) -> list[str]:
         if kind_of(statement) == "Derived_Type_Stmt"
         else statement.items[1]
     )
-    return [str(item) for item in list_children(attributes)]
+    return list(list_children(attributes))
+
+
+def list_attributes(statement: Base) -> list[str]:
+    """
+    List the attributes that a declaration gives, as written.
+
+    ``["PRIVATE", "POINTER"]`` for ``procedure(shape), private, pointer :: p``
+    (see ``list_attribute_specs``).
+    """
+    return [str(item) for item in list_attribute_specs(statement)]
 
 
 def declares_routine_pointers(statement: Base) -> bool:
@@ -1870,6 +1879,15 @@ class AttributeStatements:
         return self.names_by_kind.get("Contiguous_Stmt", set())
 
 
+def read_intent(node: Base) -> str:
+    """
+    Read what an INTENT attribute or statement gives: ``in``, ``out`` or
+    ``inout``, also for ``INTENT(IN OUT)``.
+    """
+    given = node.items[1 if kind_of(node) == "Intent_Attr_Spec" else 0]
+    return str(given).lower().replace(" ", "")
+
+
 def read_attribute_entities(statement: Base) -> dict[str, Base | None]:
     """Read each listed name in order and any shape its statement gives."""
     kind = kind_of(statement)
@@ -1891,9 +1909,8 @@ def read_attribute_statements(
         if specs:
             attributes.names_by_kind.setdefault(kind, set()).update(specs)
             if kind == "Intent_Stmt":
-                intent, _ = statement.items
                 attributes.intents.update(
-                    dict.fromkeys(specs, str(intent).lower())
+                    dict.fromkeys(specs, read_intent(statement))
                 )
             for name, shape in specs.items():
                 if shape is not None and kind_of(shape) != "Assumed_Rank_Spec":

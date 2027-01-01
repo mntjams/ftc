@@ -67,7 +67,7 @@ from typing import NamedTuple, NotRequired, TypedDict
 from fparser.two import Fortran2003
 from fparser.two.utils import Base, walk
 
-from compiler.frontend.arguments import map_actual_arguments
+from compiler.frontend.arguments import pair_arguments
 from compiler.frontend.control_flow import (
     JumpKind,
     UnknownPart,
@@ -95,7 +95,6 @@ from compiler.frontend.syntax import (
     walk_parent_pairs,
 )
 from compiler.source_analysis.associations import Scopes
-from compiler.source_analysis.callees import means_intrinsic
 from compiler.source_analysis.editing import (
     Edit,
     read_comment,
@@ -133,6 +132,7 @@ from compiler.source_analysis.syntax_queries import (
     collect_assigned_names,
     find_target_base,
 )
+from compiler.source_analysis.value_types import means_intrinsic
 
 from .forms import (
     Form,
@@ -1088,9 +1088,9 @@ def _join_parity_start(
     ):
         raise Unchanged("the offset must be intrinsic MOD")
 
-    arguments = map_actual_arguments(
+    arguments = pair_arguments(
         ("a", "p"), list_actual_arguments(reference)
-    )
+    ).find_matched()
     if not arguments or len(arguments) != 2:
         raise Unchanged("MOD requires a dividend and divisor")
 

@@ -276,7 +276,7 @@ def write_unresolved_call_solver(type_spec: str) -> str:
         interface
           subroutine unknown(a) bind(c, name="increment")
             import c_int
-            integer(c_int) :: a(6)
+            integer(kind(c_int)) :: a(6)
           end subroutine
         end interface
         """)
@@ -302,15 +302,18 @@ CALLBACK_SOLVERS = {
 
 WRITING_SOLVERS = {
     "default": Solver(write_solver("integer"), 1),
-    "c_int": Solver(write_solver("integer(c_int)"), 0),
+    "c_int": Solver(write_solver("integer(c_int)"), 1),
     "c_int32_t": Solver(
-        write_solver("integer(c_int32_t)", "integer(c_int)"), 0
+        write_solver("integer(c_int32_t)", "integer(c_int)"), 1
     ),
-    "kind": Solver(write_solver("integer(kind(c_int))", "integer(c_int)"), 0),
+    "max": Solver(
+        write_solver("integer(max(4, c_int))", "integer(kind(c_int))"), 0
+    ),
+    "kind": Solver(write_solver("integer(kind(c_int))"), 0),
     "enter-default": Solver(write_reentering_solver("integer"), 1),
-    "enter": Solver(write_reentering_solver("integer(c_int)"), 0),
+    "enter": Solver(write_reentering_solver("integer(kind(c_int))"), 0),
     "enter-indirect": Solver(
-        write_reentering_solver("integer(c_int)", indirect=True), 0
+        write_reentering_solver("integer(kind(c_int))", indirect=True), 0
     ),
     "if-default": Solver(
         write_activating_solver(
@@ -320,13 +323,13 @@ WRITING_SOLVERS = {
     ),
     "if": Solver(
         write_activating_solver(
-            "integer(c_int)", "if (activate()) call write_values(d%bcs)"
+            "integer(kind(c_int))", "if (activate()) call write_values(d%bcs)"
         ),
         0,
     ),
     "subscript": Solver(
         write_activating_solver(
-            "integer(c_int)",
+            "integer(kind(c_int))",
             "call write_values(d%bcs(merge(1,2,activate()):))",
         ),
         0,
@@ -345,7 +348,7 @@ WRITING_SOLVERS = {
         write_shaped_solver("dimension a(6)", "integer"), 1
     ),
     "pointer-default": Solver(write_indirect_solver("integer"), 1),
-    "pointer": Solver(write_indirect_solver("integer(c_int)"), 0),
+    "pointer": Solver(write_indirect_solver("integer(kind(c_int))"), 0),
     "function": Solver(write_indirect_function_solver(), 0),
     "separate": Solver(write_separate_pointer_solver(block=True), 0),
     "member": Solver(write_component_function_solver(), 0),
@@ -354,7 +357,7 @@ WRITING_SOLVERS = {
         write_host_callback_solver("update", "v = q(d%bcs)"), 0
     ),
     "pure-reader": Solver(write_pure_reader_solver(), 0),
-    "pointed": Solver(write_pointed_solver("integer(c_int)"), 0),
+    "pointed": Solver(write_pointed_solver("integer(kind(c_int))"), 0),
     "pointed-default": Solver(write_pointed_solver("integer"), 1),
     "binding": Solver(write_bound_function_solver(), 0),
     "parent": Solver(write_parent_solver(), 0),
@@ -381,7 +384,7 @@ UNRESOLVED_CALL_SOLVERS = {
         routines=("*",),
         others=(RESIDENT / "components/increment.f90",),
     )
-    for type_spec, launches in (("integer", 2), ("integer(c_int)", 0))
+    for type_spec, launches in (("integer", 2), ("integer(kind(c_int))", 0))
 }
 
 READING_SOLVERS = {
@@ -395,7 +398,7 @@ READING_SOLVERS = {
         "argument": "t = consume((d%bcs))",
         "selector": READ_ASSOCIATED_COMPONENT,
     }.items()
-    for type_spec in ("integer", "integer(c_int)")
+    for type_spec in ("integer", "integer(kind(c_int))")
 }
 
 SOLVERS = {

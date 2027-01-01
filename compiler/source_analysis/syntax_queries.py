@@ -21,7 +21,7 @@ from fparser.two.Fortran2003 import (
 )
 from fparser.two.utils import Base, walk
 
-from compiler.frontend.arguments import find_sole_actual, pair_actuals
+from compiler.frontend.arguments import find_sole_actual, pair_arguments
 from compiler.frontend.source_effects import Binding, Routine, SourceEffects
 from compiler.frontend.syntax import (
     NodeOrSequence,
@@ -519,9 +519,9 @@ def collect_inquired_arguments(
         if find_binding is None
         or (binding := find_binding(get_designator(reference))) is None
         or not binding.rank
-        for value, dummy in pair_actuals(
+        for value, dummy in pair_arguments(
             (_INQUIRY_ARGUMENT[name],), list_actual_arguments(reference)
-        )
+        ).actuals
         if dummy is not None
     }
 

@@ -35,10 +35,8 @@ from compiler.frontend.syntax import (
     Association,
     find_parent_of_kind,
     find_part,
-    get_actual_value,
     get_association_header,
     get_counted_variable,
-    get_keyword_argument,
     get_namelist_group,
     get_reference_name,
     kind_of,
@@ -47,17 +45,13 @@ from compiler.frontend.syntax import (
     list_children,
     list_reference_parts,
     read_base_name,
-    read_index_scope,
     require_part,
     unwrap_parentheses,
     unwrap_substring,
     walk_ancestors,
-    walk_parent_pairs,
 )
 from compiler.source_analysis.names import (
     CALL_REFERENCES,
-    ELEMENTAL,
-    ELEMENTWISE_OPERATIONS,
     Named,
     Names,
     Reach,
@@ -70,36 +64,13 @@ from compiler.source_analysis.names import (
 from compiler.source_analysis.routines import (
     Declaration,
     Routine,
+    list_names_in,
     normalize,
 )
-
-# The elemental intrinsic functions, which give a scalar where each argument
-# is one: ``max(i, 1)``.
-ELEMENTAL_INTRINSICS = ELEMENTAL | {
-    "len_trim",
-    "ichar",
-    "iachar",
-    "index",
-    "scan",
-    "verify",
-}
-
-# The intrinsic functions that give a scalar whatever their arguments are:
-# ``size(a)``, ``len(text)`` and ``dot_product(u, v)``.
-_INQUIRIES = frozenset(
-    {"size", "len", "kind", "huge", "digits", "bit_size", "dot_product"}
+from compiler.source_analysis.value_types import (
+    REDUCTIONS,
+    ValueTypes,
 )
-
-# Reductions eligible for writing out an ASSOCIATE selector when their
-# only argument is the array.
-SELECTOR_REDUCTIONS = frozenset(
-    {"sum", "product", "minval", "maxval", "count", "any", "all"}
-)
-
-# The intrinsic functions that give the scalar bound of one dimension where
-# they are given it: ``lbound(a, 1)`` and ``lbound(a, dim=1)``, but not
-# ``lbound(a)``.
-BOUND_INTRINSICS = frozenset({"lbound", "ubound"})
 
 
 def list_construct_associations(construct: Base) -> list[Association]:
@@ -155,20 +126,6 @@ def _list_indices(node: Base) -> set[str]:
     }
 
 
-def is_implied_do_index(reference: Base) -> bool:
-    """An implied DO gives its index to the values inside its loop."""
-    name = str(reference).lower()
-    for child, parent in walk_parent_pairs(reference):
-        kind = kind_of(parent)
-        if kind.endswith("_Stmt"):
-            break
-        if kind == "Ac_Implied_Do":
-            scope = read_index_scope(parent)
-            if child is scope.body[0] and name == str(scope.indices[0]).lower():
-                return True
-    return False
-
-
 def _read_counted_name(control: Base) -> str:
     """
     Read the lower-case name that an index or an implied DO counts with.
@@ -179,18 +136,19 @@ def _read_counted_name(control: Base) -> str:
     return str(get_counted_variable(control)).lower()
 
 
-def find_dim_argument(
-    arguments: Sequence[Base], position: int = 1
-) -> Base | None:
-    """Find DIM by keyword or position, where a MASK may also fit."""
-    for place, argument in enumerate(arguments):
-        keyword = get_keyword_argument(argument)
-        if keyword is not None:
-            if keyword.name == "dim":
-                return argument
-        elif place == position:
-            return argument
-    return None
+def _reduces_with_options(expression: Base) -> bool:
+    """
+    Tell whether an expression reduces an array with a DIM or a MASK.
+
+    Writing out a selector repeats its evaluation. Only a reduction whose one
+    argument is the array is repeated.
+    """
+    return any(
+        kind_of(node) == "Intrinsic_Function_Reference"
+        and get_reference_name(node) in REDUCTIONS
+        and len(list_actual_arguments(node)) > 1
+        for node in walk(expression)
+    )
 
 
 @dataclass(frozen=True)
@@ -250,6 +208,28 @@ class Scopes:
             )
         return False
 
+    def find_constant_value(self, expression: Base, at: Base) -> int | None:
+        """
+        Find the value of an INTEGER constant expression at ``at``, None where
+        it has none or the sources do not show it.
+
+        An associate name stands for a whole constant: ``k`` after
+        ``associate(k => n)`` has the value of ``n``.
+        """
+        expression = unwrap_parentheses(expression)
+        while kind_of(expression) == "Name" and (
+            found := self.find_associate_name(str(expression).lower(), at)
+        ):
+            expression, at = unwrap_parentheses(found.selector), found.construct
+        if any(
+            self.is_associate_name(name, at)
+            for name in list_names_in(expression)
+        ):
+            return None
+        return self.names.modules.constants.find_value(
+            expression, self.routine.list_scopes_at(at)
+        )
+
     def is_array(self, path: Sequence[str], at: Base) -> bool:
         """
         Tell whether what a path of names selects at ``at`` is an array.
@@ -261,7 +241,7 @@ class Scopes:
         An associate name is no function: with subscripts it is an element.
         """
         selected = self._find_selected(path, at)
-        return isinstance(selected, _Associated) or (
+        return isinstance(selected, AssociateName) or (
             selected is not None and selected.is_array
         )
 
@@ -271,10 +251,10 @@ class Scopes:
         subscripts are scalars.
 
         It is a name, an element, or a path of components through elements:
-        each part but the last selects a scalar (see ``selects_scalar``). So
-        ``a``, ``points(j)`` and ``points(j)%x(2)`` are variables, and
-        ``a(1:n)``, ``a(idx)`` for an **Index array** ``idx``, the **Element
-        field** ``points%x``, and ``a + 1`` are none.
+        each part but the last selects a scalar. So ``a``, ``points(j)`` and
+        ``points(j)%x(2)`` are variables, and ``a(1:n)``, ``a(idx)`` for an
+        **Index array** ``idx``, the **Element field** ``points%x``, and
+        ``a + 1`` are none.
         """
         kind = kind_of(selector)
         if kind == "Name":
@@ -284,121 +264,39 @@ class Scopes:
         if kind not in {"Part_Ref", "Data_Ref"} or path is None:
             return False
 
+        values = ValueTypes(self)
         parts = list_path_parts(selector)
-        last = parts[-1]
-        return self.selects_scalar(selector, construct, len(parts) - 1) and (
-            kind_of(last) != "Part_Ref"
-            or self.is_element(path, list_subscripts(last), construct)
-        )
-
-    def is_element(
-        self, path: Sequence[str], subscripts: Sequence[Base], at: Base
-    ) -> bool:
-        """
-        Tell whether what a path of names at ``at`` selects, with
-        ``subscripts``, is an element: an array at scalar subscripts.
-
-        The path is that of ``is_array``.
-        """
-        return self.is_array(path, at) and all(
-            self.is_scalar(subscript, at) for subscript in subscripts
-        )
-
-    def is_scalar(self, expression: Base, at: Base) -> bool:
-        """
-        Tell whether an expression is a scalar, its names looked up from the
-        scopes around ``at``.
-
-        It is a literal constant, a name or a path that selects a scalar (see
-        ``selects_scalar``), or an operation or an intrinsic function of
-        scalars (see ``_is_scalar_intrinsic``). For an array ``idx``,
-        ``idx(1) + 1`` and ``max(j, 1)`` are scalars, and ``idx``, ``idx + 1``
-        and ``idx(1:2)`` are none.
-        """
-        kind = kind_of(expression)
-        if kind.endswith("Literal_Constant"):
-            return True
-        if kind in {"Name", "Part_Ref", "Data_Ref"}:
-            return self.selects_scalar(expression, at)
-        if kind == "Intrinsic_Function_Reference":
-            return self._is_scalar_intrinsic(expression, at)
-        if kind in ELEMENTWISE_OPERATIONS:
-            return all(
-                self.is_scalar(item, at)
-                for item in expression.items
-                if isinstance(item, Base)
-            )
-        return False
-
-    def _is_scalar_intrinsic(self, reference: Base, at: Base) -> bool:
-        """
-        Tell whether a reference that the parser takes for one to an intrinsic
-        function at ``at`` is a scalar.
-
-        A scope that names the function makes it an array, whose element at
-        scalar subscripts is a scalar, or a routine, which
-        ``may_name_function`` tells.
-        Inquiries, single-argument reductions, bounds with DIM and
-        elemental functions of scalars can give scalar subscripts.
-        """
-        name = get_reference_name(reference)
-        arguments = list_actual_arguments(reference)
-        if self.find(name, at) is not None:
-            return self.is_element([name], arguments, at)
-
-        if name in _INQUIRIES:
-            return True
-        if name in SELECTOR_REDUCTIONS:
-            # Writing out a selector repeats its evaluation.
-            # Keep reductions with additional arguments in the construct,
-            # even if assignment analysis can determine their rank.
-            return len(arguments) == 1
-        if name in BOUND_INTRINSICS:
-            return find_dim_argument(arguments) is not None
-        return name in ELEMENTAL_INTRINSICS and all(
-            self.is_scalar(get_actual_value(argument), at)
-            for argument in arguments
-        )
-
-    def selects_scalar(
-        self, reference: Base, at: Base, leading: int | None = None
-    ) -> bool:
-        """
-        Tell whether a name, an element or a path of components at ``at``
-        selects a scalar.
-
-        Given ``leading``, only so many parts from the start count:
-        ``points(j)`` of ``points(j)%x`` for 1.
-
-        Each part with subscripts is an element of an array at scalar
-        subscripts, and each other part is no array:
-        ``j``, ``idx(1)`` and ``points(j)%i`` select scalars where ``j`` and
-        the component ``i`` are scalars, and the **Element field**
-        ``points%i`` selects none.
-        A name whose type the sources do not show selects none, and an
-        associate name selects a scalar where its selector is one.
-        """
-        path = read_path(reference)
-        if path is None:
-            return False
-
-        for place, part in enumerate(list_path_parts(reference)[:leading]):
-            selected = self._find_selected(path[: place + 1], at)
+        for end, part in enumerate(parts, start=1):
             if kind_of(part) == "Part_Ref":
-                if not self.is_element(
-                    path[: place + 1], list_subscripts(part), at
+                if not self.is_array(path[:end], construct) or not all(
+                    values.infer_rank(item, construct).is_scalar()
+                    and not _reduces_with_options(item)
+                    for item in list_subscripts(part)
                 ):
                     return False
-            elif isinstance(selected, _Associated):
-                if not self.is_scalar(selected.selector, selected.construct):
-                    return False
-            elif (
-                selected is None
-                or selected.is_array
-                or selected.type_spec is None
+            elif end < len(parts) and not self._selects_scalar(
+                path[:end], construct, values
             ):
                 return False
         return True
+
+    def _selects_scalar(
+        self, path: Sequence[str], at: Base, values: ValueTypes
+    ) -> bool:
+        """
+        Tell whether a path of names without subscripts surely selects a
+        scalar.
+        """
+        selected = self._find_selected(path, at)
+        if isinstance(selected, AssociateName):
+            return values.infer_rank(
+                selected.selector, selected.construct
+            ).is_scalar()
+        return (
+            selected is not None
+            and not selected.is_array
+            and selected.type_spec is not None
+        )
 
     def find_selected_declaration(
         self, path: Sequence[str], at: Base
@@ -428,7 +326,7 @@ class Scopes:
 
     def _find_selected(
         self, path: Sequence[str], at: Base
-    ) -> _Associated | Named | None:
+    ) -> AssociateName | Named | None:
         """
         Find what a path of names at ``at`` selects: an associate name alone,
         or what the scopes and the types make the last part (see
@@ -438,7 +336,7 @@ class Scopes:
         Returns None where the sources do not show it.
         """
         found = self.find(path[0], at)
-        if isinstance(found, _Associated) and len(path) == 1:
+        if isinstance(found, AssociateName) and len(path) == 1:
             return found
 
         start = self._follow(path, at)
@@ -620,7 +518,7 @@ class Scopes:
     ) -> TypedPath | ReceiverExpression | None:
         """Find the type of the receiver where its name gets its meaning."""
         name, *components = path
-        while isinstance(found := self.find(name, at), _Associated):
+        while isinstance(found := self.find(name, at), AssociateName):
             guard = found.find_guard_type(at)
             if guard is not None:
                 return TypedPath(
@@ -677,7 +575,7 @@ class Scopes:
             name, *selected = path
             components = selected + components
             found = self.find(name, at)
-            if not isinstance(found, _Associated):
+            if not isinstance(found, AssociateName):
                 break
 
             guard = found.find_exact_guard_type(at)
@@ -745,7 +643,7 @@ class Scopes:
         Returns None where a selector on the way is no path of names (see
         ``read_path``).
         """
-        while isinstance(found := self.find(path[0], at), _Associated):
+        while isinstance(found := self.find(path[0], at), AssociateName):
             selected = self._follow_selector(
                 found.selector, found.construct, path[1:]
             )
@@ -756,11 +654,16 @@ class Scopes:
             at = found.construct
         return _Start(path[0], at, found, path[1:])
 
+    def find_associate_name(self, name: str, at: Base) -> AssociateName | None:
+        """Find the construct that makes ``name`` an associate name here."""
+        found = self._find_construct_naming(name, at)
+        return found if isinstance(found, AssociateName) else None
+
     def is_associate_name(self, name: str, at: Base) -> bool:
         """Does an enclosing construct give ``name`` its meaning here?"""
-        return isinstance(self._find_construct_naming(name, at), _Associated)
+        return self.find_associate_name(name, at) is not None
 
-    def find(self, name: str, at: Base) -> _Associated | Named | None:
+    def find(self, name: str, at: Base) -> AssociateName | Named | None:
         """
         Find what the innermost scope around ``at`` that names ``name`` makes
         it.
@@ -782,7 +685,7 @@ class Scopes:
         With ``within``, stop at names given outside that construct.
         """
         while isinstance(
-            found := self._find_construct_naming(name, at), _Associated
+            found := self._find_construct_naming(name, at), AssociateName
         ):
             if within is not None and not _stands_in(found.construct, within):
                 break
@@ -806,7 +709,7 @@ class Scopes:
         Never fall through to a hidden declaration in those cases.
         """
         while isinstance(
-            found := self._find_construct_naming(name, at), _Associated
+            found := self._find_construct_naming(name, at), AssociateName
         ):
             if (
                 kind_of(found.construct) != "Associate_Construct"
@@ -902,7 +805,7 @@ class Scopes:
         what its objects are.
         """
         around = self._find_construct_naming(group, at)
-        if isinstance(around, _Associated):
+        if isinstance(around, AssociateName):
             return frozenset()
         return self.names.list_namelist_objects(group, around)
 
@@ -915,11 +818,11 @@ class Scopes:
         the group (see ``Names.list_namelist_variables``).
         """
         around = self._find_construct_naming(group, at)
-        if isinstance(around, _Associated):
+        if isinstance(around, AssociateName):
             return frozenset()
         return self.names.list_namelist_variables(group, around)
 
-    def _find_around(self, name: str, at: Base) -> _Associated | Named | None:
+    def _find_around(self, name: str, at: Base) -> AssociateName | Named | None:
         """
         Find the meaning of the name in the innermost enclosing construct
         that gives it a meaning.
@@ -927,7 +830,7 @@ class Scopes:
         Returns None where none of them names the name.
         """
         found = self._find_construct_naming(name, at)
-        if found is None or isinstance(found, _Associated):
+        if found is None or isinstance(found, AssociateName):
             return found
 
         # The types of what a BLOCK construct declares are not looked up.
@@ -936,7 +839,7 @@ class Scopes:
 
     def _find_construct_naming(
         self, name: str, at: Base
-    ) -> _Associated | Base | None:
+    ) -> AssociateName | Base | None:
         """
         Find the innermost construct around ``at`` that names ``name``.
         Return the associate name it gives or the BLOCK construct.
@@ -961,7 +864,7 @@ class Scopes:
                     )
                 }
                 if name in selectors:
-                    return _Associated(outer, selectors[name])
+                    return AssociateName(outer, selectors[name])
             elif kind == "Block_Construct" and self.gives_anew(outer, name):
                 return outer
             below = outer
@@ -976,11 +879,16 @@ class Scopes:
         return self.names.find_named_in(block, name) is not None
 
 
-class _Associated(NamedTuple):
+class AssociateName(NamedTuple):
     """An associate name: the construct that gives it, and its selector."""
 
     construct: Base
     selector: Base
+
+    @property
+    def is_guarded(self) -> bool:
+        """Whether a type guard may give the name another type."""
+        return kind_of(self.construct) != "Associate_Construct"
 
     def find_guard_type(self, at: Base) -> str | None:
         """Find the type given to this associate name by SELECT TYPE."""

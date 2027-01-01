@@ -74,10 +74,7 @@ def collect_ending_arrays(facts: ExportFacts) -> dict[int, list[Binding]]:
             continue
 
         # Each call of the routine deallocates these on its own.
-        freed = {
-            item["resource"]
-            for item in _list_temporaries(facts.analysis, routine)
-        }
+        freed = {item["resource"] for item in _list_temporaries(facts, routine)}
         for scope, exits in _list_scopes(facts, routine):
             arrays = [
                 binding
