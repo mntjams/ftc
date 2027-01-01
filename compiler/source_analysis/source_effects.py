@@ -21,7 +21,7 @@ from functools import cached_property
 from importlib.resources import files
 from itertools import takewhile
 from pathlib import Path
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 from fparser.two.utils import Base, walk
 
@@ -349,6 +349,10 @@ class SourceEffects:
         # The resident resolver must read the same trees as the export.
         self.texts = tuple(inputs.texts.values())
         self.trees: list[Base] = []
+
+        # What the parts of each routine do, by its qualified name (see
+        # ``scopes.liveness.PartEffects``).
+        self.part_effects: dict[str, Any] = {}
 
         # The modules of the runtime that the sources use without holding them.
         self._runtime_modules: dict[str, Base] = {}

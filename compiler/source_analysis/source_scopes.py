@@ -232,6 +232,10 @@ class Routine:
     issues: list[str]
     source_kind: str = "module"
 
+    # Whether its statements or names are changed for a while, as the export
+    # does (see ``resident_tree_edits.TreeEdits``).
+    edited: bool = False
+
 
 @dataclass(frozen=True)
 class Component:

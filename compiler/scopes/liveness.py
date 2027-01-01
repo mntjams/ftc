@@ -14,6 +14,8 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
+from operator import is_not
+from typing import NamedTuple
 
 from fparser.two import Fortran2003 as F
 from fparser.two.utils import Base, walk
@@ -392,6 +394,50 @@ def _collect_kept(analysis: SourceEffects, routine: Routine) -> set[str]:
     return kept
 
 
+class DescribedPart(NamedTuple):
+    """A part of a statement, and what it does."""
+
+    part: Base
+    effects: Effects
+
+
+class PartEffects(NamedTuple):
+    """
+    What the parts of a routine's statements do, kept from one nest to the
+    next: each asks about all statements that may follow it.
+    """
+
+    # The variables of the routine's scope when the parts were described.
+    # The export gives some of them other attributes for a while.
+    variables: tuple[Binding, ...]
+
+    # By the identity of the part, which lives as long as it stands here.
+    described: dict[int, DescribedPart]
+
+
+def _get_part_effects(
+    analysis: SourceEffects, routine: Routine
+) -> dict[int, DescribedPart]:
+    """
+    Get what is known of a routine's parts.
+
+    Nothing is kept while the export has changed its statements.
+    """
+    if routine.edited:
+        return {}
+
+    variables = tuple(routine.scope.bindings.values())
+    kept: PartEffects | None = analysis.part_effects.get(routine.qualified)
+    if (
+        kept is None
+        or len(kept.variables) != len(variables)
+        or any(map(is_not, kept.variables, variables))
+    ):
+        kept = PartEffects(variables, {})
+        analysis.part_effects[routine.qualified] = kept
+    return kept.described
+
+
 def collect_later_reads(
     analysis: SourceEffects,
     routine: Routine,
@@ -440,8 +486,15 @@ def collect_later_reads(
         # establish a subsequent definition.
         return Effects(_collect_reads(analysis, routine, part, scopes))
 
+    known = _get_part_effects(analysis, routine)
+
+    def describe_once(part: Base) -> Effects:
+        if id(part) not in known:
+            known[id(part)] = DescribedPart(part, describe_part(part))
+        return known[id(part)].effects
+
     flow = ControlFlow(list_children(routine.execution))
-    later = flow.find_later_reads(nests, roots - always, describe_part)
+    later = flow.find_later_reads(nests, roots - always, describe_once)
     return later.possible | roots & always
 
 
