@@ -1,4 +1,4 @@
-! Conditions and elements that an entry may not take ahead of its nest.
+! Conditions, elements and bounds that may not be read ahead of their nest.
 module work
   implicit none
 contains
@@ -55,6 +55,24 @@ contains
       if (n > 9) flush (6)
       if (n > 8) flush (7)
       x(i) = x(i) + 1
+    end do
+  end subroutine
+
+  ! `line` cannot be allocated for both loops, since `k` may be zero with `m`.
+  subroutine mirror(u, n, m, k)
+    integer, intent(in) :: n, m, k
+    integer, intent(inout) :: u(n, n, m)
+    integer :: line(n), i, j, l
+    !$omp parallel do private(i, j, line)
+    do l = 1, m
+      do j = 1, n / k
+        do i = 1, n
+          line(i) = u(i, j, l)
+        end do
+        do i = 1, n
+          u(i, j, l) = line(n + 1 - i)
+        end do
+      end do
     end do
   end subroutine
 

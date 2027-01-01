@@ -858,6 +858,18 @@ def assert_refused(source, reason):
 CHANGING = "the bounds of a loop around it change while the loops run"
 
 
+def test_inner_bound_must_work_where_outer_loop_does_not_run():
+    # The array is allocated before both loops, where ``k`` may still be zero.
+    source = write_counted_loop("n / k", "", more="integer :: k\n")
+    assert_refused(
+        source, "a bound of a loop around it may divide by zero: n / k"
+    )
+    _, records = expand_private_arrays(
+        source.replace("n / k", "n / 2"), ["lines::smooth"]
+    )
+    assert records[0].get("expanded")
+
+
 @pytest.mark.parametrize("internal", [False, True])
 @pytest.mark.parametrize("changes_bound", [False, True])
 def test_loop_call_may_change_module_or_host_bound(internal, changes_bound):

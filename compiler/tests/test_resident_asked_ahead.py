@@ -13,16 +13,23 @@ from compiler.tests.resident_application_support import (
 from compiler.tests.source_paths import RESIDENT
 
 SOURCE = RESIDENT / "asked_ahead"
-ROUTINES = ("work::guard", "work::choose", "work::keep", "work::flushing")
+ROUTINES = tuple(
+    f"work::{name}"
+    for name in ("guard", "choose", "keep", "flushing", "mirror")
+)
 
 
-def test_host_asks_no_condition_that_may_fail(tmp_path):
+def test_host_asks_nothing_that_may_fail(tmp_path):
     prepared, texts = prepare_sources(
         tmp_path, (SOURCE / "work.f90", SOURCE / "main.f90"), ROUTINES
     )
     assert prepared["selection"]["entries"] == 4
     asked = re.findall(r"= \.not\. \((.*)\)\n", texts["work.f90"])
     assert asked == ["m > 0", "n > 9", "n > 9", "n > 8"]
+    (array,) = prepared["private_arrays"]
+    assert array.get("reason") == (
+        "a bound of a loop around it may divide by zero: n / k"
+    )
 
 
 @pytest.mark.cuda
