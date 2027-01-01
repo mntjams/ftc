@@ -25,14 +25,13 @@ from compiler.frontend.syntax import (
     find_parent_begun_by,
     get_assignment_target,
     get_designator,
-    get_reference_name,
-    is_declared_pure,
     kind_of,
     list_parts,
     parse_fortran_once,
     walk_ancestors,
 )
 from compiler.source_analysis.associations import Change, Scopes
+from compiler.source_analysis.callees import find_pure_routine
 from compiler.source_analysis.evaluations import Between
 from compiler.source_analysis.names import (
     Names,
@@ -46,7 +45,6 @@ from compiler.source_analysis.routines import (
     collapse_blanks,
     collect_escaping_names,
     list_names_in,
-    list_written_in,
     read_declarations,
     read_routine_name,
 )
@@ -57,7 +55,6 @@ from compiler.source_analysis.statement_effects import (
     is_explicit_call,
     may_call,
     read_call_kind,
-    read_called_name,
 )
 from compiler.source_analysis.syntax_queries import (
     collect_inquired_arguments,
@@ -125,7 +122,7 @@ def check_repeated_reads(
     (assignment,) = walk(body, Fortran2003.Assignment_Stmt)
     assigned = _read_reference(get_assignment_target(assignment), names)
 
-    between = Between(statement, scopes, pure=True)
+    between = Between(statement, scopes)
 
     # An inquiry such as ``size(k, 1)`` reads no element of ``k``.
     inquired = collect_inquired_arguments(body)
@@ -255,25 +252,10 @@ def _is_repeatable(call: Base, assigned: _Read, at: Base, names: Names) -> bool:
     routine can name that, or the function reads nothing but its arguments.
     The arguments are looked at with the other names of the loops.
     """
-    if read_called_name(call) is None:
-        return False
-
-    found = names.resolver.find_visible_declaration(
-        names.scope.list_scopes_at(at), get_reference_name(call)
-    )
-    if found is None:
-        return False
-
-    return any(
-        read_routine_name(function) == found.name
-        and is_declared_pure(function)
-        and (
-            names.find_reach(assigned.path[0]) is Reach.NOTHING
-            or _reads_only_arguments(function, names)
-        )
-        for function in list_written_in(
-            names.resolver.find_declaring_node(found)
-        )
+    function = find_pure_routine(call, Scopes(names.scope, names), at)
+    return function is not None and (
+        names.find_reach(assigned.path[0]) is Reach.NOTHING
+        or _reads_only_arguments(function, names)
     )
 
 

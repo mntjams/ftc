@@ -69,9 +69,14 @@ from compiler.frontend.syntax import (
     walk_parent_pairs,
 )
 from compiler.ir.intrinsics import ARRAY_INQUIRIES, MODEL_INQUIRIES
-from compiler.source_analysis.associations import Change, Scopes
+from compiler.source_analysis.associations import (
+    Change,
+    Scopes,
+    list_loop_variables,
+)
 from compiler.source_analysis.callees import (
     SourceRoutines,
+    find_pure_routine,
     may_change_argument,
 )
 from compiler.source_analysis.change_summaries import (
@@ -95,7 +100,9 @@ from compiler.source_analysis.routines import (
     list_referenced_names,
 )
 from compiler.source_analysis.statement_effects import (
+    CallPlace,
     ReadKind,
+    StatementEffects,
     VariableChange,
     VariableRead,
     describe,
@@ -117,6 +124,10 @@ _OPENING_INDICES = (
     Label_Do_Stmt,
     Nonlabel_Do_Stmt,
 )
+
+
+# The reason for a variable that the nodes in between change by its own name.
+CHANGED = "changes in between"
 
 
 class Obstacle(NamedTuple):
@@ -145,12 +156,16 @@ class Evaluation:
     scopes: Scopes
 
     # What tells of the functions that the expression calls.
-    # Without it, each of them counts as an effect.
+    # Without it, only one declared PURE is known to have no effect.
     summaries: FunctionSummaries | None = None
+
+    @cached_property
+    def _effects(self) -> StatementEffects:
+        return describe(self.expression, self.scopes)
 
     def is_constant(self) -> bool:
         """Tell whether the expression names nothing but constants."""
-        effects = describe(self.expression, self.scopes)
+        effects = self._effects
         return (
             not isinstance(effects.reads, UnknownPart)
             and not effects.calls
@@ -165,15 +180,30 @@ class Evaluation:
         Find what evaluating the expression does besides giving a value, or may
         do.
 
-        A function that only computes its result does nothing else. It may read
-        what changes in between: ``find_change`` tells.
+        A function that only computes its result does nothing else, as one
+        declared PURE. It may read what changes in between: ``find_change``
+        tells.
         """
-        calls = describe(self.expression, self.scopes).calls
+        calls = self._effects.calls
         if isinstance(calls, UnknownPart):
             return Obstacle(calls.node, calls.reason)
-        if not calls or self.functions is not None:
+        if self.functions is not None:
             return None
-        return Obstacle(calls[0].node, "may call a function")
+        return next(
+            (
+                Obstacle(call.node, "may call a function")
+                for call in calls
+                if not self._runs_pure(call)
+            ),
+            None,
+        )
+
+    def _runs_pure(self, call: CallPlace) -> bool:
+        """Tell whether a call surely runs a routine declared PURE."""
+        return (
+            find_pure_routine(call.node, self.scopes, self.expression)
+            is not None
+        )
 
     @cached_property
     def functions(self) -> frozenset[str] | None:
@@ -204,7 +234,7 @@ class Evaluation:
     @cached_property
     def _called(self) -> frozenset[int]:
         """The ids of the parts that call a function."""
-        calls = describe(self.expression, self.scopes).calls
+        calls = self._effects.calls
         return frozenset(
             ()
             if isinstance(calls, UnknownPart)
@@ -305,7 +335,7 @@ class Evaluation:
         Find something that the expression reads and that may have changed,
         itself or through a function that it calls.
         """
-        effects = describe(self.expression, self.scopes)
+        effects = self._effects
         if isinstance(effects.reads, UnknownPart):
             return Obstacle(effects.reads.node, effects.reads.reason)
         if isinstance(effects.calls, UnknownPart):
@@ -327,17 +357,20 @@ class Evaluation:
         Find a function that may read something that has changed and that the
         expression does not hand it.
         """
-        calls = describe(self.expression, self.scopes).calls
+        calls = self._effects.calls
         if isinstance(calls, UnknownPart):
             return Obstacle(calls.node, calls.reason)
         if not calls:
             return None
         first, *_ = calls
-        if self.functions is None or self.summaries is None:
-            return Obstacle(first.node, "may call a function that reads more")
-        reason = between.find_change_seen_by(
-            self.functions, self.scopes, self.summaries
-        )
+        if self.functions is not None and self.summaries is not None:
+            reason = between.find_change_seen_by(
+                self.functions, self.scopes, self.summaries
+            )
+        elif all(map(self._runs_pure, calls)):
+            reason = between.find_change_seen_elsewhere()
+        else:
+            reason = "may call a function that reads more"
         return None if reason is None else Obstacle(first.node, reason)
 
     def find_other_meaning(self, at: Base) -> Obstacle | None:
@@ -347,7 +380,7 @@ class Evaluation:
         ``at`` is the routine's node for a place outside of each construct that
         gives names.
         """
-        reads = describe(self.expression, self.scopes).reads
+        reads = self._effects.reads
         if isinstance(reads, UnknownPart):
             return Obstacle(reads.node, reads.reason)
         for name, reference, _ in reads:
@@ -463,7 +496,8 @@ class Between:
 
     ``nodes``, a part of the **Routine** of ``scopes``, run in between. A call
     in them may change what it is handed, and any variable that it can reach.
-    One of these narrows that:
+    That of a routine declared PURE changes only what its INTENT says. One of
+    these narrows other calls:
 
     - With ``summaries``, the calls are followed.
     - With ``pure``, each calls a function that changes nothing.
@@ -526,10 +560,11 @@ class Between:
         """Whether a call may change what the nodes do not name."""
         if self._followed is not None:
             return bool(self._followed.reasons)
-        return (
-            self._helpers is None
-            and not self._pure
-            and may_call(self._nodes, self._scopes)
+        if self._helpers is not None or self._pure:
+            return False
+        calls = describe(self._nodes, self._scopes).calls
+        return isinstance(calls, UnknownPart) or any(
+            find_pure_routine(call.node, self._scopes) is None for call in calls
         )
 
     @cached_property
@@ -559,9 +594,9 @@ class Between:
         if self._followed is not None:
             # The summaries leave out a variable that ends with its BLOCK.
             return self._runs_unknown or not isinstance(variable, Variable)
-        if self._helpers is not None:
-            return may_change_argument(change.at, self._scopes, self._helpers)
-        return not self._pure
+        return not self._pure and may_change_argument(
+            change.at, self._scopes, self._helpers
+        )
 
     @cached_property
     def _shared(self) -> list[_Sharing]:
@@ -586,6 +621,24 @@ class Between:
         if isinstance(self._changes, UnknownPart):
             raise ValueError(f"a statement {self._changes}")
         return [change for group in self._changes.values() for change in group]
+
+    @cached_property
+    def _counting(self) -> set[Hashable]:
+        """
+        The variables of the loops around the nodes, which nothing may change
+        while the loops run.
+        """
+        scopes = self._scopes
+        first = next(walk_nodes(self._nodes), None)
+        counted = (
+            []
+            if first is None
+            else list_loop_variables(first, scopes.routine.node)
+        )
+        return {
+            _identify(scopes.find_standing_for(str(name).lower(), name), scopes)
+            for name in counted
+        }
 
     @cached_property
     def _inside(self) -> frozenset[int]:
@@ -625,7 +678,8 @@ class Between:
                 )
                 else None
             )
-        if _is_constant(meant, scopes):
+        variable = _identify(meant, scopes)
+        if _is_constant(meant, scopes) or variable in self._counting:
             return None
         if isinstance(self._changes, UnknownPart):
             return f"may change in a statement that {self._changes.reason}"
@@ -636,7 +690,6 @@ class Between:
         ):
             return None
 
-        variable = _identify(meant, scopes)
         components = _read_components(read.at, scopes, at)
         if (
             self._followed_calls is not None
@@ -646,7 +699,7 @@ class Between:
                 for change in self._changes.get(variable, ())
             )
         ):
-            return "changes in between"
+            return CHANGED
 
         if self._runs_unknown and (
             not isinstance(variable, Variable)
@@ -663,6 +716,32 @@ class Between:
             return "may be changed by another name"
         return None
 
+    def find_change_seen_elsewhere(self) -> str | None:
+        """
+        Find why another routine may see something change that it isn't handed.
+
+        None where only variables of the routine's own may, which no other
+        routine reaches.
+        """
+        if isinstance(self._changes, UnknownPart):
+            return f"may read a change by what {self._changes.reason}"
+        names = self._scopes.names
+        if (
+            self._runs_unknown
+            or self._stores_aliased
+            or any(
+                not isinstance(variable, Variable)
+                or variable.scope != self._scopes.routine.qualified
+                or names.find_reach(variable.name) is not Reach.NOTHING
+                for variable in (
+                    *self._changes,
+                    *(self._followed.variables if self._followed else ()),
+                )
+            )
+        ):
+            return "calls a function that may read what changes in between"
+        return None
+
     def find_change_seen_by(
         self,
         functions: Collection[str],
@@ -676,11 +755,12 @@ class Between:
         They only compute their results, from what they and the functions that
         they call in turn name, or reach by a pointer.
         """
-        if isinstance(self._changes, UnknownPart):
-            return f"may read a change by what {self._changes.reason}"
-
-        if self._runs_unknown or self._stores_aliased:
-            return "calls a function that may read what changes in between"
+        if (
+            isinstance(self._changes, UnknownPart)
+            or self._runs_unknown
+            or self._stores_aliased
+        ):
+            return self.find_change_seen_elsewhere()
 
         changed = set(self._changes)
         if self._followed is not None:

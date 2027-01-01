@@ -70,7 +70,6 @@ from fparser.two.Fortran2003 import (
 from fparser.two.utils import Base, walk
 
 from compiler.frontend.changed_references import (
-    ChangeKind,
     list_reassociated_objects,
 )
 from compiler.frontend.control_flow import UnknownPart, list_jumps
@@ -91,7 +90,6 @@ from compiler.source_analysis.associations import (
     Scopes,
     list_associate_names,
     list_construct_associations,
-    list_loop_variables,
 )
 from compiler.source_analysis.editing import (
     Edit,
@@ -100,10 +98,10 @@ from compiler.source_analysis.editing import (
     mask_source,
     shares_lines,
 )
+from compiler.source_analysis.evaluations import CHANGED, Between, Evaluation
 from compiler.source_analysis.names import (
     Modules,
     Names,
-    Reach,
     read_path,
 )
 from compiler.source_analysis.routines import (
@@ -303,7 +301,7 @@ def _find_reason_to_keep(
         return "an EXIT leaves the construct"
 
     associations = list_construct_associations(construct)
-    subscripted: set[str] = set()
+    subscripts: list[Base] = []
     bases: set[str] = set()
     for name, selector in associations:
         if may_call(selector, scopes):
@@ -312,12 +310,11 @@ def _find_reason_to_keep(
         if not scopes.is_variable(selector, construct):
             return f"the selector of {name} is no variable with scalar subscripts: {collapse_blanks(selector)}"
 
-        subscripted.update(
-            read
-            for subscripts in walk(selector)
-            if kind_of(subscripts) == "Section_Subscript_List"
-            for read in list_names_in(subscripts)
-        )
+        subscripts += [
+            part
+            for part in walk(selector)
+            if kind_of(part) == "Section_Subscript_List"
+        ]
         bases.add(read_base_name(selector))
 
     aliases = {str(item.name).lower() for item in associations}
@@ -326,55 +323,36 @@ def _find_reason_to_keep(
     if "&" in code and not _can_replace_aliases(construct, aliases, code):
         return "substitution could change a keyword or a continued name"
 
-    # What a statement changes through an associate name, it changes in the
-    # variable the selector starts from.
-    # Nothing that it hands on may change the variables of the loops around the
-    # construct.
-    counting = list_loop_variables(construct, scopes.routine.node)
-    for statement in _list_body(construct):
-        changes = describe(statement, scopes).changes
-        if isinstance(changes, UnknownPart):
-            return f"the construct {changes.reason}"
-
-        changed = {
-            scopes.resolve(name, at, construct)
-            for name, at, kind in changes
-            if kind is not ChangeKind.HAND or name not in counting
-        }
-        if changed & subscripted:
-            return f"the construct changes {', '.join(sorted(changed & subscripted))}, which a selector's subscripts read"
-
-        moved = {
-            read_base_name(node)
-            for node in list_reassociated_objects(statement)
-        } & bases
-        if moved:
-            return (
-                f"the construct gives {', '.join(sorted(moved))} other storage"
+    # Each use of an associate name reads the subscripts of its selector again.
+    body = _list_body(construct)
+    changes = describe(body, scopes).changes
+    if isinstance(changes, UnknownPart):
+        return f"the construct {changes.reason}"
+    between = Between(body, scopes)
+    for item in subscripts:
+        found = Evaluation(item, scopes).find_change(between)
+        if found is not None:
+            change = (
+                "the construct changes"
+                if found.reason == CHANGED
+                else "a call or another name may change"
             )
+            return f"{change} {read_base_name(found.node)}, which a selector's subscripts read"
 
-    # Something besides the construct's statements may change a name that a
-    # subscript reads (see ``Scopes.find_reach``).
-    # A call may also give a pointer that a selector goes through another
-    # target, where the associate name stands for the first one.
-    reach = {name: scopes.find_reach(name, construct) for name in subscripted}
+    moved = {
+        read_base_name(node) for node in list_reassociated_objects(body)
+    } & bases
+    if moved:
+        return f"the construct gives {', '.join(sorted(moved))} other storage"
+
+    # A call may give a pointer that a selector goes through another target,
+    # where the associate name stands for the first one.
     through_pointers = sorted(
         str(name).lower()
         for name, selector in associations
         if scopes.may_go_through_pointer(read_path(selector) or [], construct)
     )
-    calls = (Reach.CALLS in reach.values() or bool(through_pointers)) and (
-        may_call(_list_body(construct), scopes)
-    )
-    reached = sorted(
-        name
-        for name, found in reach.items()
-        if found is Reach.ANYTHING or (found is Reach.CALLS and calls)
-    )
-    if reached:
-        return f"a call or another name may change {', '.join(reached)}, which a selector's subscripts read"
-
-    if through_pointers and calls:
+    if through_pointers and may_call(body, scopes):
         return f"the selector of {', '.join(through_pointers)} goes through a pointer, which a call may point elsewhere"
 
     if through_pointers and _may_repoint(construct, scopes):

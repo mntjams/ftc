@@ -10,8 +10,7 @@ What the names in a **Routine** stand for where a statement uses them.
 ``p%i`` is the component ``i`` of ``points(j)``, and ``flux`` an array or a
 function by what the innermost scope that names it makes it.
 
-``list_changed_names`` lists the names that a statement may change,
-``list_given_names`` those that it gives anew.
+``list_given_names`` lists the names that a statement gives anew.
 """
 
 from __future__ import annotations
@@ -22,7 +21,6 @@ from typing import NamedTuple
 
 from fparser.two.Fortran2003 import (
     Forall_Triplet_Spec,
-    Read_Stmt,
 )
 from fparser.two.utils import Base, walk
 
@@ -37,7 +35,6 @@ from compiler.frontend.syntax import (
     find_part,
     get_association_header,
     get_counted_variable,
-    get_namelist_group,
     get_reference_name,
     kind_of,
     list_actual_arguments,
@@ -54,7 +51,6 @@ from compiler.source_analysis.names import (
     CALL_REFERENCES,
     Named,
     Names,
-    Reach,
     Variable,
     VisibleNames,
     list_path_parts,
@@ -95,12 +91,12 @@ def list_associate_names(construct: Base) -> list[str]:
     ]
 
 
-def list_loop_variables(construct: Base, routine: Base) -> set[str]:
+def list_loop_variables(construct: Base, routine: Base) -> list[Base]:
     """
     List the variables that the DO loops around a construct in ``routine``
-    count with, which nothing may change while the loops run.
+    count with, as their DO statements name them.
     """
-    found: set[str] = set()
+    found: list[Base] = []
     for outer in walk_ancestors(construct):
         if outer is routine:
             break
@@ -109,10 +105,9 @@ def list_loop_variables(construct: Base, routine: Base) -> set[str]:
             outer, "Label_Do_Stmt"
         )
         if kind_of(outer).endswith("Do_Construct") and opening is not None:
-            found.update(
-                read_base_name(change.node)
-                for change in list_changed_references(opening)
-            )
+            found += [
+                change.node for change in list_changed_references(opening)
+            ]
     return found
 
 
@@ -676,20 +671,11 @@ class Scopes:
         found = self._find_around(name, at)
         return found if found is not None else self.names.find_named(name)
 
-    def find_reference(
-        self, name: str, at: Base, within: Base | None = None
-    ) -> Change | Base:
-        """
-        Follow associate names to a variable or a selector expression.
-
-        With ``within``, stop at names given outside that construct.
-        """
+    def find_reference(self, name: str, at: Base) -> Change | Base:
+        """Follow associate names to a variable or a selector expression."""
         while isinstance(
             found := self._find_construct_naming(name, at), AssociateName
         ):
-            if within is not None and not _stands_in(found.construct, within):
-                break
-
             path = self.read_variable_path(found.selector, found.construct)
             if path is None or self.may_name_function(
                 found.selector, found.construct
@@ -722,43 +708,7 @@ class Scopes:
             self.routine.list_scopes_at(at), name
         )
 
-    def find_reach(self, name: str, construct: Base) -> Reach:
-        """
-        Find what besides the statements of ``construct`` may change ``name``
-        while it runs.
-
-        Nothing may change the variable of a loop around the construct while
-        the loop runs. An associate name or a name of a BLOCK construct around
-        it is taken for one that anything may change. Any other name is the
-        routine's (see ``Names.find_reach``).
-        """
-        if name in list_loop_variables(construct, self.routine.node):
-            return Reach.NOTHING
-
-        if self._find_around(name, construct) is not None:
-            return Reach.ANYTHING
-        return self.names.find_reach(name)
-
-    def resolve(self, name: str, at: Base, construct: Base) -> str:
-        """
-        Resolve a name at ``at``, a node of ``construct``, to the name of the
-        variable that it stands for there.
-
-        An associate name of ``construct``, or of a construct inside it around
-        ``at``, stands for the variable that its selector starts from. In
-
-            associate(p => a(m))
-              associate(c => m)
-                c = c + 1
-
-        ``c`` at the assignment resolves to ``m``, and ``p`` would resolve to
-        ``a``. Any other name resolves to itself.
-        """
-        return self.find_standing_for(name, at, construct).name
-
-    def find_standing_for(
-        self, name: str, at: Base, within: Base | None = None
-    ) -> Change:
+    def find_standing_for(self, name: str, at: Base) -> Change:
         """
         Find the variable that ``name`` at ``at`` stands for.
 
@@ -774,7 +724,7 @@ class Scopes:
         ``p`` at the assignment stands for ``a`` at the ASSOCIATE construct.
         Names without a variable path stand for themselves at ``at``.
         """
-        reference = self.find_reference(name, at, within)
+        reference = self.find_reference(name, at)
         return reference if isinstance(reference, Change) else Change(name, at)
 
     def find_declaring_part(self, name: str, at: Base) -> Base:
@@ -1019,71 +969,3 @@ class Change(NamedTuple):
     # The reference, whose scopes say what the name means: an associate name
     # there stands for its selector's variable.
     at: Base
-
-
-class Changes(NamedTuple):
-    """What a statement may change."""
-
-    named: list[Change]
-
-    # The objects of the namelist groups that the statement reads, by the
-    # names that the routine sees them by.
-    # The scope that declares a group names them, so no associate name stands
-    # for one.
-    objects: frozenset[str]
-
-    # The namelist groups that the statement reads, whose objects the sources
-    # do not show, sorted.
-    unknown_groups: list[str]
-
-    # The variables of ``objects``, also of those that the routine sees by no
-    # name (see ``Names.list_namelist_variables``).
-    object_variables: frozenset[Variable | Unknown | None]
-
-    def describe_unknown_groups(self) -> str | None:
-        """
-        Describe the namelist groups whose objects the sources do not show:
-        ``reads the namelist group grp, whose objects the sources do not
-        show``.
-
-        Returns None where there are none.
-        """
-        if not self.unknown_groups:
-            return None
-        return f"reads the namelist group {', '.join(self.unknown_groups)}, whose objects the sources do not show"
-
-
-def list_changed_names(statement: Base, scopes: Scopes) -> Changes:
-    """
-    List the names that a statement, or a construct, may change.
-
-    Those are the names that its changed references start from (see
-    ``list_changed_references``): ``w`` and ``mode`` for ``allocate (w(2),
-    stat=mode)``. What calls may change is left to ``statement_effects``.
-    A READ statement of a namelist group changes the group's objects, which
-    it does not name: ``k`` for ``read (buf, nml=grp)`` after ``namelist /grp/
-    k`` (see ``Scopes.list_namelist_objects``).
-    """
-    named = [
-        Change(read_base_name(change.node), change.node)
-        for change in list_changed_references(statement)
-    ]
-
-    # The READ statements of namelist groups.
-    objects: set[str] = set()
-    unknown: set[str] = set()
-    variables: set[Variable | Unknown | None] = set()
-    for read in walk(statement, Read_Stmt):
-        group = get_namelist_group(read)
-        if group is None:
-            continue
-
-        found = scopes.list_namelist_objects(group, read)
-        if found is None:
-            unknown.add(group)
-        else:
-            objects |= found
-            variables |= scopes.list_namelist_variables(group, read)
-    return Changes(
-        named, frozenset(objects), sorted(unknown), frozenset(variables)
-    )

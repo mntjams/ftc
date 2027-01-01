@@ -4,7 +4,7 @@ from textwrap import dedent, indent
 from typing import NamedTuple
 
 import pytest
-from fparser.two.Fortran2003 import Assignment_Stmt
+from fparser.two.Fortran2003 import Assignment_Stmt, Call_Stmt
 from fparser.two.utils import Base
 
 from compiler.frontend.syntax import (
@@ -56,6 +56,10 @@ MODULE = dedent("""\
         integer, intent(in) :: a
         double = 2 * a
       end function
+      integer function impure_double(a)
+        integer, intent(in) :: a
+        impure_double = 2 * a
+      end function
       pure integer function read_width()
         read_width = width
       end function
@@ -66,6 +70,11 @@ MODULE = dedent("""\
       end function
       subroutine widen()
         width = width + 1
+      end subroutine
+      pure subroutine set(a, b)
+        integer, intent(inout) :: a
+        integer, intent(in) :: b
+        a = b
       end subroutine
       subroutine change(a, b)
         integer, intent(inout) :: a
@@ -145,9 +154,18 @@ def test_effects(expression, reason):
     assert (found and str(found)) == reason
 
 
-def test_function_is_effect_where_nothing_tells_of_it():
-    asked = _ask("double(n)", follow=False)
-    assert asked.evaluation.find_effect()
+def test_function_without_summaries_must_be_declared_pure():
+    assert _ask("double(n)", follow=False).evaluation.find_effect() is None
+    assert _ask("impure_double(n)", follow=False).evaluation.find_effect()
+
+    # It sees no variable that only this routine can name.
+    for between, seen in (
+        ("m = 1", False),
+        ("k = 1", True),
+        ("width = 1", True),
+    ):
+        asked = _ask("double(n)", between, follow=False)
+        assert bool(asked.evaluation.find_change(asked.between)) == seen
 
 
 @pytest.mark.parametrize(
@@ -254,6 +272,11 @@ def test_changes(expression, between, reason, follow):
         ("n", "call unseen()", None, None),
         ("n", "call unseen(n)", CHANGES, CHANGES),
         ("width", "call unseen()", BY_CALL, BY_CALL),
+        # A routine declared PURE changes only what its INTENT says.
+        ("width", "call set(m, n)", None, None),
+        ("n", "call set(m, n)", None, None),
+        ("m", "call set(b=n, a=m)", CHANGES, CHANGES),
+        ("width", "m = double(n)", None, None),
         # An internal function names ``k``.
         ("k", "call widen()", None, BY_CALL),
         ("handed", "call widen()", None, BY_CALL),
@@ -333,6 +356,35 @@ def test_implied_do_gives_its_index():
     assert Evaluation(element, scopes).find_other_meaning(asked.routine)
     *_, bound = (node for node in walk_nodes(expression) if str(node) == "j")
     assert not Evaluation(bound, scopes).find_other_meaning(asked.routine)
+
+
+@pytest.mark.parametrize(
+    ("statements", "changed"),
+    [
+        # Nothing may change the variable of a loop that runs.
+        ("do i = 1, 3\ncall change(i, 1)\nj = i\nend do", False),
+        # A BLOCK in the loop has a variable of its own.
+        (
+            "do i = 1, 3\nblock\ninteger :: i\ncall change(i, 1)\nj = i\n"
+            "end block\nend do",
+            True,
+        ),
+    ],
+)
+def test_loop_around_keeps_its_variable(statements, changed):
+    asked = _ask("n", statements, follow=False)
+    scopes = asked.evaluation.scopes
+    (call,) = walk_nodes(asked.routine, Call_Stmt)
+    (reading,) = (
+        node
+        for node in walk_nodes(asked.routine, Assignment_Stmt)
+        if str(node) == "j = i"
+    )
+    between = Between(call, scopes)
+    found = Evaluation(get_assignment_value(reading), scopes).find_change(
+        between
+    )
+    assert bool(found) == changed
 
 
 @pytest.mark.parametrize(

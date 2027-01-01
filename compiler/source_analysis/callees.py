@@ -65,6 +65,7 @@ from compiler.frontend.syntax import (
     get_result_name,
     get_routine_interface,
     get_routine_name,
+    is_declared_pure,
     is_header,
     kind_of,
     list_actual_arguments,
@@ -1336,8 +1337,43 @@ def _keep_fitting_targets(call: Call, routines: SourceRoutines) -> Call:
     )
 
 
+def find_pure_routine(
+    call: Base, scopes: Scopes, at: Base | None = None
+) -> Base | None:
+    """
+    Find the one routine declared PURE that a call by a plain name surely runs.
+
+    It needs no more than the names that the routine of ``scopes`` sees. ``at``
+    stands for the place of a call that was parsed on its own. None for any
+    other call, such as one by a generic name.
+    """
+    if kind_of(call) not in _CALLING or kind_of(get_designator(call)) not in {
+        "Name",
+        "Type_Name",
+        "Intrinsic_Name",
+    }:
+        return None
+
+    resolver = scopes.names.resolver
+    found = resolver.find_visible_declaration(
+        scopes.routine.list_scopes_at(call if at is None else at),
+        get_reference_name(call),
+    )
+    if found is None:
+        return None
+    return next(
+        (
+            routine
+            for routine in list_written_in(resolver.find_declaring_node(found))
+            if read_routine_name(routine) == found.name
+            and is_declared_pure(routine)
+        ),
+        None,
+    )
+
+
 def may_change_argument(
-    value: Base, scopes: Scopes, routines: SourceRoutines
+    value: Base, scopes: Scopes, routines: SourceRoutines | None = None
 ) -> bool:
     """
     Tell whether the call around an **Actual argument** may change it (see
@@ -1346,7 +1382,8 @@ def may_change_argument(
     ``value`` is a variable that a statement hands on, as
     ``statement_effects.describe`` lists it. The object of a type-bound call,
     what a defined assignment assigns and an argument of a routine that the
-    sources do not show may change.
+    sources do not show may change. Without ``routines``, so may any but that of
+    a routine that ``find_pure_routine`` finds.
     """
     call = find_parent_past(
         value,
@@ -1359,6 +1396,18 @@ def may_change_argument(
     )
     if call is None or kind_of(call) not in _CALLING:
         return True
+    if routines is None:
+        routine = find_pure_routine(call, scopes)
+        if routine is None:
+            return True
+        by_name = read_passing(routine)
+        return any(
+            dummy is None or by_name[dummy].may_change()
+            for actual, dummy in pair_arguments(
+                tuple(by_name), list_actual_arguments(call)
+            ).actuals
+            if actual is value
+        )
 
     found = list_calls(call, scopes, routines)
     passings = [

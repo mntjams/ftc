@@ -91,13 +91,13 @@ from compiler.frontend.syntax import (
     list_children,
     list_implicit_statements,
     parse_fortran,
+    read_base_name,
     read_implicit_types,
     walk_nodes,
 )
 from compiler.source_analysis.associations import (
     Change,
     Scopes,
-    list_changed_names,
 )
 from compiler.source_analysis.callees import (
     DESCRIBED_OUTSIDE,
@@ -161,6 +161,7 @@ _LASTING = re.compile(rf"\b(?:{'|'.join(sorted(LASTING))})\b")
 
 # The statements that hold another statement, which counts for itself:
 # ``if (k > 0) call set()`` makes the calls of ``k > 0`` alone.
+# Own statement list: the forms with another statement in them.
 _HOLDING = frozenset({"If_Stmt", "Where_Stmt", "Forall_Stmt"})
 
 # The parts of a scope that hold the routines it writes.
@@ -1423,46 +1424,52 @@ def _read_statement(
     if kind in _HOLDING:
         return changes
 
-    found = list_changed_names(statement, scopes)
-    unknown = found.describe_unknown_groups()
-    if unknown is not None:
-        changes.reasons.add(
-            Reason(qualified, ReasonKind.UNSEEN_VARIABLE, unknown)
-        )
-
-    for change in [
-        *(
-            scopes.find_standing_for(change.name, change.at)
-            for change in found.named
-        ),
-        *(scopes.find_standing_for(name, statement) for name in found.objects),
-    ]:
-        _add_change(change, scopes, changes)
+    references = list_changed_references(statement)
+    changed = [
+        Change(read_base_name(reference), reference)
+        for reference, _ in references
+    ]
 
     # A namelist READ changes the objects of its group also where the
     # routine sees them by another name or by none.
-    for variable in found.object_variables:
-        if isinstance(variable, Variable):
-            changes.variables.add(variable)
-        elif variable is not None:
+    group = get_namelist_group(statement) if kind == "Read_Stmt" else None
+    if group is not None:
+        objects = scopes.list_namelist_objects(group, statement)
+        if objects is None:
             changes.reasons.add(
                 Reason(
                     qualified,
                     ReasonKind.UNSEEN_VARIABLE,
-                    "reads a namelist group of an object that the sources"
-                    " do not show: " + collapse_blanks(statement),
+                    f"reads the namelist group {group}, whose objects the"
+                    " sources do not show",
                 )
             )
+        else:
+            changed += [Change(name, statement) for name in objects]
+            for variable in scopes.list_namelist_variables(group, statement):
+                if isinstance(variable, Variable):
+                    changes.variables.add(variable)
+                elif variable is not None:
+                    changes.reasons.add(
+                        Reason(
+                            qualified,
+                            ReasonKind.UNSEEN_VARIABLE,
+                            "reads a namelist group of an object that the"
+                            " sources do not show: "
+                            + collapse_blanks(statement),
+                        )
+                    )
+
+    for name, at in changed:
+        _add_change(scopes.find_standing_for(name, at), scopes, changes)
 
     # A namelist READ may store into any object of its group.
-    if (
-        kind == "Read_Stmt" and get_namelist_group(statement) is not None
-    ) or any(
+    if group is not None or any(
         scopes.may_designate_pointer(node, node)
         or scopes.may_designate_target(node, node)
         if change_kind is ChangeKind.STORE
         else scopes.may_go_through_pointer_to(node, node)
-        for node, change_kind in list_changed_references(statement)
+        for node, change_kind in references
     ):
         changes.stores_aliased = True
     return changes
