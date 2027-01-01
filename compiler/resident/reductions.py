@@ -109,6 +109,7 @@ from typing import NamedTuple, NotRequired, TypedDict
 from fparser.two import Fortran2003
 from fparser.two.utils import Base, NoMatchError, walk
 
+from compiler.frontend.changed_references import collect_changed_names
 from compiler.frontend.openmp import is_ordinary_comment
 from compiler.frontend.resolver import Resolver
 from compiler.frontend.syntax import (
@@ -137,7 +138,6 @@ from compiler.frontend.syntax import (
 )
 from compiler.frontend.uses import read_use_statement
 from compiler.ir.integers import INTEGER_MAX, INTEGER_MIN, write_integer
-from compiler.ir.intrinsics import ARRAY_INQUIRIES
 from compiler.resident.elements import (
     ELEMENT_OPERATIONS,
     list_element_places,
@@ -168,6 +168,7 @@ from compiler.source_analysis.editing import (
     rename_in_lines,
     split_comment,
 )
+from compiler.source_analysis.evaluations import Between, Evaluation
 from compiler.source_analysis.later_reads import LaterReads, find_carried
 from compiler.source_analysis.line_maps import GivenLines
 from compiler.source_analysis.names import (
@@ -219,10 +220,6 @@ from compiler.source_analysis.statement_effects import (
     may_call,
 )
 from compiler.source_analysis.syntax_queries import (
-    DO_CONSTRUCT,
-    DO_STATEMENT,
-    collect_assigned_names,
-    collect_inquired_arguments,
     find_target_base,
 )
 
@@ -574,9 +571,7 @@ class _Scan(NamedTuple):
         The names the nest gives values: its loop variables, and the variable of
         each assignment's target.
         """
-        return self.loop_variables | collect_assigned_names(
-            self.assignments, target=find_target_base
-        )
+        return self.loop_variables | collect_changed_names(self.assignments)
 
 
 def _scan(
@@ -2133,74 +2128,51 @@ class _SplitCalls:
             or self.sources.has_conditional_lines(self.scopes)
         )
 
+    def ask(self, expression: Base) -> Evaluation:
+        """Ask whether an expression or a statement may run again."""
+        return Evaluation(expression, self.scopes, self.sources.summaries)
+
+    def follow(self, nest: Base) -> Between:
+        """
+        Tell what a nest may change. Its functions change nothing, or
+        ``can_repeat`` refuses them.
+        """
+        return Between(nest, self.scopes, pure=True)
+
     def can_repeat(
-        self, statement: Base, hidden: Collection[str], unseen: Collection[str]
+        self, statement: Base, nest: Between, hidden: Collection[str] = ()
     ) -> bool:
         """
-        A call may read an unseen name passed at the call, never a hidden
-        one. Neither may be visible through host or module association.
-        """
-        names = self.scopes.names
-        if not self._can_resolve:
-            return False
+        Tell whether the functions of a statement compute the same in a copy of
+        ``nest``.
 
-        functions = self.sources.summaries.list_repeatable_functions(
-            statement, self.scopes
-        )
-        if functions is None or may_access_exposed_storage(
-            statement, self.scopes
+        They may be handed what the nest changes, which the copy computes too,
+        but none of ``hidden``.
+        """
+        asked = self.ask(statement)
+        if (
+            not self._can_resolve
+            or asked.find_effect() is not None
+            or may_access_exposed_storage(statement, self.scopes)
         ):
             return False
-        if not functions:
-            return True
-
-        protected = set(hidden) | set(unseen)
-        host = self.scopes.routine.qualified
         return (
-            all(
-                name in names.own and names.locate(name) is not None
-                for name in protected
-            )
+            not asked.functions
+            or asked.find_change_by_functions(nest) is None
             and all(
                 set(hidden).isdisjoint(list_referenced_names(call))
                 for call in list_explicit_calls(statement, self.scopes)
             )
-            and all(
-                not self.sources.has_conditional_lines(called)
-                and (
-                    not called.routine.qualified.startswith(host + "::")
-                    or protected.isdisjoint(
-                        list_referenced_names(called.routine.node)
-                    )
-                )
-                for called in self.sources.summaries.walk_called_scopes(
-                    functions
+            and not any(
+                map(
+                    self.sources.has_conditional_lines,
+                    self.sources.summaries.walk_called_scopes(asked.functions),
                 )
             )
         )
 
 
-def _list_names_deciding(limit: Base, elements: Collection[str]) -> list[str]:
-    """
-    List the names whose values a bound or step depends on.
-
-    Of the arrays ``elements``, which a nest assigns by element alone, the
-    bound may ask the extents: ``x`` does not decide ``size(x)``.
-    """
-    inquired = collect_inquired_arguments(limit, ARRAY_INQUIRIES)
-    asked = Counter(
-        normalize(name)
-        for name in walk(limit, Fortran2003.Name)
-        if id(name) in inquired and normalize(name) in elements
-    )
-    return list((Counter(list_names_in(limit)) - asked).elements())
-
-
-def _loops_count_alike(
-    chain: Sequence[Loop],
-    statements: Sequence[Base],
-    calls: _SplitCalls,
-) -> bool:
+def _loops_count_alike(chain: Sequence[Loop], calls: _SplitCalls) -> bool:
     """
     Tell whether copies of a nest's loops count as its loops do.
 
@@ -2208,18 +2180,14 @@ def _loops_count_alike(
     where the nest ended.
     The copies count alike where the bounds and steps depend on nothing that the
     nest assigns, neither a loop's own variable nor an inner loop's, and where
-    every function they call only computes its result and sees none of that
-    (``_SplitCalls.can_repeat``): each copy calls it again.
+    every function they call only computes its result and sees none of that:
+    each copy calls it again.
     """
-    assigned = collect_assigned_names(statements, target=find_target_base)
-    elements = assigned - collect_assigned_names(statements)
-    variables = [str(loop.variable) for loop in chain]
     return all(
-        (assigned | set(variables[index:])).isdisjoint(
-            _list_names_deciding(limit, elements)
-        )
-        and calls.can_repeat(limit, assigned, variables)
-        for index, loop in enumerate(chain)
+        calls.can_repeat(limit, nest)
+        and calls.ask(limit).find_change(nest) is None
+        for loop in chain
+        for nest in (calls.follow(loop.node),)
         for limit in loop.limits
     )
 
@@ -2351,9 +2319,7 @@ def _has_one_name_per_written_variable(nest: Base, names: Names) -> bool:
     ``use sizes, only: p => nx`` beside ``use sizes, only: nx``: a write to
     ``p`` changes the bound ``nx`` of a loop (see ``Names.find_entity``).
     """
-    written = collect_assigned_names(
-        [nest], target=find_target_base, loops=DO_STATEMENT
-    )
+    written = collect_changed_names(nest)
     named: dict[Entity, set[str]] = {}
     for name in set(list_names_in(nest)):
         entity = names.find_entity(name)
@@ -2559,7 +2525,7 @@ class _SplitBody(NamedTuple):
                 for loop in self.chain
                 for statement in (loop.statement, loop.end)
             )
-            and _loops_count_alike(self.chain, self.statements, calls)
+            and _loops_count_alike(self.chain, calls)
             and not _carries_scalars(
                 self.body, self.computed.difference(accumulating)
             )
@@ -2577,8 +2543,9 @@ class _SplitBody(NamedTuple):
         hidden: Collection[str],
     ) -> bool:
         """Rule out calls that see values the other nest writes."""
+        nest = calls.follow(self.chain[0].node)
         return all(
-            calls.can_repeat(item, hidden, self.computed)
+            calls.can_repeat(item, nest, hidden)
             for item in statements
             if kind_of(item) != "Comment"
         )
@@ -2598,7 +2565,9 @@ class _SplitBody(NamedTuple):
                 whole.add(normalize(subscript))
             elif not changed.isdisjoint(
                 list_names_in(subscript)
-            ) or not calls.can_repeat(subscript, self.arrays, changed):
+            ) or not calls.can_repeat(
+                subscript, calls.follow(self.chain[0].node), self.arrays
+            ):
                 return False
         return whole == variables
 
@@ -2729,13 +2698,13 @@ def _read_split_body(nest: Base, *, masked: bool = False) -> _SplitBody | None:
         for item in statements
         if kind_of(get_assignment_target(item)) != "Name"
     ]
-    arrays = collect_assigned_names(elements, target=find_target_base)
+    arrays = collect_changed_names(elements)
     return _SplitBody(
         chain,
         body,
         parts,
         statements,
-        collect_assigned_names(statements),
+        collect_changed_names(statements, whole=True),
         elements,
         arrays,
     )
@@ -2814,7 +2783,7 @@ def _divide_scattered_additions(
     - writes or counts with a variable that another name may reach, or lies in
       a construct with names of its own (``_has_unaliased_names``);
     - calls a function that does more than compute its result, or that may see
-      the arrays or the scalars the nest computes (``_SplitCalls.can_repeat``).
+      what the nest changes (``_SplitCalls.can_repeat``).
     """
     split = _read_split_body(nest)
     if split is None:
@@ -4268,9 +4237,7 @@ def _list_own_scalars(nest: Base, info: _Nest) -> set[str]:
     List the scalars a nest gives values of its own: its loop variables and its
     temporaries.
     """
-    return collect_assigned_names(
-        [nest], target=None, loops=DO_CONSTRUCT
-    ) | set(info.temporaries)
+    return _scan(nest).loop_variables | set(info.temporaries)
 
 
 class _Analysed(NamedTuple):
@@ -4634,13 +4601,13 @@ class _Division(NamedTuple):
 
     def list_computed(self) -> set[str]:
         """List the scalars that the rest assigns."""
-        return collect_assigned_names(self.others)
+        return collect_changed_names(self.others, whole=True)
 
     def list_left_out(self) -> set[str]:
         """List the variables that only the rest assigns."""
-        return collect_assigned_names(
-            self.others, target=find_target_base
-        ) - collect_assigned_names(self.accumulating, target=find_target_base)
+        return collect_changed_names(self.others) - collect_changed_names(
+            self.accumulating
+        )
 
 
 def _divide_accumulations(
@@ -4772,9 +4739,9 @@ def _write_accumulations(
     assigns, as the directive of the one nest did.
     """
 
-    assigned = collect_assigned_names(
-        division.others, target=find_target_base
-    ) | {loop.variable for loop in chain}
+    assigned = collect_changed_names(division.others) | {
+        loop.variable for loop in chain
+    }
     own = sorted(name for name in private if name in assigned)
     rest = _Copy(division.others, write_private_marker(own) if own else "")
     accumulations = _Copy(division.accumulating, marker=marker)
