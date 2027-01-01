@@ -522,34 +522,33 @@ ReductionRecord = Kept | RewrittenReduction | SplitNest
 
 
 def _list_prefix_loops(
-    nest: Base, assigned: Collection[str]
+    nest: Base, scopes: Scopes
 ) -> tuple[list[Counting], Base]:
     """
     List the loops of the nest's rectangular prefix, outermost first.
 
     Also returns the innermost of them.
 
-    A loop with a bound that names something the nest assigns runs inside each
-    iteration of the ones around it: the prefix ends before it.
-    ``assigned`` names what the nest assigns; the variables of the loops
+    A loop with a bound that the nest may change runs inside each iteration of
+    the ones around it: the prefix ends before it. The variables of the loops
     around a loop count too, so ``do i = 1, j`` inside ``do j = 1, n`` ends
-    the prefix.
+    the prefix. So does a bound that calls a function with an effect.
     """
+    # The rewritten nest calls its functions in another order already.
+    between = Between(nest, scopes, pure=True)
     loops: list[Counting] = []
-    innermost, bound = nest, set(assigned)
+    innermost = nest
     loop = Loop.match(nest)
     while (
         loop is not None
         and (counting := loop.read_counting()) is not None
         and not any(
-            name in bound
-            for limit in loop.limits
-            for name in list_names_in(limit)
+            bound.find_effect() or bound.find_change(between)
+            for bound in (Evaluation(limit, scopes) for limit in loop.limits)
         )
     ):
         loops.append(counting)
         innermost = loop.node
-        bound.add(counting.variable)
         loop = loop.find_inner()
     return loops, innermost
 
@@ -707,7 +706,7 @@ def _analyse(
 
         described[name] = _Reduction(operator, category, declaration.dtype)
 
-    loops, innermost = _list_prefix_loops(nest, assigned)
+    loops, innermost = _list_prefix_loops(nest, Scopes(routine.scope, names))
     if not loops:
         return "loop bounds that the nest computes"
     if any(loop.variable in assigned for loop in loops):
@@ -1671,7 +1670,7 @@ def _find_element_sums(
         ):
             sums.setdefault(str(target.items[0]).lower(), []).append(node)
 
-    loops, _ = _list_prefix_loops(nest, targets)
+    loops, _ = _list_prefix_loops(nest, Scopes(names.scope, names))
     if len(loops) < 2 or not _DO_LINE.match(first_line):
         return nothing
 
@@ -2009,7 +2008,7 @@ def _may_import(names: Collection[str], name: str) -> bool:
 
 
 class SplitSources:
-    """Declarations and call summaries for both passes over the same texts."""
+    """Declarations and call summaries for the passes over the same texts."""
 
     def __init__(self, texts: Sequence[str], outside_code: Sequence[str] = ()):
         self._texts = tuple(texts)
@@ -3243,7 +3242,7 @@ def _find_accumulated_elements(
         return None
 
     scopes = Scopes(names.scope, names)
-    assigned = scan.assigned
+    between = Between(nest, scopes, pure=True)
     written: dict[str, list[Base]] = {}
     for node in scan.assignments:
         target = node.items[0]
@@ -3280,7 +3279,10 @@ def _find_accumulated_elements(
                 or not _is_plain(item, scopes)
                 for item in list_subscripts(targets[0])
             )
-            and not set(list_names_in(listed)) & assigned
+            and not any(
+                Evaluation(item, scopes).find_change(between)
+                for item in list_subscripts(targets[0])
+            )
         ):
             found[name] = _Accumulated([str(targets[0])], declaration.dtype, [])
             continue
@@ -3477,6 +3479,7 @@ def _find_iteration_sums(
     names: Names,
     lines: Sequence[str],
     unordered: bool,
+    sources: SplitSources,
 ) -> _IterationSum | None:
     """
     Find what makes a loop one whose iterations each sum a nest's terms into
@@ -3484,7 +3487,7 @@ def _find_iteration_sums(
 
     None for any other loop.
     A sum of reals is one only where the description leaves its order free
-    (``unordered``).
+    (``unordered``). ``sources`` tell what the functions of the nest read.
     """
     counting = Loop(loop).read_counting()
     if counting is None:
@@ -3556,7 +3559,8 @@ def _find_iteration_sums(
 
     # The nest has a loop to spare: one that can run its iterations at once
     # around the innermost.
-    if len(_list_prefix_loops(nest, set(sums))[0]) < 2:
+    scopes = Scopes(names.scope, names)
+    if len(_list_prefix_loops(nest, scopes)[0]) < 2:
         return None
 
     for name, statements in sums.items():
@@ -3566,14 +3570,22 @@ def _find_iteration_sums(
             return None
 
     if not _are_apart(
-        nest, [first.statement for first in found.values()], after
+        nest,
+        [first.statement for first in found.values()],
+        after,
+        scopes,
+        sources,
     ):
         return None
     return _IterationSum(counting, nest, found, after)
 
 
 def _are_apart(
-    nest: Base, firsts: Sequence[Base], after: Sequence[Base]
+    nest: Base,
+    firsts: Sequence[Base],
+    after: Sequence[Base],
+    scopes: Scopes,
+    sources: SplitSources,
 ) -> bool:
     """
     Tell whether the statements after a nest leave alone what the nest and the
@@ -3583,18 +3595,14 @@ def _are_apart(
     statements after any of them: those may only be assignments, IF and DO,
     and none may change what the nest reads, in any iteration.
     """
-    changed: set[str] = set()
-    for statement in after:
-        scan = _scan(statement)
-        if scan.reason is not None:
-            return False
-
-        changed |= scan.assigned
-
-    read = set(list_names_in(nest)).union(
-        *(list_names_in(first.items[2]) for first in firsts)
+    between = Between(after, scopes, pure=True)
+    return all(_scan(statement).reason is None for statement in after) and all(
+        Evaluation(
+            part, scopes, sources.summaries if may_call(part, scopes) else None
+        ).find_change(between)
+        is None
+        for part in (nest, *map(get_assignment_value, firsts))
     )
-    return not changed & read
 
 
 def _sum_by_iteration(
@@ -3739,13 +3747,20 @@ def lower_iteration_sums(
     lines = rewrite.lines
     records: list[IterationSums] = []
     numbers = Numbered(Prefix.ITERATION_SUMS)
-    for routine in _list_routines(rewrite, sources, unordered):
+    split_sources = SplitSources([text, *sources])
+    for routine in _list_routines(
+        rewrite, sources, unordered, split_sources=split_sources
+    ):
         for candidate in routine.walk_nests(iteration_sums=True):
             if not candidate.is_plain(lines):
                 continue
 
             found = _find_iteration_sums(
-                candidate.nest, routine.names, lines, routine.unordered
+                candidate.nest,
+                routine.names,
+                lines,
+                routine.unordered,
+                split_sources,
             )
             if found is None:
                 continue
@@ -4000,7 +4015,11 @@ def _find_decided_nests(
     if any(
         control is None
         or control.items[1] is None
-        or not all(_is_plain(limit, scopes) for limit in control.items[1][1])
+        or any(
+            not _is_plain(limit, scopes)
+            or Evaluation(limit, scopes).find_failure() is not None
+            for limit in control.items[1][1]
+        )
         for control in controls
     ) or any(
         kind_of(item) == "Assignment_Stmt"
@@ -4188,6 +4207,7 @@ def _find_runs(
     accumulation of its own in every iteration; the source says which
     by stating the order of the accumulation there.
     """
+    # Own statement list: the constructs whose nests are found too.
     wrappers = {"If_Construct", "Block_Construct", "Associate_Construct"}
     run: list[Base] = []
     for item in getattr(node, "content", ()):
