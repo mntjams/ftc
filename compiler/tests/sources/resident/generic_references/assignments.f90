@@ -14,11 +14,26 @@ module shapes
   contains
     procedure :: set => set_wide
   end type
+  ! Nothing assigns objects of these types but an object that holds one.
+  type piece
+    integer :: n = 0
+  contains
+    procedure :: set => set_piece
+    generic :: assignment(=) => set
+  end type
   type inner_holder
-    type(base) :: held
+    type(piece) :: held
   end type
   type holder
     type(inner_holder) :: inner
+  end type
+  type root
+    integer :: n = 0
+  contains
+    procedure :: set => set_root
+    generic :: assignment(=) => set
+  end type
+  type, extends(root) :: leaf
   end type
   type flag
     integer :: n = 0
@@ -35,6 +50,16 @@ contains
   subroutine set_wide(l, r)
     class(wide), intent(inout) :: l
     type(base), intent(in) :: r
+    l%n = r%n + 1000 * g(2)
+  end subroutine
+  subroutine set_piece(l, r)
+    class(piece), intent(inout) :: l
+    type(piece), intent(in) :: r
+    l%n = r%n + 100 * g(1)
+  end subroutine
+  subroutine set_root(l, r)
+    class(root), intent(inout) :: l
+    type(root), intent(in) :: r
     l%n = r%n + 1000 * g(2)
   end subroutine
   subroutine give_base(l, r)
@@ -80,8 +105,8 @@ contains
   subroutine gpu_parts(x, y, a, b)
     type(holder), intent(inout) :: x
     type(holder), intent(in) :: y
-    type(wide), intent(inout) :: a
-    type(wide), intent(in) :: b
+    type(leaf), intent(inout) :: a
+    type(leaf), intent(in) :: b
     integer :: i
     do i = 1, 4
       g(i) = g(i) + i

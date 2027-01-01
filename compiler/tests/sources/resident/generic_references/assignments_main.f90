@@ -2,7 +2,8 @@ program main
   use work
   implicit none
   type(base) :: value, narrow
-  type(wide) :: spread, a, b
+  type(wide) :: spread
+  type(leaf) :: a, b
   type(holder) :: x, y
   type(flag) :: one, many(2)
   integer, pointer :: where
