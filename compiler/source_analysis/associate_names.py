@@ -68,7 +68,7 @@ class StandIn(NamedTuple):
         )
 
 
-def _find_selector(
+def find_selector(
     analysis: SourceEffects, wanted: str, place: Base
 ) -> Base | None:
     """
@@ -89,7 +89,7 @@ def means_same_ahead(
     no construct that the statement is or holds gives the name.
     """
     wanted = str(name).lower()
-    return _find_selector(analysis, wanted, name) is _find_selector(
+    return find_selector(analysis, wanted, name) is find_selector(
         analysis, wanted, statement
     )
 
@@ -177,7 +177,7 @@ def follow_selectors(
     """
     name = find_leading_name(reference)
     selector = (
-        _find_selector(analysis, str(name).lower(), name)
+        find_selector(analysis, str(name).lower(), name)
         if kind_of(name) == "Name"
         else None
     )
