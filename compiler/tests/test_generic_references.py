@@ -214,6 +214,11 @@ def test_unknown_value_keeps_what_target_allows(statement, targets):
 
 def test_assignment_that_nothing_takes_is_unknown_call():
     source = UNKNOWN_SIDES.format(statement="p = .true.")
+
+    # The module without a source may define it.
+    assert list_targets(source, "work::step") == set()
+
+    source = source.replace("use lib, only: seen", "")
     found = find_callees(source, "work::step")
     assert found.reason == (
         "runs the assignment p = .TRUE., which no source defines"
@@ -1036,6 +1041,9 @@ def write_operators(uses: str, statement: str, access: str = "") -> str:
             "same = u == 1",
             {"same_w"},
         ),
+        ("use lib", "w = u + v", {"add_v", "add_w", "set_v", "set_w"}),
+        ("use lib", "same = u == 1", {"same_w"}),
+        ("use lib", "w = u", set()),
         ("use vecs\nuse, intrinsic :: iso_c_binding", "w = u + v", {"add_v"}),
         ("use vecs\nuse omp_lib", "w = u + v", {"add_v"}),
     ],

@@ -1949,13 +1949,19 @@ class _Operation(NamedTuple):
 
 
 def _resolve_operation(
-    operation: Base, at: Base, values: ValueTypes, routines: SourceRoutines
+    operation: Base,
+    at: Base,
+    values: ValueTypes,
+    routines: SourceRoutines,
+    *,
+    outside: bool = False,
 ) -> _Operation:
     """
     Resolve what an operator runs on its operands at ``at``.
 
     Where no routine takes them, the intrinsic operation is the meaning left,
     if the operator has one for operands that may be of their types.
+    ``outside`` tells that a module that no source holds may define it too.
     """
     operands = list_operands(operation)
     (spec,) = read_generic_specs(f"operator({get_operator(operation)})")
@@ -1963,8 +1969,9 @@ def _resolve_operation(
     kept, defined = _choose_alternatives(offered, at, values, routines)
     if kept:
         return _Operation(_pass_operands(join_callees(kept)), defined)
-    if kind_of(operation) in INTRINSIC_OPERATIONS and (
-        _may_be_intrinsic_operation(operation, at, values)
+    if outside or (
+        kind_of(operation) in INTRINSIC_OPERATIONS
+        and _may_be_intrinsic_operation(operation, at, values)
     ):
         return _Operation(Callees(), defined=False)
 
@@ -2190,14 +2197,19 @@ def list_defined_io_sites(
 
 
 def _resolve_assignment(
-    statement: Base, values: ValueTypes, routines: SourceRoutines
+    statement: Base,
+    values: ValueTypes,
+    routines: SourceRoutines,
+    *,
+    outside: bool,
 ) -> Call | None:
     """
     Resolve an assignment that Fortran alone may not give its meaning.
 
-    The call has both sides as its arguments where a routine surely runs. It
-    has none where the assignment may be intrinsic: then the routines are those
-    that may run, also for a component. Returns None where none may.
+    The call has both sides as its arguments where one of its routines surely
+    runs. It has none where the assignment may be intrinsic, or ``outside``
+    tells that a module that no source holds may define it: then the routines
+    are those that may run, also for a component. Returns None where none may.
     """
     operands = list_operands(statement)
     target, value = operands
@@ -2209,34 +2221,33 @@ def _resolve_assignment(
         )
         return _choose_alternatives(offered, statement, values, routines)
 
-    kept, defined = choose(operands)
+    kept, taken = choose(operands)
+    may_be_intrinsic = not taken and _may_be_intrinsic_assignment(
+        left, right, routines
+    )
     if (
-        not defined
+        may_be_intrinsic
         and left.derived is not None
         and not left.derived.polymorphic
         and left.rank == 0
     ):
         # Intrinsic assignment to a scalar object needs a value of its type.
         # Where a routine takes two of that type, it runs for each such value.
-        defined = (
+        may_be_intrinsic = not (
             values.excludes_scalar_object(value)
             or choose([target, target]).taken
         )
-    may_be_intrinsic = not defined and _may_be_intrinsic_assignment(
-        left, right, routines
-    )
-    if may_be_intrinsic:
+    if may_be_intrinsic and left.intrinsic is None and right.intrinsic is None:
         # An object whose type may vary gets that of the value.
         fixed = left.derived is not None and not left.derived.polymorphic
         whole = left if fixed or right.derived is None else right
-        if left.intrinsic is None and right.intrinsic is None:
-            kept += _list_part_assignments(whole, routines)
-        found = join_callees(kept)
-        if found == Callees():
-            return None
-    elif kept:
-        found = join_callees(kept)
-    else:
+        kept += _list_part_assignments(whole, routines)
+
+    undecided = may_be_intrinsic or (outside and not taken)
+    found = join_callees(kept)
+    if not kept and undecided:
+        return None
+    if not kept:
         found = join_callees(
             specific
             for each in _list_alternatives(
@@ -2249,7 +2260,7 @@ def _resolve_assignment(
         )
     return Call(
         _pass_operands(found),
-        [] if may_be_intrinsic else operands,
+        [] if undecided else operands,
         implicit_binding=True,
         operation=statement,
     )
@@ -2384,10 +2395,17 @@ def list_hidden_calls(
     Under ``interface assignment(=)``, ``a = b + c`` calls its routines.
     """
     redefinitions = read_redefinitions(scopes, list_constructs_at(statement))
+    defined = routines.operators.keys() | routines.generic_types.keys()
 
-    if operations_only:
-        redefinitions = Redefinitions(specs=redefinitions.specs)
-    if not redefinitions.may_run():
+    def may_run(spec: str) -> bool:
+        """A module that no source holds may pass on what the sources define."""
+        return spec in redefinitions.specs or (
+            redefinitions.outside and spec in defined
+        )
+
+    if not redefinitions.specs and not (
+        redefinitions.outside and (defined or not operations_only)
+    ):
         return []
 
     values = make_value_types(scopes, routines)
@@ -2405,10 +2423,14 @@ def list_hidden_calls(
     ]
     calls: list[Call] = []
     for node in operations:
-        specs = read_generic_specs(f"operator({get_operator(node)})")
-        if specs <= redefinitions.specs:
+        (spec,) = read_generic_specs(f"operator({get_operator(node)})")
+        if may_run(spec):
             found = _resolve_operation(
-                node, statement, values, routines
+                node,
+                statement,
+                values,
+                routines,
+                outside=redefinitions.outside,
             ).callees
             if found != Callees():
                 calls.append(
@@ -2419,14 +2441,18 @@ def list_hidden_calls(
         statement, values
     ):
         operations.append(statement)
-        if ASSIGNMENT in redefinitions.specs:
-            call = _resolve_assignment(statement, values, routines)
+        if may_run(ASSIGNMENT):
+            call = _resolve_assignment(
+                statement, values, routines, outside=redefinitions.outside
+            )
             if call is not None:
                 calls.append(call)
 
     operands = [value for node in operations for value in list_operands(node)]
-    if not redefinitions.outside or not _may_redefine_or_finalize(
-        statement, parts, operands, values
+    if (
+        operations_only
+        or not redefinitions.outside
+        or not _may_redefine_or_finalize(statement, parts, operands, values)
     ):
         return calls
 
