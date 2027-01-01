@@ -47,10 +47,8 @@ from compiler.source_analysis.callees import (
     list_calls,
     list_changed_dummies,
     list_hidden_calls,
-    match_calls,
     pair_call_arguments,
     resolve_name_at,
-    takes_arguments,
     use_interface,
 )
 from compiler.source_analysis.calls import find_reason_in_caller
@@ -667,7 +665,7 @@ def list_given_routines(
 def _resolve_site_arguments(
     facts: ExportFacts, routine: Routine, site: CallSite
 ) -> CallSite:
-    """Include known callback targets and check ordinary generic arguments."""
+    """Include known callback targets, and targets without an analysis."""
     call = site.call
     found = call.callees
     if found.dummies:
@@ -706,26 +704,6 @@ def _resolve_site_arguments(
                     ),
                 ]
             )
-    elif (
-        kind_of(site.node) == "Call_Stmt"
-        and call.receiver is None
-        and len(found.routines) > 1
-    ):
-        model = facts.get_call_model()
-        matches = tuple(
-            match.callee
-            for match in match_calls(call, model.routines)
-            if takes_arguments(
-                match.callee.routine,
-                match.arguments,
-                site.node,
-                model.scopes[routine.qualified],
-                model.routines,
-            )
-            is not False
-        )
-        if matches:
-            found = found._replace(routines=matches)
     # Some source bodies (e.g. external functions) have no array analysis.
     # Preserve the edge, but never assume such a body has no effects.
     if found.reason is None and any(

@@ -12,14 +12,21 @@ that it does not.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping, Sequence
+import re
+from collections.abc import (
+    Callable,
+    Collection,
+    Iterable,
+    Mapping,
+    Sequence,
+)
 from dataclasses import dataclass, field
 from enum import Enum
 from functools import lru_cache
 from typing import TYPE_CHECKING, NamedTuple
 
 from fparser.two.Fortran2003 import Intrinsic_Type_Spec
-from fparser.two.utils import Base, NoMatchError
+from fparser.two.utils import Base, NoMatchError, walk
 
 from compiler.frontend.arguments import pair_arguments
 from compiler.frontend.dummies import Passing, read_passing
@@ -1466,27 +1473,37 @@ class RoutineTypes(NamedTuple):
             if dummy.passing.is_optional
         )
 
-    def leave_out(self, dummy: str | None) -> RoutineTypes:
-        """Leave out a dummy argument that no written argument is for."""
+    def leave_out(self, dummies: Collection[str | None]) -> RoutineTypes:
+        """Leave out the dummy arguments that have no value to compare."""
         return self._replace(
             dummies={
                 name: found
                 for name, found in self.dummies.items()
-                if name != dummy
+                if name not in dummies
             }
         )
+
+
+# A directive that lets a compiler pass arguments of other types or ranks:
+# ``!GCC$ ATTRIBUTES NO_ARG_CHECK :: buffer``, ``!DIR$ IGNORE_TKR buffer``.
+_IGNORES_TYPES = re.compile(r"(?i)[!c*]\w*\$.*\b(?:no_arg_check|ignore_tkr)\b")
 
 
 def read_routine_types(lookup: VisibleNames) -> RoutineTypes:
     """
     Read the types that a routine or an interface body declares.
 
-    ``lookup`` looks names up in it.
+    ``lookup`` looks names up in it. Nothing is told of its dummy arguments
+    where a directive lets a compiler ignore their types.
     """
     lookup = lookup.look_at_header()
     body = lookup.innermost
     declared = lookup.modules.read_scope(body)
     header = read_header(body)
+    ignores_types = any(
+        kind_of(item) == "Comment" and _IGNORES_TYPES.match(str(item).strip())
+        for item in walk(find_part(body, "Specification_Part"))
+    )
 
     def read_declared(name: str) -> ValueType:
         found = declared.find_type_and_shape(name)
@@ -1513,7 +1530,7 @@ def read_routine_types(lookup: VisibleNames) -> RoutineTypes:
     return RoutineTypes(
         {
             name: DummyType(
-                read_declared(name),
+                ValueType() if ignores_types else read_declared(name),
                 passing,
                 normalize(declared.type_specs.get(name, ""))
                 in {"class(*)", "type(*)"},

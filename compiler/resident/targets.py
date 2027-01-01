@@ -62,7 +62,6 @@ from compiler.source_analysis.callees import (
     INTRINSIC,
     Call,
     Callee,
-    MatchedCall,
     MissingBody,
     find_declared_interface,
     find_passed_dummy,
@@ -74,7 +73,6 @@ from compiler.source_analysis.callees import (
     qualify_external,
     read_receiver_type_name,
     resolve_c_binding,
-    takes_arguments,
 )
 from compiler.source_analysis.change_summaries import list_explicit_calls
 from compiler.source_analysis.names import (
@@ -170,11 +168,6 @@ class _Initializer(NamedTuple):
     lookup: VisibleNames
     statement: Base
     interface: Base | None
-
-
-class _Candidates(NamedTuple):
-    matches: list[MatchedCall]
-    overloaded: bool
 
 
 class _Targets:
@@ -562,9 +555,7 @@ class _Targets:
         results = {
             self.find_result_type(callee.routine.node)
             for call in list_calls(selector, scopes, self.model.routines)
-            for target, _ in self.match_implementations(
-                scopes, selector, call
-            ).matches
+            for target, _ in match_calls(call, self.model.routines)
             if (callee := self.model.scopes.get(target.routine)) is not None
         }
         if results:
@@ -679,8 +670,7 @@ class _Targets:
             # A generic can return a procedure pointer through a specific.
             result = None
             for call in list_calls(value, scopes, self.model.routines):
-                candidates = self.match_implementations(scopes, node, call)
-                for target, _ in candidates.matches:
+                for target, _ in match_calls(call, self.model.routines):
                     callee = self.model.scopes.get(target.routine)
                     if callee is None:
                         continue
@@ -992,37 +982,6 @@ class _Targets:
             )
         return known
 
-    def match_implementations(
-        self, scopes: Scopes, node: Base, call: Call
-    ) -> _Candidates:
-        """Filter generic calls by argument names, positions and types."""
-        matches = list(match_calls(call, self.model.routines))
-        overloaded = (
-            len(matches) + len(call.callees.outside) + len(call.callees.missing)
-            > 1
-        )
-        if overloaded:
-            taken = [
-                takes_arguments(
-                    match.callee.routine,
-                    match.arguments,
-                    node,
-                    scopes,
-                    self.model.routines,
-                )
-                for match in matches
-            ]
-
-            # One specific routine of a generic interface can accept the
-            # argument types.
-            # Keep the remaining candidates if an exact match is unknown.
-            matches = [
-                match
-                for match, takes in zip(matches, taken, strict=True)
-                if (takes if True in taken else takes is not False)
-            ]
-        return _Candidates(matches, overloaded)
-
     def read_call(self, scopes: Scopes, node: Base, call: Call) -> None:
         if not call.actuals:
             return
@@ -1077,8 +1036,7 @@ class _Targets:
             for actual in call.actuals:
                 self.require(scopes, actual, node)
 
-        matches, overloaded = self.match_implementations(scopes, node, call)
-        for target, arguments in matches:
+        for target, arguments in match_calls(call, self.model.routines):
             callee = self.model.scopes.get(target.routine)
             if callee:
                 if target.unknown_interface and method is None:
@@ -1099,7 +1057,6 @@ class _Targets:
                 call,
                 candidate.interface,
                 candidate.passed,
-                overloaded=overloaded,
             )
             if accepted and isinstance(candidate, MissingBody):
                 matched_missing_body = True

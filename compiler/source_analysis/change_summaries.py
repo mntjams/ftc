@@ -123,7 +123,6 @@ from compiler.source_analysis.callees import (
     resolve_call,
     resolve_end,
     resolve_name_at,
-    takes_arguments,
 )
 from compiler.source_analysis.editing import (
     OPENMP_ONLY_LINE,
@@ -1873,9 +1872,6 @@ def _add_call(
 
     Where the arguments fit no routine, ``callees`` has given the call a reason
     already.
-    Where a routine of the sources takes the actual arguments by their
-    types, no **Outside code** that the name may also bring runs (see
-    ``callees.takes_arguments``).
     """
     qualified = scopes.routine.qualified
     callees = call.callees
@@ -1900,12 +1896,6 @@ def _add_call(
         for code in callees.outside
         if (found := _match_outside(code, call.actuals)) is not None
     ]
-    if call.receiver is None and any(
-        takes_arguments(callee.routine, found, at, scopes, routines)
-        for callee, found in matched
-    ):
-        # The routines of one generic interface take no call together.
-        outside = []
     if call.receiver is not None:
         # The object of a type-bound call of **Outside code** goes to it.
         for code, found in outside:

@@ -437,3 +437,452 @@ def test_assignment_hands_on_array_that_entry_binds(tmp_path):
         texts["stay.f90"], "save_plane"
     ).partition("line = plane")
     assert declared.upper().count("TARGET") == 2
+
+
+# One generic name with every kind of specific routine.
+NAMED = dedent("""\
+    module kinds
+      use, intrinsic :: iso_fortran_env, only: real64
+      use, intrinsic :: iso_c_binding, only: c_double
+      implicit none
+      integer, parameter :: rp = kind(1d0), sp = selected_real_kind(6)
+    end module
+    module generics
+      use kinds
+      implicit none
+      type base
+        integer :: n = 0
+      end type
+      type, extends(base) :: wide
+      end type
+      interface put
+        module procedure put_integer, put_wide_integer, put_single
+        module procedure put_double, put_list, put_plane, put_base, put_flag
+      end interface
+      interface each
+        module procedure each_one, each_list
+      end interface
+      interface keep
+        module procedure keep_allocatable, keep_pointer
+      end interface
+      interface run
+        module procedure run_value, run_function
+      end interface
+      interface any_type
+        module procedure any_scalar, any_list
+      end interface
+      interface
+        integer function external_count(n)
+          integer, intent(in) :: n
+        end function
+      end interface
+      interface base
+        module procedure make_base
+      end interface
+      interface abs
+        module procedure abs_base
+      end interface
+      interface cpu_time
+        module procedure time_base
+      end interface
+    contains
+      subroutine put_integer(x)
+        integer, intent(in) :: x
+      end subroutine
+      subroutine put_wide_integer(x)
+        integer(8), intent(in) :: x
+      end subroutine
+      subroutine put_single(x)
+        real(sp), intent(in) :: x
+      end subroutine
+      subroutine put_double(x)
+        real(real64), intent(in) :: x
+      end subroutine
+      subroutine put_list(x)
+        double precision, intent(in) :: x(:)
+      end subroutine
+      subroutine put_plane(x, y)
+        real*8, intent(in) :: x(:, :)
+        logical, intent(in), optional :: y
+      end subroutine
+      subroutine put_base(x)
+        class(base), intent(in) :: x
+      end subroutine
+      subroutine put_flag(x, flag)
+        integer, intent(in) :: x
+        logical, intent(in) :: flag
+      end subroutine
+      elemental subroutine each_one(x)
+        real(8), intent(inout) :: x
+        x = 1
+      end subroutine
+      subroutine each_list(x)
+        real(8), intent(inout) :: x(:)
+        x = 2
+      end subroutine
+      subroutine keep_allocatable(x)
+        real(8), allocatable, intent(inout) :: x(:)
+      end subroutine
+      subroutine keep_pointer(x)
+        real(8), pointer, intent(inout) :: x(:)
+      end subroutine
+      subroutine run_value(x)
+        integer, intent(in) :: x
+      end subroutine
+      subroutine run_function(f)
+        interface
+          integer function f(n)
+            integer, intent(in) :: n
+          end function
+        end interface
+      end subroutine
+      subroutine any_scalar(x)
+        class(*), intent(in) :: x
+      end subroutine
+      subroutine any_list(x)
+        type(*), intent(in) :: x(:)
+      end subroutine
+      function make_base(x, y) result(made)
+        integer, intent(in) :: x, y
+        type(base) :: made
+        made%n = x + y
+      end function
+      real function abs_base(x)
+        type(base), intent(in) :: x
+        abs_base = x%n
+      end function
+      subroutine time_base(x)
+        type(base), intent(out) :: x
+      end subroutine
+      function count_all(n) result(total)
+        integer, intent(in) :: n
+        integer :: total
+        total = n
+      end function
+      subroutine step()
+        {uses}
+        integer :: i
+        integer(8) :: long
+        real :: single
+        real(c_double) :: x, line(4), plane(4, 4)
+        real(8), allocatable :: owned(:)
+        real(8), pointer :: view(:)
+        type(base) :: b
+        type(wide) :: w
+        integer, external :: counted
+        {statement}
+      end subroutine
+    end module
+    """)
+
+
+@pytest.mark.parametrize(
+    ("statement", "targets"),
+    [
+        ("call put(1)", {"put_integer"}),
+        ("call put(long)", {"put_wide_integer"}),
+        # Kinds count by value, however they are written.
+        ("call put(single)", {"put_single"}),
+        ("call put(x)", {"put_double"}),
+        ("call put(1d0)", {"put_double"}),
+        ("call put(x=real(i, rp))", {"put_double"}),
+        ("call put(plane(1, 2))", {"put_double"}),
+        ("call put(line)", {"put_list"}),
+        ("call put(plane(:, 1))", {"put_list"}),
+        ("call put(2 * plane, .true.)", {"put_plane"}),
+        ("call put(y=.true., x=plane)", {"put_plane"}),
+        ("call put(w)", {"put_base"}),
+        ("call put(1, .true.)", {"put_flag"}),
+        ("call put(count_all(1))", {"put_integer", "count_all"}),
+        # An ELEMENTAL routine takes arrays too, but comes second.
+        ("call each(x)", {"each_one"}),
+        ("call each(line)", {"each_list"}),
+        ("call each(plane)", {"each_one"}),
+        ("call keep(owned)", {"keep_allocatable"}),
+        ("call keep(view)", {"keep_pointer"}),
+        # A name of a function is no value of its type.
+        ("call run(1)", {"run_value"}),
+        ("call run(counted)", {"run_value", "run_function"}),
+        ("call run(external_count)", {"run_value", "run_function"}),
+        ("call run(count_all)", {"run_value", "run_function"}),
+        # Any type, but not any rank.
+        ("call any_type(x)", {"any_scalar"}),
+        ("call any_type(line)", {"any_list"}),
+        # A name may also be that of a constructor or an intrinsic routine.
+        ("b = base(1, 2)", {"make_base"}),
+        ("b = base(1)", set()),
+        ("x = abs(x)", set()),
+        ("x = abs(b)", {"abs_base"}),
+        ("call cpu_time(single)", {"cpu_time"}),
+        ("call cpu_time(b)", {"time_base"}),
+        # Under a type guard, only the rank is known.
+        (
+            "associate (a => line)\ncall put(a)\nend associate",
+            {"put_list"},
+        ),
+    ],
+)
+def test_generic_name_runs_what_takes_arguments(statement, targets):
+    source = NAMED.format(uses="", statement=statement)
+    assert list_targets(source, "generics::step") == targets
+
+
+@pytest.mark.parametrize(
+    ("statement", "targets"),
+    [
+        (
+            "call put(seen)",
+            {
+                "put_integer",
+                "put_wide_integer",
+                "put_single",
+                "put_double",
+                "put_list",
+                "put_plane",
+                "put_base",
+            },
+        ),
+        ("call put([seen, seen])", {"put_list"}),
+        ("call put(seen, .true.)", {"put_plane", "put_flag"}),
+    ],
+)
+def test_unknown_argument_keeps_every_routine_it_may_fit(statement, targets):
+    source = NAMED.format(uses="use lib, only: seen", statement=statement)
+    assert list_targets(source, "generics::step") == targets
+
+
+@pytest.mark.parametrize(
+    ("statement", "reason"),
+    [
+        ("call put('a')", "calls put, of which no routine takes the arguments"),
+        (
+            "call put(x, z=1)",
+            "unknown keyword z in call to generics::put_integer",
+        ),
+        ("call run(1, 2)", "too many arguments in call to generics::run_value"),
+    ],
+)
+def test_arguments_that_nothing_takes_give_unknown_call(statement, reason):
+    source = NAMED.format(uses="", statement=statement)
+    found = find_callees(source, "generics::step")
+    assert found.reason == reason
+    assert found.routines
+
+
+@pytest.mark.parametrize(
+    "directive", ["!GCC$ ATTRIBUTES NO_ARG_CHECK :: x", "!dir$ ignore_tkr x"]
+)
+def test_directive_that_ignores_types_keeps_routine(directive):
+    source = dedent(f"""\
+        module work
+          implicit none
+          interface send
+            module procedure send_any, send_flag
+          end interface
+        contains
+          subroutine send_any(x)
+            {directive}
+            real, intent(in) :: x(*)
+          end subroutine
+          subroutine send_flag(x)
+            logical, intent(in) :: x
+          end subroutine
+          subroutine step(n)
+            integer :: n(2, 2)
+            call send(n)
+          end subroutine
+        end module
+        """)
+    assert list_targets(source, "work::step") == {"send_any"}
+
+
+# A module that no source holds adds a specific routine to `put`, which has one
+# of the sources and one with an interface alone.
+UNREADABLE = dedent("""\
+    module work
+      {uses}
+      implicit none
+      interface put
+        module procedure put_hidden, put_real
+        subroutine put_outside(x)
+          logical, intent(in) :: x
+        end subroutine
+      end interface
+    contains
+      subroutine put_hidden(x)
+        real(hidden), intent(in) :: x
+      end subroutine
+      subroutine put_real(x)
+        real(8), intent(in) :: x
+      end subroutine
+      subroutine step(x)
+        real(8) :: x
+        call put({value})
+      end subroutine
+    end module
+    """)
+
+
+@pytest.mark.parametrize(
+    ("uses", "value", "routines", "missing", "outside"),
+    [
+        # What surely takes the argument rules out what nobody can read.
+        ("use lib, only: hidden", "x", ["work::put_real"], 0, False),
+        ("use lib, only: hidden, put", "x", ["work::put_real"], 0, False),
+        ("use lib, only: hidden", "1.0", ["work::put_hidden"], 0, False),
+        (
+            "use lib, only: hidden, put",
+            "1.0",
+            ["work::put_hidden"],
+            0,
+            True,
+        ),
+        ("use lib, only: hidden", ".true.", [], 1, False),
+    ],
+)
+def test_routine_that_surely_runs_excludes_unreadable_one(
+    uses, value, routines, missing, outside
+):
+    source = UNREADABLE.format(uses=uses, value=value)
+    found = find_callees(source, "work::step")
+    assert [each.routine for each in found.routines] == routines
+    assert len(found.missing) == missing
+    assert bool(found.outside) == outside
+
+
+def test_nearer_module_without_source_may_take_call():
+    source = UNREADABLE.format(uses="use lib, only: hidden", value="x").replace(
+        "real(8) :: x\n    call",
+        "use near, only: put\n    real(8) :: x\n    call",
+    )
+    assert "use near" in source
+    found = find_callees(source, "work::step")
+    assert [each.routine for each in found.routines] == ["work::put_real"]
+    assert found.outside
+
+
+# Bindings that pass their object as the first, a named or no argument.
+BINDINGS = dedent("""\
+    module shapes
+      implicit none
+      type base
+        integer :: n = 0
+      contains
+        procedure :: put_integer
+        procedure, pass(self) :: put_real
+        procedure, nopass :: put_flag
+        procedure, pass(r) :: add_left
+        procedure :: add => add_base
+        generic :: put => put_integer, put_real, put_flag
+        generic :: operator(+) => add, add_left
+        generic :: operator(.less.) => add
+      end type
+      type, extends(base) :: wide
+      contains
+        procedure :: put_integer => put_wide
+        procedure :: add => add_wide
+      end type
+      type mat
+        integer :: n = 0
+      end type
+      interface operator(+)
+        module procedure add_mat
+      end interface
+      interface operator(.less.)
+        module procedure subtract_mat, each_mat
+      end interface
+    contains
+      subroutine put_integer(self, x)
+        class(base), intent(inout) :: self
+        integer, intent(in) :: x
+      end subroutine
+      subroutine put_wide(self, x)
+        class(wide), intent(inout) :: self
+        integer, intent(in) :: x
+      end subroutine
+      subroutine put_real(x, self)
+        real, intent(in) :: x
+        class(base), intent(inout) :: self
+      end subroutine
+      subroutine put_flag(x)
+        logical, intent(in) :: x
+      end subroutine
+      integer function add_base(l, r)
+        class(base), intent(in) :: l
+        integer, intent(in) :: r
+        add_base = l%n + r
+      end function
+      integer function add_wide(l, r)
+        class(wide), intent(in) :: l
+        integer, intent(in) :: r
+        add_wide = l%n + r
+      end function
+      integer function add_left(l, r)
+        integer, intent(in) :: l
+        class(base), intent(in) :: r
+        add_left = l + r%n
+      end function
+      integer function add_mat(l, r)
+        type(mat), intent(in) :: l, r
+        add_mat = l%n + r%n
+      end function
+      integer function subtract_mat(l, r)
+        type(mat), intent(in) :: l(:), r
+        subtract_mat = l(1)%n - r%n
+      end function
+      elemental integer function each_mat(l, r)
+        type(mat), intent(in) :: l, r
+        each_mat = l%n - r%n
+      end function
+    end module
+    module work
+      use shapes
+      implicit none
+    contains
+      subroutine step(any, one, leaf, a, mats)
+        class(base) :: any
+        type(base) :: one
+        type(wide) :: leaf
+        type(mat) :: a, mats(2)
+        integer :: i, list(2)
+        {statement}
+      end subroutine
+    end module
+    """)
+
+
+@pytest.mark.parametrize(
+    ("statement", "targets"),
+    [
+        ("call one%put(1)", {"put_integer"}),
+        ("call one%put(1.0)", {"put_real"}),
+        ("call one%put(x=1.0)", {"put_real"}),
+        ("call one%put(.true.)", {"put_flag"}),
+        # An override takes the object although its own type is narrower.
+        ("call any%put(1)", {"put_integer", "put_wide"}),
+        ("call leaf%put(1)", {"put_wide"}),
+        ("i = one + 1", {"add_base"}),
+        ("i = any + 1", {"add_base", "add_wide"}),
+        ("i = leaf + 1", {"add_wide"}),
+        ("i = 1 + one", {"add_left"}),
+        ("i = any .less. 1", {"add_base", "add_wide"}),
+        ("i = a + a", {"add_mat"}),
+        ("i = (a + a) + one", {"add_mat", "add_left"}),
+        ("i = i + 1", set()),
+        ("i = a .less. a", {"each_mat"}),
+        ("i = mats .less. a", {"subtract_mat"}),
+        ("list = a .less. mats", {"each_mat"}),
+    ],
+)
+def test_binding_and_operator_run_what_takes_operands(statement, targets):
+    source = BINDINGS.format(statement=statement)
+    assert list_targets(source, "work::step") == targets
+
+
+def test_operator_that_nothing_takes_is_unknown_call():
+    source = BINDINGS.format(statement="i = a + 1")
+    found = find_callees(source, "work::step")
+    assert found.reason == (
+        "runs the operator +, which no source defines for its operands"
+    )
+    assert [each.routine for each in found.routines] == ["shapes::add_mat"]

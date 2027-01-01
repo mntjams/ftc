@@ -17,6 +17,7 @@ SOURCES = RESIDENT / "generic_references"
 # The programs, and the kernels that each launches.
 LAUNCHES = {
     "assignments": 8,
+    "references": 23,
     "sequence": 1,
     "stay": 6,
 }

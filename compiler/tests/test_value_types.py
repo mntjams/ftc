@@ -11,9 +11,13 @@ from compiler.frontend.syntax import (
     parse_fortran,
     walk_nodes,
 )
-from compiler.source_analysis.callees import make_value_types, takes_arguments
+from compiler.source_analysis.callees import make_value_types
 from compiler.source_analysis.change_summaries import read_call_model
-from compiler.source_analysis.value_types import IntrinsicType, ValueType
+from compiler.source_analysis.value_types import (
+    IntrinsicType,
+    ValueType,
+    match_arguments_by_type,
+)
 
 UNKNOWN = ValueType()
 
@@ -150,6 +154,18 @@ def read_call(statement: str):
     return model, model.scopes["shapes::step"], call
 
 
+def takes_value(model, routine: str, call) -> bool | None:
+    """Tell whether a routine takes the one argument of a call in `step`."""
+    (value,) = list_actual_arguments(call)
+    return match_arguments_by_type(
+        {"v": value},
+        call,
+        model.routines.signatures[f"shapes::{routine}"],
+        make_value_types(model.scopes["shapes::step"], model.routines),
+        model.routines.types,
+    )
+
+
 def write_type(found: ValueType) -> str | None:
     if found.intrinsic is not None:
         return f"{found.intrinsic.base} {found.intrinsic.kind}"
@@ -213,13 +229,8 @@ MATCHES = [
     "match", MATCHES, ids=[f"{m.routine}({m.actual})" for m in MATCHES]
 )
 def test_unknown_stays_apart_from_mismatch(match: Match) -> None:
-    model, scopes, call = read_call(f"call {match.routine}({match.actual})")
-    (value,) = list_actual_arguments(call)
-    routine = f"shapes::{match.routine}"
-    assert (
-        takes_arguments(routine, {"v": value}, call, scopes, model.routines)
-        is match.takes
-    )
+    model, _, call = read_call(f"call {match.routine}({match.actual})")
+    assert takes_value(model, match.routine, call) is match.takes
 
 
 def test_sequence_types_of_two_scopes_may_be_one() -> None:
@@ -246,15 +257,7 @@ def test_sequence_types_of_two_scopes_may_be_one() -> None:
     tree = parse_fortran(source)
     model = read_call_model([source], [tree], ())
     (call,) = walk_nodes(tree, Call_Stmt)
-    (value,) = list_actual_arguments(call)
-    found = takes_arguments(
-        "shapes::take",
-        {"v": value},
-        call,
-        model.scopes["shapes::step"],
-        model.routines,
-    )
-    assert found is None
+    assert takes_value(model, "take", call) is None
 
 
 def test_kind_that_only_constant_names_is_one_kind() -> None:
@@ -280,6 +283,4 @@ def test_kind_that_only_constant_names_is_one_kind() -> None:
     found = make_value_types(scopes, model.routines).read_type(value)
     assert isinstance(found.intrinsic, IntrinsicType)
     assert not isinstance(found.intrinsic.kind, int)
-    assert takes_arguments(
-        "shapes::take", {"v": value}, call, scopes, model.routines
-    )
+    assert takes_value(model, "take", call)

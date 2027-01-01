@@ -2,11 +2,11 @@
 The **Routines** that a call of the sources may run.
 
 ``resolve_call`` takes a call of a routine's body to every routine that it may
-run: each specific routine of a generic interface, each possible binding,
-the routines of a defined operation, an intrinsic subroutine, or
-**Outside code**. ``takes_arguments`` tells which of them take the arguments by
-their types.
-Where it may run what the sources do not show, it gives the reason.
+run: the specific routines of a generic interface or of an operator that take
+its arguments, each possible binding, an intrinsic subroutine, or
+**Outside code**. ``list_hidden_calls`` does so for what no name shows, such as
+a defined assignment.
+Where a call may run what the sources do not show, it gives the reason.
 """
 
 from __future__ import annotations
@@ -627,11 +627,27 @@ def _select_targets(found: Callees, kept: Iterable[Target]) -> Callees:
 Specifics = tuple[Callees, ...]
 
 
-def _join_callee_groups[K](
-    groups: Mapping[K, list[Callees]],
-) -> dict[K, Callees]:
-    """Combine the alternatives of each generic spec or declaring scope."""
-    return {key: join_callees(group) for key, group in groups.items()}
+class _Candidates(NamedTuple):
+    """What a name may run, before the arguments of a call choose."""
+
+    # What it runs whatever the arguments are.
+    fixed: Callees = Callees()
+
+    # The generic interfaces that give it specific routines.
+    generics: tuple[Specifics, ...] = ()
+
+    # Whether the first interface is the nearest scope's: a call that fits one
+    # of its routines runs none of the scopes around.
+    nearest_first: bool = False
+
+    def join(self) -> Callees:
+        """Join them for a name without arguments."""
+        return join_callees(
+            [
+                self.fixed,
+                *(found for specifics in self.generics for found in specifics),
+            ]
+        )
 
 
 class SourceRoutines(NamedTuple):
@@ -681,7 +697,7 @@ class SourceRoutines(NamedTuple):
     # **Outside code** that is handed the pointer may call them.
     pointer_targets: frozenset[str] = frozenset()
 
-    # Candidates by binding name, before checking a call's keywords.
+    # What the specific bindings of each name run.
     bindings: Mapping[str, Callees] = {}
 
     # The names of the procedure pointer components of those types.
@@ -713,10 +729,9 @@ class SourceRoutines(NamedTuple):
     # also where an interface without BIND(C) declares it.
     outside_code: tuple[str, ...] = ()
 
-    # What each operator runs, by its generic spec (see
-    # ``names.read_generic_specs``): the routines of all its interfaces and
-    # generic bindings in the sources.
-    operators: Mapping[str, Callees] = {}
+    # The interfaces of each operator in the sources, by its generic spec (see
+    # ``names.read_generic_specs``).
+    operators: Mapping[str, tuple[Specifics, ...]] = {}
 
     # Assignment interfaces by declaring scope, subject to USE association.
     assignments: Mapping[int, Specifics] = {}
@@ -822,7 +837,7 @@ def list_scope_lookups(
     ]
 
 
-def _bind_operation(callees: Callees) -> Callees:
+def _pass_operands(callees: Callees) -> Callees:
     """Pass the operands of an operation by position, even for PASS."""
     return callees._replace(
         routines=tuple(
@@ -843,9 +858,7 @@ def _read_derived_types(
     types = read_source_types(lookups)
     bound = {
         binding: _bind(
-            _resolve_name(
-                binding.syntax.routine, each.lookup, known, specific=True
-            ),
+            _resolve_name(binding.syntax.routine, each.lookup, known),
             binding.syntax.attributes,
             known,
         )
@@ -857,16 +870,14 @@ def _read_derived_types(
     for binding, found in bound.items():
         by_name.setdefault(binding.syntax.name, []).append(found)
 
-    generic: dict[str, set[str]] = {}
     generic_types: dict[str, list[SourceType]] = {}
-    operators: dict[str, list[Callees]] = {}
+    operators: dict[str, list[Specifics]] = {}
     assignments: dict[int, list[Callees]] = {}
     pointer_components: set[str] = set()
     pointer_targets: set[str] = set()
 
     for each in types:
-        for name, listed in each.generics.items():
-            generic.setdefault(name, set()).update(listed)
+        for name in each.generics:
             generic_types.setdefault(name, []).append(each)
 
     for lookup in lookups:
@@ -887,39 +898,29 @@ def _read_derived_types(
                     callee.routine
                     for target in given
                     if kind_of(target) == "Name"
-                    for callee in _resolve_name(
+                    for callee in _find_candidates(
                         str(target).lower(), lookup, known
-                    ).routines
+                    )
+                    .join()
+                    .routines
                     if not callee.routine.startswith(INTRINSIC)
                 )
             elif kind == "Interface_Block":
                 for spec in read_generic_specs(
                     str(require_part(item, "Interface_Stmt"))
                 ):
-                    specifics = [
-                        _resolve_name(name, lookup, known, specific=True)
+                    specifics = tuple(
+                        _resolve_name(name, lookup, known)
                         for name in list_specific_names(item)
-                    ]
+                    )
                     if spec == ASSIGNMENT:
                         assignments.setdefault(id(owner), []).extend(specifics)
                     else:
-                        operators.setdefault(spec, []).extend(specifics)
+                        operators.setdefault(spec, []).append(specifics)
 
-    bindings = _join_callee_groups(by_name)
-    for name, listed in generic.items():
-        found = [bindings[each] for each in listed if each in bindings]
-        if read_generic_specs(name):
-            if name != ASSIGNMENT:
-                operators.setdefault(name, []).append(
-                    _bind_operation(join_callees(found))
-                )
-        else:
-            bindings[name] = join_callees(
-                [bindings.get(name, Callees()), *found]
-            )
     return known._replace(
         pointer_targets=frozenset(pointer_targets),
-        bindings=bindings,
+        bindings={name: join_callees(found) for name, found in by_name.items()},
         pointer_components=frozenset(pointer_components),
         types=types,
         bound=bound,
@@ -929,7 +930,7 @@ def _read_derived_types(
             if binding.owner.extends_unknown()
             for callee in found.routines
         ),
-        operators=_join_callee_groups(operators),
+        operators={spec: tuple(found) for spec, found in operators.items()},
         assignments={
             owner: tuple(specifics) for owner, specifics in assignments.items()
         },
@@ -1355,6 +1356,44 @@ def _keep_fitting_targets(call: Call, routines: SourceRoutines) -> Call:
     )
 
 
+def _choose_targets(
+    call: Call,
+    candidates: _Candidates,
+    at: Base,
+    values: ValueTypes,
+    routines: SourceRoutines,
+) -> Call:
+    """
+    Give a call at ``at`` the routines that its arguments fit (see
+    ``_choose_specifics``).
+
+    Where they fit none of a generic name, all stay, and the call may run
+    another routine.
+    """
+    kept = [candidates.fixed]
+    for specifics in candidates.generics:
+        choice = _choose_specifics(
+            _Alternative(call, specifics), at, values, routines
+        )
+        kept += choice.kept
+        if choice.taken and candidates.nearest_first:
+            break
+
+    fits_none = len(kept) == 1 and kept[0] == Callees()
+    if fits_none and any(candidates.generics):
+        every = candidates.join()
+        reason = _describe_misfit(
+            call, _list_known_targets(every)[0], routines
+        ) or (
+            f"calls {call.binding or get_reference_name(at)}, of which no"
+            " routine takes the arguments"
+        )
+        return call._replace(callees=every._replace(unresolved=reason))
+    return _keep_fitting_targets(
+        call._replace(callees=join_callees(kept)), routines
+    )
+
+
 class _Alternative(NamedTuple):
     """One generic interface that may give a reference its routine."""
 
@@ -1455,11 +1494,30 @@ def _takes_call(
             [name for name in types.dummies if name != target.passed],
             call.actuals,
         )
-    written = types.leave_out(target.passed)
+    arguments = pairing.require_matched()
+
+    # A name of a function is no value of the function's type.
+    handed = {
+        name
+        for name, actual in arguments.items()
+        if kind_of(actual) == "Name"
+        and resolve_name_at(str(actual).lower(), at, values.scopes, routines)
+        is not None
+    }
+    written = types.leave_out({target.passed, *handed})
     matches = [
         match_arguments_by_type(
-            pairing.require_matched(), at, written, values, routines.types
-        )
+            {
+                name: actual
+                for name, actual in arguments.items()
+                if name not in handed
+            },
+            at,
+            written,
+            values,
+            routines.types,
+        ),
+        None if handed else True,
     ]
     if target.passed is not None and call.receiver is not None:
         rank = values.read_type(call.receiver, at).rank
@@ -1690,26 +1748,27 @@ def list_calls(
 
     The node is a CALL statement, a reference that may call a function (see
     ``Scopes.may_name_function``), or a defined operation.
-    A name resolves to the routine that the sources define under it, to each
-    specific routine of a generic interface, to an intrinsic routine, or to
+    A name resolves to the routine that the sources define under it, to
+    specific routines of a generic interface, to an intrinsic routine, or to
     **Outside code**.
-    Each call keeps the routines that its arguments fit (see
-    ``_keep_fitting_targets``).
-    A defined operation runs every routine of its interfaces.
+    Each call keeps the routines that its arguments fit, for a generic name,
+    a generic binding and an operator also by their types, kinds and ranks (see
+    ``_choose_targets``).
     A structure constructor of a derived type and a substring run none.
     ``f(i)%g(j)`` makes two calls where neither ``f`` nor ``g`` is an array.
     """
-    kind = kind_of(node)
-    if kind in DEFINED_OPERATIONS:
-        operator = get_operator(node)
-        (spec,) = read_generic_specs(f"operator({operator})")
-        found = routines.operators.get(spec) or Callees(
-            unresolved=f"runs the operator {operator.lower()}, which no source"
-            " defines"
-        )
+    return _list_calls(node, make_value_types(scopes, routines), routines)
+
+
+def _list_calls(
+    node: Base, values: ValueTypes, routines: SourceRoutines
+) -> list[Call]:
+    """List the calls of a node where ``values`` infers types."""
+    if kind_of(node) in DEFINED_OPERATIONS:
+        found = _resolve_operation(node, node, values, routines)
         return [Call(found, [], implicit_binding=True)]
-    if kind == "Data_Ref":
-        return _list_part_calls(node, scopes, routines)
+    if kind_of(node) == "Data_Ref":
+        return _list_part_calls(node, values, routines)
 
     actuals = list_actual_arguments(node)
     designator = get_designator(node)
@@ -1717,7 +1776,7 @@ def list_calls(
         receiver = get_call_receiver(designator)
         binding = get_bound_name(designator)
         return [
-            _read_bound_call(binding, receiver, actuals, node, scopes, routines)
+            _read_bound_call(binding, receiver, actuals, node, values, routines)
         ]
     if kind_of(designator) not in {"Name", "Type_Name", "Intrinsic_Name"}:
         found = Callees(
@@ -1726,17 +1785,18 @@ def list_calls(
         )
         return [Call(found, actuals)]
 
-    found = _resolve_name(
+    candidates = _find_candidates(
         str(designator).lower(),
-        scopes.names.look_at(node),
+        values.scopes.names.look_at(node),
         routines,
         call=node,
     )
-    return [_keep_fitting_targets(Call(found, actuals), routines)]
+    call = Call(Callees(), actuals)
+    return [_choose_targets(call, candidates, node, values, routines)]
 
 
 def _list_part_calls(
-    reference: Base, scopes: Scopes, routines: SourceRoutines
+    reference: Base, values: ValueTypes, routines: SourceRoutines
 ) -> list[Call]:
     """
     List the calls that the parts of a reference to a component make: a
@@ -1754,12 +1814,12 @@ def _list_part_calls(
     calls: list[Call] = []
     parts = list_reference_parts(reference)
     for place, part in enumerate(parts):
-        if kind_of(part) != "Part_Ref" or scopes.is_array(
+        if kind_of(part) != "Part_Ref" or values.scopes.is_array(
             path[: place + 1], reference
         ):
             continue
         if place == 0:
-            calls += list_calls(part, scopes, routines)
+            calls += _list_calls(part, values, routines)
             continue
 
         before = parts[:place]
@@ -1774,11 +1834,65 @@ def _list_part_calls(
                 receiver,
                 list_actual_arguments(part),
                 reference,
-                scopes,
+                values,
                 routines,
             )
         )
     return calls
+
+
+def _resolve_operation(
+    operation: Base, at: Base, values: ValueTypes, routines: SourceRoutines
+) -> Callees:
+    """
+    Resolve what an operator runs on its operands at ``at``.
+
+    Where no routine takes them, the intrinsic operation is the meaning left,
+    if the operator has one for operands that may be of their types.
+    """
+    operands = list_operands(operation)
+    (spec,) = read_generic_specs(f"operator({get_operator(operation)})")
+    offered = [
+        *(
+            _Alternative(Call(Callees(), operands), specifics)
+            for specifics in routines.operators.get(spec, ())
+        ),
+        *_list_bound_alternatives(spec, operands, at, values, routines),
+    ]
+    kept = [
+        found
+        for each in offered
+        for found in _choose_specifics(each, at, values, routines).kept
+    ]
+    if kept:
+        return _pass_operands(join_callees(kept))
+    if kind_of(operation) in INTRINSIC_OPERATIONS and (
+        _may_be_intrinsic_operation(operation, at, values)
+    ):
+        return Callees()
+
+    every = join_callees(found for each in offered for found in each.specifics)
+    reason = (
+        f"runs the operator {get_operator(operation).lower()}, which no source"
+        " defines"
+    )
+    if every != Callees():
+        reason += " for its operands"
+    return _pass_operands(every)._replace(unresolved=reason)
+
+
+def _may_be_intrinsic_operation(
+    operation: Base, at: Base, values: ValueTypes
+) -> bool:
+    """
+    Tell whether an operation may be an intrinsic one by the types of its
+    operands, as far as the sources show them: none is of a derived type, and
+    the types and ranks are not all known.
+    """
+    given = [values.read_type(each, at) for each in list_operands(operation)]
+    return all(each.derived is None for each in given) and any(
+        each.category is None or each.rank is None for each in given
+    )
 
 
 def resolve_call(
@@ -1788,8 +1902,15 @@ def resolve_call(
     Resolve all calls that a node of a routine's body makes (see
     ``list_calls``).
     """
+    return _resolve_call(call, make_value_types(scopes, routines), routines)
+
+
+def _resolve_call(
+    call: Base, values: ValueTypes, routines: SourceRoutines
+) -> Callees:
+    """Resolve the calls of a node where ``values`` infers types."""
     return join_callees(
-        found.callees for found in list_calls(call, scopes, routines)
+        found.callees for found in _list_calls(call, values, routines)
     )
 
 
@@ -1850,7 +1971,7 @@ def resolve_name_in(
             declared is not None
             and re.search(r"\bexternal\b", declared.attributes)
         ):
-            return _resolve_name(name, lookup, routines)
+            return _find_candidates(name, lookup, routines).join()
     return None
 
 
@@ -2075,7 +2196,7 @@ def _resolve_assignment(
             " no source defines"
         )
     return Call(
-        _bind_operation(found),
+        _pass_operands(found),
         [] if may_be_intrinsic else operands,
         implicit_binding=True,
         operation=statement,
@@ -2179,7 +2300,7 @@ def _takes_part(
     types = _find_target_types(target, routines)
     if types is None:
         return None
-    written = types.leave_out(target.passed)
+    written = types.leave_out({target.passed})
     return combine_matches(
         [
             _takes_receiver(part.rank, types),
@@ -2233,13 +2354,12 @@ def list_hidden_calls(
     calls: list[Call] = []
     for node in operations:
         specs = read_generic_specs(f"operator({get_operator(node)})")
-        found = join_callees(
-            routines.operators[spec]
-            for spec in sorted(specs & redefinitions.specs)
-            if spec in routines.operators
-        )
-        if found != Callees():
-            calls.append(Call(found, [], implicit_binding=True, operation=node))
+        if specs <= redefinitions.specs:
+            found = _resolve_operation(node, statement, values, routines)
+            if found != Callees():
+                calls.append(
+                    Call(found, [], implicit_binding=True, operation=node)
+                )
 
     if kind_of(statement) == "Assignment_Stmt" and not _is_intrinsic_assignment(
         statement, values
@@ -2252,7 +2372,7 @@ def list_hidden_calls(
 
     operands = [value for node in operations for value in list_operands(node)]
     if not redefinitions.outside or not _may_redefine_or_finalize(
-        statement, parts, operands, scopes
+        statement, parts, operands, values
     ):
         return calls
 
@@ -2266,7 +2386,7 @@ def _may_redefine_or_finalize(
     statement: Base,
     parts: Iterable[Base],
     operands: Sequence[Base],
-    scopes: Scopes,
+    values: ValueTypes,
 ) -> bool:
     """
     Tell whether a statement may run a routine of **Outside code** that no
@@ -2284,9 +2404,9 @@ def _may_redefine_or_finalize(
         or any(
             (
                 kind_of(node) in DEFINED_OPERATIONS
-                or scopes.may_name_function(node, node)
+                or values.scopes.may_name_function(node, node)
             )
-            and ValueTypes(scopes).read_operand_type(node, statement) is None
+            and values.read_operand_type(node, statement) is None
             for part in parts
             for node in walk_nodes(part)
         )
@@ -2454,34 +2574,6 @@ def compares_by_equality(values: Iterable[Base], scopes: Scopes) -> bool:
     return known in {Category.NUMERIC, Category.CHARACTER}
 
 
-def _find_operation_callees(
-    operation: Base, scopes: Scopes, routines: SourceRoutines
-) -> Callees | None:
-    """
-    Find what an intrinsic operator runs on operands of known types that the
-    standard gives it no meaning for.
-    """
-    values = make_value_types(scopes, routines)
-    for operand in list_operands(operation):
-        given = values.read_type(operand)
-        if given.intrinsic is None and given.derived is None:
-            return None
-
-    visible = scopes.names.modules.read_redefinitions_at(
-        scopes.routine, operation
-    )
-    specs = read_generic_specs(f"operator({get_operator(operation)})")
-    return (
-        None
-        if visible.outside
-        else join_callees(
-            routines.operators[spec]
-            for spec in sorted(specs & visible.specs)
-            if spec in routines.operators
-        )
-    )
-
-
 def make_value_types(scopes: Scopes, routines: SourceRoutines) -> ValueTypes:
     """
     Make the inference of value types that also knows the results of the
@@ -2491,11 +2583,17 @@ def make_value_types(scopes: Scopes, routines: SourceRoutines) -> ValueTypes:
     def find_result(value: Base) -> ValueType | None:
         """Find the result of a call that may run one routine alone."""
         if kind_of(value) in INTRINSIC_OPERATIONS:
-            callees = _find_operation_callees(value, scopes, routines)
+            visible = scopes.names.modules.read_redefinitions_at(
+                scopes.routine, value
+            )
+            specs = read_generic_specs(f"operator({get_operator(value)})")
+            if visible.outside or not specs <= visible.specs:
+                return None
+            callees = _resolve_operation(value, value, values, routines)
         elif kind_of(value) in DEFINED_OPERATIONS or scopes.may_name_function(
             value, value
         ):
-            callees = resolve_call(value, scopes, routines)
+            callees = _resolve_call(value, values, routines)
         else:
             return None
 
@@ -2534,71 +2632,37 @@ def _list_given(value: Base) -> list[Base]:
     return given if receiver is None else [receiver, *given]
 
 
-def takes_arguments(
-    routine: str,
-    matched: Mapping[str, Base],
-    at: Base,
-    scopes: Scopes,
-    routines: SourceRoutines,
-) -> bool | None:
-    """
-    Tell whether a routine of the sources takes the **Actual arguments**
-    ``matched`` of a call at ``at``, by type, kind and rank (see
-    ``value_types.match_arguments_by_type``).
-
-    True rules out every other routine of a generic interface: they must differ
-    so that no call may take two. So a routine that a module that no source
-    holds adds to the interface does not run.
-    Returns None where the sources do not tell, and where such a module may
-    bring the called name in a scope inside the one that declares it.
-    """
-    signature = routines.signatures.get(routine)
-    if signature is None:
-        return None
-
-    found = match_arguments_by_type(
-        matched,
-        at,
-        signature,
-        make_value_types(scopes, routines),
-        routines.types,
-    )
-    if found:
-        called = next(iter(list_names_in(at)), None)
-        origins = (
-            None
-            if called is None
-            else scopes.names.look_at(at).find_origins(called)
-        )
-        if called is None or (origins is not None and origins.hidden):
-            return None
-    return found
-
-
 def _read_bound_call(
     name: str,
     receiver: Base | None,
     actuals: Sequence[Base],
     at: Base,
-    scopes: Scopes,
+    values: ValueTypes,
     routines: SourceRoutines,
 ) -> Call:
     """Resolve a type-bound call to the bindings that take its arguments."""
-    found = _resolve_binding(name, receiver, at, scopes, routines)
-    return _keep_fitting_targets(Call(found, actuals, receiver, name), routines)
+    candidates = _find_bound_candidates(
+        name, receiver, at, values.scopes, routines
+    )
+    return _choose_targets(
+        Call(Callees(), actuals, receiver, name),
+        candidates,
+        at,
+        values,
+        routines,
+    )
 
 
-def _resolve_binding(
+def _find_bound_candidates(
     name: str,
     receiver: Base | None,
     at: Base,
     scopes: Scopes,
     routines: SourceRoutines,
-) -> Callees:
+) -> _Candidates:
     """
-    Resolve a type-bound call of ``receiver`` at ``at`` to the bindings that
-    its declared type allows, or else to every binding of its name in the
-    sources.
+    Find the bindings that the declared type of ``receiver`` at ``at`` allows
+    a type-bound call, or else every binding of its name in the sources.
 
     ``type(plane)`` runs its own or an inherited binding, and
     ``class(frame)`` also the overrides of the types that extend it.
@@ -2620,31 +2684,79 @@ def _resolve_binding(
         # Only a component of an associate name has a type here.
         # That type rules out Outside code, but not bindings.
         and not scopes.is_associate_name(read_base_name(receiver), at)
+        and declared.list_bindings(name)
     ):
-        possible = declared.list_bindings(name)
-        if possible:
-            return join_callees(routines.bound[each] for each in possible)
+        return _find_bindings_of(declared, name, routines)
 
-    found = routines.bindings.get(name)
+    found = _find_bindings_named(name, routines)
+    others: list[Callees] = []
     if name in routines.pointer_components:
-        found = join_callees(
-            [
-                found or Callees(),
-                Callees(
-                    unresolved=f"calls the procedure pointer component {name}"
-                ),
-            ]
+        others.append(
+            Callees(unresolved=f"calls the procedure pointer component {name}")
         )
+    # A type of the sources without the binding has a component of the name,
+    # or defers the binding to extensions that no source defines.
+    if declared is None and (
+        found == _Candidates() and not others or routines.outside_types
+    ):
+        others.append(Callees(outside=(OutsideCode(),)))
+    return found._replace(fixed=join_callees([found.fixed, *others]))
 
-    if declared is not None:
-        # A type of the sources without the binding has a component of the
-        # name, or defers the binding to extensions that no source defines.
-        return found or Callees()
-    if found is None or routines.outside_types:
-        return join_callees(
-            [found or Callees(), Callees(outside=(OutsideCode(),))]
+
+def _find_bindings_of(
+    object_type: ObjectType, name: str, routines: SourceRoutines
+) -> _Candidates:
+    """Find what a binding of an object of known type may run."""
+    if any(name in each.generics for each in object_type.type.list_chain()):
+        return _Candidates(
+            generics=(_list_bound_specifics(object_type, name, routines),)
         )
-    return found
+    return _Candidates(
+        join_callees(
+            routines.bound[binding]
+            for binding in object_type.list_bindings(name)
+        )
+    )
+
+
+def _find_bindings_named(name: str, routines: SourceRoutines) -> _Candidates:
+    """Find what a binding of any type of the sources may run."""
+    return _Candidates(
+        routines.bindings.get(name, Callees()),
+        tuple(
+            _list_bound_specifics(
+                ObjectType(each, polymorphic=True), name, routines
+            )
+            for each in routines.generic_types.get(name, ())
+        ),
+    )
+
+
+def resolve_bindings_named(
+    name: str, routines: SourceRoutines
+) -> Callees | None:
+    """
+    Resolve a binding by its lower-case name alone, as a clause of a directive
+    gives it; None where no type of the sources has one.
+    """
+    found = _find_bindings_named(name, routines)
+    return None if found == _Candidates() else found.join()
+
+
+def resolve_operator(symbol: str, routines: SourceRoutines) -> Callees | None:
+    """
+    Resolve an operator without its operands, as a clause of a directive gives
+    it; None where no source defines it.
+    """
+    (spec,) = read_generic_specs(f"operator({symbol})")
+    if spec not in routines.operators and spec not in routines.generic_types:
+        return None
+    found = _find_bindings_named(spec, routines)
+    return _pass_operands(
+        found._replace(
+            generics=found.generics + routines.operators.get(spec, ())
+        ).join()
+    )
 
 
 def read_receiver_type_name(
@@ -2704,58 +2816,47 @@ def _read_receiver_type(
     )
 
 
+def _find_candidates(
+    name: str,
+    lookup: VisibleNames,
+    routines: SourceRoutines,
+    *,
+    call: Base | None = None,
+) -> _Candidates:
+    """Find what a called name, looked up in ``lookup``, may run."""
+    origins = lookup.find_origins(name)
+    resolver = lookup.modules.resolver
+    if origins is None or not any(map(resolver.is_generic, origins.declared)):
+        return _Candidates(_resolve_name(name, lookup, routines, call=call))
+    return _Candidates(
+        generics=tuple(_list_generic_interfaces(name, lookup, routines, call)),
+        nearest_first=True,
+    )
+
+
 def _resolve_name(
     name: str,
     lookup: VisibleNames,
     routines: SourceRoutines,
     *,
     call: Base | None = None,
-    specific: bool = False,
 ) -> Callees:
     """
-    Resolve a called name, looked up in ``lookup``, to the routines that it
-    may run.
-
-    A ``specific`` name is one that a generic interface lists, which a
-    generic name may share.
+    Resolve the name of one routine, looked up in ``lookup``, to what it may
+    run. A generic name that it shares doesn't count.
     """
     found = lookup.find_meaning(name)
     if found is None:
         return _resolve_undeclared(name, routines, call)
+    if isinstance(found, Declared):
+        return _resolve_declared(found, lookup, routines, call)
 
     origins = lookup.find_origins(name)
     if origins is None:
         return _note_unknown_meaning(name)
-    around = (
-        _resolve_generics_around(name, origins, lookup, routines)
-        if not specific
-        else Callees()
-    )
-    if isinstance(found, Declared):
-        return join_callees(
-            [_resolve_declared(found, lookup, routines, call, specific), around]
-        )
-
     return join_callees(
         [
-            around,
-            *(
-                _resolve_declared(each, lookup, routines, call, specific)
-                for each in origins.declared
-            ),
-            *(
-                _resolve_intrinsic(original, call, of_module=True)
-                for original in origins.intrinsic
-            ),
-            # The OpenMP library calls back nothing, as if the description
-            # named it.
-            Callees(
-                outside=(
-                    OutsideCode(described=origins.outside == {OPENMP_MODULE}),
-                )
-            )
-            if origins.outside
-            else Callees(),
+            *_list_meanings(origins, lookup, routines, call),
             # Where no scope names it, those modules may bring no such name:
             # it is an intrinsic or an external routine.
             # Where none of them may bring it, it is one of those alone.
@@ -2768,6 +2869,29 @@ def _resolve_name(
             else _resolve_undeclared(name, routines, call),
         ]
     )
+
+
+def _list_meanings(
+    origins: Origins,
+    lookup: VisibleNames,
+    routines: SourceRoutines,
+    call: Base | None,
+) -> Iterator[Callees]:
+    """List what each meaning that a called name may have runs."""
+    resolver = lookup.modules.resolver
+    for found in origins.declared:
+        if resolver.is_generic(found):
+            inner = lookup.enter_declaring(found)
+            yield from _list_specifics(found, inner, routines, call, ())
+        else:
+            yield _resolve_declared(found, lookup, routines, call)
+    for original in origins.intrinsic:
+        yield _resolve_intrinsic(original, call, of_module=True)
+    if origins.outside:
+        # The OpenMP library calls back nothing, as if the description named
+        # it.
+        described = origins.outside == {OPENMP_MODULE}
+        yield Callees(outside=(OutsideCode(described=described),))
 
 
 def _resolve_undeclared(
@@ -2865,7 +2989,6 @@ def _resolve_declared(
     lookup: VisibleNames,
     routines: SourceRoutines,
     call: Base | None,
-    specific: bool,
 ) -> Callees:
     """Resolve a called name that a scope names (see ``_resolve_name``)."""
     modules = lookup.modules
@@ -2874,8 +2997,6 @@ def _resolve_declared(
     scope = modules.read_declaring(found)
     if declares_intrinsic(found, node):
         return _resolve_intrinsic(name, call)
-    if not specific and modules.resolver.is_generic(found):
-        return _resolve_generic(found, lookup.enter(node), routines, ())
     if name in scope.types or (
         call is not None and _is_substring(found, modules, call)
     ):
@@ -3113,68 +3234,74 @@ def _note_unknown_meaning(name: str) -> Callees:
     )
 
 
-def _resolve_generic(
+def _list_specifics(
     found: Declared,
     lookup: VisibleNames,
     routines: SourceRoutines,
+    call: Base | None,
     seen: tuple[Declared, ...],
-) -> Callees:
+) -> Iterator[Callees]:
     """
-    Resolve a generic name to the specific routines that the scope that names
-    it gives: those that its interfaces list, and those of the generic
-    interfaces of the same name that its USE statements bring.
+    List what the scope that makes a name generic gives it: the routines that
+    its interfaces list, and those of the generic interfaces of the same name
+    that its USE statements bring.
 
     ``lookup`` looks names up in that scope.
     """
     resolver = lookup.modules.resolver
     node = lookup.innermost
-    found_here = [
-        _resolve_name(name, lookup, routines, specific=True)
-        for block in list_specification_statements(node)
-        if kind_of(block) == "Interface_Block"
-        and get_generic_name(block) == found.name
-        for name in list_specific_names(block)
-    ]
+    for block in list_specification_statements(node):
+        if (
+            kind_of(block) == "Interface_Block"
+            and get_generic_name(block) == found.name
+        ):
+            for name in list_specific_names(block):
+                yield _resolve_name(name, lookup, routines)
 
     origins = resolver.find_brought_origins(
         read_scope_names(node).imports, found.name
     )
     if origins is None:
-        return Callees(
+        yield Callees(
             unresolved=f"calls the generic interface {found.name}, whose meaning"
             " the sources do not show"
         )
+        return
     for brought in origins.declared:
         if brought in seen:
             continue
         inner = lookup.enter_declaring(brought)
-        found_here.append(
-            _resolve_generic(brought, inner, routines, (*seen, found))
-            if resolver.is_generic(brought)
-            else _resolve_declared(brought, inner, routines, None, True)
-        )
+        if resolver.is_generic(brought):
+            yield from _list_specifics(
+                brought, inner, routines, call, (*seen, found)
+            )
+        else:
+            yield _resolve_declared(brought, inner, routines, None)
     if origins.outside:
-        found_here.append(Callees(outside=(OutsideCode(),)))
+        yield Callees(outside=(OutsideCode(),))
 
     # An intrinsic routine of the name stays a candidate (Fortran 2018,
-    # 15.5.5.2).
-    if found.name in INTRINSIC_ROUTINES:
-        found_here.append(_resolve_intrinsic(found.name, None))
-    return join_callees(found_here)
+    # 15.5.5.2), and so does the structure constructor of a type of the name.
+    if found.name in INTRINSIC_ROUTINES or (
+        not _is_subroutine_call(call) and _is_intrinsic_function(found.name)
+    ):
+        yield _resolve_intrinsic(found.name, call)
+    types = lookup.find_origins(found.name, type_name=True)
+    if types is None or not types.is_empty():
+        yield Callees()
 
 
-def _resolve_generics_around(
+def _list_generic_interfaces(
     name: str,
-    origins: Origins,
     lookup: VisibleNames,
     routines: SourceRoutines,
-) -> Callees:
+    call: Base | None,
+) -> Iterator[Specifics]:
     """
-    Resolve a called generic name to what the scopes around the one that gives
-    it its meaning ``origins`` make of it.
+    List what each scope makes of a called generic name, the nearest first.
 
-    A call whose arguments fit none of the nearer routines runs one of these
-    (Fortran 2018, 15.5.5.2). In::
+    A call whose arguments fit none of the nearer routines runs one of a scope
+    around (Fortran 2018, 15.5.5.2). In::
 
         module steps
           interface put
@@ -3189,32 +3316,15 @@ def _resolve_generics_around(
     A scope that makes the name something else than generic ends the search.
     """
     resolver = lookup.modules.resolver
-    if not any(map(resolver.is_generic, origins.declared)):
-        return Callees()
-
-    found: list[Callees] = []
-    named = False
     for node in lookup.list_scopes():
         here = resolver.find_origins((node,), name)
         if here is None:
-            found.append(_note_unknown_meaning(name))
-            break
-
-        # The innermost scope that names it gives the routines of ``origins``.
-        if not named:
-            named = bool(here.declared)
-            continue
-
-        if here.outside:
-            found.append(Callees(outside=(OutsideCode(),)))
-        generic = [each for each in here.declared if resolver.is_generic(each)]
-        if here.declared and not generic:
-            break
-        found.extend(
-            _resolve_generic(each, lookup.enter_declaring(each), routines, ())
-            for each in generic
-        )
-    return join_callees(found)
+            yield (_note_unknown_meaning(name),)
+            return
+        if here.declared and not any(map(resolver.is_generic, here.declared)):
+            return
+        if not here.is_empty():
+            yield tuple(_list_meanings(here, lookup, routines, call))
 
 
 def _read_qualified_name(found: Declared, lookup: VisibleNames) -> str | None:
