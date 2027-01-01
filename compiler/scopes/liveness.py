@@ -649,7 +649,12 @@ def _collect_reads_and_sets(
             ):
                 defined |= set.intersection(*branches)
         else:
-            # Unknown calls can read any referenced variable; their conditional
-            # writes do not establish a subsequent definition.
-            expose(_collect_reads(analysis, routine, node, scopes), node)
+            # Unknown calls can read any referenced variable.
+            # A conditional write may leave the value from before, so that what
+            # the statement changes counts as read too.
+            expose(
+                _collect_reads(analysis, routine, node, scopes)
+                | _collect_named(analysis, routine, node),
+                node,
+            )
     return reads, defined
