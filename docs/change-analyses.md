@@ -156,6 +156,10 @@ Routines behind the calls do, and [decides which access the code gets](residency
 | Whether a call gets the argument in its place or a copy | `scopes.resident_arguments.find_handed_copy` |
 | Arrays that end with their Routine or `BLOCK` | `scopes.resident_lifetimes.collect_ending_arrays` |
 
+**No answer is not the same as no array.** A name that the sources do not show comes back as `Reference(unknown=True)`, and
+the code publishes. The record of a Routine without an analysis says so too. `HostAudit` stops with an error if a called
+Routine has no record at all.
+
 A component goes by the type that declares it, such as `frames::frame%u`. So the audit can tell whether an Entry may
 keep it in any object, also in one that the code reaches through a pointer or an element.
 

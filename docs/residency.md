@@ -122,6 +122,13 @@ FTC asks for single arrays only where it understands all that a statement does
 Everything else publishes, which costs time but no values. To keep other arrays on the device, give the array a
 name that Host access can use, or move the statement out of the time loop.
 
+- **Names that the sources do not show.** `use lapack` without `ONLY` may bring any name if no source holds the module.
+  FTC then does not know what the Routine means by a name of its host or of another module, so a statement or a call
+  that uses one publishes. Write `use lapack, only: dgesv`.
+- **Routines that the sources do not show.** A call through a procedure pointer may run an Entry. The epoch ends
+  before it if it may hand over a copy, such as `2 * u`, `u(1:n:2)` or a Dummy argument `u(:)` without `CONTIGUOUS`,
+  and before a loop that also uses a kept array itself.
+
 | Code | What to write instead |
 | --- | --- |
 | `read (unit) u` and any other input, `OPEN` or `INQUIRE` | `read (unit) buffer`, then `u = buffer` |
