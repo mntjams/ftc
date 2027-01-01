@@ -21,6 +21,7 @@ from compiler.frontend.arguments import (
     MisplacedArgument,
     pair_arguments,
 )
+from compiler.frontend.changed_references import ChangeKind
 from compiler.frontend.component_bindings import find_source_scope
 from compiler.frontend.control_flow import (
     JumpKind,
@@ -187,20 +188,20 @@ def is_pure(
     if any(map(is_impure, walk(helper.execution))):
         return False
 
-    if not all(
-        _is_its_own(analysis, helper, statement.items[0])
-        for statement in walk(helper.execution, F.Assignment_Stmt)
-    ):
-        return False
-
-    calls = describe(
+    effects = describe(
         list(list_parts(helper.scope.node, "Execution_Part")),
         scopes.enter_routine(helper.scope.node),
-    ).calls
-    if isinstance(calls, UnknownPart):
+    )
+    if isinstance(effects.changes, UnknownPart) or not all(
+        change.kind is ChangeKind.HAND
+        or _is_its_own(analysis, helper, change.at)
+        for change in effects.changes
+    ):
+        return False
+    if isinstance(effects.calls, UnknownPart):
         return False
 
-    for node, _ in calls:
+    for node, _ in effects.calls:
         child = (
             find_helper_of(analysis, helper, get_designator(node))
             if read_called_name(node) is not None

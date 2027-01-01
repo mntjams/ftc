@@ -24,15 +24,18 @@ from fparser.two import Fortran2003 as F
 from fparser.two.utils import Base, walk
 
 from compiler.driver.options import IndependentLoop
+from compiler.frontend.changed_references import ChangeKind
 from compiler.frontend.component_bindings import (
     find_component_access,
     find_references,
     find_source_scope,
 )
+from compiler.frontend.control_flow import UnknownPart
 from compiler.frontend.source_effects import Binding, Routine, SourceEffects
 from compiler.frontend.syntax import (
     KEYWORD_ARGUMENTS,
     find_parent_begun_by,
+    find_parent_of_kind,
     find_part,
     get_first_line,
     get_item_span,
@@ -111,6 +114,7 @@ from compiler.source_analysis.segments import (
     read_statement_span,
     wrap_fortran_lines,
 )
+from compiler.source_analysis.statement_effects import CallKind, describe
 from compiler.source_analysis.syntax_queries import LASTING, REACHABLE
 
 __all__ = [
@@ -1245,47 +1249,67 @@ def _record_write(
 
 
 def _collect_writes(
-    analysis: SourceEffects, routine: Routine, effects: _Effects
+    analysis: SourceEffects,
+    routine: Routine,
+    effects: _Effects,
+    scopes: Scopes,
 ) -> None:
     """
     Record in ``effects`` what the DO statements, the assignments and the calls
     of the bodies set.
 
-    What a helper sets of its own variables is not recorded.
+    What a helper sets of its own variables is not recorded. ``scopes`` are
+    those of ``routine``.
     """
-    for owner, loop in effects.bodies:
-        for item in walk(loop):
-            if kind_of(item) == "Block_Nonlabel_Do_Construct":
-                name, _ = read_loop_iterator(item)
-                binding = analysis._find_binding(
-                    find_source_scope(analysis, item, owner.scope), name
-                )
-                if binding is None:
-                    raise CompilationError("undeclared inline loop iterator")
+    for owner, body in effects.bodies:
+        if body is None:
+            continue
 
-                if owner is not routine and binding is owner.scope.bindings.get(
-                    name
-                ):
-                    continue
+        found = describe(
+            body,
+            scopes
+            if owner is routine
+            else scopes.enter_routine(owner.scope.node),
+        )
+        if isinstance(found.changes, UnknownPart) or isinstance(
+            found.calls, UnknownPart
+        ):
+            raise CompilationError(
+                f"unsupported inline numerical statement: it {found.changes}"
+            )
 
+        for loop in walk(body, F.Block_Nonlabel_Do_Construct):
+            # A loop that does not count is refused.
+            read_loop_iterator(loop)
+
+        for _, target, kind in found.changes:
+            if kind is ChangeKind.HAND:
+                continue
+
+            name = target.items[0] if kind_of(target) == "Part_Ref" else target
+            binding = analysis._find_binding(
+                find_source_scope(analysis, target, owner.scope), name
+            )
+            counts = find_parent_of_kind(target, "Loop_Control") is not None
+            if counts and binding is None:
+                raise CompilationError("undeclared inline loop iterator")
+
+            if owner is not routine and binding is owner.scope.bindings.get(
+                str(name).lower()
+            ):
+                continue
+
+            if counts and binding is not None:
                 effects.scalar_writes.add(binding.root)
                 effects.iterators.add(binding.root)
-            elif kind_of(item) == "Assignment_Stmt":
-                target = item.items[0]
-                name = (
-                    target.items[0] if kind_of(target) == "Part_Ref" else target
-                )
-                binding = analysis._find_binding(
-                    find_source_scope(analysis, target, owner.scope), name
-                )
-                if owner is not routine and binding is owner.scope.bindings.get(
-                    str(name).lower()
-                ):
-                    continue
-
+            else:
                 _record_write(analysis, routine, effects, binding, target)
-            elif kind_of(item) == "Call_Stmt":
-                _collect_call_writes(analysis, routine, effects, owner, item)
+
+        for call in found.calls:
+            if call.kind in {CallKind.CALL, CallKind.FUNCTION}:
+                _collect_call_writes(
+                    analysis, routine, effects, owner, call.node
+                )
 
 
 def _collect_call_writes(
@@ -1298,9 +1322,9 @@ def _collect_call_writes(
     """
     Record in ``effects`` what a call of a helper sets.
 
-    The call sets the actual argument of each dummy argument that it may
-    change (see ``dummies.Passing``). ``owner`` is the routine that holds
-    the call.
+    The call, a CALL statement or a function reference, sets the actual argument
+    of each dummy argument that it may change (see ``dummies.Passing``).
+    ``owner`` is the routine that holds it.
 
     Raises an error for a dummy argument with neither INTENT nor VALUE. The
     numerical compiler takes a scalar one for INTENT(IN), which would not match
@@ -1308,8 +1332,10 @@ def _collect_call_writes(
     """
     helper, actuals = resolve_helper_actuals(analysis, owner, call)
 
-    # The helper closure refuses a CALL statement that names no helper.
-    assert helper is not None
+    # The helper closure refuses a CALL statement that names no helper, and the
+    # frontend a function.
+    if helper is None:
+        return
     for dummy, actual in zip(helper.arguments, actuals, strict=True):
         declared = helper.scope.bindings.get(dummy)
         if declared is None or not declared.passing.is_stated():
@@ -1421,7 +1447,7 @@ def _collect_effects(
     effects = _Effects(
         helpers, bodies, _collect_used(analysis, routine, bodies)
     )
-    _collect_writes(analysis, routine, effects)
+    _collect_writes(analysis, routine, effects, scopes)
     _check_scalar_writes(routine, effects)
 
     # Private arrays that the entry nests only read can only be used if
@@ -1482,6 +1508,7 @@ def _collect_undefined_scalars(
     loops: Sequence[Base],
     effects: _Effects,
     private: Mapping[int, AbstractSet[str]],
+    scopes: Scopes,
 ) -> dict[int, list[Binding]]:
     """
     Collect, for each loop, the scalars its OpenMP directive made private that
@@ -1498,7 +1525,7 @@ def _collect_undefined_scalars(
     for loop in loops:
         for root in sorted(
             effects.scalar_writes
-            & collect_upward_reads(analysis, routine, (loop,))
+            & collect_upward_reads(analysis, routine, (loop,), scopes)
         ):
             if effects.used[root].name.lower() in private[id(loop)]:
                 undefined.setdefault(id(loop), []).append(effects.used[root])
@@ -1506,7 +1533,7 @@ def _collect_undefined_scalars(
     given_values = {
         binding.root for items in undefined.values() for binding in items
     }
-    reads = find_upward_reads(analysis, routine, loops)
+    reads = find_upward_reads(analysis, routine, loops, scopes)
     incoming = sorted(
         effects.scalar_writes & reads.keys() - given_values,
         key=lambda root: (effects.used[root].name.lower(), root),
@@ -1548,6 +1575,7 @@ def _check_private_arrays(
     privacy: _Privacy,
     private: Mapping[int, AbstractSet[str]],
     live: AbstractSet[str],
+    scopes: Scopes,
 ) -> None:
     """
     Check that the entry can keep the private arrays as its own, and record
@@ -1596,7 +1624,8 @@ def _check_private_arrays(
             if (
                 binding.name.lower() in private[id(loop)]
                 and binding not in privacy.undefined.get(id(loop), ())
-                and root in collect_upward_reads(analysis, routine, (loop,))
+                and root
+                in collect_upward_reads(analysis, routine, (loop,), scopes)
             ):
                 privacy.undefined.setdefault(id(loop), []).append(binding)
 
@@ -1634,7 +1663,7 @@ def _collect_privacy(
     """
     private = {id(loop): _read_openmp_private(loop) for loop in loops}
     undefined = _collect_undefined_scalars(
-        analysis, routine, loops, effects, private
+        analysis, routine, loops, effects, private, scopes
     )
 
     # Following native statements need a read/liveness proof, not numerical
@@ -1694,7 +1723,7 @@ def _collect_privacy(
 
     privacy = _Privacy(openmp_private, undefined, final_iterators)
     _check_private_arrays(
-        analysis, routine, loops, effects, privacy, private, live
+        analysis, routine, loops, effects, privacy, private, live, scopes
     )
     return privacy
 

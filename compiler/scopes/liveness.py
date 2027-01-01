@@ -22,13 +22,18 @@ from compiler.frontend.component_bindings import (
     find_references,
     find_source_scope,
 )
-from compiler.frontend.control_flow import ControlFlow, Effects
+from compiler.frontend.control_flow import (
+    ControlFlow,
+    Effects,
+    UnknownPart,
+)
 from compiler.frontend.resolver import UNKNOWN
 from compiler.frontend.source_effects import Binding, Routine, SourceEffects
 from compiler.frontend.syntax import (
     DoCounter,
     find_do_counter,
     find_part,
+    get_assignment_target,
     get_designator,
     kind_of,
     list_children,
@@ -49,7 +54,10 @@ from compiler.source_analysis.segments import (
     list_loop_body,
     read_loop_iterator,
 )
-from compiler.source_analysis.statement_effects import read_call_kind
+from compiler.source_analysis.statement_effects import (
+    describe,
+    read_call_kind,
+)
 
 
 def _collect_named(
@@ -78,15 +86,22 @@ def _collect_named(
 
 
 def _collect_reads(
-    analysis: SourceEffects, routine: Routine, node: Base
+    analysis: SourceEffects, routine: Routine, node: Base, scopes: Scopes
 ) -> set[str]:
     """
     Collect the roots of the variables that ``node`` may read.
 
     It may read them itself, by an associate name, or through a routine of the
-    host that it names.
+    host that it names. ``scopes`` are those of ``routine``.
     """
-    result = _collect_named(analysis, routine, node)
+    reads = describe(node, scopes).reads
+    result = (
+        _collect_named(analysis, routine, node)
+        if isinstance(reads, UnknownPart)
+        else set[str]().union(
+            *(_collect_named(analysis, routine, read.at) for read in reads)
+        )
+    )
     for name in walk_nodes(node, F.Name):
         # Where a selector is no plain scalar, the scope of the ASSOCIATE binds
         # none of its names.
@@ -283,14 +298,20 @@ def _find_defined_binding(
 
 
 def _describe_counter(
-    analysis: SourceEffects, routine: Routine, counter: DoCounter
+    analysis: SourceEffects,
+    routine: Routine,
+    counter: DoCounter,
+    scopes: Scopes,
 ) -> Effects:
     """
     Describe what a counted DO does before its first iteration: it reads its
     bounds and sets its variable.
     """
     reads = set[str]().union(
-        *(_collect_reads(analysis, routine, limit) for limit in counter.limits)
+        *(
+            _collect_reads(analysis, routine, limit, scopes)
+            for limit in counter.limits
+        )
     )
     index = _find_defined_binding(
         analysis, routine, counter.variable, counter.variable
@@ -428,31 +449,38 @@ def collect_later_reads(
         if name in scopes.names.named_inside
     }
 
-    def describe(part: Base) -> Effects:
+    def describe_part(part: Base) -> Effects:
         """Describe a part of the routine (see ``control_flow.Describe``)."""
         kind = kind_of(part)
         if kind == "Assignment_Stmt" and read_call_kind(part, scopes) is None:
-            reads, sets = _collect_reads_and_sets(analysis, routine, (part,))
+            reads, sets = _collect_reads_and_sets(
+                analysis, routine, (part,), scopes
+            )
             return Effects(reads.keys(), sets)
         if kind == "Call_Stmt" and _names_one_routine(analysis, routine, part):
-            reads, _ = _collect_reads_and_sets(analysis, routine, (part,))
+            reads, _ = _collect_reads_and_sets(
+                analysis, routine, (part,), scopes
+            )
             return Effects(
                 reads.keys(), _collect_replaced(analysis, routine, part)
             )
         if kind == "Loop_Control" and (counter := find_do_counter(part)):
-            return _describe_counter(analysis, routine, counter)
+            return _describe_counter(analysis, routine, counter, scopes)
 
         # The writes of any other statement may be conditional: they do not
         # establish a subsequent definition.
-        return Effects(_collect_reads(analysis, routine, part))
+        return Effects(_collect_reads(analysis, routine, part, scopes))
 
     flow = ControlFlow(list_children(routine.execution))
-    later = flow.find_later_reads(nests, roots - always, describe)
+    later = flow.find_later_reads(nests, roots - always, describe_part)
     return later.possible | roots & always
 
 
 def collect_upward_reads(
-    analysis: SourceEffects, routine: Routine, nodes: Iterable[Base]
+    analysis: SourceEffects,
+    routine: Routine,
+    nodes: Iterable[Base],
+    scopes: Scopes,
 ) -> set[str]:
     """
     Collect the variables that statements may read before they set them.
@@ -460,11 +488,14 @@ def collect_upward_reads(
     They are scalars and arrays, by their roots. A DO variable that a loop
     leaves is set.
     """
-    return set(find_upward_reads(analysis, routine, nodes))
+    return set(find_upward_reads(analysis, routine, nodes, scopes))
 
 
 def find_upward_reads(
-    analysis: SourceEffects, routine: Routine, nodes: Iterable[Base]
+    analysis: SourceEffects,
+    routine: Routine,
+    nodes: Iterable[Base],
+    scopes: Scopes,
 ) -> dict[str, Base]:
     """
     Find the variables that statements may read before they set them, each
@@ -476,11 +507,14 @@ def find_upward_reads(
     statement for what its condition reads. For what any other construct may
     read, such as a DO WHILE or a SELECT CASE, it is the construct.
     """
-    return _collect_reads_and_sets(analysis, routine, nodes)[0]
+    return _collect_reads_and_sets(analysis, routine, nodes, scopes)[0]
 
 
 def _collect_reads_and_sets(
-    analysis: SourceEffects, routine: Routine, nodes: Iterable[Base]
+    analysis: SourceEffects,
+    routine: Routine,
+    nodes: Iterable[Base],
+    scopes: Scopes,
 ) -> tuple[dict[str, Base], set[str]]:
     """
     Find the variables statements may read before they set them (see
@@ -511,16 +545,8 @@ def _collect_reads_and_sets(
             continue
 
         if kind == "Assignment_Stmt":
-            target, _, value = node.items
-            own = _collect_reads(analysis, routine, value)
-            if kind_of(target) == "Part_Ref":
-                # An element or a section reads its subscripts, and no value of
-                # the array it is a part of.
-                own |= _collect_reads(analysis, routine, target.items[1])
-            elif kind_of(target) != "Name":
-                own |= _collect_reads(analysis, routine, target)
-            expose(own, node)
-
+            expose(_collect_reads(analysis, routine, node, scopes), node)
+            target = get_assignment_target(node)
             binding = (
                 _find_defined_binding(analysis, routine, target, node)
                 if kind_of(target) == "Name"
@@ -531,18 +557,20 @@ def _collect_reads_and_sets(
         elif kind == "Block_Nonlabel_Do_Construct" and (
             counter := find_do_counter(node)
         ):
-            counted = _describe_counter(analysis, routine, counter)
+            counted = _describe_counter(analysis, routine, counter, scopes)
             expose(counted.reads, require_part(node, "Nonlabel_Do_Stmt"))
             defined.update(counted.sets)
             expose_each(
-                find_upward_reads(analysis, routine, list_loop_body(node))
+                find_upward_reads(
+                    analysis, routine, list_loop_body(node), scopes
+                )
             )
         elif kind == "Call_Stmt":
             helper, actuals = resolve_helper_actuals(
                 analysis, routine, node, allow_omitted_optional=True
             )
             if helper is None:
-                expose(_collect_reads(analysis, routine, node), node)
+                expose(_collect_reads(analysis, routine, node, scopes), node)
                 continue
 
             expose(
@@ -561,7 +589,9 @@ def _collect_reads_and_sets(
                     # This is liveness, not a numerical-callee proof: retain
                     # every possible actual/callback capture and infer no
                     # definition.
-                    expose(_collect_reads(analysis, routine, actual), node)
+                    expose(
+                        _collect_reads(analysis, routine, actual, scopes), node
+                    )
                     if (
                         kind_of(actual) != "Name"
                         or find_helper_of(analysis, routine, actual) is None
@@ -587,7 +617,9 @@ def _collect_reads_and_sets(
                 if intent.may_read() or kind_of(actual) != "Name":
                     # An element or a section that the call defines still reads
                     # its subscripts.
-                    expose(_collect_reads(analysis, routine, actual), node)
+                    expose(
+                        _collect_reads(analysis, routine, actual, scopes), node
+                    )
 
                 if intent.is_stated() and intent.may_change() and target:
                     outputs.add(target.root)
@@ -599,12 +631,14 @@ def _collect_reads_and_sets(
                 if kind_of(child) in IF_PARTS:
                     if kind_of(child) != "If_Then_Stmt":
                         exposed, known = _collect_reads_and_sets(
-                            analysis, routine, body
+                            analysis, routine, body, scopes
                         )
                         expose_each(exposed)
                         branches.append(known)
                     body = []
-                    expose(_collect_reads(analysis, routine, child), child)
+                    expose(
+                        _collect_reads(analysis, routine, child, scopes), child
+                    )
                 else:
                     body.append(child)
 
@@ -617,5 +651,5 @@ def _collect_reads_and_sets(
         else:
             # Unknown calls can read any referenced variable; their conditional
             # writes do not establish a subsequent definition.
-            expose(_collect_reads(analysis, routine, node), node)
+            expose(_collect_reads(analysis, routine, node, scopes), node)
     return reads, defined
