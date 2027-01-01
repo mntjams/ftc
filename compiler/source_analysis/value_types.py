@@ -54,6 +54,7 @@ from compiler.frontend.syntax import (
     unwrap_parentheses,
     walk_parent_pairs,
 )
+from compiler.frontend.uses import IEEE_MODULES, IEEE_NAMES
 from compiler.ir.intrinsics import INTRINSICS, REAL_MATH
 from compiler.ir.kinds import CHARACTER_KIND, DEFAULT_KIND, DOUBLE_KIND
 from compiler.source_analysis.names import (
@@ -505,6 +506,38 @@ def means_intrinsic(name: str, at: Base, scopes: Scopes) -> bool:
 
     origins = lookup.find_origins(name)
     return origins is not None and origins.is_empty()
+
+
+def means_ieee_function(name: str, at: Base, scopes: Scopes) -> bool:
+    """
+    Tell whether a function reference ``name`` at ``at`` can only be one to a
+    function of an intrinsic IEEE module, which are all PURE.
+
+    ``ieee_is_nan`` is after ``use, intrinsic :: ieee_arithmetic``. A scope may
+    use a module that no source holds beside it: if that brought the name too,
+    no reference to it would be legal.
+    """
+    if scopes.is_associate_name(name, at):
+        return False
+
+    lookup = scopes.names.look_at(at)
+    for node in lookup.list_scopes():
+        origins = lookup.modules.resolver.find_origins((node,), name)
+        if origins is not None and origins.is_empty() and not origins.cyclic:
+            continue
+
+        # The innermost scope that may name it decides.
+        return (
+            origins is not None
+            and bool(origins.intrinsic_names)
+            and not (origins.declared or origins.cyclic)
+            and not any(item.listed for item in origins.outside_names)
+            and all(
+                item.module in IEEE_MODULES and item.original_name in IEEE_NAMES
+                for item in origins.intrinsic_names
+            )
+        )
+    return False
 
 
 def may_be_redefined(

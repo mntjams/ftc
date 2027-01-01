@@ -180,6 +180,40 @@ def test_calls_of_statements(statements, calls):
 
 
 @pytest.mark.parametrize(
+    ("of_module", "of_step", "name", "calls"),
+    [
+        ("use, intrinsic :: ieee_arithmetic", "", "ieee_is_nan", []),
+        (
+            "use elsewhere; use ieee_arithmetic, only: bad => ieee_is_nan",
+            "",
+            "bad",
+            [],
+        ),
+        # The name may be one of `elsewhere`, which hides that of the host.
+        (
+            "use, intrinsic :: ieee_arithmetic",
+            "use elsewhere",
+            "ieee_is_nan",
+            ["function: ieee_is_nan(1.0)"],
+        ),
+        (
+            "use, non_intrinsic :: ieee_arithmetic",
+            "",
+            "ieee_is_nan",
+            ["function: ieee_is_nan(1.0)"],
+        ),
+    ],
+    ids=["whole", "renamed", "hidden", "program's own"],
+)
+def test_function_of_ieee_module_runs_no_routine(
+    of_module, of_step, name, calls
+):
+    module = MODULE.replace("implicit none", f"{of_module}; implicit none", 1)
+    module = module.replace("integer :: i, j", f"{of_step}; integer :: i, j")
+    assert _write_calls(f"if ({name}(1.0)) return", module) == calls
+
+
+@pytest.mark.parametrize(
     ("statements", "reads", "changes"),
     [
         pytest.param("m = a(k) + n", "a k n", "m", id="assignment"),

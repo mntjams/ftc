@@ -82,7 +82,11 @@ from compiler.source_analysis.syntax_queries import (
     collect_allocation_shapes,
     collect_inquired_arguments,
 )
-from compiler.source_analysis.value_types import ValueTypes, means_intrinsic
+from compiler.source_analysis.value_types import (
+    ValueTypes,
+    means_ieee_function,
+    means_intrinsic,
+)
 
 
 class CallKind(Enum):
@@ -242,12 +246,16 @@ def _read_explicit_kind(
 def _runs_none(reference: Base, scopes: Scopes, at: Base) -> bool:
     """
     Tell whether what looks like a function reference surely runs no **Routine**
-    of the program: a constructor of a derived type, or an intrinsic function
-    that an INTRINSIC statement names.
+    of the program: a constructor of a derived type, a function of an intrinsic
+    IEEE module such as ``ieee_is_nan``, or an intrinsic function that an
+    INTRINSIC statement names.
     """
     if kind_of(reference) == "Intrinsic_Function_Reference":
         return means_intrinsic(get_reference_name(reference), at, scopes)
-    return ValueTypes(scopes).find_constructed_type(reference, at) is not None
+    name = read_called_name(reference)
+    return (
+        name is not None and means_ieee_function(name.lower(), at, scopes)
+    ) or ValueTypes(scopes).find_constructed_type(reference, at) is not None
 
 
 def is_explicit_call(
