@@ -20,6 +20,7 @@ LAUNCHES = {
     "operators": 8,
     "private": 6,
     "references": 23,
+    "rows": 6,
     "sequence": 1,
     "stay": 6,
 }

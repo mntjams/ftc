@@ -9,6 +9,7 @@ import pytest
 from fparser.two.utils import walk
 
 from compiler.frontend.syntax import kind_of, parse_fortran
+from compiler.scopes.resident_entries import export_resident_entries
 from compiler.source_analysis.call_model import read_call_model
 from compiler.source_analysis.callees import (
     Callees,
@@ -16,6 +17,7 @@ from compiler.source_analysis.callees import (
     list_calls,
     list_hidden_calls,
 )
+from compiler.source_analysis.change_summaries import summarize_changes
 from compiler.source_analysis.statement_effects import is_explicit_call
 from compiler.tests.resident_application_support import (
     prepare_sources,
@@ -1081,3 +1083,77 @@ PRIVATE_BINDINGS = (SOURCES / "private.f90").read_text()
 )
 def test_private_generic_runs_where_accessible(routine, targets):
     assert list_targets(PRIVATE_BINDINGS, routine) == targets
+
+
+@pytest.mark.parametrize(
+    ("name", "runs"),
+    [
+        ("call", "put_real"),
+        ("function", "val_real"),
+        # Neither `add_m` of the same interface nor `add_w` of another module.
+        ("operator", "add_v"),
+    ],
+)
+def test_every_pass_sees_same_targets(tmp_path, name, runs):
+    source = (SOURCES / "rows.f90").read_text()
+    step, show = f"work::gpu_{name}", f"work::show_{name}"
+    target = f"rows::{runs}"
+
+    # Change summaries, Entries and Host access.
+    assert list_targets(source, show) == {runs}
+    summary = summarize_changes([source])[show]
+    assert summary.is_known()
+    assert summary.variables == set()
+
+    path = tmp_path / "rows.f90"
+    path.write_text(source)
+    export = export_resident_entries([path], [step], tmp_path / "export")
+    assert export["callees"][show] == [target]
+
+    prepared, texts = prepare_sources(tmp_path, (path,), (step,))
+    assert prepared["followed"] == [target, show]
+    assert {finding["routine"] for finding in prepared["audit"]} == {target}
+    for written in ("put_int", "val_int", "add_m", "add_w"):
+        text = read_routine_text(texts["rows.f90"], written)
+        assert "resident%" not in text
+
+
+def test_copy_is_made_for_routine_that_runs(tmp_path):
+    # The caller may have to copy `b` for the contiguous Dummy argument.
+    source = dedent("""\
+        module work
+          implicit none
+          interface add
+            module procedure add_integer, add_real
+          end interface
+        contains
+          integer function add_integer(k, b)
+            integer, intent(in) :: k
+            real(8), contiguous, intent(inout) :: b(:)
+            integer :: i
+            do i = 1, size(b)
+              b(i) = b(i) + k
+            end do
+            add_integer = k
+          end function
+          integer function add_real(x, b)
+            real(8), intent(in) :: x
+            real(8), contiguous, intent(inout) :: b(:)
+            integer :: i
+            do i = 1, size(b)
+              b(i) = b(i) * x
+            end do
+            add_real = 0
+          end function
+          subroutine step(b, n)
+            real(8), intent(inout) :: b(:)
+            integer, intent(out) :: n
+            n = add(2d0, b)
+          end subroutine
+        end module
+        """)
+    prepared, _ = prepare_sources(tmp_path, {"work.f90": source}, ("work::*",))
+    assert prepared["selection"]["entries"] == 2
+    assert [copy["callees"] for copy in prepared["copies"]] == [
+        ["work::add_real"]
+    ]
