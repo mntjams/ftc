@@ -18,17 +18,12 @@ from collections.abc import Set as AbstractSet
 from fparser.two import Fortran2003 as F
 from fparser.two.utils import Base, walk
 
-from compiler.frontend.component_bindings import (
-    find_references,
-    find_source_scope,
-)
 from compiler.frontend.control_flow import (
     ControlFlow,
     Effects,
     UnknownPart,
 )
 from compiler.frontend.resolver import UNKNOWN
-from compiler.frontend.source_effects import Binding, Routine, SourceEffects
 from compiler.frontend.syntax import (
     DoCounter,
     find_do_counter,
@@ -49,10 +44,19 @@ from compiler.scopes.helper_closure import (
 from compiler.scopes.resident_calls import list_scope_nodes
 from compiler.source_analysis.associate_names import find_selected_variable
 from compiler.source_analysis.associations import Scopes
+from compiler.source_analysis.component_bindings import (
+    find_references,
+    find_source_scope,
+)
 from compiler.source_analysis.segments import (
     IF_PARTS,
     list_loop_body,
     read_loop_iterator,
+)
+from compiler.source_analysis.source_effects import (
+    Binding,
+    Routine,
+    SourceEffects,
 )
 from compiler.source_analysis.statement_effects import (
     describe,

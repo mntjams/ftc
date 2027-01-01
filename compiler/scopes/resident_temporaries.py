@@ -25,7 +25,6 @@ from compiler.frontend.control_flow import (
     UnknownPart,
     list_leaving_jumps,
 )
-from compiler.frontend.source_effects import Routine
 from compiler.frontend.syntax import (
     find_index_of,
     get_keyword,
@@ -39,6 +38,7 @@ from compiler.scopes.resident_facts import ExportFacts
 from compiler.scopes.resident_records import Temporary
 from compiler.source_analysis.reach import compute_closure
 from compiler.source_analysis.segments import read_statement_span
+from compiler.source_analysis.source_effects import Routine
 
 # What the domain lends storage for: arrays of this rank.
 _LENT_RANK = 3

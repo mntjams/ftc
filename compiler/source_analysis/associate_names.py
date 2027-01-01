@@ -14,13 +14,6 @@ from typing import NamedTuple
 from fparser.two.Fortran2003 import Data_Ref
 from fparser.two.utils import Base
 
-from compiler.frontend.component_bindings import find_source_scope
-from compiler.frontend.source_effects import (
-    Binding,
-    Routine,
-    Scope,
-    SourceEffects,
-)
 from compiler.frontend.syntax import (
     ASSOCIATION_HEADERS,
     get_association_header,
@@ -31,6 +24,13 @@ from compiler.frontend.syntax import (
     parse_alone,
     unwrap_parentheses,
     walk_ancestors,
+)
+from compiler.source_analysis.component_bindings import find_source_scope
+from compiler.source_analysis.source_effects import (
+    Binding,
+    Routine,
+    Scope,
+    SourceEffects,
 )
 from compiler.source_analysis.syntax_queries import list_subscripts_of
 

@@ -7,10 +7,10 @@ from typing import NamedTuple
 import pytest
 
 from compiler.frontend.dummies import Passing, read_passing
-from compiler.frontend.source_effects import SourceEffects
 from compiler.scopes.resident_calls import may_change_actual
 from compiler.source_analysis.callees import list_changed_dummies
 from compiler.source_analysis.routines import list_interface_bodies
+from compiler.source_analysis.source_effects import SourceEffects
 
 
 class Row(NamedTuple):

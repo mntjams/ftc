@@ -6,10 +6,10 @@ import pytest
 from fparser.two.utils import FortranSyntaxError
 
 from compiler.frontend import lower_file
-from compiler.frontend.source_effects import SourceEffects
 from compiler.frontend.syntax import parse_fortran
 from compiler.ir import CompilationError
 from compiler.source_analysis.routines import list_routines, read_declarations
+from compiler.source_analysis.source_effects import SourceEffects
 from compiler.tests.frontend_support import write_module
 from compiler.tests.resident_application_support import (
     check_prepared_fortran,

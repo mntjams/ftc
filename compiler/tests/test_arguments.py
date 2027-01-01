@@ -12,13 +12,13 @@ from compiler.frontend.arguments import (
     MisplacedArgument,
     pair_arguments,
 )
-from compiler.frontend.source_effects import SourceEffects
 from compiler.frontend.syntax import list_actual_arguments, parse_alone
 from compiler.ir import CompilationError
 from compiler.scopes.helper_closure import resolve_helper_actuals
 from compiler.scopes.resident_calls import list_call_sites
 from compiler.scopes.resident_facts import ExportFacts
 from compiler.source_analysis.change_summaries import summarize_changes
+from compiler.source_analysis.source_effects import SourceEffects
 
 
 class Pair(NamedTuple):

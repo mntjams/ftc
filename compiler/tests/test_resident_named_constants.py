@@ -8,7 +8,6 @@ from typing import NamedTuple
 
 import pytest
 
-from compiler.frontend.source_effects import SourceEffects
 from compiler.frontend.syntax import list_children, parse_fortran
 from compiler.ir import CompilationError
 from compiler.scopes.numerical import evaluate_constant_bounds
@@ -19,6 +18,7 @@ from compiler.source_analysis.routines import (
     list_type_declarations,
     read_entity_name,
 )
+from compiler.source_analysis.source_effects import SourceEffects
 
 
 class Bounds(NamedTuple):

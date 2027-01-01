@@ -18,7 +18,6 @@ from tempfile import TemporaryDirectory
 from types import MappingProxyType
 from typing import Any
 
-from compiler.frontend.source_effects import SourceEffects
 from compiler.frontend.syntax import is_declared_pure, kind_of, walk_ancestors
 from compiler.ir import CompilationError
 from compiler.scopes.resident_addresses import get_address_proof
@@ -67,6 +66,7 @@ from compiler.scopes.threaded_routines import (
 )
 from compiler.source_analysis.editing import replace_openmp_sentinels
 from compiler.source_analysis.reach import compute_closure
+from compiler.source_analysis.source_effects import SourceEffects
 from compiler.source_analysis.syntax_queries import DO_CONSTRUCT, OPAQUE
 
 __all__ = [

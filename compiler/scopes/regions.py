@@ -25,13 +25,7 @@ from fparser.two.utils import Base, walk
 
 from compiler.driver.options import IndependentLoop
 from compiler.frontend.changed_references import ChangeKind
-from compiler.frontend.component_bindings import (
-    find_component_access,
-    find_references,
-    find_source_scope,
-)
 from compiler.frontend.control_flow import UnknownPart
-from compiler.frontend.source_effects import Binding, Routine, SourceEffects
 from compiler.frontend.syntax import (
     KEYWORD_ARGUMENTS,
     find_parent_begun_by,
@@ -94,6 +88,11 @@ from compiler.scopes.region_rewrite import (
 )
 from compiler.scopes.resident_records import EntryNestsRecord, ResourceRecord
 from compiler.source_analysis.associations import Scopes
+from compiler.source_analysis.component_bindings import (
+    find_component_access,
+    find_references,
+    find_source_scope,
+)
 from compiler.source_analysis.line_maps import (
     LineMap,
     carry_line_map,
@@ -113,6 +112,11 @@ from compiler.source_analysis.segments import (
     read_private_names,
     read_statement_span,
     wrap_fortran_lines,
+)
+from compiler.source_analysis.source_effects import (
+    Binding,
+    Routine,
+    SourceEffects,
 )
 from compiler.source_analysis.statement_effects import CallKind, describe
 from compiler.source_analysis.syntax_queries import LASTING, REACHABLE

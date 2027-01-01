@@ -13,12 +13,12 @@ from typing import NamedTuple
 import pytest
 
 from compiler.frontend.resolver import UNKNOWN, Declared, Resolver
-from compiler.frontend.source_effects import SourceEffects
 from compiler.frontend.syntax import parse_fortran, parse_fortran_once
 from compiler.source_analysis.associations import Scopes
 from compiler.source_analysis.named_constants import collect_integer_constants
 from compiler.source_analysis.names import Modules, Names, Variable
 from compiler.source_analysis.routines import Routine, list_routines
+from compiler.source_analysis.source_effects import SourceEffects
 from compiler.tests.resident_application_support import (
     prepare_sources,
 )

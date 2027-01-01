@@ -20,12 +20,7 @@ from fparser.two import Fortran2003 as F
 from fparser.two.utils import Base
 
 from compiler.frontend.arguments import find_sole_actual
-from compiler.frontend.component_bindings import (
-    find_component_access,
-    find_source_scope,
-)
 from compiler.frontend.dummies import Passing
-from compiler.frontend.source_effects import Binding, Routine, SourceEffects
 from compiler.frontend.syntax import (
     find_dimension,
     find_entity_shape,
@@ -69,7 +64,16 @@ from compiler.scopes.section_operations import expand_full_sections
 from compiler.source_analysis.associations import (
     Scopes,
 )
+from compiler.source_analysis.component_bindings import (
+    find_component_access,
+    find_source_scope,
+)
 from compiler.source_analysis.line_maps import map_printed_lines
+from compiler.source_analysis.source_effects import (
+    Binding,
+    Routine,
+    SourceEffects,
+)
 from compiler.source_analysis.syntax_queries import LASTING, is_whole_axis
 
 # How the flags are named that stand for stored LOGICAL words in calls.

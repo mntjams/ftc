@@ -14,7 +14,6 @@ from fparser.two.Fortran2003 import (
 from fparser.two.utils import walk
 
 from compiler.frontend import lower_file
-from compiler.frontend.source_effects import SourceEffects
 from compiler.frontend.syntax import (
     HeaderBinding,
     get_extended_type,
@@ -33,6 +32,7 @@ from compiler.resident.reductions import lower_reductions
 from compiler.scopes.regions import extract_entry_nests
 from compiler.scopes.resident_facts import ExportFacts
 from compiler.source_analysis.routines import collect_escaping_names
+from compiler.source_analysis.source_effects import SourceEffects
 
 pytestmark = pytest.mark.usefixtures("parse_anew")
 

@@ -13,21 +13,21 @@ from dataclasses import dataclass
 
 from fparser.two.utils import Base
 
-from compiler.frontend.component_bindings import (
+from compiler.frontend.lowering import SCALARIZED_ELEMENTS
+from compiler.frontend.resolver import list_listed_names, list_whole_uses
+from compiler.frontend.syntax import kind_of
+from compiler.ir import CompilationError
+from compiler.ir.integers import fits_integer, write_integer
+from compiler.source_analysis.component_bindings import (
     ComponentAccess,
     find_component_access,
 )
-from compiler.frontend.lowering import SCALARIZED_ELEMENTS
-from compiler.frontend.resolver import list_listed_names, list_whole_uses
-from compiler.frontend.source_effects import (
+from compiler.source_analysis.source_effects import (
     Binding,
     Routine,
     Scope,
     SourceEffects,
 )
-from compiler.frontend.syntax import kind_of
-from compiler.ir import CompilationError
-from compiler.ir.integers import fits_integer, write_integer
 
 # The types an entry takes as arrays and scalar values: REAL of either kind and
 # default INTEGER.

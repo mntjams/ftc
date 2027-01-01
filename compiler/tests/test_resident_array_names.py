@@ -9,11 +9,11 @@ from typing import NamedTuple
 import pytest
 from fparser.two.utils import Base, walk
 
-from compiler.frontend.source_effects import Routine, SourceEffects
 from compiler.frontend.syntax import kind_of
 from compiler.scopes.resident_facts import ExportFacts
 from compiler.scopes.resident_parts import find_fixed_sections
 from compiler.scopes.resident_values import find_arrays_under_conditions
+from compiler.source_analysis.source_effects import Routine, SourceEffects
 from compiler.source_analysis.syntax_queries import DO_CONSTRUCT
 
 # Statements that name something else like the array `t`.

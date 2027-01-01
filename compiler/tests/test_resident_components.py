@@ -10,10 +10,10 @@ from typing import NamedTuple
 import pytest
 from fparser.two.utils import walk
 
-from compiler.frontend.component_bindings import find_component_access
-from compiler.frontend.source_effects import SourceEffects
 from compiler.frontend.syntax import kind_of
 from compiler.scopes.resident_entries import export_resident_entries
+from compiler.source_analysis.component_bindings import find_component_access
+from compiler.source_analysis.source_effects import SourceEffects
 from compiler.tests.pairwise_support import PairwiseCases
 from compiler.tests.resident_application_support import (
     prepare_sources,

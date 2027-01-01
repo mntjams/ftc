@@ -21,12 +21,6 @@ from typing import Any, NamedTuple, overload
 from fparser.two import Fortran2003 as F
 from fparser.two.utils import Base
 
-from compiler.frontend.source_effects import (
-    Binding,
-    Routine,
-    Scope,
-    SourceEffects,
-)
 from compiler.frontend.syntax import (
     find_dimension,
     find_entity_shape,
@@ -43,6 +37,12 @@ from compiler.scopes.numerical import (
     NUMERIC_TYPES,
     resolve_resource_binding,
     write_constant_shape,
+)
+from compiler.source_analysis.source_effects import (
+    Binding,
+    Routine,
+    Scope,
+    SourceEffects,
 )
 
 # How deep the declarations of constants may refer to others.

@@ -70,7 +70,7 @@ A pass may evaluate an expression once more or at another place, such as ahead o
 
 | Question | API | Scope |
 | --- | --- | --- |
-| What does a name denote? | `frontend.source_effects.SourceEffects` | All sources at selection and export. Unresolved names have no binding. |
+| What does a name denote? | `source_analysis.source_effects.SourceEffects` | All sources at selection and export. Unresolved names have no binding. |
 | Which names alias? | `source_analysis.names.Names.find_entity` | A Routine and its hosts. Local and host variables share `module=None`. |
 | Where was a variable declared? | `Names.find_variable` | Preserves the declaring scope |
 | Which references does a statement change by itself? | `frontend.changed_references.list_changed_references`, or `collect_changed_names` for the names alone | Syntax only. Each comes with its kind: store, allocate, deallocate or associate. Nothing for what a called Routine changes or the objects of a namelist group. `describe` adds both. |

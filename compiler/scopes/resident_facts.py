@@ -13,7 +13,6 @@ from typing import TYPE_CHECKING, NamedTuple, cast
 
 from fparser.two.utils import Base, walk
 
-from compiler.frontend.source_effects import SourceEffects
 from compiler.frontend.syntax import (
     find_parent_past,
     find_part,
@@ -39,6 +38,7 @@ from compiler.source_analysis.callees import (
 )
 from compiler.source_analysis.change_summaries import CallModel, read_call_model
 from compiler.source_analysis.names import list_specific_names
+from compiler.source_analysis.source_effects import SourceEffects
 from compiler.source_analysis.syntax_queries import (
     DERIVED_TYPE,
     read_resource_owner,
@@ -46,8 +46,8 @@ from compiler.source_analysis.syntax_queries import (
 from compiler.source_analysis.value_types import ValueTypes
 
 if TYPE_CHECKING:
-    from compiler.frontend.source_effects import Binding, Routine
     from compiler.scopes.resident_addresses import AddressProof
+    from compiler.source_analysis.source_effects import Binding, Routine
 
 
 class CallSite(NamedTuple):

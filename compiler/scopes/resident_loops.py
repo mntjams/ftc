@@ -20,8 +20,6 @@ from fparser.two.Fortran2003 import (
 )
 from fparser.two.utils import Base, walk
 
-from compiler.frontend.component_bindings import find_component_access
-from compiler.frontend.source_effects import Binding, Routine, SourceEffects
 from compiler.frontend.syntax import (
     find_do_counter,
     find_parent_begun_by,
@@ -38,7 +36,13 @@ from compiler.scopes.resident_parts import (
     is_whole_part,
 )
 from compiler.source_analysis.associations import Scopes
+from compiler.source_analysis.component_bindings import find_component_access
 from compiler.source_analysis.segments import list_loop_body, read_directive
+from compiler.source_analysis.source_effects import (
+    Binding,
+    Routine,
+    SourceEffects,
+)
 from compiler.source_analysis.statement_effects import may_call
 from compiler.source_analysis.syntax_queries import (
     DO_CONSTRUCT,

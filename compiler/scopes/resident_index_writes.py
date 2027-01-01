@@ -23,13 +23,11 @@ from fparser.two.Fortran2003 import (
 from fparser.two.utils import Base, walk
 
 from compiler.frontend.changed_references import ChangeKind
-from compiler.frontend.component_bindings import find_source_scope
 from compiler.frontend.control_flow import (
     CONDITIONAL,
     UnknownPart,
     list_leaving_jumps,
 )
-from compiler.frontend.source_effects import Binding, Routine, SourceEffects
 from compiler.frontend.syntax import (
     collect_other_names,
     find_do_counter,
@@ -70,9 +68,15 @@ from compiler.scopes.resident_records import (
     ResourceRecord,
 )
 from compiler.scopes.resident_uses import collect_structure_fields
+from compiler.source_analysis.component_bindings import find_source_scope
 from compiler.source_analysis.evaluations import Between
 from compiler.source_analysis.names import list_path_parts
 from compiler.source_analysis.segments import list_loop_body
+from compiler.source_analysis.source_effects import (
+    Binding,
+    Routine,
+    SourceEffects,
+)
 from compiler.source_analysis.statement_effects import (
     VariableChange,
     describe,

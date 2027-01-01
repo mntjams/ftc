@@ -12,7 +12,6 @@ from typing import Any, NamedTuple
 
 import pytest
 
-from compiler.frontend.source_effects import SourceEffects
 from compiler.ir import CompilationError
 from compiler.scopes import resident_compile
 from compiler.scopes.resident_entries import (
@@ -22,6 +21,7 @@ from compiler.scopes.resident_entries import (
     make_compiling_pool,
 )
 from compiler.scopes.resident_facts import ExportFacts
+from compiler.source_analysis.source_effects import SourceEffects
 from compiler.tests.cli_support import ROOT, run_compiler
 from compiler.tests.resident_application_support import (
     prepare_sources,

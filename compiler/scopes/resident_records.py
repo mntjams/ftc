@@ -11,7 +11,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any, Literal, NotRequired, TypedDict, TypeGuard
 
-from compiler.frontend.source_effects import BindingRecord
+from compiler.source_analysis.source_effects import BindingRecord
 
 # The spans of loops, each as its first and last line: JSON knows no tuples.
 LineSpans = list[list[int]]

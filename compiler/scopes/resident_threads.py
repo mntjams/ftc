@@ -22,9 +22,7 @@ from typing import Any, NamedTuple
 from fparser.two.Fortran2003 import Data_Ref, Proc_Component_Ref
 from fparser.two.utils import Base, walk
 
-from compiler.frontend.component_bindings import find_component_declaration
 from compiler.frontend.control_flow import list_leaving_jumps
-from compiler.frontend.source_effects import Routine, SourceEffects
 from compiler.frontend.syntax import (
     find_do_counter,
     find_part,
@@ -47,8 +45,12 @@ from compiler.scopes.resident_addresses import (
 from compiler.scopes.resident_calls import list_sites
 from compiler.scopes.resident_facts import ExportFacts
 from compiler.source_analysis.associations import Scopes, TypedPath
+from compiler.source_analysis.component_bindings import (
+    find_component_declaration,
+)
 from compiler.source_analysis.reach import compute_closure
 from compiler.source_analysis.segments import IF_PARTS
+from compiler.source_analysis.source_effects import Routine, SourceEffects
 from compiler.source_analysis.source_types import SourceType
 from compiler.source_analysis.statement_effects import read_call_kind
 from compiler.source_analysis.syntax_queries import (

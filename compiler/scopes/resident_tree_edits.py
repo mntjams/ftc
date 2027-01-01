@@ -9,7 +9,7 @@ from typing import Any, NamedTuple
 
 from fparser.two.utils import Base
 
-from compiler.frontend.source_effects import Binding, Routine
+from compiler.source_analysis.source_effects import Binding, Routine
 
 
 class _Change(NamedTuple):

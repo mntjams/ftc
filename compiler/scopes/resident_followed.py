@@ -13,7 +13,6 @@ from typing import NamedTuple, NotRequired, TypedDict
 from fparser.two.Fortran2003 import Name
 from fparser.two.utils import Base, walk
 
-from compiler.frontend.source_effects import Binding, Routine
 from compiler.frontend.syntax import (
     collect_other_names,
     find_statement_of,
@@ -64,6 +63,7 @@ from compiler.source_analysis.segments import (
     read_directive,
     read_statement_span,
 )
+from compiler.source_analysis.source_effects import Binding, Routine
 from compiler.source_analysis.syntax_queries import (
     DO_CONSTRUCT,
     OPAQUE,

@@ -16,12 +16,6 @@ from copy import copy
 from fparser.two.Fortran2003 import Name, Part_Ref
 from fparser.two.utils import Base, walk
 
-from compiler.frontend.source_effects import (
-    Binding,
-    PartRecord,
-    Routine,
-    SourceEffects,
-)
 from compiler.frontend.syntax import (
     find_parent_of_kind,
     find_parent_past,
@@ -35,6 +29,12 @@ from compiler.scopes.resident_calls import follow_nests
 from compiler.scopes.resident_facts import ExportFacts
 from compiler.scopes.resident_tree_edits import TreeEdits, replace_part
 from compiler.source_analysis.evaluations import Evaluation
+from compiler.source_analysis.source_effects import (
+    Binding,
+    PartRecord,
+    Routine,
+    SourceEffects,
+)
 from compiler.source_analysis.syntax_queries import (
     GENERATED,
     PLAIN,

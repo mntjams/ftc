@@ -23,9 +23,7 @@ from typing import NamedTuple
 from fparser.two.utils import Base, walk
 
 from compiler.frontend.changed_references import list_reassociated_objects
-from compiler.frontend.component_bindings import find_source_scope
 from compiler.frontend.resolver import Declared
-from compiler.frontend.source_effects import Routine, Scope
 from compiler.frontend.syntax import (
     find_header,
     find_part,
@@ -61,12 +59,14 @@ from compiler.source_analysis.callees import (
     read_receiver_type_name,
     resolve_name_in,
 )
+from compiler.source_analysis.component_bindings import find_source_scope
 from compiler.source_analysis.editing import (
     OPENMP_ONLY_LINE,
     read_code,
     uncomment_openmp_line,
 )
 from compiler.source_analysis.names import VisibleNames, read_path
+from compiler.source_analysis.source_effects import Routine, Scope
 from compiler.source_analysis.syntax_queries import DO_CONSTRUCT, REENTRANT
 
 _C_FUNLOC = Callee(INTRINSIC + "c_funloc")

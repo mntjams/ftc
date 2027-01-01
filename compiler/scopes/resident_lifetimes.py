@@ -16,16 +16,11 @@ from collections.abc import Iterator
 
 from fparser.two.utils import Base, walk
 
-from compiler.frontend.component_bindings import (
-    find_source_scope,
-    list_array_components,
-)
 from compiler.frontend.control_flow import (
     JumpKind,
     UnknownPart,
     list_leaving_jumps,
 )
-from compiler.frontend.source_effects import Binding, Routine, Scope
 from compiler.frontend.syntax import (
     NodeOrSequence,
     find_header,
@@ -37,6 +32,11 @@ from compiler.frontend.syntax import (
 from compiler.ir import CompilationError
 from compiler.scopes.resident_facts import ExportFacts
 from compiler.scopes.resident_temporaries import _list_temporaries
+from compiler.source_analysis.component_bindings import (
+    find_source_scope,
+    list_array_components,
+)
+from compiler.source_analysis.source_effects import Binding, Routine, Scope
 from compiler.source_analysis.syntax_queries import (
     DERIVED_TYPE,
     is_dummy_resource,

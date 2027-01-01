@@ -388,9 +388,9 @@ do i = 1, n
 def test_arrays_that_share_statements_through_others_are_lent_together_or_not_at_all(
     tmp_path,
 ):
-    from compiler.frontend.source_effects import SourceEffects
     from compiler.scopes.resident_facts import ExportFacts
     from compiler.scopes.resident_temporaries import _list_temporaries
+    from compiler.source_analysis.source_effects import SourceEffects
 
     # a shares its ALLOCATE with b, b its DEALLOCATE with c, and c is written
     # out whole: none is lent.

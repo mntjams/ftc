@@ -23,7 +23,6 @@ from fparser.two.utils import Base, walk
 
 from compiler.frontend.arguments import find_sole_actual, pair_arguments
 from compiler.frontend.control_flow import MANY_ASSIGNING
-from compiler.frontend.source_effects import Binding, Routine, SourceEffects
 from compiler.frontend.syntax import (
     NodeOrSequence,
     collect_other_names,
@@ -45,6 +44,11 @@ from compiler.frontend.syntax import (
 )
 from compiler.ir.intrinsics import ARRAY_INQUIRIES, INTRINSICS
 from compiler.source_analysis.editing import LITERAL_OR_COMMENT
+from compiler.source_analysis.source_effects import (
+    Binding,
+    Routine,
+    SourceEffects,
+)
 
 DO_CONSTRUCT = "Block_Nonlabel_Do_Construct"
 DO_STATEMENT = "Nonlabel_Do_Stmt"

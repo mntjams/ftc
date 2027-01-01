@@ -193,9 +193,9 @@ def test_part_handed_on_is_one_plane_and_not_planes_array_of_indices_names(
     from fparser.two.Fortran2003 import Call_Stmt, Part_Ref
     from fparser.two.utils import walk
 
-    from compiler.frontend.source_effects import SourceEffects
     from compiler.scopes.resident_facts import ExportFacts
     from compiler.scopes.resident_parts import is_whole_part
+    from compiler.source_analysis.source_effects import SourceEffects
 
     source = tmp_path / "planes.f90"
     source.write_text(

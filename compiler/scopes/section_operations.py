@@ -15,13 +15,17 @@ from fparser.common.readfortran import FortranStringReader
 from fparser.two import Fortran2003 as F
 from fparser.two.utils import Base, walk
 
-from compiler.frontend.source_effects import Binding, Routine, SourceEffects
 from compiler.frontend.syntax import kind_of, list_children, parse_alone
 from compiler.ir import CompilationError
 from compiler.scopes.helper_closure import collect_helper_closure
 from compiler.scopes.numerical import ARRAY_INQUIRIES, GUARD_KIND
 from compiler.source_analysis.associations import (
     Scopes,
+)
+from compiler.source_analysis.source_effects import (
+    Binding,
+    Routine,
+    SourceEffects,
 )
 from compiler.source_analysis.statement_effects import (
     read_call_kind,

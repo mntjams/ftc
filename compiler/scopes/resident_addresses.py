@@ -39,7 +39,6 @@ from fparser.two.utils import Base, walk
 
 from compiler.frontend.control_flow import TRANSFERRING
 from compiler.frontend.resolver import list_specification_statements
-from compiler.frontend.source_effects import Routine
 from compiler.frontend.syntax import (
     ASSOCIATION_HEADERS,
     collect_other_names,
@@ -98,6 +97,7 @@ from compiler.source_analysis.routines import (
     list_interface_bodies,
     normalize,
 )
+from compiler.source_analysis.source_effects import Routine
 from compiler.source_analysis.source_types import SourceType
 from compiler.source_analysis.statement_effects import is_explicit_call
 

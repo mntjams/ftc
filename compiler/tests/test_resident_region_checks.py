@@ -9,7 +9,6 @@ import pytest
 from fparser.two.Fortran2003 import Assignment_Stmt, Name
 from fparser.two.utils import walk
 
-from compiler.frontend.source_effects import Binding, SourceEffects
 from compiler.frontend.syntax import (
     kind_of,
     list_children,
@@ -21,6 +20,7 @@ from compiler.scopes.resident_entries import export_resident_entries
 from compiler.scopes.resident_facts import ExportFacts
 from compiler.scopes.resident_uses import collect_array_uses
 from compiler.scopes.resident_values import find_fixed_elements
+from compiler.source_analysis.source_effects import Binding, SourceEffects
 
 # More names than one could be first by chance: the reason names the first in
 # alphabetical order.

@@ -22,17 +22,11 @@ from compiler.frontend.arguments import (
     pair_arguments,
 )
 from compiler.frontend.changed_references import ChangeKind
-from compiler.frontend.component_bindings import find_source_scope
 from compiler.frontend.control_flow import (
     INPUT_OUTPUT_STATEMENTS,
     JumpKind,
     UnknownPart,
     read_jump_kind,
-)
-from compiler.frontend.source_effects import (
-    Routine,
-    Scope,
-    SourceEffects,
 )
 from compiler.frontend.syntax import (
     KEYWORD_ARGUMENTS,
@@ -47,6 +41,12 @@ from compiler.frontend.syntax import (
 from compiler.ir import CompilationError
 from compiler.scopes.numerical import DEFAULT_INTEGER
 from compiler.source_analysis.associations import Scopes
+from compiler.source_analysis.component_bindings import find_source_scope
+from compiler.source_analysis.source_effects import (
+    Routine,
+    Scope,
+    SourceEffects,
+)
 from compiler.source_analysis.statement_effects import (
     describe,
     is_impure,

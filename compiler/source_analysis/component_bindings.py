@@ -19,13 +19,6 @@ from fparser.two import Fortran2003
 from fparser.two.utils import Base
 
 from compiler.frontend.kinds import NUMERIC_TYPES, PLAIN_TYPES
-from compiler.frontend.source_scopes import (
-    Binding,
-    Component,
-    ComponentSchema,
-    Routine,
-    Scope,
-)
 from compiler.frontend.syntax import (
     KEYWORD_ARGUMENTS,
     NodeOrSequence,
@@ -44,9 +37,16 @@ from compiler.frontend.syntax import (
 from compiler.ir import CompilationError, FileLine, SourceLocation
 from compiler.ir.integers import fits_integer
 from compiler.ir.kinds import DEFAULT_KIND, DOUBLE_KIND
+from compiler.source_analysis.source_scopes import (
+    Binding,
+    Component,
+    ComponentSchema,
+    Routine,
+    Scope,
+)
 
 if TYPE_CHECKING:
-    from compiler.frontend.source_effects import SourceEffects
+    from compiler.source_analysis.source_effects import SourceEffects
 
 __all__ = [
     "ComponentAccess",

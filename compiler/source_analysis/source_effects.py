@@ -23,11 +23,6 @@ from pathlib import Path
 from fparser.two.utils import Base, walk
 
 from compiler.frontend.accepted_forms import Refusal, find_refusals
-from compiler.frontend.component_bindings import (
-    register_associates,
-    register_types,
-    resolve_binding,
-)
 from compiler.frontend.kinds import ConstantEvaluator, KindScope
 from compiler.frontend.openmp import list_directives
 from compiler.frontend.resolver import (
@@ -37,15 +32,6 @@ from compiler.frontend.resolver import (
     list_brought_from,
 )
 from compiler.frontend.source_inputs import SourceInputs
-from compiler.frontend.source_scopes import (
-    Binding,
-    BindingRecord,
-    Lookup,
-    PartRecord,
-    Routine,
-    Scope,
-    make_schema_lookup,
-)
 from compiler.frontend.syntax import (
     AttributeStatements,
     find_dimension,
@@ -79,6 +65,20 @@ from compiler.frontend.uses import (
 )
 from compiler.ir import CompilationError, FileLine, SourceLocation
 from compiler.ir.kinds import DEFAULT_KIND
+from compiler.source_analysis.component_bindings import (
+    register_associates,
+    register_types,
+    resolve_binding,
+)
+from compiler.source_analysis.source_scopes import (
+    Binding,
+    BindingRecord,
+    Lookup,
+    PartRecord,
+    Routine,
+    Scope,
+    make_schema_lookup,
+)
 
 __all__ = [
     "Binding",

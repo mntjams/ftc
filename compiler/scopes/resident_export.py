@@ -25,11 +25,6 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 from fparser.two.Fortran2003 import Data_Ref, Name
 from fparser.two.utils import Base, walk
 
-from compiler.frontend.component_bindings import (
-    ComponentAccess,
-    find_source_scope,
-)
-from compiler.frontend.source_effects import Binding, PartRecord, Routine
 from compiler.frontend.syntax import (
     get_condition,
     get_conditional_statement,
@@ -123,6 +118,10 @@ from compiler.scopes.resident_values import (
     replace_with_scalars,
 )
 from compiler.source_analysis.array_assignments import list_array_assignments
+from compiler.source_analysis.component_bindings import (
+    ComponentAccess,
+    find_source_scope,
+)
 from compiler.source_analysis.editing import shares_lines
 from compiler.source_analysis.reach import compute_closure
 from compiler.source_analysis.segments import (
@@ -135,6 +134,7 @@ from compiler.source_analysis.segments import (
     read_directive,
     read_statement_span,
 )
+from compiler.source_analysis.source_effects import Binding, PartRecord, Routine
 from compiler.source_analysis.syntax_queries import (
     CONSTRUCT_HEADERS,
     DERIVED_TYPE,

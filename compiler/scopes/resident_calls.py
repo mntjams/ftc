@@ -18,17 +18,7 @@ from compiler.frontend.arguments import (
     MisplacedArgument,
     pair_arguments,
 )
-from compiler.frontend.component_bindings import (
-    find_member,
-    find_source_scope,
-)
 from compiler.frontend.resolver import list_listed_names
-from compiler.frontend.source_effects import (
-    Binding,
-    Routine,
-    Scope,
-    SourceEffects,
-)
 from compiler.frontend.syntax import (
     find_part,
     get_designator,
@@ -63,11 +53,21 @@ from compiler.source_analysis.callees import (
     use_interface,
 )
 from compiler.source_analysis.calls import find_reason_in_caller
+from compiler.source_analysis.component_bindings import (
+    find_member,
+    find_source_scope,
+)
 from compiler.source_analysis.editing import OPENMP_ONLY_LINE
 from compiler.source_analysis.evaluations import Between
 from compiler.source_analysis.names import VisibleNames
 from compiler.source_analysis.reach import compute_closure
 from compiler.source_analysis.routines import list_dummy_names, normalize
+from compiler.source_analysis.source_effects import (
+    Binding,
+    Routine,
+    Scope,
+    SourceEffects,
+)
 from compiler.source_analysis.statement_effects import is_explicit_call
 from compiler.source_analysis.syntax_queries import (
     DERIVED_TYPE,

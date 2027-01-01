@@ -48,13 +48,6 @@ from fparser.two.Fortran2003 import (
 )
 from fparser.two.utils import Base, walk
 
-from compiler.frontend.component_bindings import find_member, find_source_scope
-from compiler.frontend.source_effects import (
-    Binding,
-    Routine,
-    Scope,
-    SourceEffects,
-)
 from compiler.frontend.syntax import (
     find_statement_of,
     get_assignment_target,
@@ -89,8 +82,18 @@ from compiler.source_analysis.callees import (
     OPERATIONS,
     pair_call_arguments,
 )
+from compiler.source_analysis.component_bindings import (
+    find_member,
+    find_source_scope,
+)
 from compiler.source_analysis.names import CALL_REFERENCES
 from compiler.source_analysis.reach import compute_closure
+from compiler.source_analysis.source_effects import (
+    Binding,
+    Routine,
+    Scope,
+    SourceEffects,
+)
 from compiler.source_analysis.statement_effects import read_called_name
 from compiler.source_analysis.syntax_queries import (
     OPAQUE,

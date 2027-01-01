@@ -30,28 +30,8 @@ from compiler.frontend.changed_references import (
     ChangeKind,
     list_changed_references,
 )
-from compiler.frontend.component_bindings import (
-    ComponentAccess,
-    Member,
-    bind_component,
-    find_component_access,
-    find_component_declaration,
-    find_declaring_type,
-    find_member,
-    find_source_scope,
-    holds_unlisted_array,
-    list_array_components,
-    list_type_hierarchy,
-)
 from compiler.frontend.control_flow import JumpKind, read_jump_kind
 from compiler.frontend.resolver import Declared, Origins, Unknown
-from compiler.frontend.source_effects import (
-    Binding,
-    Routine,
-    Scope,
-    SourceEffects,
-)
-from compiler.frontend.source_scopes import ComponentSchema
 from compiler.frontend.syntax import (
     collect_other_names,
     find_declared_length,
@@ -107,6 +87,19 @@ from compiler.source_analysis.callees import (
     INTRINSIC_ROUTINES,
     Callee,
 )
+from compiler.source_analysis.component_bindings import (
+    ComponentAccess,
+    Member,
+    bind_component,
+    find_component_access,
+    find_component_declaration,
+    find_declaring_type,
+    find_member,
+    find_source_scope,
+    holds_unlisted_array,
+    list_array_components,
+    list_type_hierarchy,
+)
 from compiler.source_analysis.evaluations import Between
 from compiler.source_analysis.names import (
     Variable,
@@ -117,6 +110,13 @@ from compiler.source_analysis.routines import (
     list_type_declarations,
     read_entity_name,
 )
+from compiler.source_analysis.source_effects import (
+    Binding,
+    Routine,
+    Scope,
+    SourceEffects,
+)
+from compiler.source_analysis.source_scopes import ComponentSchema
 from compiler.source_analysis.syntax_queries import (
     ABSENT,
     CONSTRUCT_HEADERS,

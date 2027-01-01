@@ -17,12 +17,6 @@ from compiler.analysis import ParallelizationError, build_execution_plan
 from compiler.driver.options import CompilerOptions
 from compiler.emission.common.c_family import render_expression
 from compiler.emission.cuda.scoped import ScopedEmission, generate_scoped
-from compiler.frontend.component_bindings import (
-    find_source_scope,
-    register_associates,
-)
-from compiler.frontend.source_effects import SourceEffects
-from compiler.frontend.source_scopes import Binding
 from compiler.frontend.syntax import is_declared_pure, parse_fortran
 from compiler.ir import (
     Assignment,
@@ -56,6 +50,10 @@ from compiler.scopes.resident_calls import find_called_routine
 from compiler.scopes.resident_entries import export_resident_entries
 from compiler.scopes.resident_facts import ExportFacts
 from compiler.source_analysis.change_summaries import summarize_changes
+from compiler.source_analysis.component_bindings import (
+    find_source_scope,
+    register_associates,
+)
 from compiler.source_analysis.editing import Edit, rename_in_lines
 from compiler.source_analysis.named_constants import (
     NO_CONSTANTS,
@@ -63,6 +61,8 @@ from compiler.source_analysis.named_constants import (
 )
 from compiler.source_analysis.names import Modules
 from compiler.source_analysis.routines import list_routines, read_declarations
+from compiler.source_analysis.source_effects import SourceEffects
+from compiler.source_analysis.source_scopes import Binding
 from compiler.tests.frontend_support import lower_source
 from compiler.tests.ir_support import narrow
 from compiler.transforms.fusion import optimize_function
@@ -516,7 +516,7 @@ def test_name_that_begins_like_ieee_name_is_still_modules_own(
 def test_rank_of_component_is_number_of_its_dimensions(
     tmp_path: Path,
 ):
-    from compiler.frontend.component_bindings import Member, find_member
+    from compiler.source_analysis.component_bindings import Member, find_member
 
     source = tmp_path / "m.f90"
     source.write_text(

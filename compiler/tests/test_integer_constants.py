@@ -8,12 +8,12 @@ import pytest
 from fparser.two.utils import walk
 
 from compiler.frontend.lowering import _Lowerer, _parse_file
-from compiler.frontend.source_effects import SourceEffects
 from compiler.ir import CompilationError, SourceLocation
 from compiler.resident.forms import evaluate_step
 from compiler.source_analysis.change_summaries import read_call_model
 from compiler.source_analysis.named_constants import IntegerConstants
 from compiler.source_analysis.routines import Loop
+from compiler.source_analysis.source_effects import SourceEffects
 
 
 class Expression(NamedTuple):

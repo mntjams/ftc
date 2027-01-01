@@ -5,10 +5,10 @@ from textwrap import dedent
 import pytest
 
 from compiler.frontend.resolver import UNKNOWN, Declared, Import, Resolver
-from compiler.frontend.source_effects import SourceEffects
 from compiler.frontend.syntax import require_part
 from compiler.scopes.resident_calls import find_called_routine
 from compiler.scopes.resident_facts import ExportFacts
+from compiler.source_analysis.source_effects import SourceEffects
 from compiler.tests.resident_application_support import prepare_sources
 from compiler.tests.source_paths import LANGUAGE
 
