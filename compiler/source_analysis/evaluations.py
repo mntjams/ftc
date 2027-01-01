@@ -78,6 +78,7 @@ from compiler.source_analysis.change_summaries import (
     ChangeSummaries,
     FollowedChanges,
     FunctionSummaries,
+    find_read_reference,
     find_variable_at,
 )
 from compiler.source_analysis.names import (
@@ -87,7 +88,6 @@ from compiler.source_analysis.names import (
     Reach,
     Variable,
     list_path_parts,
-    list_subscripts,
 )
 from compiler.source_analysis.routines import (
     is_module,
@@ -196,9 +196,20 @@ class Evaluation:
         An IF or a loop without iterations may keep the source from evaluating
         ``n / m``, ``idx(i)`` or a variable that is not there. What is listed
         here works everywhere: constants, variables that always exist, their
-        bounds, and operations on those without a division of integers.
+        bounds, and operations on those without a division of integers. So does
+        a function that only computes its result, as far as it is known.
         """
         return self._find_failing(self.expression)
+
+    @cached_property
+    def _called(self) -> frozenset[int]:
+        """The ids of the parts that call a function."""
+        calls = describe(self.expression, self.scopes).calls
+        return frozenset(
+            ()
+            if isinstance(calls, UnknownPart)
+            else (id(call.node) for call in calls)
+        )
 
     def _find_failing(self, node: Base) -> Obstacle | None:
         """Find what may fail in a part of the expression."""
@@ -207,7 +218,17 @@ class Evaluation:
         if kind.endswith("_Literal_Constant") or kind.startswith("Signed_"):
             return None
 
-        if kind in {"Name", "Data_Ref", "Part_Ref"}:
+        if id(node) in self._called:
+            # It is known to only compute its result.
+            if not self.functions:
+                return Obstacle(node, "may call a function that fails")
+            values = map(get_actual_value, list_actual_arguments(node))
+            return next(filter(None, map(self._find_failing, values)), None)
+
+        if kind in {"Name", "Data_Ref", "Part_Ref"} or (
+            kind == "Intrinsic_Function_Reference"
+            and not means_intrinsic(get_reference_name(node), node, self.scopes)
+        ):
             return self._find_missing(node)
 
         parts: Iterable[Base]
@@ -218,9 +239,8 @@ class Evaluation:
                 _, last = parts
                 if self._may_trap(get_operator(node), last):
                     return Obstacle(node, "may divide by zero")
-        elif kind == "Intrinsic_Function_Reference" and means_intrinsic(
-            name := get_reference_name(node), node, self.scopes
-        ):
+        elif kind == "Intrinsic_Function_Reference":
+            name = get_reference_name(node)
             values = list(map(get_actual_value, list_actual_arguments(node)))
             if name in MODEL_INQUIRIES or name in {"present", "allocated"}:
                 # They ask for no value, and a variable need not be there.
@@ -256,31 +276,28 @@ class Evaluation:
         """
         at, scopes = self.expression, self.scopes
         path = scopes.read_variable_path(reference, at)
-        if path is None or scopes.may_name_function(reference, at):
-            return Obstacle(reference, "is no variable")
+        if path is None:
+            return Obstacle(reference, "may be no variable")
 
-        for part in list_path_parts(reference):
-            for subscript in (
-                list_subscripts(part) if kind_of(part) == "Part_Ref" else ()
-            ):
-                if scopes.find_constant_value(subscript, at) is None:
-                    return Obstacle(reference, "may be no element of its array")
+        if any(
+            scopes.find_constant_value(subscript, at) is None
+            for part in list_path_parts(reference)
+            if kind_of(part) != "Name"
+            for subscript in map(get_actual_value, list_actual_arguments(part))
+        ):
+            return Obstacle(reference, "may be no element of its array")
 
-        found = scopes.find(path[0], at)
-        if isinstance(found, Named):
-            attributes = (
-                None
-                if found.located is None
-                else found.located.declaration.attributes
-            )
-            if attributes is None or any(item in attributes for item in ABSENT):
-                return Obstacle(reference, "may not be there")
-        for end in range(2, len(path) + 1):
-            component = scopes.find_component(path[:end], at)
-            if component is None or any(
-                item in component.attributes for item in ABSENT
-            ):
-                return Obstacle(reference, "may not be there")
+        # A construct around an associate name has found its variable.
+        first = scopes.is_associate_name(path[0], at) or _always_exists(
+            path[0], at, scopes
+        )
+        if not first or not all(
+            component is not None
+            and ABSENT.isdisjoint(re.findall(r"\w+", component.attributes))
+            for end in range(2, len(path) + 1)
+            for component in (scopes.find_component(path[:end], at),)
+        ):
+            return Obstacle(reference, "may not be there")
         return None
 
     def find_change(self, between: Between) -> Obstacle | None:
@@ -408,6 +425,12 @@ def _find_meaning(name: str, at: Base, scopes: Scopes) -> _Meaning:
 class _Sharing(NamedTuple):
     """How other names may stand for the storage that a reference designates."""
 
+    # See ``_identify``.
+    variable: Hashable
+
+    # Whether it goes through a component that is a pointer.
+    by_component: bool
+
     reachable: Reachable
     is_pointer: bool
 
@@ -417,6 +440,12 @@ class _Sharing(NamedTuple):
 
     def may_meet(self, other: _Sharing) -> bool:
         """Tell whether both may designate one part of storage."""
+        # ``_may_affect`` tells apart the components of one variable.
+        if self.variable == other.variable and not (
+            self.by_component or other.by_component
+        ):
+            return False
+
         families = {self.family, other.family}
         if len(families) == 2 and None not in families:
             return False
@@ -434,9 +463,10 @@ class Between:
 
     ``nodes``, a part of the **Routine** of ``scopes``, run in between. A call
     in them may change what it is handed, and any variable that it can reach.
-    Two things narrow that:
+    One of these narrows that:
 
     - With ``summaries``, the calls are followed.
+    - With ``pure``, each calls a function that changes nothing.
     - With ``helpers``, the routines of the sources, each call runs a
       **Helper**. It changes nothing but what it is handed and may change by
       its INTENT. An **Entry** has no other calls.
@@ -449,11 +479,13 @@ class Between:
         *,
         summaries: ChangeSummaries | None = None,
         helpers: SourceRoutines | None = None,
+        pure: bool = False,
     ) -> None:
         self._nodes = nodes
         self._scopes = scopes
         self._summaries = summaries
         self._helpers = helpers
+        self._pure = pure
 
     @cached_property
     def _followed(self) -> FollowedChanges | None:
@@ -466,11 +498,13 @@ class Between:
 
     @cached_property
     def _followed_calls(self) -> FollowedChanges | None:
-        """What those of the statements may change that call something."""
+        """What may change by a call, or by a directive."""
         return self._follow(
             node
             for node in walk_nodes(self._nodes)
-            if kind_of(node).endswith("_Stmt") and may_call(node, self._scopes)
+            if kind_of(node) == "Comment"
+            or kind_of(node).endswith("_Stmt")
+            and may_call(node, self._scopes)
         )
 
     def _follow(self, statements: Iterable[Base]) -> FollowedChanges | None:
@@ -492,7 +526,11 @@ class Between:
         """Whether a call may change what the nodes do not name."""
         if self._followed is not None:
             return bool(self._followed.reasons)
-        return self._helpers is None and may_call(self._nodes, self._scopes)
+        return (
+            self._helpers is None
+            and not self._pure
+            and may_call(self._nodes, self._scopes)
+        )
 
     @cached_property
     def _changes(self) -> Mapping[Hashable, list[VariableChange]] | UnknownPart:
@@ -507,16 +545,23 @@ class Between:
                 self._scopes.find_standing_for(change.name, change.at),
                 self._scopes,
             )
-            if change.kind is ChangeKind.HAND and not (
-                # The summaries leave out a variable that ends with its BLOCK.
-                self._runs_unknown or not isinstance(variable, Variable)
-                if self._followed is not None
-                else self._helpers is None
-                or may_change_argument(change.at, self._scopes, self._helpers)
+            if change.kind is ChangeKind.HAND and not self._may_hand_back(
+                change, variable
             ):
                 continue
             found.setdefault(variable, []).append(change)
         return found
+
+    def _may_hand_back(
+        self, change: VariableChange, variable: Hashable
+    ) -> bool:
+        """Tell whether a call may change a variable that it is handed."""
+        if self._followed is not None:
+            # The summaries leave out a variable that ends with its BLOCK.
+            return self._runs_unknown or not isinstance(variable, Variable)
+        if self._helpers is not None:
+            return may_change_argument(change.at, self._scopes, self._helpers)
+        return not self._pure
 
     @cached_property
     def _shared(self) -> list[_Sharing]:
@@ -531,10 +576,28 @@ class Between:
             is not None
         ]
 
+    def list_changes(self) -> list[VariableChange]:
+        """
+        List the variables that the nodes name and may change, without an
+        **Actual argument** that its call leaves alone.
+
+        Raises ``ValueError`` where the nodes do not tell.
+        """
+        if isinstance(self._changes, UnknownPart):
+            raise ValueError(f"a statement {self._changes}")
+        return [change for group in self._changes.values() for change in group]
+
     @cached_property
     def _inside(self) -> frozenset[int]:
         """The ids of the nodes, and of those in them."""
         return frozenset(map(id, walk_nodes(self._nodes)))
+
+    @cached_property
+    def _stores_aliased(self) -> bool:
+        """Whether the nodes may change what a pointer may reach."""
+        if self._followed is not None:
+            return self._followed.stores_aliased
+        return bool(self._shared)
 
     def find_change_of(
         self, read: VariableRead, scopes: Scopes, at: Base | None = None
@@ -549,13 +612,17 @@ class Between:
         if _find_meaning(read.name, at, scopes).giving in self._inside:
             return "stands for something else in between"
 
-        meant = scopes.find_reference(read.name, at)
+        meant = find_read_reference(read.name, at, scopes)
+        if meant is None:
+            return None
         if not isinstance(meant, Change):
-            # The construct around the name took the value of an expression, but
-            # a function may have given it a pointer.
             return (
                 "may be changed through a pointer"
-                if may_call(meant, scopes) and self._may_store()
+                if (self._stores_aliased or self._runs_unknown)
+                and (
+                    self._summaries is None
+                    or self._summaries.may_return_pointer(meant, scopes)
+                )
                 else None
             )
         if _is_constant(meant, scopes):
@@ -570,18 +637,12 @@ class Between:
             return None
 
         variable = _identify(meant, scopes)
-        path = scopes.read_variable_path(read.at, at)
-        followed = (
-            self._followed
-            if read.kind is ReadKind.VALUE
-            else self._followed_calls
-        )
+        components = _read_components(read.at, scopes, at)
         if (
-            followed is not None
-            and variable in followed.variables
+            self._followed_calls is not None
+            and variable in self._followed_calls.variables
             or any(
-                read.kind is ReadKind.VALUE
-                or _may_resize(change, self._scopes, path)
+                _may_affect(change, self._scopes, components, read.kind)
                 for change in self._changes.get(variable, ())
             )
         ):
@@ -595,20 +656,12 @@ class Between:
 
         sharing = _read_sharing(read.at, scopes, at)
         if sharing is not None and (
-            self._followed.stores_aliased
+            self._stores_aliased
             if self._followed is not None
             else any(map(sharing.may_meet, self._shared))
         ):
             return "may be changed by another name"
         return None
-
-    def _may_store(self) -> bool:
-        """Tell whether something may change at all."""
-        return bool(
-            self._runs_unknown
-            or self._changes
-            or (self._followed is not None and self._followed.variables)
-        )
 
     def find_change_seen_by(
         self,
@@ -620,36 +673,22 @@ class Between:
         Find why ``functions``, which an expression of the routine of ``scopes``
         calls, may read something that has changed and that they aren't handed.
 
-        They only compute their results. Each may read any variable of a module
-        or a host, and an internal one those of the routine that it names.
+        They only compute their results, from what they and the functions that
+        they call in turn name, or reach by a pointer.
         """
         if isinstance(self._changes, UnknownPart):
             return f"may read a change by what {self._changes.reason}"
 
-        routine = scopes.routine.qualified
+        if self._runs_unknown or self._stores_aliased:
+            return "calls a function that may read what changes in between"
+
         changed = set(self._changes)
         if self._followed is not None:
             changed |= self._followed.variables
-        if (
-            self._runs_unknown
-            or self._shared
-            or (self._followed is not None and self._followed.stores_aliased)
-            or any(
-                isinstance(variable, Variable) and variable.scope != routine
-                for variable in changed
-            )
-        ):
-            return "calls a function that may read what changes in between"
-
-        own = {
-            variable.name
-            for variable in changed
-            if isinstance(variable, Variable)
-        }
         if any(
-            called.routine.qualified.startswith(f"{routine}::")
-            and not own.isdisjoint(list_referenced_names(called.routine.node))
+            called.names.find_variable(name) in changed
             for called in summaries.walk_called_scopes(functions)
+            for name in list_referenced_names(called.routine.node)
         ):
             return "calls a function that reads what changes in between"
         return None
@@ -680,6 +719,27 @@ def _identify(meant: Change, scopes: Scopes) -> Hashable:
         found
         if isinstance(found, Variable)
         else (id(scopes.find_declaring_part(*meant)), meant.name)
+    )
+
+
+def _always_exists(name: str, at: Base, scopes: Scopes) -> bool:
+    """
+    Tell whether a variable is there wherever its name is: the sources show its
+    declaration, and it is no allocatable, pointer or optional one.
+    """
+    found = scopes.find_declaration(name, at)
+    if found is None:
+        # An implicitly typed variable of the routine.
+        return scopes.find(name, at) is None
+
+    scope = scopes.names.modules.read_declaring(found)
+    declared = scope.declarations.get(found.name)
+    return (
+        declared is not None
+        and found.name not in scope.pointers | scope.allocatables
+        and "optional" not in declared.attributes
+        # An OPTIONAL statement may list it.
+        and found.name not in scope.attributed - scope.targets
     )
 
 
@@ -720,24 +780,58 @@ def _has_fixed_bounds(reference: Base, scopes: Scopes, at: Base) -> bool:
     )
 
 
-def _may_resize(
-    change: VariableChange, scopes: Scopes, path: Sequence[str] | None
+def _read_components(
+    reference: Base, scopes: Scopes, at: Base
+) -> tuple[str, ...] | None:
+    """
+    Read which component of its variable a reference selects: ``("in", "u")``
+    for ``d%in%u``, and none for ``a(i)``.
+
+    Parent components are left out. None where the sources do not show it.
+    """
+    path = scopes.read_variable_path(reference, at)
+    start = None if path is None else scopes.find_start(path, at)
+    if path is None or start is None:
+        return None
+    if not start.components:
+        return ()
+
+    name = scopes.find_standing_for(path[0], at).name
+    selected = [name, *start.components]
+    names = scopes.names
+    if (
+        kind_of(start.origin.node) == "Block_Construct"
+        or names.locate_component(selected) is None
+    ):
+        return None
+    _, *components = names.drop_parent_components(selected)
+    return tuple(components)
+
+
+def _may_affect(
+    change: VariableChange,
+    scopes: Scopes,
+    read: Sequence[str] | None,
+    kind: ReadKind,
 ) -> bool:
     """
-    Tell whether a change of a variable may give what ``path`` selects of it
-    other bounds or another status.
+    Tell whether a change of a variable may change what is ``read`` of it: a
+    component, or all of it.
 
-    ``b%v(1) = 0`` and ``b%n = 0`` leave those of ``b%v`` alone, and ``b = c``
-    does not.
+    ``b%n = 0`` leaves ``b%v`` alone and ``b = c`` does not. An inquiry such as
+    ``size(b%v)`` sees none of ``b%v(1) = 0`` either.
     """
-    changed = scopes.read_variable_path(change.at, change.at)
-    if path is None or changed is None:
+    changed = _read_components(change.at, scopes, change.at)
+    if read is None or changed is None:
         return True
-    if len(changed) != len(path):
-        return len(changed) < len(path) and changed == path[: len(changed)]
+    shared = min(len(read), len(changed))
+    if tuple(read[:shared]) != changed[:shared]:
+        return False
+    if kind is ReadKind.VALUE or len(changed) < len(read):
+        return True
 
     *_, last = list_path_parts(change.at)
-    return changed == path and (
+    return len(changed) == len(read) and (
         kind_of(last) != "Part_Ref"
         or change.kind not in {ChangeKind.STORE, ChangeKind.HAND}
     )
@@ -756,7 +850,7 @@ def _read_sharing(reference: Base, scopes: Scopes, at: Base) -> _Sharing | None:
 
     path = scopes.read_variable_path(reference, at)
     if path is None:
-        return _Sharing(Reachable(True, True, True), True, None)
+        return _Sharing(None, True, Reachable(True, True, True), True, None)
 
     meant = scopes.find_standing_for(path[0], at)
     names = scopes.names
@@ -768,6 +862,8 @@ def _read_sharing(reference: Base, scopes: Scopes, at: Base) -> _Sharing | None:
         found = scopes.find(*meant)
         type_spec = found.type_spec if isinstance(found, Named) else None
     return _Sharing(
+        _identify(meant, scopes),
+        scopes.goes_through_pointer_component(reference, at),
         Reachable(
             is_target,
             is_dummy=declared is None

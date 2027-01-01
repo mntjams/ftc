@@ -85,10 +85,11 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import NamedTuple, NotRequired, TypedDict
 
+from fparser.two.Fortran2003 import Expr
 from fparser.two.utils import Base, walk
 
 from compiler.frontend.control_flow import (
@@ -104,17 +105,14 @@ from compiler.frontend.syntax import (
     find_part,
     is_inside,
     kind_of,
-    list_parts,
     list_written_in,
+    parse_alone,
 )
 from compiler.source_analysis.associations import (
-    Change,
     Scopes,
 )
 from compiler.source_analysis.change_summaries import (
     ChangeSummaries,
-    find_variable_at,
-    list_referenced_variables,
     summarize_changes,
 )
 from compiler.source_analysis.editing import (
@@ -132,13 +130,11 @@ from compiler.source_analysis.editing import (
     uncomment_openmp_lines,
     wrap_statement,
 )
+from compiler.source_analysis.evaluations import Between, Evaluation
 from compiler.source_analysis.names import (
-    ELEMENTAL,
     Modules,
     Names,
-    Reach,
     Unchanged,
-    Variable,
     list_subscripts,
 )
 from compiler.source_analysis.routines import (
@@ -151,9 +147,7 @@ from compiler.source_analysis.routines import (
     RoutinePatterns,
     Selected,
     collapse_blanks,
-    is_module,
     list_dummy_names,
-    list_names_in,
     list_type_declarations,
     normalize,
     read_declarations,
@@ -166,11 +160,11 @@ from compiler.source_analysis.segments import (
     write_private_marker,
 )
 from compiler.source_analysis.statement_effects import (
-    describe,
-    list_explicit_calls,
     may_call,
 )
-from compiler.source_analysis.syntax_queries import is_whole_axis
+from compiler.source_analysis.syntax_queries import (
+    is_whole_axis,
+)
 
 from .array_statements import guard_loops, write_nest
 from .forms import counts_by_one
@@ -278,106 +272,9 @@ def _count_names(node: Base | None) -> Counter[str]:
     )
 
 
-def _collect_changed_names(
-    nodes: Iterable[Base], scope: Routine, names: Names
-) -> set[str]:
-    """
-    Collect the names that statements of ``scope`` may give a value.
-
-    Those are the names that ``statement_effects.describe`` says a statement may
-    change, such as what it assigns, a loop's variable and what is handed to a
-    routine, by the variable that an associate name stands for. Where it does
-    not tell, they are all names of the routine and its hosts.
-    """
-    scopes = Scopes(scope, names)
-    found: set[str] = set()
-    for node in nodes:
-        changes = describe(node, scopes).changes
-        if isinstance(changes, UnknownPart):
-            return {
-                name
-                for node in scope.chain
-                if not is_module(node)
-                for name in _count_names(node)
-            }
-        found.update(
-            scopes.find_standing_for(change.name, change.at).name
-            for change in changes
-        )
-    return found
-
-
-def _list_identifiers(text: str, names: Names) -> set[str]:
-    """
-    List the names of variables in the text of an expression, in lower case.
-
-    The name of an elemental intrinsic function or of an inquiry that is
-    called, such as ``ubound`` in ``ubound(u,1)``, is none, unless the sources
-    declare it.
-    """
-    found: set[str] = set()
-    for match in _NAME.finditer(text):
-        name = match.group(0).lower()
-        if (
-            text[match.end() :].lstrip().startswith("(")
-            and name in ELEMENTAL | _INQUIRIES
-            and names.find(name) is None
-        ):
-            continue
-
-        found.add(name)
-    return found
-
-
-def _is_constant(text: str, names: Names) -> bool:
-    """Check whether an expression names nothing but constants."""
-    return all(
-        (declared := names.find(name)) is not None
-        and "parameter" in declared.attributes
-        for name in _list_identifiers(text, names)
-    )
-
-
-def _is_stable(
-    text: str, names: Names, own: Collection[str], changed: Collection[str]
-) -> bool:
-    """
-    Check whether an expression keeps the value it has at the routine's start.
-
-    It does where it names constants, the routine's own variables that nothing
-    gives a value, and the bounds of its arrays that cannot be allocated anew.
-    ``own`` are the names that the routine declares and ``changed`` those that
-    some statement may give a value.
-    """
-
-    # An inquiry about an array of the routine's own that is neither ALLOCATABLE
-    # nor a POINTER reads no value that changes: the array's name is taken out
-    # of the text.
-    def remove_array_with_stable_bounds(match: re.Match[str]) -> str:
-        declared = names.find(match.group(2))
-        fixed = (
-            declared is not None
-            and declared.bounds is not None
-            and match.group(2).lower() in own
-            and not re.search(r"\b(allocatable|pointer)\b", declared.attributes)
-        )
-        return (
-            match.group(1) + ("" if fixed else match.group(2)) + match.group(3)
-        )
-
-    rest = re.sub(
-        r"(?i)((?:lbound|ubound|size)\s*\(\s*)([a-z]\w*)(\s*[,)])",
-        remove_array_with_stable_bounds,
-        text,
-    )
-    return all(
-        (declared := names.find(name)) is not None
-        and (
-            "parameter" in declared.attributes
-            or (name in own and name not in changed)
-        )
-        for name in _list_identifiers(rest, names)
-    )
+def _read_bound(bound: str, scopes: Scopes) -> Evaluation:
+    """Read the bound of a declaration, as its text has it."""
+    return Evaluation(parse_alone(Expr, bound), scopes)
 
 
 class _MarkedLoops(NamedTuple):
@@ -425,132 +322,42 @@ def _read_openmp_loops(
     return found
 
 
-class _LoopChanges:
-    """What a loop may change, its calls followed."""
+def _find_bound_obstacle(
+    loop: Base,
+    scopes: Scopes,
+    summaries: ChangeSummaries,
+    lines: Sequence[str],
+) -> str | None:
+    """Find why a loop bound cannot give the array a dimension."""
+    between = Between(loop, scopes, summaries=summaries)
+    for depth, level in enumerate(Loop(loop).list_chain()):
+        if not counts_by_one(level, scopes):
+            return "a loop around it does not count by one"
 
-    def __init__(self, loop: Base, scopes: Scopes, summaries: ChangeSummaries):
-        self.names = scopes.names
-        self.scopes = scopes
-        self.summaries = summaries
-        self.variables: set[Variable] = set()
-        self.stores_aliased = False
-        self.unknown = False
-        self.loop = loop
-
-        # Names in calls in statements whose changes are not all known,
-        # including what their associate names stand for.
-        self.possible_arguments: set[str] = set()
-
-        for statement in walk(loop):
-            kind = kind_of(statement)
-            if not (kind.endswith("_Stmt") or kind == "Comment"):
-                continue
-
-            changes = summaries.list_statement_changes(statement, scopes)
-            self.variables.update(changes.variables)
-            self.stores_aliased |= changes.stores_aliased
-            if changes.reasons:
-                # An unknown call may change even a local passed to it.
-                self.unknown = True
-                self.possible_arguments.update(
-                    scopes.find_standing_for(name, call).name
-                    for call in list_explicit_calls(statement, scopes)
-                    for name in list_names_in(call)
-                )
-
-    def find_bound_obstacle(self, lines: Sequence[str]) -> str | None:
-        """Find why a loop bound cannot give the array a dimension."""
-        for level in Loop(self.loop).list_chain():
-            if not counts_by_one(level, self.scopes):
-                return "a loop around it does not count by one"
-
-            if not _has_own_line(lines, level.statement) or not _has_own_line(
-                lines, level.end
-            ):
-                return "a loop around it does not open and close on lines of their own"
-
-            if any(self.calls_unsafe_function(bound) for bound in level.limits):
-                return "a bound of a loop around it calls a function"
-
-            if any(self.may_change_bound(bound) for bound in level.limits):
-                return (
-                    "the bounds of a loop around it change while the loops run"
-                )
-        return None
-
-    def calls_unsafe_function(self, bound: Base) -> bool:
-        """Tell whether evaluating a bound again may change the program."""
-        functions = self.summaries.list_repeatable_functions(bound, self.scopes)
-        if functions is None:
-            return True
-
-        # Summaries do not list what a function reads.
-        # It may read any module variable and its actual arguments.
-        if functions and (
-            self.unknown
-            or self.stores_aliased
-            or any(
-                self.summaries.belongs_to_module(variable)
-                for variable in self.variables
-            )
-            or self.may_change_bound(bound)
+        if not _has_own_line(lines, level.statement) or not _has_own_line(
+            lines, level.end
         ):
-            return True
+            return (
+                "a loop around it does not open and close on lines of their own"
+            )
 
-        return any(
-            function.startswith(self.scopes.routine.qualified + "::")
-            for function in functions
-        )
-
-    def may_change_bound(self, bound: Base) -> bool:
-        """Tell whether the loop may change a variable in this bound."""
-        stores_aliased = self.stores_aliased or self.unknown
-        for variable, reference in list_referenced_variables(
-            bound, self.scopes
+        bounds = [Evaluation(each, scopes, summaries) for each in level.limits]
+        if any(
+            bound.find_effect() or bound.find_change_by_functions(between)
+            for bound in bounds
         ):
-            if not isinstance(variable, Change):
-                if stores_aliased and self.summaries.may_return_pointer(
-                    variable, self.scopes
-                ):
-                    return True
-                continue
+            return "a bound of a loop around it calls a function"
 
-            if self.may_change(variable):
-                return True
+        if any(bound.find_change(between) is not None for bound in bounds):
+            return "the bounds of a loop around it change while the loops run"
 
-            if (
-                stores_aliased
-                and self.scopes.read_variable_path(reference, bound)
-                and (
-                    self.scopes.may_designate_pointer(reference, bound)
-                    or self.scopes.may_designate_target(reference, bound)
-                )
-            ):
-                return True
-        return False
-
-    def may_change(self, bound: Change) -> bool:
-        """Tell whether the loop may change what this name stands for."""
-        name = bound.name
-        if self.names.look_at(bound.at).find_exposure(name) is not None:
-            return True
-
-        variable = find_variable_at(name, bound.at, self.scopes)
-
-        # Summaries omit locals that live only for a BLOCK.
-        # Their assignments and uses as arguments still count inside it.
-        if variable is None:
-            return name in _collect_changed_names(
-                (self.loop,), self.scopes.routine, self.names
-            )
-
-        return variable in self.variables or (
-            self.unknown
-            and (
-                name in self.possible_arguments
-                or self.names.find_reach(name) != Reach.NOTHING
-            )
-        )
+        # The source reads the bounds of an inner loop only in an iteration of
+        # the outer ones.
+        for bound in bounds if depth else ():
+            failure = bound.find_failure()
+            if failure is not None:
+                return f"a bound of a loop around it {failure}"
+    return None
 
 
 class _Private:
@@ -601,34 +408,22 @@ class _Private:
             _count_names(self.specification),
         )
 
-        # What the internal routines name of this one's, and what they may
-        # change: not what they declare.
+        # What the internal routines name of this one's: not what they declare.
         self.inner: set[str] = set()
-        self.changed = _collect_changed_names(
-            execution.content, scope, self.names
-        )
+        self.scopes = Scopes(scope, self.names)
+        self.changes = Between(execution, self.scopes, summaries=summaries)
         for item in list_written_in(scope.node):
             theirs = set(read_declarations(item))
             self.inner |= _count_names(item).keys() - theirs
-            internal = scope.read_internal(item)
-            self.changed |= (
-                _collect_changed_names(
-                    list_parts(item, "Execution_Part"),
-                    internal,
-                    Names(internal, summaries.modules),
-                )
-                - theirs
-            )
 
         # Why a bound is unsafe, by the loop's id.
         self._within: dict[int, str | None] = {}
 
     def find_bound_obstacle(self, loop: Base) -> str | None:
         """Check each bound with and without OpenMP, following calls."""
-        changes = _LoopChanges(
-            loop, Scopes(self.scope, self.names), self.summaries
+        reason = _find_bound_obstacle(
+            loop, self.scopes, self.summaries, self.lines
         )
-        reason = changes.find_bound_obstacle(self.lines)
         openmp = self.summaries.with_openmp
         if reason is not None or openmp is self.summaries:
             return reason
@@ -644,9 +439,9 @@ class _Private:
         ]:
             return "the loops around it cannot be matched with OpenMP"
 
-        return _LoopChanges(
-            other.loop, other.scopes, openmp
-        ).find_bound_obstacle(self.lines)
+        return _find_bound_obstacle(
+            other.loop, other.scopes, openmp, self.lines
+        )
 
     def find_dimensions(self, name: str) -> tuple[DeclaredAxis, ...] | None:
         """
@@ -676,7 +471,7 @@ class _Private:
             return None
 
         if all(
-            _is_constant(bound, self.names)
+            _read_bound(bound, self.scopes).is_constant()
             for pair in dimensions
             for bound in pair
         ):
@@ -745,8 +540,8 @@ def _write_declared_bounds(
         for dimension in dimensions:
             pair: list[str] = []
             for bound in dimension:
-                if not _is_stable(
-                    bound, private.names, private.own, private.changed
+                if _read_bound(bound, private.scopes).find_change(
+                    private.changes
                 ):
                     if bound not in taken:
                         taken[bound] = numbers.take_name()
@@ -1561,65 +1356,6 @@ def _must_stay_together(
     return False
 
 
-def _is_invariant(
-    condition: Base, names: Names, changed: Collection[str]
-) -> bool:
-    """
-    Check whether a condition has one value while a nest runs.
-
-    No routine may run for it, and it reads only what ``_reads_unchanged``
-    takes.
-    """
-    return not may_call(
-        condition, Scopes(names.scope, names)
-    ) and _reads_unchanged(condition, names, changed)
-
-
-def _reads_unchanged(
-    node: object, names: Names, changed: Collection[str]
-) -> bool:
-    """
-    Check whether an expression names only constants and scalars that a nest
-    gives no value; ``changed`` are the names that it may give one.
-
-    Whether an optional argument is there is such a value too.
-    An element of an array may have another in each iteration.
-    """
-    kind = kind_of(node)
-    if (
-        node is None
-        or isinstance(node, str)
-        or kind.endswith("_Literal_Constant")
-        or kind.startswith("Signed_")
-    ):
-        return True
-
-    if isinstance(node, (list, tuple)):
-        return all(_reads_unchanged(item, names, changed) for item in node)
-
-    if kind == "Name":
-        try:
-            return (
-                not names.read_rank(str(node))
-                and str(node).lower() not in changed
-            )
-        except Unchanged:
-            return False
-
-    if kind == "Intrinsic_Function_Reference" and isinstance(node, Base):
-        return str(node.items[0]).lower() == "present"
-
-    if kind in {
-        "Part_Ref",
-        "Data_Ref",
-        "Structure_Constructor",
-        "Array_Constructor",
-    }:
-        return False
-
-    return _reads_unchanged(getattr(node, "items", ()), names, changed)
-
-
 class _Guard(NamedTuple):
     """An IF construct of one branch."""
 
@@ -1671,6 +1407,7 @@ def _split(text: str, plans: dict[str, _Plan], modules: Modules) -> str:
     for scope, execution in rewrite.list_routines():
         plan = plans[scope.qualified]
         names = Names(scope, modules)
+        scopes = Scopes(scope, names)
         for loop, depth in zip(
             _list_nests(execution, plan, lines), plan.depths, strict=True
         ):
@@ -1701,7 +1438,7 @@ def _split(text: str, plans: dict[str, _Plan], modules: Modules) -> str:
                     if _must_stay_together(uses[one], uses[other], carried):
                         cut[one + 1 : other + 1] = [False] * (other - one)
             starts = [index for index in range(len(statements)) if cut[index]]
-            changed = _collect_changed_names((loop,), scope, names)
+            between = Between(loop, scopes)
 
             # The statements that stand alone under a condition the loops do not
             # change.
@@ -1715,7 +1452,9 @@ def _split(text: str, plans: dict[str, _Plan], modules: Modules) -> str:
                 )
                 == start + 1
                 and (found := _find_guard(statements[start], lines)) is not None
-                and _is_invariant(found.condition, names, changed)
+                and not Evaluation(
+                    found.condition, scopes
+                ).find_obstacle_before(between)
             }
             if len(starts) < 2 and not outside:
                 continue

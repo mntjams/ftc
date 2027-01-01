@@ -165,6 +165,7 @@ def test_function_is_effect_where_nothing_tells_of_it():
         "mod(n, 2)",
         "(n + 1)",
         "kind(n)",
+        "double(n)",
     ],
 )
 def test_safe_anywhere(expression):
@@ -186,7 +187,8 @@ def test_safe_anywhere(expression):
         ("size(own)", "may not be there"),
         ("b%v(1)", "may not be there"),
         ("maxval(x)", "may not work for other values"),
-        ("double(n)", "is no variable"),
+        ("double(n / m)", "may divide by zero"),
+        ("unseen(n)", "may call a function that fails"),
     ],
 )
 def test_unsafe_elsewhere(expression, reason):
@@ -199,7 +201,7 @@ def test_unsafe_elsewhere(expression, reason):
 CHANGES = "changes in between"
 BY_CALL = "may be changed by a call"
 BY_NAME = "may be changed by another name"
-SEEN = "calls a function that may read what changes in between"
+SEEN = "calls a function that reads what changes in between"
 
 
 @pytest.mark.parametrize("follow", [True, False])
@@ -228,6 +230,8 @@ SEEN = "calls a function that may read what changes in between"
         ("size(b%v)", "b%v = [1]", CHANGES),
         ("size(b%v)", "b = box()", CHANGES),
         ("x(1)", "x(2) = 1", CHANGES),
+        ("b%n", "b%m = 1", None),
+        ("b%n", "b = box()", CHANGES),
         # Another name may stand for a variable.
         ("handed", "shared(1) = 1", BY_NAME),
         ("p", "shared(1) = 1", BY_NAME),
@@ -280,13 +284,14 @@ def test_helper_changes_only_what_it_is_handed():
         ("double(n)", "n = 1", CHANGES),
         ("read_width()", "n = 1", None),
         ("read_width()", "width = 1", SEEN),
-        ("read_width()", "shared(1) = 1", SEEN),
-        ("read_k()", "n = 1", None),
         (
-            "read_k()",
-            "k = 1",
-            "calls a function that reads what changes in between",
+            "read_width()",
+            "shared(1) = 1",
+            "calls a function that may read what changes in between",
         ),
+        ("double(n)", "width = 1", None),
+        ("read_k()", "n = 1", None),
+        ("read_k()", "k = 1", SEEN),
         ("unseen(n)", "continue", "may call a function that reads more"),
     ],
 )

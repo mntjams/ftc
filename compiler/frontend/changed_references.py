@@ -54,6 +54,7 @@ from compiler.frontend.syntax import (
     get_specifier,
     kind_of,
     list_children,
+    read_base_name,
     require_part,
 )
 
@@ -181,6 +182,24 @@ def list_reassociated_objects(
         for change in list_changed_references(statements)
         if change.kind is not ChangeKind.STORE
     ]
+
+
+def collect_changed_names(
+    statements: Base | Sequence[Base], *, whole: bool = False
+) -> set[str]:
+    """
+    Collect the names of the variables that statements change by themselves (see
+    ``list_changed_references``): ``a`` and ``k`` for ``a(i) = 1`` and ``k =
+    2``, and ``i`` for ``do i = 1, n``.
+
+    With ``whole``, only those that a statement changes by their names alone:
+    ``k`` and ``i``.
+    """
+    return {
+        read_base_name(change.node)
+        for change in list_changed_references(statements)
+        if not whole or kind_of(change.node) == "Name"
+    }
 
 
 def _list_changed_by(part: Base) -> Sequence[Base]:

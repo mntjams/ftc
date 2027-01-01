@@ -1106,7 +1106,7 @@ def test_bound_reads_asynchronous_actual_argument_once_per_column(
     text, records = expand_private_arrays(source, ["lines::smooth"])
 
     assert text == source
-    assert records[0].get("reason") == CALLING
+    assert records[0].get("reason") == CHANGING
     flags = ["-fopenmp"] if sentinel else []
     assert_two_width_calls(tmp_path, text, *flags)
 
@@ -1153,7 +1153,7 @@ def test_associate_bound_reads_host_array_made_asynchronous_in_routine(
 
     text, records = expand_private_arrays(source, ["lines::smooth"])
     assert text == source
-    assert records[0].get("reason") == CALLING
+    assert records[0].get("reason") == CHANGING
     flags = ["-fopenmp"] if sentinel else []
     assert_two_width_calls(tmp_path, text, *flags)
 
@@ -1834,44 +1834,20 @@ def test_preparation_reports_why_random_bound_stays_in_original_loop(tmp_path):
     assert "do j = 1, pick(2)  !$fort private(i, j, line)" in text
 
 
-def test_bound_cannot_repeat_internal_function():
+@pytest.mark.parametrize(
+    ("statement", "expanded"), [("s = 0", True), ("k = 2", False)]
+)
+def test_internal_function_of_bound_must_read_no_change(statement, expanded):
     source = write_counted_loop(
         "width()",
-        "",
-        internal=True,
-        routine=dedent("""\
-            integer function width()
-              width = n
-            end function
-            """),
-    )
-    assert_refused(source, CALLING)
-
-
-@pytest.mark.parametrize(
-    ("statement", "expanded"),
-    [
-        ("s = 0", True),
-        ("k = 2", False),
-        ("call reset()", False),
-    ],
-)
-def test_bound_function_requires_stable_arguments_and_module(
-    statement, expanded
-):
-    source = write_counted_loop(
-        "width(k)",
         statement,
         more="integer :: k\n",
         first="k = n\n",
+        internal=True,
         routine=dedent("""\
-            integer function width(size)
-              integer, intent(in) :: size
-              width = size
+            integer function width()
+              width = k
             end function
-            subroutine reset()
-              nmod = 2
-            end subroutine
             """),
     )
     if expanded:
@@ -1879,6 +1855,38 @@ def test_bound_function_requires_stable_arguments_and_module(
         assert records[0].get("expanded")
     else:
         assert_refused(source, CALLING)
+
+
+@pytest.mark.parametrize(
+    ("statement", "value", "reason"),
+    [
+        ("s = 0", "nmod", None),
+        ("k = 2", "size", CHANGING),
+        ("call reset()", "size", None),
+        ("call reset()", "nmod", CALLING),
+    ],
+)
+def test_bound_function_must_read_no_change(statement, value, reason):
+    source = write_counted_loop(
+        "width(k)",
+        statement,
+        more="integer :: k\n",
+        first="k = n\n",
+        routine=dedent(f"""\
+            integer function width(size)
+              integer, intent(in) :: size
+              width = {value}
+            end function
+            subroutine reset()
+              nmod = 2
+            end subroutine
+            """),
+    )
+    if reason is None:
+        _, records = expand_private_arrays(source, ["lines::smooth"])
+        assert records[0].get("expanded")
+    else:
+        assert_refused(source, reason)
 
 
 @pytest.mark.parametrize(
