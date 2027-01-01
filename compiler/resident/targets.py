@@ -83,7 +83,6 @@ from compiler.source_analysis.names import (
     Names,
     ScopedName,
     VisibleNames,
-    declaration_keeps_value,
     list_entry_specifications,
     list_path_parts,
     read_derived_type_name,
@@ -197,7 +196,7 @@ class _Targets:
 
         # Own arrays whose address generated code takes, and whether the
         # domain forgets all that it knows by these addresses in time.
-        self.addressed: dict[ScopedName, bool] = {}
+        self.addressed: set[ScopedName] = set()
         self.dummies: dict[int, set[str]] = {}
         self.eligible: dict[int, set[str]] = {}
         self.external_interfaces: dict[str, Base] = {}
@@ -925,42 +924,7 @@ class _Targets:
 
         found = self.find_variable(scopes, value, node)
         if found is not None and found.node is not None:
-            variable = ScopedName(id(found.node), found.name)
-            self.addressed[variable] = self.addressed.get(
-                variable, True
-            ) and self.is_forgotten_in_time(found.node, found.name, value)
-
-    def is_forgotten_in_time(
-        self, scope: Base, name: str, address: Base
-    ) -> bool:
-        """
-        Tell whether the domain forgets an own array before its storage ends.
-
-        ``resident_lifetimes`` leaves out function results, arrays without a
-        type declaration or beside a separate SAVE statement, and lists of
-        elements, such as ``points(1)%ip(1)%coef``.
-        With TARGET, such a program could use freed storage.
-        Without it, the build stops.
-        """
-        names = self.model.modules.read_scope(scope)
-        declared = names.declarations.get(name)
-        if declared is not None and declaration_keeps_value(
-            declared, query="variable"
-        ):
-            return True
-
-        header = find_header(scope)
-        is_result = (
-            header is not None
-            and kind_of(header) == "Function_Stmt"
-            and get_result_name(header) == name
-        )
-        _, *components = list_path_parts(address)
-        return (
-            names.find_one_call_local(name) is not None
-            and not is_result
-            and all(kind_of(part) == "Name" for part in components)
-        )
+            self.addressed.add(ScopedName(id(found.node), found.name))
 
     def forward_interface(
         self,
@@ -1227,8 +1191,7 @@ class _Targets:
     ) -> None:
         """Keep both sets of edges when OpenMP changes name resolution."""
         self.required.update(other.required)
-        for variable, forgotten in other.addressed.items():
-            self.addressed[variable] = forgotten
+        self.addressed.update(other.addressed)
         self.conflicts.update(other.conflicts)
         for key, edges in other.edges.items():
             self.edges[key].update(edges)
@@ -1283,9 +1246,8 @@ class _Targets:
     def collect(self, locate: Callable[[Base], str]) -> dict[int, set[str]]:
         pending = deque(self.required)
         required: dict[int, set[str]] = defaultdict(set)
-        for variable, forgotten in self.addressed.items():
-            if forgotten:
-                required[variable.scope].add(variable.name)
+        for variable in self.addressed:
+            required[variable.scope].add(variable.name)
         while pending:
             dummy = pending.popleft()
             if conflict := self.conflicts.get(dummy):

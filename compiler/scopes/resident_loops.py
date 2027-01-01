@@ -478,21 +478,22 @@ def holds_entries(
     Tell whether a loop is one that the host runs while entries run in it, so
     that its statements are looked at.
 
-    Such a loop works on no points, and a call in it comes to an entry (see
-    ``find_launching_routines``). With ``nests``, in a selected routine, the
-    nests of the loop are entries themselves (see ``is_around_nests``). Any
-    other loop is one piece of host code: it gets its arrays once, around all
-    its iterations, and no statement in it, or in what it calls, asks again.
+    A call in such a loop comes to an entry (see ``find_launching_routines``):
+    what stands beside it may read in each iteration what the entry changed.
+    With ``nests``, in a selected routine, the nests of a loop that works on no
+    points are entries themselves (see ``is_around_nests``). Any other loop is
+    one piece of host code: it gets its arrays once, around all its iterations,
+    and no statement in it, or in what it calls, asks again.
     """
-    if is_over_points(facts, routine, loop):
-        return False
-    return (
+    return any(
+        name in launching for name in list_callees(facts, routine, loop)
+    ) or (
         nests
+        and not is_over_points(facts, routine, loop)
         and (
             is_around_nests(facts, loop)
             or is_over_parts_of_nests(facts, routine, loop)
         )
-        or any(name in launching for name in list_callees(facts, routine, loop))
     )
 
 
