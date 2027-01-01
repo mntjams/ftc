@@ -37,7 +37,34 @@ Call these in order.
 | Does a condition ask only for the values of names, as `n > 1` does? | `statement_effects.reads_only_names` |
 | Where may control go? | `frontend.control_flow.list_leaving_jumps`, or `list_jumps` for those that stay inside too. Syntax only. |
 
-Don't list jumps or call-like nodes in a pass. A pass may still list the statements that it can rewrite.
+Don't list jumps, call-like nodes or changing statements in a pass. A pass may still list the statements that
+it can rewrite, [with a reason next to the list](../CODING_STANDARDS.md#treat-equivalent-fortran-forms-alike).
+
+## May an expression be evaluated again?
+
+A pass may evaluate an expression once more or at another place, such as ahead of a loop.
+`source_analysis.evaluations.Evaluation` answers that as four questions. Ask those that your rewrite needs.
+
+| Question | API | Nothing found for |
+| --- | --- | --- |
+| Does it do more than give a value? | `find_effect` | No calls, calls of functions declared `PURE`, and, with `summaries`, calls of functions that only compute their results |
+| May it fail where the source doesn't evaluate it? | `find_failure` | Constants, variables that always exist, their bounds, elements at constant subscripts, and operations without a division of integers |
+| May something that it reads have changed in between? | `find_change` | Variables that nothing in the `Between` changes, by their names, by a call or by another name of their storage |
+| Do its names mean something else there? | `find_other_meaning` | Names that no `ASSOCIATE`, `BLOCK`, `FORALL` or implied `DO` gives anew |
+
+- **Answers** — Each is the first `Obstacle` with its reason, or None where the sources show that there is none.
+- **All four at once** — `find_obstacle_before` asks whether the expression can be evaluated once, just before the
+  statements that evaluate it now. `decides_ahead` adds that it reads no array, for conditions that the host asks.
+- **Inquiries** — `size(a)` changes only with the bounds of `a`, not with its elements.
+
+`Between` holds what runs in between. Make it once for all expressions of a loop or **Nest**.
+
+| Calls in it | Pass | Each call may change |
+| --- | --- | --- |
+| Any | Nothing more | What it is handed and every variable that it can reach. A routine declared `PURE` changes only what its `INTENT` says. |
+| Followed through the sources | `summaries=` | What its change summary says |
+| Those of an **Entry** | `helpers=`, or `scopes.resident_calls.follow_nests` | What a **Helper** is handed and its `INTENT` says |
+| Functions known to only compute their results | `pure=True` | Nothing |
 
 ## Name and statement queries
 
@@ -46,11 +73,11 @@ Don't list jumps or call-like nodes in a pass. A pass may still list the stateme
 | What does a name denote? | `frontend.source_effects.SourceEffects` | All sources at selection and export. Unresolved names have no binding. |
 | Which names alias? | `source_analysis.names.Names.find_entity` | A Routine and its hosts. Local and host variables share `module=None`. |
 | Where was a variable declared? | `Names.find_variable` | Preserves the declaring scope |
-| Which references does a statement change? | `frontend.changed_references.list_changed_references` | Syntax only. Each comes with its kind: store, allocate, deallocate or associate. Nothing for what a called Routine changes or the objects of a namelist group. |
+| Which references does a statement change by itself? | `frontend.changed_references.list_changed_references`, or `collect_changed_names` for the names alone | Syntax only. Each comes with its kind: store, allocate, deallocate or associate. Nothing for what a called Routine changes or the objects of a namelist group. `describe` adds both. |
 | Which values can later statements read before they set them? | `frontend.control_flow.ControlFlow` | One Routine's statements, along loops, branches, `EXIT` and `CYCLE`. The caller describes each statement. Any other statement gives an unknown answer. |
 | Can later statements read what a reduction leaves in a scalar? | `source_analysis.later_reads.LaterReads` | One Routine's own scalars, by name. Ask `may_be_hidden` first for reads that no name shows. |
 | Can later statements read what an Entry keeps to itself? | `scopes.liveness.collect_later_reads` | One Routine's scalars and private arrays. An unknown answer counts as a read, and so does a variable that an internal Routine names, whatever calls that Routine, or that `DATA` or a statement of its `BLOCK` such as `SAVE` keeps until the next call. A CALL of a generic name reads all that it names and sets nothing. Raises for a CALL whose arguments do not fit the Routine that FTC finds: by a generic name anywhere in the Routine, by another name only where it may follow the Nests. |
-| Which names can change? | `source_analysis.associations.list_changed_names` | Names as written, each with its reference. Adds namelist `READ` objects. `describe` adds what calls may change. |
+| Can the call around an Actual argument change it? | `source_analysis.callees.may_change_argument` | All targets of the call. Without the sources' Routines, only one declared `PURE` is known. |
 | Through which Dummy arguments can a call change or read its Actual arguments? | `frontend.dummies.read_passing`, or `Binding.passing` for a variable of `SourceEffects` | A Routine or interface body, with attributes from any statement. See [the rule](#may-a-call-change-an-actual-argument). |
 | Which Actual argument is for which Dummy argument? | `frontend.arguments.pair_arguments`, or `source_analysis.callees.pair_call_arguments` with `PASS` and the caller's interface | One reference. The result has the pairs, the first misplaced argument with its reason, and the missing Dummy arguments. |
 | What type, kind and rank does a value have? | `source_analysis.value_types.ValueTypes` | A Routine's scopes. What the sources do not show is None. `callees.make_value_types` adds the results of source functions. |
@@ -73,17 +100,13 @@ Where the sources leave that open, it is False.
 
 ### Can a Nest invalidate its Index check?
 
-`source_analysis.syntax_queries.list_assigned_names` yields lowercase names with repeats.
-`collect_assigned_names` keeps each name once and skips loops without a variable.
-Callers choose which targets, `DO` variables and `CALL` arguments count.
-`collect_assigned_scalars` keeps the uncounted-loop marker and can include all argument names.
+`scopes.resident_index_writes` asks one `Between` of the Nest for all that changes, and one of each pure Helper
+that it follows.
 
-`scopes.resident_index_writes.list_indirect_writes` counts assignments to plain names
-for forwarding. A `DO` variable or an Actual argument such as `k` or `cfg%limit` can
-invalidate forwarding of `k` or `cfg`. The assignment walk exempts an Actual argument
-only when [the call cannot change it](#may-a-call-change-an-actual-argument).
-A separate walk follows pure Helpers to translate their
-array reads and check for writes.
+- **Forwarding** — An Index check writes out the value of a scalar such as `k` after `k = idx(i)`. The Nest may
+  assign `k` once, and change nothing that the value reads.
+- **Conditions** — A `DO` variable or a changed Actual argument such as `k` or `cfg%limit` invalidates a
+  condition that reads `k` or `cfg`.
 
 ### Can a function read Lists during gathering?
 
@@ -149,12 +172,11 @@ by name and excludes locals that live for one call.
 | --- | --- |
 | `ChangeSummaries.list_statement_changes` or `trace_statement_changes` | Query a statement or trace the route to a change |
 | `ChangeSummaries.handed` | Account for Actual arguments passed on |
-| `list_repeatable_functions` | Check calls in private array bounds and in expressions that scattered sums and reductions copy or move |
+| `list_repeatable_functions` | Which functions may an expression call again? [`Evaluation`](#may-an-expression-be-evaluated-again) asks this with `summaries`. |
 
-A call must have known targets, change nothing observable and avoid I/O, stops,
-synchronization and external state. The split passes also protect the names another
-Nest writes, including those captured by internal routines. Private array expansion
-checks what the loop can change, including module variables.
+Such a function must have known targets, change nothing observable and avoid I/O, stops,
+synchronization and external state. `Evaluation.find_change` also follows the names that it and the functions
+it calls read, including those that an internal routine takes from its host.
 
 ### Which Routines can a call reach?
 
