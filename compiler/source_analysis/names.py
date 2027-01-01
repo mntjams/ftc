@@ -40,11 +40,12 @@ from compiler.frontend.resolver import (
     Origins,
     Resolution,
     Resolver,
-    ScopeNames,
+    SourceReader,
     Unknown,
     list_brought_from,
     list_listed_names,
     list_specification_statements,
+    read_scope_names,
 )
 from compiler.frontend.syntax import (
     ARRAY_ATTRIBUTES,
@@ -699,11 +700,11 @@ def _read_exposures(
     return found
 
 
-def _read_scope(node: Base, names: ScopeNames) -> _Scope:
+def _read_scope(node: Base) -> _Scope:
     """
-    Read what a module, a routine or a BLOCK construct declares and brings, of
-    the ``names`` that it names.
+    Read what a module, a routine or a BLOCK construct declares and brings.
     """
+    names = read_scope_names(node)
     declared = read_declarations(node)
     elsewhere = read_separate_attributes(
         list_specification_statements(node), ELSEWHERE
@@ -767,6 +768,9 @@ def _read_scope(node: Base, names: ScopeNames) -> _Scope:
         equivalenced=equivalenced,
     )
 
+
+# What each scope declares and brings.
+_SCOPES = SourceReader(_read_scope)
 
 # The generic spec of a defined assignment.
 ASSIGNMENT = "assignment(=)"
@@ -856,11 +860,6 @@ class Modules:
         # The INTEGER constants of the scopes.
         self.constants = ConstantEvaluator(resolver)
 
-        # What each scope declares and brings.
-        self._scopes = NodeCache(
-            lambda node: _read_scope(node, self.resolver.find_scope_names(node))
-        )
-
         # The names of each routine asked about by its node.
         self._names = NodeCache(lambda node: Names(locate_routine(node), self))
 
@@ -895,7 +894,7 @@ class Modules:
 
     def read_scope(self, node: Base) -> _Scope:
         """Read what a scope declares and brings."""
-        return self._scopes.read(node)
+        return _SCOPES.read(node)
 
     def read_names(self, node: Base) -> Names:
         """Read the names of a routine of the sources by its node."""
@@ -925,7 +924,7 @@ class Modules:
                     return variable.exposure
 
             # ASYNCHRONOUS can name a host variable without a local USE.
-            names = self.resolver.find_scope_names(node)
+            names = read_scope_names(node)
             for alias in names.undecided:
                 if self.resolver.find_brought(names.imports, alias) is not None:
                     continue
@@ -941,7 +940,7 @@ class Modules:
 
     def _read_exposed_imports(self, node: Base) -> dict[str, _ExposedImport]:
         """Collect attributes added to imports here or in a used module."""
-        names = self.resolver.find_scope_names(node)
+        names = read_scope_names(node)
         exposed: dict[str, _ExposedImport] = {}
         for alias in names.undecided:
             origin = self.resolver.find_brought(names.imports, alias)
@@ -2345,11 +2344,11 @@ class Names(VisibleNames):
             own = {
                 *read_declarations(inner),
                 *collect_escaping_names(inner),
-                *self.resolver.find_scope_names(inner).named,
+                *read_scope_names(inner).named,
             }
             found |= set(list_names_in(inner)) - own
 
-        groups = self.resolver.find_scope_names(self.node).namelists
+        groups = read_scope_names(self.node).namelists
         return found.union(*(groups[name] for name in found & groups.keys()))
 
     def is_own_scalar(self, name: str) -> bool:

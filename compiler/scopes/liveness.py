@@ -23,7 +23,7 @@ from compiler.frontend.control_flow import (
     Effects,
     UnknownPart,
 )
-from compiler.frontend.resolver import UNKNOWN
+from compiler.frontend.resolver import UNKNOWN, read_scope_names
 from compiler.frontend.syntax import (
     DoCounter,
     find_do_counter,
@@ -400,7 +400,7 @@ def _collect_kept(analysis: SourceEffects, routine: Routine) -> set[str]:
             and (declarations := find_part(node, "Specification_Part"))
             is not None
         ):
-            named = analysis.resolver.find_scope_names(node).attributed
+            named = read_scope_names(node).attributed
             saves_all = any(
                 kind_of(statement) == "Save_Stmt"
                 and not list_entity_names(statement)

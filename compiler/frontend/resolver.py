@@ -777,6 +777,35 @@ class UsedModule(Protocol):
     def nature(self) -> str: ...
 
 
+class SourceReader[Value]:
+    """
+    What ``read`` gives for a node, kept with the node.
+
+    ``read`` may ask nothing but the source that holds the node. A source that
+    no pass changes keeps its tree (see ``syntax.parse_fortran``), and with it
+    what was read: only a source whose text changed is read again.
+    What depends on other sources too, a ``Resolver`` keeps.
+    """
+
+    # The attribute of a node that holds what readers gave for it, by reader.
+    _KEPT = "ftc_readings"
+
+    def __init__(self, read: Callable[[Base], Value]):
+        self._read = read
+
+    def read(self, node: Base) -> Value:
+        """Read what ``read`` gives for ``node``, the first time it is asked."""
+        owner, readings = vars(node).get(self._KEPT, (None, {}))
+        if owner is not node:
+            # A copy of a node has its attributes, but may be changed.
+            readings = {}
+            vars(node)[self._KEPT] = node, readings
+
+        if self not in readings:
+            readings[self] = self._read(node)
+        return readings[self]
+
+
 class _Kept[Value](NamedTuple):
     """What was read of a node, and a weak reference to the node."""
 
@@ -786,7 +815,8 @@ class _Kept[Value](NamedTuple):
 
 class NodeCache[Value]:
     """
-    What ``read`` gives for the nodes asked about last, by node.
+    What ``read`` gives for the nodes asked about last, by node, where it
+    depends on more than the source of the node (see ``SourceReader``).
 
     It keeps no node alive: a tree that nothing else holds is freed.
     """
@@ -808,6 +838,16 @@ class NodeCache[Value]:
         if len(self._kept) > _KEPT_NODES:
             self._kept.popitem(last=False)
         return value
+
+
+# What each scope names, and what each module lets others see.
+_SCOPE_NAMES = SourceReader(_read_scope_names)
+_ACCESS = SourceReader(read_access)
+
+
+def read_scope_names(node: Base) -> ScopeNames:
+    """Read what a scope names (see ``ScopeNames``)."""
+    return _SCOPE_NAMES.read(node)
 
 
 class _Module(NamedTuple):
@@ -861,8 +901,6 @@ class Resolver:
         # What each module names and lets the scopes that use it see, by its
         # name.
         self._modules: dict[str, _Module] = {}
-
-        self._scope_names = NodeCache(_read_scope_names)
 
         # What a USE statement of each module brings as each name, and whether
         # it may bring names that the sources do not show, once asked.
@@ -981,10 +1019,6 @@ class Resolver:
             or self.means_intrinsic_module(used)
         )
 
-    def find_scope_names(self, node: Base) -> ScopeNames:
-        """Read what a scope names (see ``ScopeNames``)."""
-        return self._scope_names.read(node)
-
     def _read_module(self, module: str) -> _Module | None:
         """
         Read what ``module`` names and lets the scopes that use it see; None
@@ -996,7 +1030,7 @@ class Resolver:
                 return None
 
             self._modules[module] = _Module(
-                self.find_scope_names(node), read_access(node)
+                read_scope_names(node), _ACCESS.read(node)
             )
         return self._modules[module]
 
@@ -1018,7 +1052,7 @@ class Resolver:
             found = self.find_in_scope(node, name, type_name=type_name)
             if found is not None:
                 return found
-            if listing is None and name in self.find_scope_names(node).listed:
+            if listing is None and name in read_scope_names(node).listed:
                 listing = node
         if listing is not None:
             return Declared(module=None, name=name, node=listing)
@@ -1056,7 +1090,7 @@ class Resolver:
         own = Declared(module=None, name=name, node=node)
         return _resolve(
             self._find_origins_in(
-                self.find_scope_names(node), own, type_name=type_name
+                read_scope_names(node), own, type_name=type_name
             )
         )
 
@@ -1080,7 +1114,7 @@ class Resolver:
         origins = _EMPTY
         listing: Declared | None = None
         for node in chain:
-            names = self.find_scope_names(node)
+            names = read_scope_names(node)
             own = Declared(module=None, name=name, node=node)
             found = self._find_origins_in(names, own, type_name=type_name)
             if found is None:
@@ -1248,7 +1282,7 @@ class Resolver:
         Tell whether the scope that names a name gives it a generic interface.
         """
         if found.node is not None:
-            return found.name in self.find_scope_names(found.node).generics
+            return found.name in read_scope_names(found.node).generics
 
         module = self._read_module(found.module or "")
         return module is not None and found.name in module.names.generics
@@ -1276,9 +1310,9 @@ class Resolver:
 
         Returns None where the scope gives the name no namelist group.
         """
-        return self.find_scope_names(
-            self.find_declaring_node(found)
-        ).namelists.get(found.name)
+        return read_scope_names(self.find_declaring_node(found)).namelists.get(
+            found.name
+        )
 
     def may_bring_unknown_names(self, imports: Iterable[Import]) -> bool:
         """

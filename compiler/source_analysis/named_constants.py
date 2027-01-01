@@ -28,11 +28,12 @@ from fparser.two.utils import Base
 
 from compiler.frontend.kinds import ConstantEvaluator
 from compiler.frontend.resolver import (
-    NodeCache,
     Resolver,
+    SourceReader,
     list_listed_names,
     list_specification_statements,
     list_whole_uses,
+    read_scope_names,
 )
 from compiler.frontend.syntax import (
     kind_of,
@@ -110,6 +111,12 @@ def collect_constant_names(node: Base) -> frozenset[str]:
     return frozenset(found)
 
 
+# The values that each scope declares, and the names of its constants of any
+# type.
+_VALUES = SourceReader(_read_values)
+_CONSTANT_NAMES = SourceReader(collect_constant_names)
+
+
 class IntegerConstants:
     """
     The integer named constants of a project's modules, each read where it is
@@ -119,12 +126,6 @@ class IntegerConstants:
     def __init__(self, resolver: Resolver):
         self.resolver = resolver
         self._evaluator = ConstantEvaluator(resolver)
-
-        # The values that the scopes asked about last declare.
-        self._values = NodeCache(_read_values)
-
-        # The names of the constants of any type that they declare.
-        self._constant_names = NodeCache(collect_constant_names)
 
     def find_values(self, routine: Routine) -> Mapping[str, int]:
         """
@@ -154,7 +155,7 @@ class IntegerConstants:
             return None
 
         node = self.resolver.find_declaring_node(found)
-        return self._values.read(node).get(found.name)
+        return _VALUES.read(node).get(found.name)
 
     def evaluate_bound(self, bound: Base, routine: Routine) -> int | None:
         """
@@ -179,9 +180,7 @@ class IntegerConstants:
         """
         return all(
             found.name
-            in self._constant_names.read(
-                self.resolver.find_declaring_node(found)
-            )
+            in _CONSTANT_NAMES.read(self.resolver.find_declaring_node(found))
             for name in list_referenced_names(bound)
             if (found := self.resolver.find_declared(routine.chain, name))
         )
@@ -193,7 +192,7 @@ class IntegerConstants:
         statements may bring.
         """
         for node in chain:
-            names = self.resolver.find_scope_names(node)
+            names = read_scope_names(node)
             yield from names.named
             yield from list_listed_names(names.imports)
             for module in list_whole_uses(names.imports):

@@ -30,6 +30,7 @@ from compiler.frontend.resolver import (
     Resolver,
     find_implicit_types,
     list_brought_from,
+    read_scope_names,
 )
 from compiler.frontend.source_inputs import SourceInputs
 from compiler.frontend.syntax import (
@@ -1023,7 +1024,7 @@ class SourceEffects:
             wildcards = [
                 brought.module
                 for brought in list_brought_from(
-                    self.resolver.find_scope_names(scope.node).imports, name
+                    read_scope_names(scope.node).imports, name
                 )
                 if not brought.listed
                 and brought.module in scope.intrinsic_wildcards
@@ -1086,7 +1087,7 @@ class SourceEffects:
             if local is not None:
                 return local
 
-            names = self.resolver.find_scope_names(scope.node)
+            names = read_scope_names(scope.node)
             if names.mentions(name) or name in scope.ambiguous_imports:
                 return []
 
@@ -1145,7 +1146,7 @@ class SourceEffects:
         # A known local argument says nothing about which implementation of
         # SUM/SIZE/etc. was invoked.
         while scope is not None:
-            names = self.resolver.find_scope_names(scope.node)
+            names = read_scope_names(scope.node)
             if names.includes or self.resolver.may_bring_unknown_names(
                 names.imports
             ):

@@ -37,6 +37,7 @@ from compiler.frontend.resolver import (
     Origins,
     Resolver,
     list_specification_statements,
+    read_scope_names,
 )
 from compiler.frontend.syntax import (
     INTRINSIC_FUNCTIONS,
@@ -2696,7 +2697,7 @@ def _resolve_generic(
     ]
 
     origins = resolver.find_brought_origins(
-        resolver.find_scope_names(node).imports, found.name
+        read_scope_names(node).imports, found.name
     )
     if origins is None:
         return Callees(

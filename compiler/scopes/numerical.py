@@ -14,7 +14,11 @@ from dataclasses import dataclass
 from fparser.two.utils import Base
 
 from compiler.frontend.lowering import SCALARIZED_ELEMENTS
-from compiler.frontend.resolver import list_listed_names, list_whole_uses
+from compiler.frontend.resolver import (
+    list_listed_names,
+    list_whole_uses,
+    read_scope_names,
+)
 from compiler.frontend.syntax import kind_of
 from compiler.ir import CompilationError
 from compiler.ir.integers import fits_integer, write_integer
@@ -108,7 +112,7 @@ def resolve_resource_binding(
     candidates = {resource.rsplit("::", 1)[-1]}
     current: Scope | None = routine.scope
     while current:
-        imports = analysis.resolver.find_scope_names(current.node).imports
+        imports = read_scope_names(current.node).imports
         candidates.update(current.bindings)
         candidates.update(list_listed_names(imports))
         for module in list_whole_uses(imports):

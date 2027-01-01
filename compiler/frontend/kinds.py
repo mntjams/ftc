@@ -20,6 +20,7 @@ from compiler.frontend.resolver import (
     NodeCache,
     Origins,
     Resolver,
+    SourceReader,
     Unknown,
     list_specification_statements,
 )
@@ -272,16 +273,7 @@ class _NamedInteger(NamedTuple):
     kind_selector: Base | None
 
 
-class _DeclaredConstants(NamedTuple):
-    """The scalar INTEGER named constants of a scope, and their values."""
-
-    declarations: dict[str, _NamedInteger]
-
-    # The values found so far.
-    values: dict[str, int]
-
-
-def _read_constants(node: Base) -> _DeclaredConstants:
+def _read_constants(node: Base) -> dict[str, _NamedInteger]:
     """
     Read the scalar INTEGER named constants that a scope declares, by a type
     declaration or by a PARAMETER statement.
@@ -318,14 +310,14 @@ def _read_constants(node: Base) -> _DeclaredConstants:
                 initializer = find_entity_initializer(entity)
                 if parameter and initializer is not None:
                     initializers[name] = initializer
-    return _DeclaredConstants(
-        {
-            name: _NamedInteger(initializers[name], selector)
-            for name, selector in integers.items()
-            if name in initializers and name not in shaped
-        },
-        {},
-    )
+    return {
+        name: _NamedInteger(initializers[name], selector)
+        for name, selector in integers.items()
+        if name in initializers and name not in shaped
+    }
+
+
+_CONSTANTS = SourceReader(_read_constants)
 
 
 class _Constant(NamedTuple):
@@ -347,7 +339,10 @@ class ConstantEvaluator:
 
     def __init__(self, resolver: Resolver):
         self._resolver = make_kind_resolver(resolver)
-        self._constants = NodeCache(_read_constants)
+
+        # The values found so far, by scope.
+        # One may need the constants of another source.
+        self._values = NodeCache[dict[str, int]](lambda node: {})
 
     def find_meaning(
         self, name: str, chain: Sequence[Base]
@@ -379,7 +374,7 @@ class ConstantEvaluator:
             return found
 
         node = self._resolver.find_declaring_node(found)
-        declaration = self._constants.read(node).declarations.get(found.name)
+        declaration = _CONSTANTS.read(node).get(found.name)
         if declaration is None:
             return None
 
@@ -506,7 +501,7 @@ class ConstantEvaluator:
         if key in active:
             raise CompilationError(f"cyclic kind parameter {name}", location)
 
-        values = self._constants.read(found.chain[0]).values
+        values = self._values.read(found.chain[0])
         if found.name not in values:
             active |= {key}
             initializer, selector = found.declaration

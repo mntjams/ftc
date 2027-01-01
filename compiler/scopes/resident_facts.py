@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, NamedTuple, cast
 
 from fparser.two.utils import Base, walk
 
+from compiler.frontend.resolver import read_scope_names
 from compiler.frontend.syntax import (
     find_parent_past,
     find_part,
@@ -305,7 +306,7 @@ def list_routine_pointers(analysis: SourceEffects, node: Base) -> set[str]:
 
     # The resolver recognizes routines named in separate statements
     # and interface bodies.
-    names = analysis.resolver.find_scope_names(node)
+    names = read_scope_names(node)
     return pointers & (external | names.not_variables)
 
 

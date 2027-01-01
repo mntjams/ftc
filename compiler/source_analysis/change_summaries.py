@@ -75,7 +75,12 @@ from compiler.frontend.openmp import (
     list_tokens,
     read_parts,
 )
-from compiler.frontend.resolver import Declared, Resolver, Unknown
+from compiler.frontend.resolver import (
+    Declared,
+    Resolver,
+    Unknown,
+    read_scope_names,
+)
 from compiler.frontend.syntax import (
     KEYWORD_ARGUMENTS,
     find_parent_begun_by,
@@ -1184,7 +1189,7 @@ def _read_routine(scopes: Scopes, routines: SourceRoutines) -> _Routine:
         name
         for block in walk(find_part(names.node, "Execution_Part"))
         if kind_of(block) == "Block_Construct"
-        for name in names.resolver.find_scope_names(block).named
+        for name in read_scope_names(block).named
         if names.modules.read_scope(block).find_one_call_local(name) is None
     }
 

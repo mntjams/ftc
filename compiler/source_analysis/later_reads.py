@@ -21,6 +21,7 @@ from functools import cached_property
 from fparser.two.utils import Base, walk
 
 from compiler.frontend.control_flow import ControlFlow, Effects, Reads
+from compiler.frontend.resolver import read_scope_names
 from compiler.frontend.syntax import (
     ASSOCIATION_HEADERS,
     find_do_counter,
@@ -76,7 +77,7 @@ class LaterReads:
         q)``.
         """
         names = self._names
-        groups = names.resolver.find_scope_names(names.node).namelists
+        groups = read_scope_names(names.node).namelists
         found = set().union(*groups.values())
         for item in walk(names.node):
             if kind_of(item) == "Data_Stmt":
