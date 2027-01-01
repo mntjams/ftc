@@ -754,6 +754,15 @@ def test_one_line_if_that_entry_must_leave_out_stays(tmp_path, condition):
     assert prepared["selection"]["entries"] == 1
 
 
+@pytest.mark.parametrize("mask", ["d%on(1:3,k)", "mask=d%on(1:3,k)"])
+def test_mask_of_component_below_call_is_recorded(tmp_path, mask):
+    prepared = prepare_below_call(tmp_path, f"v(k) = sum(u(1:3,k), {mask})")
+    (record,) = prepared["section_operations"]
+    assert record.get("reason") == (
+        "a part of the statement is neither a scalar nor an array of this file: d % on(1 : 3, k)"
+    )
+
+
 def prepare_below_call(directory, statements):
     """Prepare a nest that stands in a loop with a CALL."""
     source = dedent("""\
@@ -779,6 +788,7 @@ def prepare_below_call(directory, statements):
           integer :: ticks = 0
           type field
             real(8), allocatable :: u(:,:), v(:)
+            logical, allocatable :: on(:,:)
             integer :: w = 1
           end type
         contains

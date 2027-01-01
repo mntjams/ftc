@@ -1831,24 +1831,27 @@ def _front_end_refuses(statement: Base, names: Names) -> bool:
     Whole dimensions of plain arrays outside a reduction get their loops from
     it, unless another section of the statement names a bound.
     """
-    named = name_components(statement, names)
-    extents = Extents(named.names)
-    reductions = _list_outermost_reductions(
-        get_assignment_value(named.assignment)
-    )
+    # Only the sources tell whether ``d%on`` in ``sum(u, d%on)`` is a mask, so
+    # this asks before the components get names.
     try:
         known = all(
             _is_known_to_front_end(
-                get_reference_name(call),
-                _read_reduction_arguments(call, named.names),
+                get_reference_name(call), _read_reduction_arguments(call, names)
             )
-            for call in reductions
+            for call in _list_outermost_reductions(
+                get_assignment_value(statement)
+            )
         )
     except Unchanged:
         return False
     if not known:
         return True
 
+    named = name_components(statement, names)
+    extents = Extents(named.names)
+    reductions = _list_outermost_reductions(
+        get_assignment_value(named.assignment)
+    )
     reduced = {id(item) for call in reductions for item in walk(call)}
     references = list(_list_array_references(named.assignment, named.names))
     open_shaped = [
