@@ -319,6 +319,18 @@ REFUSED = {
         declarations="type(c_ptr) :: kept",
     ),
     "tested address": Case(DIRECT, body="if (c_associated(p)) print *, d%u"),
+    # A whole USE of a module that no source holds may bring other names.
+    "hidden names": Case(
+        THREAD,
+        body="kept%u = 0",
+        edits=(
+            Edit(
+                "subroutine save_p(p) bind(c)",
+                "subroutine save_p(p) bind(c)\n    use outside",
+            ),
+        ),
+        declarations="type(frame), target :: kept",
+    ),
     "other address of same name": Case(
         DIRECT,
         edits=(

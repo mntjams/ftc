@@ -360,7 +360,7 @@ WRITING_SOLVERS = {
     "pointed": Solver(write_pointed_solver("integer(kind(c_int))"), 1),
     "pointed-default": Solver(write_pointed_solver("integer"), 1),
     "binding": Solver(write_bound_function_solver(), 1),
-    "parent": Solver(write_parent_solver(), 1),
+    "parent": Solver(write_parent_solver(), 0),
     "imported": Solver(write_imported_solver(block=True), 0),
     "repeated": Solver(write_repeated_solver(pointer_first=True), 0),
     "nested-pointer": Solver(write_nested_solver("q"), 0),

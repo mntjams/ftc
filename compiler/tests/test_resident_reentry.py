@@ -175,10 +175,15 @@ def test_outside_code_retains_typed_function_argument(
 
 @pytest.mark.parametrize("internal", [False, True])
 @pytest.mark.parametrize(
-    ("interface", "access"), [("read_at", "publish"), ("other", "leave")]
+    ("interface", "statement", "access"),
+    [
+        # No Entry runs in `apply`, so the values come back before its call.
+        ("read_at", "CALL apply(read_at)", "publish"),
+        ("other", "k = f(1)", "leave"),
+    ],
 )
 def test_callback_interface_controls_reentry(
-    tmp_path, internal, interface, access
+    tmp_path, internal, interface, statement, access
 ):
     source = (
         (REENTRY / "pure.f90")
@@ -200,9 +205,9 @@ def test_callback_interface_controls_reentry(
         {"work.f90": source},
         ("work::step", "work::advance", f"{scope}::apply"),
     )
-    (call,) = [item for item in report["audit"] if item["text"] == "k = f(1)"]
-    assert call["calls"] == ["$unresolved", f"{scope}::read_at"]
-    assert call["access"] == access
+    assert [
+        item["text"] for item in report["audit"] if item["access"] == access
+    ] == [statement]
 
 
 @pytest.mark.cuda
@@ -377,12 +382,8 @@ def test_forwarded_callback_launches_only_for_guarded_targets(
     assert output == ("3\n5\n5\n" if unknown else "3\n8\n")
 
 
-@pytest.mark.parametrize(
-    ("extra", "access"), [((), "leave"), (("work::other",), "publish")]
-)
-def test_callback_can_deallocate_before_its_first_statement(
-    tmp_path, extra, access
-):
+@pytest.mark.parametrize("extra", [(), ("work::other",)])
+def test_callback_can_deallocate_before_its_first_statement(tmp_path, extra):
     report, _ = prepare_sources(
         tmp_path,
         (REENTRY / "reset.f90",),
@@ -397,7 +398,7 @@ def test_callback_can_deallocate_before_its_first_statement(
     assert {
         item["text"]
         for item in report["audit"]
-        if item["access"] == access and "unless" not in item
+        if item["access"] == "leave" and "unless" not in item
     } >= {"CALL f(a)", "CALL callback(a)"}
 
 

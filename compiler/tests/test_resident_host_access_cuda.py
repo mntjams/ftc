@@ -30,6 +30,9 @@ LAUNCHES = {
     "endings": 21,
     "unseen": 5,
     "operations": 2,
+    "hidden": 21,
+    "functions": 10,
+    "chosen": 0,
 }
 
 

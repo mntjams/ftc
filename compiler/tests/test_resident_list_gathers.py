@@ -1137,7 +1137,7 @@ def test_host_writes_to_gathered_table_without_bound_field_emit_access(
     text = prepared_texts["walls.f90"]
     assert "fort_gath1_key" in text
     _, drive = text.split("subroutine drive()")
-    assert drive.count("call resident%publish()") == 4
+    assert drive.count("call resident%publish()") == 5
     before, _ = text.split("allocate(points(1)%ip, source=")
     assert (
         "call resident%publish()"

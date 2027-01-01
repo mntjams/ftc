@@ -24,7 +24,7 @@ contains
     call gpu_double(x)
   end subroutine
   subroutine through(x)
-    real(8), intent(inout) :: x(:)
+    real(8), contiguous, intent(inout) :: x(:)
     call chosen(x)
   end subroutine
 end module
