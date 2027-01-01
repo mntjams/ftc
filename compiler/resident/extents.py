@@ -6,21 +6,23 @@ each bound as a sum of terms, lets equal terms cancel and refuses a section
 where one is left (see ``collect_integer_terms`` in ``frontend.lowering``).
 The forms here do the same, and count at least the terms as equal that the
 front end does: ``n*k`` and ``k*n`` have one text, and so have ``k*k`` and
-``k**2``. A term with a value that only the front end may know, as in
-``k*kind(x)``, may be equal to any other of the same variables.
+``k**2``.
+
+``ConstantEvaluator`` gives every pass the values of its constants. The front
+end knows more in a bound, such as ``mod(7, 4)`` and ``kind(x)``. A term with
+such a value may be equal to any other of the same variables.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from itertools import combinations
 
 from fparser.two.utils import Base, BinaryOpBase, UnaryOpBase
 
+from compiler.frontend.arguments import pair_arguments
 from compiler.frontend.syntax import (
-    get_actual_value,
-    get_keyword,
     get_operator,
     get_reference_name,
     kind_of,
@@ -31,10 +33,10 @@ from compiler.frontend.syntax import (
 from compiler.ir.integers import truncate_quotient
 from compiler.ir.intrinsics import (
     ARRAY_INQUIRIES,
+    INTRINSICS,
     KIND_ARGUMENT,
     MODEL_INQUIRIES,
 )
-from compiler.source_analysis.named_constants import IntegerConstants
 from compiler.source_analysis.names import (
     Names,
     list_path_parts,
@@ -56,9 +58,10 @@ _HIGHEST_POWER = 16
 _TIMES = " x "
 
 # Stands among the variables in a term for a constant that the front end may
-# evaluate and the forms do not, such as ``mod(7, 4)`` and ``kind(x)``.
-# It evaluates no element of an array, no function of the program and no name
-# without a value here.
+# evaluate and ``ConstantEvaluator`` does not, such as ``mod(7, 4)`` and
+# ``kind(x)``.
+# The front end evaluates no element of an array, no function of the program and
+# no name without a value here.
 _UNKNOWN = ""
 
 
@@ -67,7 +70,6 @@ class Extents:
     """Reads the bounds of sections in one routine."""
 
     names: Names
-    constants: IntegerConstants
 
     def is_open(self, first: str, last: str, step: str | None) -> bool:
         """
@@ -115,6 +117,12 @@ class Extents:
         )
 
     def _is_constant(self, text: str) -> bool:
+        """
+        Check whether a declared bound is constant, with a value or without.
+
+        A name that no source shows is none here, where
+        ``IntegerConstants.may_be_constant`` leaves it open.
+        """
         return not _list_varying_terms(self._read(parse_expression(text)))
 
     def _read(self, node: Base) -> Form:
@@ -131,6 +139,12 @@ class Extents:
 
     def _find_form(self, node: Base) -> Form | None:
         kind = kind_of(node)
+        if kind in {"Name", "Intrinsic_Function_Reference"}:
+            value = self.names.modules.constants.find_value(
+                node, self.names.list_scopes()
+            )
+            if value is not None:
+                return Form(constant=value)
         if kind == "Name":
             return self._read_name(node)
         if kind == "Int_Literal_Constant":
@@ -156,16 +170,12 @@ class Extents:
         return None
 
     def _read_name(self, node: Base) -> Form:
+        """Read a variable or a constant whose value is not known."""
         name = str(node).lower()
         found = self.names.find(name)
-        if found is not None and "parameter" not in found.attributes:
-            return _make_term(name, {name})
 
-        value = self.constants.evaluate_bound(node, self.names.scope)
-        if value is not None:
-            return Form(constant=value)
-        if found is None:
-            # Such as a name of a module that no source holds.
+        # No source shows a name such as one of a module outside them.
+        if found is None or "parameter" not in found.attributes:
             return _make_term(name, {name})
 
         # ``name_components`` gives an inquiry such as ``kind(x)`` a name
@@ -199,11 +209,16 @@ class Extents:
             return _make_term(normalize(node), {_UNKNOWN})
 
         arguments = list_actual_arguments(node)
-        if name in ARRAY_INQUIRIES:
-            return self._read_inquiry(name, arguments)
-        if name in KIND_ARGUMENT:
+        if name in ARRAY_INQUIRIES | KIND_ARGUMENT:
+            keywords = INTRINSICS[name].keywords
+            given = pair_arguments(keywords, arguments).find_matched()
+            if given is None or keywords[0] not in given:
+                return None
+            if name in ARRAY_INQUIRIES:
+                return self._read_inquiry(name, given)
+
             # The kind of the result makes no difference.
-            arguments = arguments[:1]
+            arguments = [given[keywords[0]]]
         if name == "int":
             return self._read(arguments[0])
 
@@ -222,13 +237,10 @@ class Extents:
         return _make_term(normalize(node), {_UNKNOWN})
 
     def _read_inquiry(
-        self, name: str, arguments: Sequence[Base]
+        self, name: str, arguments: Mapping[str, Base]
     ) -> Form | None:
         """Read ``size(a)``, ``size(a, 1)`` or ``size(a%b, dim=1)``."""
-        array, *others = arguments
-        if len(others) > 1:
-            return None
-
+        array = arguments["array"]
         asked = normalize(array)
         *holders, last = list_path_parts(array)
         if kind_of(last) != "Name":
@@ -237,11 +249,8 @@ class Extents:
         path = read_path(array)
         found = None if path is None else self.names.locate_component(path)
 
-        if others:
-            keyword = get_keyword(others[0]) or "dim"
-            if keyword.lower() != "dim":
-                return None
-            dimension = self._read(get_actual_value(others[0]))
+        if "dim" in arguments:
+            dimension = self._read(arguments["dim"])
         elif found is None:
             return None
         else:

@@ -95,7 +95,6 @@ from compiler.frontend.syntax import (
 )
 from compiler.frontend.uses import read_use_statement
 from compiler.ir.intrinsics import MODEL_INQUIRIES
-from compiler.ir.kinds import DEFAULT_KIND
 from compiler.scopes.numerical import LOGICAL_TYPES, NUMERIC_TYPES
 from compiler.source_analysis.array_assignments import (
     find_assigned_array,
@@ -120,7 +119,6 @@ from compiler.source_analysis.editing import (
     shares_lines,
     wrap_statement,
 )
-from compiler.source_analysis.named_constants import IntegerConstants
 from compiler.source_analysis.names import (
     ELEMENTAL,
     ELEMENTWISE_OPERATIONS,
@@ -153,13 +151,8 @@ from compiler.source_analysis.value_types import Category, ValueTypes
 
 from .component_names import NamedComponents, name_components
 from .extents import Extents
-from .forms import Form, parse_expression, parse_strict_form
+from .forms import Form, parse_strict_form
 from .specialize import Decider
-
-# The type of a number or a LOGICAL, and the kind that it names.
-_SCALAR_TYPE = re.compile(
-    r"(integer|real|logical)(?:(?:\*|\((?:kind=)?)(.+?)\)?)?"
-)
 
 
 class _Section(NamedTuple):
@@ -1829,9 +1822,7 @@ def _assigns_component_section(assignment: Base) -> bool:
     )
 
 
-def _front_end_refuses(
-    statement: Base, names: Names, constants: IntegerConstants
-) -> bool:
+def _front_end_refuses(statement: Base, names: Names) -> bool:
     """
     Check whether the front end surely refuses an assignment in a nest.
 
@@ -1841,7 +1832,7 @@ def _front_end_refuses(
     it, unless another section of the statement names a bound.
     """
     named = name_components(statement, names)
-    extents = Extents(named.names, constants)
+    extents = Extents(named.names)
     reductions = _list_outermost_reductions(
         get_assignment_value(named.assignment)
     )
@@ -1875,9 +1866,7 @@ def _front_end_refuses(
     )
 
 
-def _may_need_its_if(
-    condition: Base, node: Base, names: Names, constants: IntegerConstants
-) -> bool:
+def _may_need_its_if(condition: Base, node: Base, names: Names) -> bool:
     """
     Check whether an entry may only exist without a one-line IF.
 
@@ -1894,69 +1883,28 @@ def _may_need_its_if(
     if not _leaves_alone(loop, [condition], names):
         return False
 
-    def is_taken(name: str) -> bool:
-        found = names.locate(name)
-        if found is None:
+    values = ValueTypes(Scopes(names.scope, names))
+
+    def is_taken(operand: Base) -> bool:
+        kind = kind_of(operand)
+        types = NUMERIC_TYPES | LOGICAL_TYPES
+        if kind == "Name":
+            found = names.find(str(operand))
+            if found is not None and "parameter" in found.attributes:
+                types = NUMERIC_TYPES
+        elif kind == "Int_Literal_Constant":
+            # The front end refuses ``1_4``, although its type is known.
+            return get_literal_kind(operand) is None
+        elif kind != "Real_Literal_Constant":
             return False
-        module, declaration = found
-        dtype = normalize(declaration.dtype)
-        if (
-            dtype.startswith("logical")
-            and "parameter" in declaration.attributes
-        ):
-            return False
+        return values.read_type(operand).intrinsic in types
 
-        # The names in the kind mean what they do where the type is written.
-        node = None if module is None else names.modules.find_module(module)
-        chain = names.chain if node is None else [node]
-        return _is_entry_type(dtype, chain, constants)
-
-    if walk(
-        condition,
-        (
-            Fortran2003.Char_Literal_Constant,
-            Fortran2003.Logical_Literal_Constant,
-        ),
-    ):
-        return True
-
-    for literal in walk(condition):
-        kind = get_literal_kind(literal)
-
-        # The front end takes no kind of an INTEGER literal, such as ``1_4``.
-        if kind is not None and not (
-            kind_of(literal) == "Real_Literal_Constant"
-            and _is_entry_type(
-                f"real({normalize(kind)})", names.chain, constants
-            )
-        ):
-            return True
-
-    return not all(map(is_taken, list_names_in(condition)))
-
-
-def _is_entry_type(
-    dtype: str, chain: Sequence[Base], constants: IntegerConstants
-) -> bool:
-    """
-    Check whether an entry can have a scalar of a type that stands in the
-    first scope of ``chain``.
-
-    The front end has to know the kind: ``integer(ip)`` counts with 4 for
-    ``ip``, but not with ``max(1, 4)``.
-    """
-    if dtype == "doubleprecision":
-        return True
-    found = _SCALAR_TYPE.fullmatch(dtype)
-    if found is None:
-        return False
-    name, kind = found.groups()
-    return (
-        name,
-        DEFAULT_KIND
-        if kind is None
-        else constants.evaluate_kind(parse_expression(kind), chain),
-    ) in NUMERIC_TYPES | LOGICAL_TYPES
+    return not all(
+        is_taken(operand)
+        for operand in walk(condition)
+        if kind_of(operand) == "Name"
+        or kind_of(operand).endswith("_Literal_Constant")
+    )
 
 
 def _names_bound(reference: Base) -> bool:
@@ -2377,7 +2325,6 @@ def lower_section_operations(
     records: list[SectionOperationRecord] = []
     numbers = Numbered(Prefix.SECTION_LOOP)
     modules = Modules.read(text, sources)
-    constants = IntegerConstants(modules.resolver)
 
     # A reduction declaration can copy a kind from the routine's host.
     # A USE without ONLY, even inside a BLOCK, can bring additional names.
@@ -2443,9 +2390,7 @@ def lower_section_operations(
             if not alone and not in_loop:
                 continue
             below_call = not alone and id(node) in below_calls
-            if below_call and not _front_end_refuses(
-                statement, names, constants
-            ):
+            if below_call and not _front_end_refuses(statement, names):
                 continue
 
             component = (
@@ -2485,7 +2430,7 @@ def lower_section_operations(
                     if (
                         below_call
                         and condition is not None
-                        and _may_need_its_if(condition, node, names, constants)
+                        and _may_need_its_if(condition, node, names)
                     ):
                         raise Unchanged(
                             "an entry may have to leave out its IF, and no loops can stand in a one-line IF"
