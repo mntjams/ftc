@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Collection
 from hashlib import sha256
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
 
 from fparser.two.Fortran2003 import (
     Allocate_Stmt,
@@ -43,7 +43,9 @@ from compiler.frontend.syntax import (
 )
 from compiler.ir.intrinsics import ARRAY_INQUIRIES, INTRINSICS
 from compiler.source_analysis.editing import LITERAL_OR_COMMENT
-from compiler.source_analysis.source_scopes import Binding
+
+if TYPE_CHECKING:
+    from compiler.source_analysis.source_scopes import Binding
 
 DO_CONSTRUCT = "Block_Nonlabel_Do_Construct"
 DO_STATEMENT = "Nonlabel_Do_Stmt"

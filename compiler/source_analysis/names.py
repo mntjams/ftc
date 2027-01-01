@@ -777,6 +777,12 @@ def _read_scope(node: Base) -> _Scope:
 # What each scope declares and brings.
 _SCOPES = SourceReader(_read_scope)
 
+
+def read_scope(node: Base) -> _Scope:
+    """Read what a scope declares and brings."""
+    return _SCOPES.read(node)
+
+
 # The generic spec of a defined assignment.
 ASSIGNMENT = "assignment(=)"
 
@@ -899,7 +905,7 @@ class Modules:
 
     def read_scope(self, node: Base) -> _Scope:
         """Read what a scope declares and brings."""
-        return _SCOPES.read(node)
+        return read_scope(node)
 
     def read_names(self, node: Base) -> Names:
         """Read the names of a routine of the sources by its node."""

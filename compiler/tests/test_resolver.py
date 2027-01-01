@@ -4,6 +4,7 @@ reader of **Named constants** and the frontend (``SourceEffects``) give one
 answer, the resolver's.
 """
 
+import copy
 import gc
 import weakref
 from pathlib import Path
@@ -14,7 +15,12 @@ import pytest
 from fparser.two.Fortran2003 import Name
 from fparser.two.utils import walk
 
-from compiler.frontend.resolver import UNKNOWN, Declared, Resolver
+from compiler.frontend.resolver import (
+    UNKNOWN,
+    Declared,
+    Resolver,
+    read_scope_names,
+)
 from compiler.frontend.syntax import parse_fortran, parse_fortran_once
 from compiler.source_analysis.associations import Scopes
 from compiler.source_analysis.callees import find_only_routine
@@ -770,3 +776,34 @@ def test_variable_lookup_tells_undeclared_from_unknown(
         return found.root if isinstance(found, Binding) else found
 
     assert {name: find(name) for name in expected} == expected
+
+
+def test_edit_of_one_source_leaves_others_read():
+    def read(own, others, name):
+        modules = Modules.read(own, [others])
+        node = modules.find_module(name)
+        assert node is not None
+        return modules.read_scope(node)
+
+    host = HOST.format(statements="use used")
+    edited_host = host.replace("v = x", "v = y")
+    edited_used = USED_MODULE.replace("x = 2", "x = 7")
+    used = read(host, USED_MODULE, "used")
+    assert read(edited_host, USED_MODULE, "used") is used
+    assert read(host, edited_used, "used") is not used
+    assert read(edited_host, USED_MODULE, "host") is not read(
+        host, USED_MODULE, "host"
+    )
+
+
+def test_changed_copy_of_node_is_read_anew():
+    node = Modules.read(USED_MODULE, []).find_module("used")
+    assert node is not None
+    assert "x" in read_scope_names(node).named
+
+    changed = copy.copy(node)
+    changed.content = [
+        item for item in node.content if "x = 2" not in str(item)
+    ]
+    assert "x" not in read_scope_names(changed).named
+    assert "x" in read_scope_names(node).named

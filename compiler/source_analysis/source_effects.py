@@ -40,9 +40,6 @@ from compiler.frontend.resolver import (
 from compiler.frontend.source_inputs import SourceInputs
 from compiler.frontend.syntax import (
     AttributeStatements,
-    find_dimension,
-    find_entity_initializer,
-    find_entity_shape,
     find_header,
     find_lower_bound,
     find_parent_past,
@@ -59,8 +56,6 @@ from compiler.frontend.syntax import (
     list_written_in,
     parse_fortran,
     read_attribute_statements,
-    read_entity_name,
-    read_intent,
     require_header,
     require_part,
 )
@@ -77,7 +72,7 @@ from compiler.source_analysis.component_bindings import (
     register_types,
     resolve_binding,
 )
-from compiler.source_analysis.names import Modules, VisibleNames
+from compiler.source_analysis.names import Modules, VisibleNames, read_scope
 from compiler.source_analysis.routines import map_modules
 from compiler.source_analysis.source_scopes import (
     Binding,
@@ -749,17 +744,42 @@ class SourceEffects:
                     issues.append(
                         "procedure association or initialization requires source proof"
                     )
-            elif name == "Type_Declaration_Stmt":
-                self._declare(scope, node, arguments, qualified, attributes)
             elif name not in attributes.names_by_kind and name not in {
                 "Access_Stmt",
                 "Implicit_Part",
                 "Comment",
                 "Derived_Type_Def",
                 "External_Stmt",
+                "Type_Declaration_Stmt",
                 "Use_Stmt",
             }:
                 issues.append(f"specification effect unavailable: {name}")
+
+        for name, declaration in read_scope(scope.node).declarations.items():
+            declared = declaration.syntax
+            if declared is None or (
+                # The routine is refused, so nothing binds its dummy argument.
+                kind_of(declared.shape) == "Assumed_Rank_Spec"
+            ):
+                continue
+
+            # The resource of a variable is ``argument::name`` for a dummy
+            # argument, ``module::name`` for one of a module, and
+            # ``qualified::name`` for any other.
+            self._bind_variable(
+                scope,
+                name,
+                arguments,
+                qualified,
+                attributes,
+                declared.dtype,
+                owner=scope,
+                shape=declared.shape,
+                intent=declared.intent,
+                attributes=declared.flags | {"save"}
+                if declaration.initialized and "parameter" not in declared.flags
+                else declared.flags,
+            )
 
         # Attributes may precede the type declaration.
         # An unsupported attribute on host-only data does not prevent
@@ -802,55 +822,8 @@ class SourceEffects:
                     owner=owner,
                 )
 
-        register_types(scope, spec)
+        register_types(scope)
         return issues
-
-    def _declare(
-        self,
-        scope: Scope,
-        node: Base,
-        arguments: Sequence[str],
-        qualified: str | None,
-        separate: AttributeStatements,
-    ) -> None:
-        """
-        Bind the entities of a type declaration statement in a scope.
-
-        The resource of a variable is ``argument::name`` for a dummy argument,
-        one of the names in ``arguments``. For any other variable it is
-        ``qualified::name``, or ``module::name`` where ``qualified`` is None.
-        """
-        dtype, attrs, entities = node.items
-        attrs = tuple(list_children(attrs))
-        flags = frozenset(str(a).split("(")[0].lower() for a in attrs)
-        dimension = find_dimension(attrs)
-        intent = next(
-            (read_intent(a) for a in attrs if kind_of(a) == "Intent_Attr_Spec"),
-            None,
-        )
-        for entity in entities.items:
-            variable = read_entity_name(entity)
-            initializer = find_entity_initializer(entity)
-            shape = find_entity_shape(entity, dimension)
-            if kind_of(shape) == "Assumed_Rank_Spec":
-                # The routine is refused, so nothing binds its dummy argument.
-                continue
-
-            attributes = flags
-            if initializer is not None and "parameter" not in flags:
-                attributes |= {"save"}
-            self._bind_variable(
-                scope,
-                variable,
-                arguments,
-                qualified,
-                separate,
-                dtype,
-                owner=scope,
-                shape=shape,
-                intent=intent,
-                attributes=attributes,
-            )
 
     def _bind_variable(
         self,

@@ -44,6 +44,7 @@ from compiler.frontend.syntax import (
     read_attribute_entities,
     read_attribute_statements,
     read_base_name,
+    read_intent,
     require_part,
     walk_ancestors,
     walk_nodes,
@@ -127,6 +128,53 @@ class DeclaredAxis(NamedTuple):
 
 
 @dataclass(frozen=True)
+class DeclaredEntity:
+    """
+    The syntax by which a declaration statement declares one entity: its
+    **Type spec**, the attributes of the statement and the entity.
+    """
+
+    dtype: Base
+    attributes: tuple[Base, ...]
+    entity: Base
+
+    @cached_property
+    def flags(self) -> frozenset[str]:
+        """
+        The names of the attributes, in lower case and without what one has in
+        parentheses.
+        """
+        return frozenset(
+            str(item).split("(")[0].strip().lower() for item in self.attributes
+        )
+
+    @cached_property
+    def shape(self) -> Base | None:
+        """
+        The array spec that the entity is declared with: its own, else that of a
+        DIMENSION attribute.
+        """
+        return find_entity_shape(self.entity, find_dimension(self.attributes))
+
+    @cached_property
+    def axes(self) -> tuple[Base, ...]:
+        """The dimensions that the entity is declared with."""
+        return tuple(list_children(self.shape))
+
+    @cached_property
+    def intent(self) -> str | None:
+        """What an INTENT attribute gives: ``in``, ``out`` or ``inout``."""
+        return next(
+            (
+                read_intent(item)
+                for item in self.attributes
+                if kind_of(item) == "Intent_Attr_Spec"
+            ),
+            None,
+        )
+
+
+@dataclass(frozen=True)
 class Declaration:
     """
     What a type declaration says of one entity.
@@ -143,6 +191,11 @@ class Declaration:
     attributes: str
     bounds: str | None
     initialized: bool
+
+    # None where no statement writes the declaration so.
+    syntax: DeclaredEntity | None = field(
+        default=None, compare=False, repr=False
+    )
 
     @cached_property
     def axes(self) -> tuple[DeclaredAxis, ...] | None:
@@ -1000,6 +1053,8 @@ def read_declarations(node: Base) -> dict[str, Declaration]:
     ):
         dimension = declaration.dimension
         dimension_text = str(dimension)
+        dtype, attribute_nodes, _ = declaration.statement.items
+        attribute_nodes = tuple(list_children(attribute_nodes))
         common_attributes = ", ".join(
             attr.lower()
             for attr in declaration.attributes
@@ -1019,6 +1074,7 @@ def read_declarations(node: Base) -> dict[str, Declaration]:
                 attributes,
                 None if bounds is None else normalize(bounds),
                 find_entity_initializer(entity) is not None,
+                DeclaredEntity(dtype, attribute_nodes, entity),
             )
     return found
 

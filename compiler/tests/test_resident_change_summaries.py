@@ -3440,6 +3440,72 @@ def test_program_keeps_all_locals_but_data_only_keeps_named_variable():
         ),
         pytest.param(
             [
+                OTHER_SET.replace("interface set", "interface place"),
+                dedent("""\
+                    module m
+                      implicit none
+                      integer :: mode = 1
+                    contains
+                      subroutine set_logical(x)
+                        logical, intent(in) :: x
+                        mode = 2
+                      end subroutine
+                      subroutine host()
+                        interface set
+                          module procedure set_logical
+                        end interface
+                      contains
+                        subroutine s()
+                          use other, only: set => place
+                          call set(.true.)
+                        end subroutine
+                      end subroutine
+                    end module
+                    """),
+            ],
+            "m::host::s",
+            {Variable("m", "mode"), Variable("other", "mode")},
+            (),
+            id="generic_interface_of_host_around_renamed_one_stays_candidate",
+        ),
+        pytest.param(
+            [
+                OTHER_SET,
+                dedent("""\
+                    module m
+                      use other, only: set
+                      implicit none
+                      integer :: mode = 1
+                    contains
+                      subroutine set_logical(x)
+                        logical, intent(in) :: x
+                        mode = 2
+                      end subroutine
+                      subroutine s()
+                        block
+                          use m2, only: set => set_logical
+                          call set(.true.)
+                        end block
+                      end subroutine
+                    end module
+                    module m2
+                      implicit none
+                      integer :: mode = 1
+                    contains
+                      subroutine set_logical(x)
+                        logical, intent(in) :: x
+                        mode = 2
+                      end subroutine
+                    end module
+                    """),
+            ],
+            "m::s",
+            {Variable("m2", "mode")},
+            (),
+            id="name_of_one_routine_hides_generic_interface_around_it",
+        ),
+        pytest.param(
+            [
                 dedent("""\
                     module app
                       use lib, only: base, run

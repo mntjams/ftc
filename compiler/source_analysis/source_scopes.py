@@ -19,14 +19,12 @@ from fparser.two.utils import Base
 from compiler.frontend.dummies import Passing
 from compiler.frontend.kinds import KindScope, KindValue
 from compiler.frontend.syntax import (
-    find_dimension,
-    find_entity_shape,
     find_part,
     kind_of,
-    list_children,
     requires_explicit_external,
 )
 from compiler.ir import FileLine, SourceLocation
+from compiler.source_analysis.routines import DeclaredEntity
 
 
 class _AxisRecord(TypedDict):
@@ -238,42 +236,11 @@ class Routine:
 
 
 @dataclass(frozen=True)
-class Component:
-    """
-    A component declaration of a derived type: its type specification, its
-    attributes and its entity.
-    """
-
-    dtype: Base
-    attributes: tuple[Base, ...]
-    entity: Base
-
-    @cached_property
-    def flags(self) -> frozenset[str]:
-        """
-        The names of the attributes, in lower case and without what one has in
-        parentheses.
-        """
-        return frozenset(
-            str(item).split("(")[0].strip().lower() for item in self.attributes
-        )
-
-    @cached_property
-    def axes(self) -> tuple[Base, ...]:
-        """
-        The dimensions the entity is declared with: its own, else those of a
-        DIMENSION attribute.
-        """
-        shape = find_entity_shape(self.entity, find_dimension(self.attributes))
-        return tuple(list_children(shape))
-
-
-@dataclass(frozen=True)
 class ComponentSchema:
     name: str
     scope: Scope = field(compare=False, repr=False)
     node: Base = field(compare=False, repr=False)
-    members: dict[str, Component] = field(compare=False, repr=False)
+    members: dict[str, DeclaredEntity] = field(compare=False, repr=False)
     private: bool = False
     reason: str | None = None
 
@@ -281,7 +248,7 @@ class ComponentSchema:
     # named like the type's own.
     parent: str | None = None
 
-    def hides(self, component: Component, scope: Scope) -> bool:
+    def hides(self, component: DeclaredEntity, scope: Scope) -> bool:
         """
         Tell whether the type hides one of its components from a scope.
 

@@ -25,25 +25,24 @@ from compiler.frontend.syntax import (
     NodeOrSequence,
     collect_other_names,
     find_entity_initializer,
-    find_part,
     get_association_header,
-    get_extended_type,
     get_intrinsic_type_spec,
     kind_of,
     list_associations,
     list_children,
-    list_declared_names,
     list_type_parameters,
     parse_alone,
+    require_part,
     walk_ancestors,
     walk_nodes,
 )
 from compiler.ir import CompilationError, FileLine, SourceLocation
 from compiler.ir.integers import fits_integer
 from compiler.ir.kinds import DEFAULT_KIND, DOUBLE_KIND
+from compiler.source_analysis.names import read_scope
+from compiler.source_analysis.routines import DeclaredEntity
 from compiler.source_analysis.source_scopes import (
     Binding,
-    Component,
     ComponentSchema,
     Routine,
     Scope,
@@ -147,13 +146,12 @@ class Member(NamedTuple):
     scope: Scope
 
 
-def register_types(scope: Scope, spec: Base | None) -> None:
+def register_types(scope: Scope) -> None:
     """
-    Register the derived types that a specification part defines in ``scope``.
+    Register the derived types that the specification part of ``scope`` defines.
 
-    Nothing is rejected here. A component of any type is kept, and a type
-    that cannot be used whole, one with type parameters or with a component
-    declared twice, is kept with the ``reason``.
+    Nothing is rejected here. A type with type parameters cannot be used whole
+    and is kept with the ``reason``.
 
     For
 
@@ -164,64 +162,33 @@ def register_types(scope: Scope, spec: Base | None) -> None:
     ``scope.component_types["t"]`` has the member ``w`` and the parent
     ``base``.
     """
-    schemas: dict[str, ComponentSchema] = {}
-    for node in list_children(spec):
-        if kind_of(node) != "Derived_Type_Def":
-            continue
-
-        header = find_part(node, "Derived_Type_Stmt")
-        if header is None:
-            continue
-
-        (name,) = list_declared_names(header)
-
-        reason = (
-            "parameterized derived types require a complete field-layout proof"
-            if list_type_parameters(header)
-            else None
-        )
-
-        members: dict[str, Component]
-        members, private = {}, False
-        for part in list_children(node):
-            if kind_of(part) == "Private_Components_Stmt":
-                private = True
-            if kind_of(part) != "Component_Part":
-                continue
-
-            for declaration in list_children(part):
-                if kind_of(declaration) == "Private_Components_Stmt":
-                    private = True
-                elif kind_of(declaration) == "Data_Component_Def_Stmt":
-                    dtype, attrs, entities = declaration.items
-                    for entity in list_children(entities):
-                        member = str(entity.items[0]).lower()
-                        if member in members:
-                            reason = (
-                                "duplicate derived component declaration: "
-                                + member
-                            )
-                        members[member] = Component(
-                            dtype, tuple(list_children(attrs)), entity
-                        )
-
-        schemas[name] = ComponentSchema(
+    scope.component_types = {
+        name: ComponentSchema(
             name,
             scope,
-            node,
-            members,
-            private,
-            reason,
-            get_extended_type(header),
+            derived.definition,
+            {
+                member: declared.syntax
+                for member, declared in derived.components.items()
+                if declared.syntax is not None
+            },
+            derived.private_components,
+            "parameterized derived types require a complete field-layout proof"
+            if list_type_parameters(
+                require_part(derived.definition, "Derived_Type_Stmt")
+            )
+            else None,
+            derived.parent,
         )
-    scope.component_types = schemas
+        for name, derived in read_scope(scope.node).types.items()
+    }
 
 
 class ComponentDeclaration(NamedTuple):
     """The declaring type and component, or the selected parent type alone."""
 
     schema: ComponentSchema
-    component: Component | None
+    component: DeclaredEntity | None
 
     def read_dtype(self) -> str:
         """The selected type as a lower-case declaration."""
