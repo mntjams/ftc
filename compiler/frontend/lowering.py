@@ -31,7 +31,7 @@ from compiler.frontend.kinds import (
     convert_intrinsic_type_spec,
     is_double_literal,
 )
-from compiler.frontend.resolver import Resolver
+from compiler.frontend.resolver import Declared, Resolver
 from compiler.frontend.syntax import (
     find_entity_shape,
     find_part,
@@ -769,7 +769,12 @@ class _Lowerer:
         # as the source writes it, and its syntax node.
         self.routine_nodes: dict[tuple[str, str], tuple[str, Base]] = {}
 
-        # The INTEGER constants of each module, by its name in lower case.
+        # What the names of the file's modules mean in their scopes.
+        self.resolver = Resolver(lambda module: None)
+
+        # The syntax node of each module, and the INTEGER constants of each, by
+        # its name in lower case.
+        self.module_nodes: dict[str, Base] = {}
         self.module_kinds: dict[str, KindScope] = {}
 
         # The INTEGER constants of the routine being lowered.
@@ -864,9 +869,9 @@ class _Lowerer:
         modules = [
             node for node in list_children(tree) if kind_of(node) == "Module"
         ]
-        constants = ConstantEvaluator(
-            Resolver({get_module_name(node): node for node in modules}.get)
-        )
+        self.module_nodes = {get_module_name(node): node for node in modules}
+        self.resolver = Resolver(self.module_nodes.get)
+        constants = ConstantEvaluator(self.resolver)
         for module in modules:
             module_name = get_module_name(module, lower=False)
             self.module_kinds[module_name.lower()] = KindScope(
@@ -2552,16 +2557,40 @@ class _Lowerer:
         `(flow, outer::scale)` if `scale` is written inside `outer`, and
         `(flow, scale)` if it is written directly in the module.
 
-        It is `None` if `routine` can call no routine of the module by that
-        name.
+        It is `None` if `name` means no routine of the module there, or may
+        mean another one, as a generic name may.
         """
+        module, name = routine.module.lower(), name.lower()
+
+        # The routine and the routines around it, by their syntax nodes.
+        keys: dict[int, tuple[str, str]] = {}
+        chain: list[Base] = []
         scope: tuple[str, str] | None = routine.key
         while scope is not None:
-            key = (routine.module.lower(), scope[1] + "::" + name.lower())
-            if key in self.routine_nodes:
-                return key
+            _, node = self.routine_nodes[scope]
+            keys[id(node)] = scope
+            chain.append(node)
             scope = self.parents[scope]
-        key = (routine.module.lower(), name.lower())
+        chain.append(self.module_nodes[module])
+
+        found = self.resolver.find_meaning(chain, name)
+        if (
+            not isinstance(found, Declared)
+            or found.module is not None
+            or self.resolver.is_generic(found)
+        ):
+            return None
+
+        # A function names its own result.
+        holder = keys.get(id(found.node))
+        if (
+            holder is not None
+            and get_routine_name(require_header(self.routine_nodes[holder][1]))
+            == found.name
+        ):
+            return holder
+
+        key = (module, f"{holder[1]}::{found.name}" if holder else found.name)
         return key if key in self.routine_nodes else None
 
     def find_callee(
