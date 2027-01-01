@@ -18,7 +18,10 @@ from typing import Any, NamedTuple, TypedDict
 from fparser.two.utils import Base
 
 from compiler.frontend.accepted_forms import find_refusals
-from compiler.frontend.resolver import list_specification_statements
+from compiler.frontend.resolver import (
+    list_constructs_at,
+    list_specification_statements,
+)
 from compiler.frontend.syntax import (
     DoCounter,
     find_dimension,
@@ -340,17 +343,12 @@ class Routine:
         """The routine's node, then those of its hosts: its scopes."""
         return (self.node, *self.hosts)
 
-    def list_blocks_at(self, statement: Base) -> Iterator[Base]:
-        """List enclosing BLOCKs up to this routine, innermost first."""
-        for node in walk_ancestors(statement):
-            if node is self.node:
-                break
-            if kind_of(node) == "Block_Construct":
-                yield node
-
-    def list_scopes_at(self, statement: Base) -> tuple[Base, ...]:
-        """List the scopes at a statement, including enclosing BLOCKs."""
-        return (*self.list_blocks_at(statement), *self.chain)
+    def list_scopes_at(self, node: Base) -> tuple[Base, ...]:
+        """
+        List the scopes whose names a node of the routine sees, innermost
+        first: the constructs around it, the routine and its hosts.
+        """
+        return (*list_constructs_at(node), *self.chain)
 
     def is_internal(self) -> bool:
         """

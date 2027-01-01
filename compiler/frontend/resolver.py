@@ -40,10 +40,12 @@ from fparser.two.utils import Base, walk
 
 from compiler.frontend.syntax import (
     ARRAY_ATTRIBUTES,
+    ASSOCIATION_HEADERS,
     find_header,
     find_part,
     get_access_spec,
     get_array_specs,
+    get_association_header,
     get_entry_name,
     get_generic_name,
     get_module_name,
@@ -51,6 +53,7 @@ from compiler.frontend.syntax import (
     get_routine_name,
     kind_of,
     list_access_names,
+    list_associations,
     list_attributes,
     list_children,
     list_constant_names,
@@ -498,9 +501,9 @@ def find_implicit_types(scope: Base) -> dict[str, ImplicitType]:
 
 class ScopeNames(NamedTuple):
     """
-    What a module, a routine, a main program or a BLOCK construct names
-    itself: the names it gives a meaning of its own, which hides what an outer
-    scope means by them.
+    What a module, a routine, a main program, a BLOCK construct or a
+    construct with associate names names itself: the names it gives a meaning
+    of its own, which hides what an outer scope means by them.
 
     Also the USE statements that may bring it other names, and its INCLUDE
     line, whose file may bring any name.
@@ -561,9 +564,63 @@ class ScopeNames(NamedTuple):
         )
 
 
+# The constructs that give names a meaning of their own, and the statement that
+# opens each.
+_NAMING_HEADERS = {"Block_Construct": "Block_Stmt", **ASSOCIATION_HEADERS}
+NAMING_CONSTRUCTS = frozenset(_NAMING_HEADERS)
+
+
+def opens_naming_construct(node: Base) -> bool:
+    """
+    Tell whether a node is the statement that opens a BLOCK, an ASSOCIATE or a
+    SELECT TYPE construct. Its selectors see the names around the construct.
+    """
+    return kind_of(node) in _NAMING_HEADERS.values()
+
+
+def list_constructs_at(node: Base) -> Iterator[Base]:
+    """
+    List the BLOCK, ASSOCIATE and SELECT TYPE constructs whose names a node
+    sees, innermost first, up to the routine that holds it.
+
+    The selectors of a construct see the names around it.
+    """
+    below = node
+    for outer in walk_ancestors(node):
+        kind = kind_of(outer)
+        if kind == "Execution_Part":
+            return
+        if kind in NAMING_CONSTRUCTS and not opens_naming_construct(below):
+            yield outer
+        below = outer
+
+
+def _read_associate_names(construct: Base) -> ScopeNames:
+    """
+    Read the names that an ASSOCIATE or a SELECT TYPE construct gives anew:
+    ``p`` and ``w`` for ``associate (p => points(j), w => a(j))``.
+    """
+    return ScopeNames(
+        named=frozenset(
+            str(name).lower()
+            for name, _ in list_associations(get_association_header(construct))
+        ),
+        not_variables=frozenset(),
+        generics=frozenset(),
+        types=frozenset(),
+        attributed=frozenset(),
+        undecided=frozenset(),
+        listed=frozenset(),
+        namelists={},
+        imports=[],
+        includes=False,
+    )
+
+
 def _read_scope_names(node: Base) -> ScopeNames:
     """
-    Read what a module, a routine, a main program or a BLOCK construct names.
+    Read what a module, a routine, a main program, a BLOCK construct or a
+    construct with associate names names.
 
     For::
 
@@ -581,6 +638,9 @@ def _read_scope_names(node: Base) -> ScopeNames:
     and ``inner`` are no variables, and the SAVE statement gives ``k`` an
     attribute.
     """
+    if kind_of(node) in ASSOCIATION_HEADERS:
+        return _read_associate_names(node)
+
     named = set(_list_header_names(node))
     not_variables: set[str] = set()
     generics: set[str] = set()
@@ -663,6 +723,13 @@ class Declared(NamedTuple):
     # The scope that the lookup was asked about, which names the name.
     # None for a module, which ``Resolver.find_module`` finds.
     node: Base | None = None
+
+    def is_in_construct(self) -> bool:
+        """
+        Tell whether a BLOCK construct or a construct with associate names
+        gives the name its meaning.
+        """
+        return self.module is None and kind_of(self.node) in NAMING_CONSTRUCTS
 
 
 class Unknown(Enum):
@@ -1057,6 +1124,22 @@ class Resolver:
         if listing is not None:
             return Declared(module=None, name=name, node=listing)
         return None
+
+    def find_construct_naming(self, name: str, at: Base) -> Base | None:
+        """
+        Find the innermost construct around the node ``at`` that gives the
+        lower-case ``name`` a meaning (see ``list_constructs_at``).
+
+        Returns None where the routine or a scope around it does.
+        """
+        return next(
+            (
+                construct
+                for construct in list_constructs_at(at)
+                if self.find_in_scope(construct, name) is not None
+            ),
+            None,
+        )
 
     def find_declared(
         self, chain: Iterable[Base], name: str, *, type_name: bool = False

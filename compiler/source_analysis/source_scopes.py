@@ -187,11 +187,6 @@ class Scope:
     kinds: KindScope = field(default_factory=KindScope)
     bindings: dict[str, Binding] = field(default_factory=lambda: {})
 
-    # Aliases of ASSOCIATE or SELECT TYPE that are not followed: inside it
-    # they name nothing, neither what the enclosing scopes call so nor a
-    # routine.
-    hidden: set[str] = field(default_factory=lambda: set())
-
     # The names to which two USE statements of intrinsic modules give
     # different routines.
     ambiguous_imports: set[str] = field(default_factory=lambda: set())

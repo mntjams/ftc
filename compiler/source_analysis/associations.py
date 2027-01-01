@@ -27,7 +27,7 @@ from fparser.two.utils import Base, walk
 from compiler.frontend.changed_references import (
     list_changed_references,
 )
-from compiler.frontend.resolver import Declared, Unknown
+from compiler.frontend.resolver import Declared, Resolver, Unknown
 from compiler.frontend.syntax import (
     ASSOCIATION_HEADERS,
     Association,
@@ -796,29 +796,7 @@ class Scopes:
 
         Returns None where none of them names the name.
         """
-        below = at
-        for outer in walk_ancestors(at):
-            if outer is self.routine.node:
-                break
-
-            # A selector reads the names around its own construct.
-            kind = kind_of(outer)
-            if (
-                kind in ASSOCIATION_HEADERS
-                and below is not get_association_header(outer)
-            ):
-                selectors = {
-                    str(associate_name).lower(): selector
-                    for associate_name, selector in list_construct_associations(
-                        outer
-                    )
-                }
-                if name in selectors:
-                    return AssociateName(outer, selectors[name])
-            elif kind == "Block_Construct" and self.gives_anew(outer, name):
-                return outer
-            below = outer
-        return None
+        return find_naming_construct(self.names.resolver, name, at)
 
     def gives_anew(self, block: Base, name: str) -> bool:
         """
@@ -827,6 +805,30 @@ class Scopes:
         ``Names.find_named_in``).
         """
         return self.names.find_named_in(block, name) is not None
+
+
+def find_naming_construct(
+    resolver: Resolver, name: str, at: Base
+) -> AssociateName | Base | None:
+    """
+    Find the innermost construct around ``at`` that gives ``name`` a meaning:
+    the associate name that it gives, or the BLOCK construct.
+
+    Returns None where none of them names the name.
+    """
+    construct = resolver.find_construct_naming(name, at)
+    if construct is None or kind_of(construct) not in ASSOCIATION_HEADERS:
+        return construct
+    return AssociateName(
+        construct,
+        next(
+            selector
+            for associate_name, selector in list_construct_associations(
+                construct
+            )
+            if str(associate_name).lower() == name
+        ),
+    )
 
 
 class AssociateName(NamedTuple):

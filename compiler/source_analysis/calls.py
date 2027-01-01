@@ -9,11 +9,8 @@ from fparser.two.utils import Base
 
 from compiler.frontend.resolver import Declared, Resolver, map_held_modules
 from compiler.frontend.syntax import (
-    kind_of,
     parse_fortran,
-    walk_ancestors,
 )
-from compiler.source_analysis.associations import list_associate_names
 from compiler.source_analysis.names import read_scope_name
 from compiler.source_analysis.routines import (
     Routine,
@@ -162,21 +159,10 @@ def find_reason_in_caller(
     ``walls::sample gives weighted a meaning of its own``.
 
     The name must mean ``callee`` where the call stands, as ``resolver`` finds
-    it from the BLOCK constructs around the statement out, and be no generic
-    name, whose routines the arguments of the call choose among.
-    An ASSOCIATE around the statement, which the resolver does not read, gives
-    the name a meaning of its own too.
+    it from the constructs around the statement out, and be no generic name,
+    whose routines the arguments of the call choose among.
     Returns None where the call calls ``callee``.
     """
-    reason = f"{caller.qualified} gives {name} a meaning of its own"
-    constructs = _list_constructs_around(statement)
-    if any(
-        name in list_associate_names(construct)
-        for construct in constructs
-        if kind_of(construct) == "Associate_Construct"
-    ):
-        return reason
-
     # A name that no scope names means a routine written in no module.
     found = resolver.find_meaning(caller.list_scopes_at(statement), name)
     if found is None:
@@ -197,7 +183,7 @@ def find_reason_in_caller(
             resolver,
             caller.chain,
             caller.qualified,
-            name_block_after_routine=True,
+            name_construct_after_routine=True,
         )
         return (
             f"{found.name} is a generic name of "
@@ -205,19 +191,11 @@ def find_reason_in_caller(
             "routine"
         )
 
-    return None if _is_meant(found, callee) else reason
-
-
-def _list_constructs_around(statement: Base) -> list[Base]:
-    """
-    List the constructs around a statement of a routine, innermost first.
-    """
-    constructs: list[Base] = []
-    for node in walk_ancestors(statement):
-        if kind_of(node) == "Execution_Part":
-            break
-        constructs.append(node)
-    return constructs
+    return (
+        None
+        if _is_meant(found, callee)
+        else f"{caller.qualified} gives {name} a meaning of its own"
+    )
 
 
 def _is_meant(found: Declared, routine: Routine) -> bool:

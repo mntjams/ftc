@@ -16,9 +16,10 @@ from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Literal, NamedTuple, overload
 
 from fparser.two import Fortran2003
-from fparser.two.utils import Base
+from fparser.two.utils import Base, BlockBase
 
 from compiler.frontend.kinds import NUMERIC_TYPES, PLAIN_TYPES
+from compiler.frontend.resolver import NAMING_CONSTRUCTS, opens_naming_construct
 from compiler.frontend.syntax import (
     KEYWORD_ARGUMENTS,
     NodeOrSequence,
@@ -33,6 +34,7 @@ from compiler.frontend.syntax import (
     list_declared_names,
     list_type_parameters,
     parse_alone,
+    walk_ancestors,
 )
 from compiler.ir import CompilationError, FileLine, SourceLocation
 from compiler.ir.integers import fits_integer
@@ -1169,59 +1171,67 @@ def find_source_scope(
     default: Scope | None = None,
 ) -> Scope | None:
     """
-    Find the scope that a node of a routine's execution part, or a tuple or
-    list of such nodes, stands in.
+    Find the scope that a node of a routine, or a tuple or list of such nodes,
+    stands in.
 
-    Use the innermost BLOCK or association scope around the node,
-    or the routine itself. Returns ``default`` for a node that
-    ``register_associates`` has not indexed.
+    It is that of the innermost construct around the node whose names it sees
+    (see ``resolver.list_constructs_at``), or the routine's. Returns
+    ``default`` for a node that stands in no routine of the sources, such as
+    one that was parsed on its own.
     """
-    registered = analysis._source_scopes.get(id(node))
-    return registered if registered is not None else default
+    if not isinstance(node, Base):
+        return next(
+            (
+                scope
+                for item in node
+                if isinstance(item, (Base, tuple, list))
+                and (scope := find_source_scope(analysis, item)) is not None
+            ),
+            default,
+        )
+
+    below = node
+    for above in walk_ancestors(node):
+        # An interface body sees no name of the routine around it.
+        if kind_of(above) == "Interface_Block":
+            break
+
+        scope = analysis.scopes_by_node.get(id(above))
+        if scope is not None and not opens_naming_construct(below):
+            return scope
+        below = above
+    return default
 
 
 class _ConstructScopes:
     """
-    Give each statement the scope of its enclosing construct or Routine.
+    Builds the scopes of the constructs of a **Routine** that give names a
+    meaning of their own.
     """
 
     def __init__(self, analysis: SourceEffects, routine: Routine):
         self.analysis, self.routine = analysis, routine
 
-    def visit(
-        self, node: NodeOrSequence, scope: Scope, path: tuple[int, ...]
-    ) -> None:
+    def visit(self, node: Base, scope: Scope, path: tuple[int, ...]) -> None:
         """
-        Index a tree, or a tuple or list of one, that stands in a scope.
+        Build the scopes of the constructs in ``node``, which ``scope`` holds.
 
-        ``path`` is where the tree is in the routine's execution part.
+        ``path`` is where ``node`` is in the routine's execution part.
         """
-        self.analysis._source_scopes[id(node)] = scope
-        if isinstance(node, Base) and kind_of(node) == "Block_Construct":
-            child = self.build_block_scope(node, scope, path)
-            entered = False
-            for index, item in enumerate(list_children(node)):
-                if kind_of(item) == "Block_Stmt":
-                    self.visit(item, scope, (*path, index))
-                    entered = True
-                else:
-                    self.visit(
-                        item, child if entered else scope, (*path, index)
-                    )
-        elif isinstance(node, Base) and kind_of(node) == "Associate_Construct":
-            header = get_association_header(node)
-            child = self.build_association_scope(node, header, scope, path)
-            for index, item in enumerate(list_children(node)):
-                # Selector expressions execute in the enclosing scope.
-                self.visit(
-                    item, scope if item is header else child, (*path, index)
+        kind = kind_of(node)
+        if kind in NAMING_CONSTRUCTS:
+            scope = (
+                self.build_block_scope(node, scope, path)
+                if kind == "Block_Construct"
+                else self.build_association_scope(
+                    node, get_association_header(node), scope, path
                 )
-        else:
-            for index, child in enumerate(list_children(node)):
-                if isinstance(child, (Base, tuple, list)) or hasattr(
-                    child, "content"
-                ):
-                    self.visit(child, scope, (*path, index))
+            )
+            self.analysis.scopes_by_node[id(node)] = scope
+        for index, item in enumerate(list_children(node)):
+            # A statement holds no construct.
+            if isinstance(item, BlockBase):
+                self.visit(item, scope, (*path, index))
 
     def build_block_scope(
         self, node: Base, scope: Scope, path: tuple[int, ...]
@@ -1243,10 +1253,11 @@ class _ConstructScopes:
         self, node: Base, header: Base, scope: Scope, path: tuple[int, ...]
     ) -> Scope:
         """
-        Build the scope of ASSOCIATE.
+        Build the scope of ASSOCIATE or SELECT TYPE.
 
         In ``associate (w => object%width)`` the alias ``w`` is bound to the
-        component ``object%width``.
+        component ``object%width``. In ``select type (shape)`` the variable
+        keeps its binding.
 
         Where a selector is not a scalar variable that can be followed, no
         alias is bound. Inside the construct each then resolves to nothing, so
@@ -1258,6 +1269,14 @@ class _ConstructScopes:
             self.routine.qualified + "$associate:" + ".".join(map(str, path))
         )
         associations = list_associations(header)
+        if kind_of(header) == "Select_Type_Stmt":
+            ((name, selector),) = associations
+            if name is selector:
+                binding = self.analysis._find_binding(scope, name)
+                if binding is not None:
+                    child.bindings[binding.name] = binding
+                return child
+
         try:
             for name, selector in associations:
                 alias = str(name).lower()
@@ -1272,7 +1291,6 @@ class _ConstructScopes:
                 child.bindings[alias] = projected
         except CompilationError:
             child.bindings = {}
-            child.hidden = {str(item.name).lower() for item in associations}
         return child
 
     def resolve_selector(self, scope: Scope, selector: Base) -> Binding:
@@ -1308,12 +1326,8 @@ class _ConstructScopes:
 
 def register_associates(analysis: SourceEffects, routine: Routine) -> None:
     """
-    Index BLOCK and association scopes of a Routine.
-
-    SELECT TYPE stays on the host and needs no scope.
-
-    The aliases of an ASSOCIATE with a selector that is not a plain scalar
-    variable are bound to nothing.
+    Build the scopes of the constructs of a Routine that give names a meaning
+    of their own.
     """
     if routine.execution is not None:
         _ConstructScopes(analysis, routine).visit(
@@ -1337,14 +1351,22 @@ def find_references(
     if node is None:
         return
 
-    scope = find_source_scope(analysis, node, scope)
+    yield from _list_references(
+        analysis, find_source_scope(analysis, node, scope), node
+    )
+
+
+def _list_references(
+    analysis: SourceEffects, scope: Scope, node: NodeOrSequence
+) -> Iterator[tuple[Binding, Base]]:
+    """Yield the references in a tree that stands in ``scope``."""
     if isinstance(node, Base):
         kind = kind_of(node)
         if kind == "Data_Ref":
             access = _read_component_access(analysis, scope, node)
             yield access.binding, node
             for index in access.indices:
-                yield from find_references(analysis, scope, index)
+                yield from _list_references(analysis, scope, index)
             return
 
         if kind in {"Name", "Part_Ref"}:
@@ -1354,13 +1376,20 @@ def find_references(
                 yield binding, node
             if kind == "Part_Ref":
                 for index in list_children(node.items[1]):
-                    yield from find_references(analysis, scope, index)
+                    yield from _list_references(analysis, scope, index)
             return
 
         if kind in KEYWORD_ARGUMENTS:
-            yield from find_references(analysis, scope, node.items[1])
+            yield from _list_references(analysis, scope, node.items[1])
             return
 
+    gives_names = isinstance(node, Base) and kind_of(node) in NAMING_CONSTRUCTS
     for child in list_children(node):
         if isinstance(child, (Base, tuple, list)) or hasattr(child, "content"):
-            yield from find_references(analysis, scope, child)
+            yield from _list_references(
+                analysis,
+                find_source_scope(analysis, child, scope)
+                if gives_names
+                else scope,
+                child,
+            )

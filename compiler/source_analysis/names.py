@@ -43,6 +43,7 @@ from compiler.frontend.resolver import (
     SourceReader,
     Unknown,
     list_brought_from,
+    list_constructs_at,
     list_listed_names,
     list_specification_statements,
     read_scope_names,
@@ -1043,9 +1044,9 @@ class Modules:
         shows, also by the BLOCK constructs around the node.
         """
         redefinitions = self.read_redefinitions(routine)
-        for block in routine.list_blocks_at(at):
+        for construct in list_constructs_at(at):
             redefinitions = redefinitions.join(
-                self.read_redefinitions_in(block)
+                self.read_redefinitions_in(construct)
             )
         return redefinitions
 
@@ -1263,7 +1264,7 @@ def read_scope_name(
     chain: Sequence[Base],
     qualified: str,
     *,
-    name_block_after_routine: bool = False,
+    name_construct_after_routine: bool = False,
 ) -> str:
     """
     Read the name of the scope where the resolver found a name, asked in the
@@ -1275,7 +1276,7 @@ def read_scope_name(
     ``config::step`` for a local of ``step`` found in its internal routine
     ``config::step::inner``.
     Raises ``ValueError`` for a scope that is none of these, such as a
-    BLOCK construct, unless naming that BLOCK after its routine.
+    construct, unless naming it after its routine.
     """
     if found.module is not None:
         return found.module
@@ -1284,7 +1285,7 @@ def read_scope_name(
     if kind_of(node) == "Module":
         return get_module_name(node)
 
-    if name_block_after_routine and kind_of(node) == "Block_Construct":
+    if name_construct_after_routine and found.is_in_construct():
         return qualified
 
     for place, scope in enumerate(chain):
@@ -1329,16 +1330,21 @@ class Component[Owner](NamedTuple):
 
 @dataclass(eq=False)
 class VisibleNames:
-    """Names visible in a unit or routine and any enclosing BLOCKs."""
+    """
+    The names that a place of a unit or a routine sees.
+    """
 
     chain: tuple[Base, ...]
     qualified: str
     modules: Modules
+
+    # The constructs around the place that give names a meaning of their own,
+    # innermost first (see ``resolver.list_constructs_at``).
     blocks: tuple[Base, ...] = ()
 
     @property
     def innermost(self) -> Base:
-        """The current BLOCK if any, otherwise the routine or unit."""
+        """The construct around the place, if any, or the routine or unit."""
         return (self.blocks or self.chain)[0]
 
     def list_scopes(self) -> tuple[Base, ...]:
@@ -1573,18 +1579,21 @@ class VisibleNames:
 
     def enter(self, node: Base) -> VisibleNames:
         """Look up names from an enclosing scope or a module."""
-        if node in self.blocks:
-            blocks = self.blocks[self.blocks.index(node) :]
-            return VisibleNames(
-                self.chain, self.qualified, self.modules, blocks
-            )
-        if node in self.chain:
-            place = self.chain.index(node)
-            return VisibleNames(
-                self.chain[place:],
-                read_chain_scope_name(self.chain, self.qualified, place),
-                self.modules,
-            )
+        for place, block in enumerate(self.blocks):
+            if block is node:
+                return VisibleNames(
+                    self.chain,
+                    self.qualified,
+                    self.modules,
+                    self.blocks[place:],
+                )
+        for place, scope in enumerate(self.chain):
+            if scope is node:
+                return VisibleNames(
+                    self.chain[place:],
+                    read_chain_scope_name(self.chain, self.qualified, place),
+                    self.modules,
+                )
         return VisibleNames((node,), get_module_name(node), self.modules)
 
 
@@ -1614,11 +1623,14 @@ class Names(VisibleNames):
         return self.scopes[0]
 
     def look_at(self, at: Base) -> VisibleNames:
-        """Look up names from enclosing BLOCKs out to the routine and hosts."""
-        blocks = tuple(self.scope.list_blocks_at(at))
+        """
+        Look up names as a node of the routine sees them: from the constructs
+        around it out to the routine and its hosts.
+        """
+        constructs = tuple(list_constructs_at(at))
         return (
-            VisibleNames(self.chain, self.qualified, self.modules, blocks)
-            if blocks
+            VisibleNames(self.chain, self.qualified, self.modules, constructs)
+            if constructs
             else self
         )
 
@@ -1634,11 +1646,7 @@ class Names(VisibleNames):
         found = self.resolver.find_declared(
             self.scope.list_scopes_at(statement), name
         )
-        if (
-            found is None
-            or found.node is None
-            or kind_of(found.node) == "Block_Construct"
-        ):
+        if found is None or found.node is None or found.is_in_construct():
             return None
 
         # A header supplies the type to copy, but says nothing about

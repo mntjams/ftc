@@ -20,6 +20,7 @@ from typing import NamedTuple
 from fparser.two import Fortran2003
 from fparser.two.utils import Base, walk
 
+from compiler.frontend.resolver import list_constructs_at
 from compiler.frontend.syntax import (
     collect_other_names,
     find_parent_begun_by,
@@ -181,7 +182,11 @@ def _check_meanings(statement: Base, scopes: Scopes) -> None:
     A name that the BLOCK alone declares is none of the routine's.
     """
     names = scopes.names
-    blocks = tuple(names.scope.list_blocks_at(statement))
+    blocks = [
+        construct
+        for construct in list_constructs_at(statement)
+        if kind_of(construct) == "Block_Construct"
+    ]
     excluded = collect_other_names(statement)
     for node in walk(statement, Fortran2003.Name):
         if id(node) in excluded:

@@ -23,7 +23,7 @@ from typing import NamedTuple
 from fparser.two.utils import Base, walk
 
 from compiler.frontend.changed_references import list_reassociated_objects
-from compiler.frontend.resolver import Declared
+from compiler.frontend.resolver import Declared, list_constructs_at
 from compiler.frontend.syntax import (
     find_header,
     find_part,
@@ -54,7 +54,6 @@ from compiler.source_analysis.callees import (
     INTRINSIC,
     Callee,
     OutsideCode,
-    is_block_local,
     may_mean_intrinsic,
     read_receiver_type_name,
     resolve_name_in,
@@ -158,7 +157,7 @@ def read_hidden_routines(facts: ExportFacts, scopes: Scopes) -> set[str]:
     routines: set[str] = set()
     # A BLOCK can rename what the lines in it name.
     for _, group in groupby(
-        comments, lambda line: [*map(id, scopes.routine.list_blocks_at(line))]
+        comments, lambda line: [*map(id, list_constructs_at(line))]
     ):
         lines = list(group)
         lookup = scopes.names.look_at(lines[0])
@@ -305,9 +304,9 @@ def _read_named_routine(
     targets = {target.routine for target in given.routines}
     if given.reason:
         # An internal Routine may name a Dummy argument of its host.
-        # No BLOCK declares one.
+        # No construct declares one.
         found = lookup.find_meaning(name)
-        if isinstance(found, Declared) and not is_block_local(found):
+        if isinstance(found, Declared) and not found.is_in_construct():
             holder = lookup.read_scope_name(found)
             targets.update(list_given_routines(facts, holder, name))
         targets.add(REENTRANT)

@@ -283,12 +283,10 @@ def _blocks_lookup(scope: Scope, name: str) -> bool:
     """
     Stop lookup where a name cannot resolve to a variable.
 
-    The name may denote an alias that is not followed or a routine of an
-    intrinsic module.
+    The name may denote a routine of an intrinsic module.
     """
     return (
-        name in scope.hidden
-        or name in scope.intrinsic_routines
+        name in scope.intrinsic_routines
         or name in IEEE_NAMES
         and bool(scope.intrinsic_wildcards)
     )
@@ -460,8 +458,9 @@ class SourceEffects:
         )
         self.derived_types = make_schema_lookup(self.resolver, self.modules)
 
-        # The enclosing scope of each statement, by the identity of its node.
-        self._source_scopes: dict[int, Scope] = {}
+        # The scopes of the routines and of the constructs that give names a
+        # meaning of their own, by the identity of their nodes.
+        self.scopes_by_node: dict[int, Scope] = {}
 
         # The routine each resolved CALL statement calls, by the identity of its
         # node.
@@ -618,6 +617,7 @@ class SourceEffects:
             parent if source_kind != "external" else None,
         )
         child.qualified = qualified
+        self.scopes_by_node[id(node)] = child
         parent.routines[name] = qualified
         self._note_refusal(qualified, node)
         arguments = tuple(list_dummy_argument_names(stmt))
@@ -701,6 +701,7 @@ class SourceEffects:
 
         scope = Scope(_PROGRAM, filename, node)
         scope.qualified = qualified
+        self.scopes_by_node[id(node)] = scope
         self._note_refusal(qualified, node)
         issues = self._read_specification(scope, (), qualified)
         scope.issues = list(issues)
@@ -994,7 +995,7 @@ class SourceEffects:
         self, scope: Scope, name: str
     ) -> list[str] | None:
         """Find the routines a scope itself names, None to consult imports."""
-        if name in scope.bindings or name in scope.hidden:
+        if name in scope.bindings:
             return []
 
         if name in scope.routine_arguments:

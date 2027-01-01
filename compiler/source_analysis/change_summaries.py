@@ -79,6 +79,7 @@ from compiler.frontend.resolver import (
     Declared,
     Resolver,
     Unknown,
+    list_constructs_at,
     read_scope_names,
 )
 from compiler.frontend.syntax import (
@@ -114,7 +115,6 @@ from compiler.source_analysis.callees import (
     IntrinsicRoutine,
     OutsideCode,
     SourceRoutines,
-    is_block_local,
     list_calls,
     list_changed_dummies,
     list_hidden_calls,
@@ -1550,9 +1550,7 @@ def _read_comment(
         return changes
 
     written = "!$omp " + collapse_blanks(directive)
-    redefinitions = read_redefinitions(
-        scopes, scopes.routine.list_blocks_at(comment)
-    )
+    redefinitions = read_redefinitions(scopes, list_constructs_at(comment))
     if _may_run_routine(directive, redefinitions, routines.declares_reductions):
         return add_reason(
             "has an OpenMP directive that may run a routine: " + written
@@ -2177,7 +2175,7 @@ def find_variable_at(
                 else Variable(routine.qualified, name)
             )
         found = origins.declared[0]
-    if is_block_local(found):
+    if found.is_in_construct():
         block = scopes.names.modules.read_declaring(found)
         if block.find_one_call_local(found.name) is None:
             return Variable(routine.qualified, name)

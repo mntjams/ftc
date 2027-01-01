@@ -504,7 +504,7 @@ def test_block_local_shadows_renamed_module_variable_only_inside_block():
             names.resolver,
             names.chain,
             names.qualified,
-            name_block_after_routine=True,
+            name_construct_after_routine=True,
         )
         == "host::s"
     )

@@ -15,15 +15,15 @@ from fparser.two.Fortran2003 import Data_Ref
 from fparser.two.utils import Base
 
 from compiler.frontend.syntax import (
-    ASSOCIATION_HEADERS,
-    get_association_header,
     get_designator,
     kind_of,
-    list_associations,
     list_reference_parts,
     parse_alone,
     unwrap_parentheses,
-    walk_ancestors,
+)
+from compiler.source_analysis.associations import (
+    AssociateName,
+    find_naming_construct,
 )
 from compiler.source_analysis.component_bindings import find_source_scope
 from compiler.source_analysis.source_effects import (
@@ -74,27 +74,11 @@ def _find_selector(
     """
     Find the selector that the name ``wanted`` is associated with at ``place``.
 
-    None where no construct around ``place`` associates the name. The
-    innermost construct that associates it is the one it means there; the
-    construct's own opening statement is outside it.
+    None where it means no associate name there (see
+    ``associations.find_naming_construct``).
     """
-    inner = place
-    for construct in walk_ancestors(place):
-        # A declaration or USE in a BLOCK can hide an outer associate name.
-        if (
-            kind_of(construct) == "Block_Construct"
-            and analysis.resolver.find_in_scope(construct, wanted) is not None
-        ):
-            return None
-
-        if kind_of(construct) in ASSOCIATION_HEADERS:
-            header = get_association_header(construct)
-            if inner is not header:
-                for name, selector in list_associations(header):
-                    if str(name).lower() == wanted:
-                        return selector
-        inner = construct
-    return None
+    found = find_naming_construct(analysis.resolver, wanted, place)
+    return found.selector if isinstance(found, AssociateName) else None
 
 
 def means_same_ahead(

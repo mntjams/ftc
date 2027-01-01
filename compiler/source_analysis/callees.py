@@ -36,6 +36,7 @@ from compiler.frontend.resolver import (
     Declared,
     Origins,
     Resolver,
+    list_constructs_at,
     list_specification_statements,
     read_scope_names,
 )
@@ -1751,9 +1752,7 @@ def list_hidden_calls(
     that it holds.
     Under ``interface assignment(=)``, ``a = b + c`` calls its routines.
     """
-    redefinitions = read_redefinitions(
-        scopes, scopes.routine.list_blocks_at(statement)
-    )
+    redefinitions = read_redefinitions(scopes, list_constructs_at(statement))
 
     if operations_only:
         redefinitions = Redefinitions(specs=redefinitions.specs)
@@ -1892,9 +1891,7 @@ def may_run_defined_assignment(statement: Base, scopes: Scopes) -> bool:
     ``p = 3`` of an INTEGER ``p`` never calls one. Nor does ``p = f()`` where
     each routine takes a derived type or an array on the left side.
     """
-    visible = read_redefinitions(
-        scopes, scopes.routine.list_blocks_at(statement)
-    )
+    visible = read_redefinitions(scopes, list_constructs_at(statement))
     target = get_assignment_target(statement)
     if not (
         visible.outside or ASSIGNMENT in visible.specs
@@ -2784,9 +2781,9 @@ def _read_qualified_name(found: Declared, lookup: VisibleNames) -> str | None:
     The routine is one that the scope that names the name writes, or that
     scope itself, where the name is its own: ``config::step::inner`` for
     ``inner`` that ``config::step`` writes.
-    Returns None for a name that a BLOCK construct names.
+    Returns None for a name that a construct names.
     """
-    if is_block_local(found):
+    if found.is_in_construct():
         return None
 
     scope = lookup.read_scope_name(found)
@@ -2878,8 +2875,3 @@ def list_value_dummies(node: Base) -> frozenset[str]:
     return frozenset(
         name for name, intent in read_passing(node).items() if intent.is_value
     )
-
-
-def is_block_local(found: Declared) -> bool:
-    """Tell whether a BLOCK construct declares a name that it names."""
-    return found.module is None and kind_of(found.node) == "Block_Construct"
