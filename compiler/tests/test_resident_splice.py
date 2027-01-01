@@ -233,6 +233,8 @@ def test_rejected_span_publishes_first_unless_caller_supplies_its_text(
             "first_line": line,
             "last_line": line,
             "reason": "unsupported",
+            "arrays": [],
+            "publish": True,
         }
         for line in (3, 4)
     ]
@@ -284,6 +286,8 @@ def test_changed_sources_overlaps_and_unknown_array_types_are_refused(tmp_path):
                 "first_line": 2,
                 "last_line": 3,
                 "reason": "unsupported",
+                "arrays": [],
+                "publish": True,
             }
         ],
     }

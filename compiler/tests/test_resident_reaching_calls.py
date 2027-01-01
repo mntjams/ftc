@@ -142,9 +142,9 @@ def test_array_component_passed_whole_belongs_to_routine(tmp_path):
     audit = {item["text"]: item["access"] for item in prepared["audit"]}
 
     # A component of an object stands in memory as an array does: handed whole,
-    # or as a section that a dummy of assumed shape takes where it stands, it is
-    # double's, as a whole array would be.
-    assert audit == {"CALL triple(current % other(2 : n - 1), n - 2)": "leave"}
+    # or as a section that stands there in one piece, it is the routine's, as a
+    # whole array would be.
+    assert audit == {}
 
 
 @pytest.mark.cuda

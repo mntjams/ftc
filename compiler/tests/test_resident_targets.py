@@ -944,8 +944,9 @@ def test_own_objects_need_target_only_for_their_address(tmp_path, declaration):
     step = dedent(f"""\
         subroutine step()
         {declaration}
+        real(8) :: total
         call work(bound)
-        print *, bound(1)%x, idle(1)%x
+        total = bound(1)%x + idle(1)%x
         end subroutine
         """)
     project, texts = prepare_sources(
@@ -957,13 +958,13 @@ def test_own_objects_need_target_only_for_their_address(tmp_path, declaration):
     check_syntax(tmp_path, texts, project["entries"])
 
 
-# Routines whose objects the domain still knows after their storage ended.
-FORGOTTEN_LATE = {
+# Ways to declare an array of objects that ends with its routine.
+ENDING = {
     "result": dedent("""\
         function step() result(bound)
         type(point) :: bound(4)
         call work(bound)
-        print *, bound(1)%x
+        bound(1)%x = 3
         end function
         """),
     "separate save": dedent("""\
@@ -972,27 +973,41 @@ FORGOTTEN_LATE = {
         integer :: calls
         save calls
         call work(bound)
-        print *, bound(1)%x
-        end subroutine
-        """),
-    "list": dedent("""\
-        subroutine step()
-        type(table) :: bound(4)
-        allocate(bound(1)%points(4))
-        call work(bound(1)%points)
-        print *, bound(1)%points(1)%x
+        bound(1)%x = 3
         end subroutine
         """),
 }
 
 
-@pytest.mark.parametrize("step", FORGOTTEN_LATE.values(), ids=FORGOTTEN_LATE)
-def test_objects_that_domain_forgets_too_late_get_no_target(tmp_path, step):
-    # Without TARGET, the build stops instead of using freed storage.
+@pytest.mark.parametrize("step", ENDING.values(), ids=ENDING)
+def test_objects_that_end_with_routine_can_be_targets(tmp_path, step):
     text = OWN_OBJECTS.format(step=step)
-    _, texts = prepare_sources(tmp_path, {"m.f90": text}, ("m::*",))
+    project, texts = prepare_sources(tmp_path, {"m.f90": text}, ("m::*",))
 
-    assert "c_loc(bound(" in texts["m.f90"]
+    # The domain forgets them before their storage ends.
+    _, _, after = texts["m.f90"].partition("bound(1)%x = 3")
+    assert "host_objects(.true." in after
+    assert "c_loc(bound)" in after
+    assert re.search(r"TARGET ::.*bound", texts["m.f90"])
+    check_syntax(tmp_path, texts, project["entries"])
+
+
+def test_list_of_objects_needs_no_target(tmp_path):
+    step = dedent("""\
+        subroutine step()
+        type(table) :: bound(4)
+        allocate(bound(1)%points(4))
+        call work(bound(1)%points)
+        bound(1)%points(1)%x = 3
+        end subroutine
+        """)
+    _, texts = prepare_sources(
+        tmp_path, {"m.f90": OWN_OBJECTS.format(step=step)}, ("m::*",)
+    )
+    _, _, after = texts["m.f90"].partition("call work(bound(1)%points)")
+    before, _, ending = after.partition("bound(1)%points(1)%x = 3")
+    assert "resident%publish()" in before
+    assert "resident%publish()" in ending
     assert not re.search(r"TARGET ::.*bound", texts["m.f90"])
 
 

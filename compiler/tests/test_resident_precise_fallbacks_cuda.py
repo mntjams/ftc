@@ -284,4 +284,5 @@ def test_characters_that_are_bytes_of_array_keep_its_values(
         {"main": BYTES_MAIN},
         ("work::*",),
     )
-    check_queue_modes(binaries, "main", tmp_path, launches=4 * 3)
+    # The epoch ends before the first call that gets the characters.
+    check_queue_modes(binaries, "main", tmp_path, launches=1)

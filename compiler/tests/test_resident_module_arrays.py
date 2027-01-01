@@ -106,7 +106,7 @@ def test_array_that_cannot_be_named_at_call_brings_every_value_back(
     }
 
     # hidden is private to its module: the call cannot ask for it alone.
-    assert found["CALL peek(total)"] == ([], "publish")
+    assert found["CALL peek(total)"] == (["hidden"], "publish")
     peek = text[text.index("call tune()") : text.index("call peek(total)")]
     assert "if (resident%active) call resident%publish()" in peek
 

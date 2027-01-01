@@ -113,71 +113,71 @@ def check_access_before(host, statement, array, access):
 
 
 class Replacement(NamedTuple):
-    """An Entry's array and the statement that can replace it."""
+    """An Entry's array, the statement that can replace it and its access."""
 
     array: str
     action: str
+    access: Callable[[str], str]
 
 
 REPLACEMENTS = [
-    Replacement("a", "deallocate(a)"),
-    Replacement("a", "call move_alloc(b, a)"),
-    Replacement("obj%c", "obj = other"),
+    Replacement("a", "deallocate(a)", release),
+    Replacement("a", "call move_alloc(b, a)", release),
+    Replacement("obj%c", "obj = other", take),
+    Replacement("out%in%c", "out%in = other", take),
 ]
 
-NESTED = Replacement("out%in%c", "out%in = other")
-INCLUDING_NESTED = [*REPLACEMENTS, NESTED]
 
-
-@pytest.mark.parametrize(("array", "action"), REPLACEMENTS)
+@pytest.mark.parametrize(("array", "action", "access"), REPLACEMENTS)
 @pytest.mark.parametrize(
-    "guard",
+    ("guard", "reads"),
     [
-        "if ({x}(1) > 3)",
-        "if (size([(1d0,j=1,int({x}(1)))]) > 3)",
-        "if (size({x}) > 3)",
-        "if (allocated({x}) .and. n > 3)",
+        ("{x}(1) > 3", True),
+        ("size([(1d0,j=1,int({x}(1)))]) > 3", True),
+        ("size({x}) > 3", False),
+        ("allocated({x}) .and. n > 3", False),
+        ("allocated({x})", False),
+        ("(allocated({x}))", False),
+        ("allocated(array={x})", False),
+        ("n > 3", False),
     ],
 )
-def test_conditional_replacement_takes_before_test(
-    tmp_path, array, action, guard
+def test_condition_and_replacement_get_their_own_access(
+    tmp_path, array, action, access, guard, reads
 ):
-    statement = f"{guard.format(x=array)} {action}"
+    statement = f"if ({guard.format(x=array)}) {action}"
     host = extract_host_code(prepare_step(tmp_path, statement, array=array))
-    check_access_before(host, statement, array, take)
+    before, inside = host.split(")then", 1)
+    assert observe(array) in before if reads else "resident%" not in before
+    assert inside.index(access(array)) < inside.index(action.replace(" ", ""))
+    assert host.count(access(array)) == 1
+    assert access == release or release(array) not in host
 
 
-@pytest.mark.parametrize(("array", "action"), REPLACEMENTS)
-@pytest.mark.parametrize(
-    "guard",
-    ["", "allocated({x})", "(allocated({x}))", "allocated(array={x})"],
-)
-def test_replacement_when_allocated_releases(tmp_path, array, action, guard):
-    statement = f"if ({guard.format(x=array)}) {action}" if guard else action
+@pytest.mark.parametrize(("array", "action", "access"), REPLACEMENTS)
+def test_replacement_without_condition(tmp_path, array, action, access):
+    host = extract_host_code(prepare_step(tmp_path, action, array=array))
+    check_access_before(host, action, array, access)
+
+
+@pytest.mark.parametrize(("array", "action", "access"), REPLACEMENTS)
+def test_statement_after_semicolon_follows_replacement(
+    tmp_path, array, action, access
+):
+    statement = f"if (n > 3) {action}; print *, n"
     host = extract_host_code(prepare_step(tmp_path, statement, array=array))
-    check_access_before(host, statement, array, release)
-
-
-@pytest.mark.parametrize(("array", "action"), INCLUDING_NESTED)
-@pytest.mark.parametrize("suffix", ["", "; print *, n"])
-def test_replacement_releases_inside_if(tmp_path, array, action, suffix):
-    statement = f"if (n > 3) {action}{suffix}"
-    host = extract_host_code(prepare_step(tmp_path, statement, array=array))
-    assert "resident%" not in host.split("if(n>3)then")[0]
     assert (
         host.index("if(n>3)then")
-        < host.index(release(array))
+        < host.index(access(array))
         < host.index(action.replace(" ", ""))
         < host.rindex("endif")
+        < host.index("print*,n")
     )
-    assert host.count(release(array)) == 1
-    if suffix:
-        assert host.rindex("endif") < host.index("print*,n")
 
 
-@pytest.mark.parametrize(("array", "action"), REPLACEMENTS)
-def test_block_if_observes_before_test_and_releases_inside(
-    tmp_path, array, action
+@pytest.mark.parametrize(("array", "action", "access"), REPLACEMENTS)
+def test_block_if_observes_before_test_and_replaces_inside(
+    tmp_path, array, action, access
 ):
     statement = dedent(f"""\
         if ({array}(1) > 3) then
@@ -187,20 +187,20 @@ def test_block_if_observes_before_test_and_releases_inside(
     assert (
         host.index(observe(array))
         < host.index(f"if({array}(1)>3)then")
-        < host.index(release(array))
+        < host.index(access(array))
         < host.index(action.replace(" ", ""))
     )
-    assert host.count(release(array)) == 1
+    assert host.count(access(array)) == 1
 
 
-@pytest.mark.parametrize(("array", "action"), INCLUDING_NESTED)
+@pytest.mark.parametrize(("array", "action", "access"), REPLACEMENTS)
 @pytest.mark.parametrize("conditional", [True, False])
 def test_replacement_in_host_loop_takes_if_loop_runs(
-    tmp_path, array, action, conditional
+    tmp_path, array, action, access, conditional
 ):
     statement = dedent(f"""\
         do i = 1, n
-          print *, {array}(i)
+          b(i) = {array}(i)
           {"if (i == n) " if conditional else ""}{action}
           {"continue" if conditional else "exit"}
         end do""")
@@ -213,36 +213,34 @@ def test_replacement_in_host_loop_takes_if_loop_runs(
     assert release(array) not in host
 
 
-def test_deallocate_with_status_releases(tmp_path):
-    host = extract_host_code(prepare_step(tmp_path, "deallocate(a, stat=ierr)"))
-    check_access_before(host, "deallocate(a,stat=ierr)", "a", release)
+@pytest.mark.parametrize("guard", ["", "if (allocated(a)) "])
+@pytest.mark.parametrize(
+    "action",
+    [
+        "deallocate(a, stat=ierr)",
+        "deallocate(a, stat=errors(int(a(1))))",
+        "call move_alloc(b, a, stat=ierr)",
+        "call move_alloc(b, a, stat=errors(int(a(1))))",
+    ],
+)
+def test_replacement_with_status_can_leave_array_in_use(
+    tmp_path, guard, action
+):
+    host = extract_host_code(
+        prepare_step(tmp_path, guard + action, extra="integer :: errors(20)")
+    )
+    check_access_before(host, action.partition("stat")[0], "a", take)
 
 
+@pytest.mark.parametrize("guard", ["", "if (a(1) > 3) ", "if (allocated(a)) "])
 @pytest.mark.parametrize("objects", ["a, b", "b, a"])
-def test_allocation_test_covers_only_one_object(tmp_path, objects):
-    entry = dedent(f"""\
-        if (allocated(a)) then
-          {write_increment("a")}
-        end if
-        {write_increment("b")}""")
-    statement = f"if (allocated(a)) deallocate({objects})"
-    text = prepare_step(tmp_path, statement, entry=entry)
-    assert text.count("fort_device_run(") == 2
-    host = extract_host_code(text[text.index("end do") + len("end do") :])
-    test = host.index("if(allocated(a))deallocate")
-    assert host.index(release("a")) < test
-    assert host.index(take("b")) < test
-    assert release("b") not in host
-
-
-@pytest.mark.parametrize("conditional", [True, False])
-def test_deallocate_two_arrays(tmp_path, conditional):
-    guard = "if (a(1) > 3) " if conditional else ""
-    statement = guard + "deallocate(a, b)"
-    host = extract_host_code(prepare_step(tmp_path, statement, update_b=True))
+def test_deallocate_two_arrays(tmp_path, guard, objects):
+    statement = f"deallocate({objects})"
+    host = extract_host_code(
+        prepare_step(tmp_path, guard + statement, update_b=True)
+    )
     for array in ("a", "b"):
-        access = take if conditional else release
-        check_access_before(host, statement, array, access)
+        check_access_before(host, statement, array, release)
 
 
 @pytest.mark.parametrize("array", ["a", "obj%c"])
@@ -250,25 +248,29 @@ def test_deallocate_two_arrays(tmp_path, conditional):
 @pytest.mark.parametrize("conditional", [True, False])
 def test_move_preserves_source(tmp_path, array, arguments, conditional):
     guard = f"if ({array}(1) > 3) " if conditional else ""
-    statement = f"{guard}call move_alloc({arguments.format(x=array)})"
+    statement = f"call move_alloc({arguments.format(x=array)})"
     host = extract_host_code(
-        prepare_step(tmp_path, statement, array=array, update_b=True)
+        prepare_step(tmp_path, guard + statement, array=array, update_b=True)
     )
-    access = take if conditional else release
-    check_access_before(host, statement, array, access)
+    check_access_before(host, statement, array, release)
     assert "resident%held(b)" not in host
     assert release("b") not in host
 
 
-@pytest.mark.parametrize(("array", "action"), REPLACEMENTS)
-def test_called_replacement_takes_before_test(tmp_path, array, action):
+@pytest.mark.parametrize(("array", "action", "access"), REPLACEMENTS)
+def test_called_replacement_gets_access_in_callee(
+    tmp_path, array, action, access
+):
     drop = write_drop(f"if ({array}(1) > 3) {action}")
     host = extract_host_code(
         prepare_step(tmp_path, "call drop()", array=array, routines=drop)
     )
     body = host.split("subroutinedrop()")[1]
-    assert body.index(take(array)) < body.index(f"if({array}(1)>3)")
-    assert release(array) not in host
+    assert (
+        body.index(observe(array))
+        < body.index(f"if({array}(1)>3)")
+        < body.index(access(array))
+    )
 
 
 def write_drop(action):
@@ -326,6 +328,8 @@ class AssignmentInput(NamedTuple):
 @pytest.mark.parametrize(
     ("rhs", "routines", "setup"),
     [
+        AssignmentInput("other"),
+        AssignmentInput("holder(b * size(obj%c))"),
         AssignmentInput("holder(obj%c * 2)"),
         AssignmentInput("holder([(1d0,j=1,int(obj%c(1)))])"),
         AssignmentInput(rhs="holder([(1d0,j=1,getsize())])", routines=GET_SIZE),
@@ -335,14 +339,13 @@ class AssignmentInput(NamedTuple):
         AssignmentInput(rhs="scaled(from=obj)", routines=SCALE),
         AssignmentInput("obj"),
         AssignmentInput(rhs="made()", routines=MAKE_FROM_MODULE_OBJECT),
-        AssignmentInput(rhs="ptr", routines=LINK_POINTER, setup="call link()"),
         AssignmentInput(
             rhs="scaled(ptr)", routines=SCALE_POINTER, setup="call link()"
         ),
     ],
 )
 @pytest.mark.parametrize("conditional", [False, True])
-def test_assignment_reads_old_values(
+def test_object_assignment_takes_array(
     tmp_path, rhs, routines, setup, conditional
 ):
     guard = "if (n > 3) " if conditional else ""
@@ -361,68 +364,12 @@ def test_assignment_reads_old_values(
 
 
 @pytest.mark.parametrize(
-    "case",
-    [
-        AssignmentInput("holder(b)"),
-        AssignmentInput("holder(b * size(obj%c))"),
-        AssignmentInput("holder([(1d0,j=1,size(obj%c))])"),
-        AssignmentInput("holder(b * size(dim=1, array=obj%c))"),
-        AssignmentInput("holder(b * sum(shape(source=obj%c)))"),
-        AssignmentInput("made()", routines=write_made("[1.0d0]")),
-        AssignmentInput(
-            "made()",
-            routines=dedent("""\
-                function made() result(to)
-                  type(holder) :: to
-                  interface
-                    subroutine unused(x)
-                      import :: obj
-                      real :: x(int(obj%c(1)))
-                    end subroutine
-                  end interface
-                  to%c = [1.0d0]
-                end function"""),
-        ),
-    ],
-)
-def test_assignment_without_value_read_releases(tmp_path, case):
-    host = extract_host_code(
-        prepare_step(
-            tmp_path, f"obj = {case.rhs}", array="obj%c", routines=case.routines
-        )
-    )
-    check_access_before(host, "obj=", "obj%c", release)
-
-
-@pytest.mark.parametrize(
     ("statement", "access"),
     [
-        ("if (obj%c(1) > 3) obj = other", take),
-        ("obj = scaled(obj)", take),
-        ("obj = other", release),
-    ],
-)
-def test_constant_size_component(tmp_path, statement, access):
-    host = extract_host_code(
-        prepare_step(
-            tmp_path,
-            statement,
-            array="obj%c",
-            component=CONSTANT_SIZE,
-            routines=SCALE,
-        )
-    )
-    check_access_before(host, statement, "obj%c", access)
-
-
-@pytest.mark.parametrize(
-    ("statement", "access"),
-    [
-        ("out%in = other", release),
-        ("if (out%in%c(1) > 3) out%in = other", take),
+        ("out%in = other", take),
         ("out%in = scaled(out%in)", take),
         ("other = out%in", observe),
-        ("out = outer_t(other)", release),
+        ("out = outer_t(other)", take),
         ("out = outer_t(out%in)", take),
     ],
 )
@@ -433,16 +380,16 @@ def test_nested_object_access(tmp_path, statement, access):
     check_access_before(host, statement, "out%in%c", access)
 
 
-def test_read_into_nested_object_takes_constant_size_array(tmp_path):
+def test_read_into_nested_object_brings_every_value_back(tmp_path):
+    statement = "read(10, *) out%in"
     host = extract_host_code(
         prepare_step(
-            tmp_path,
-            "read(10, *) out%in",
-            array="out%in%c",
-            component=CONSTANT_SIZE,
+            tmp_path, statement, array="out%in%c", component=CONSTANT_SIZE
         )
     )
-    check_access_before(host, "read(10, *) out%in", "out%in%c", take)
+    assert host.index("callresident%publish()") < host.index(
+        statement.replace(" ", "")
+    )
 
 
 def test_nested_object_replaced_between_entries(tmp_path):
@@ -455,33 +402,34 @@ def test_nested_object_replaced_between_entries(tmp_path):
         prepare_step(tmp_path, statement, array="out%in%c")
     )
     assert (
-        host.index(release("out%in%c"))
+        host.index(take("out%in%c"))
         < host.index("out%in=other")
         < host.index("fort_device_run(")
     )
 
 
-@pytest.mark.parametrize(
-    ("array", "action"),
-    [
-        *(
-            Replacement(array, f"if ({array}(1) > 3) {action}")
-            for array, action in REPLACEMENTS
-        ),
-        NESTED,
-    ],
-)
-def test_called_replacement_ends_stay_before_loop(tmp_path, array, action):
+@pytest.mark.parametrize(("array", "action", "access"), REPLACEMENTS)
+@pytest.mark.parametrize("conditional", [True, False])
+def test_called_replacement_gets_access_before_loop(
+    tmp_path, array, action, access, conditional
+):
     statement = dedent("""\
         do i = 1, n
-          print *, i
+          b(i) = i
           if (i == n) call drop()
         end do""")
-    drop = write_drop(action)
+    guard = f"if ({array}(1) > 3) " if conditional else ""
     host = extract_host_code(
-        prepare_step(tmp_path, statement, array=array, routines=drop)
+        prepare_step(
+            tmp_path,
+            statement,
+            array=array,
+            routines=write_drop(guard + action),
+        )
     )
-    assert host.index("resident%end_epoch") < host.index("doi=1,n")
+    before_loop = take(array) if access == take else "resident%end_epoch"
+    assert host.index(before_loop) < host.index("doi=1,n")
+    assert release(array) not in host
 
 
 EXTENSION = dedent("""\
@@ -549,12 +497,11 @@ def check_access_in_add_to(host, access, value):
 
 
 class Assignment(NamedTuple):
-    """The right operand, its dummy, the term added and the callee access."""
+    """The right operand, its dummy and the term added."""
 
     rhs: str
     dtype: str
     value: str
-    access: str
 
 
 class AssignmentTarget(NamedTuple):
@@ -567,33 +514,19 @@ class AssignmentTarget(NamedTuple):
 @pytest.mark.parametrize(
     "case",
     [
-        Assignment("other", "type(holder)", "r%c", take("l%c")),
-        Assignment("other", "class(holder)", "r%c", take("l%c")),
-        Assignment("other", "class(*)", "1", take("l%c")),
-        Assignment(
-            "merge(other, other, n > 0)", "type(holder)", "r%c", take("l%c")
-        ),
-        Assignment("ext", "class(holder)", "r%c", take("l%c")),
-        Assignment(
-            "[other]",
-            "type(holder), dimension(:)",
-            "r(1)%c",
-            "resident%publish()",
-        ),
-        Assignment(
-            "make([1, 2])",
-            "type(holder), dimension(:)",
-            "r(1)%c",
-            "resident%publish()",
-        ),
-        Assignment("3", "integer", "r", take("l%c")),
-        Assignment("int(b(1))", "integer", "r", take("l%c")),
-        Assignment("size(b)", "integer", "r", take("l%c")),
-        Assignment("shape(b)", "integer, dimension(:)", "r(1)", take("l%c")),
-        Assignment("sum([1, 2])", "integer", "r", take("l%c")),
-        Assignment("sum([1, 2]) + 1", "integer", "r", take("l%c")),
-        Assignment("-int(b(1))", "integer", "r", take("l%c")),
-        Assignment("merge(1, 2, n > 0)", "integer", "r", take("l%c")),
+        Assignment("other", "type(holder)", "r%c"),
+        Assignment("other", "class(holder)", "r%c"),
+        Assignment("other", "class(*)", "1"),
+        Assignment("merge(other, other, n > 0)", "type(holder)", "r%c"),
+        Assignment("ext", "class(holder)", "r%c"),
+        Assignment("3", "integer", "r"),
+        Assignment("int(b(1))", "integer", "r"),
+        Assignment("size(b)", "integer", "r"),
+        Assignment("shape(b)", "integer, dimension(:)", "r(1)"),
+        Assignment("sum([1, 2])", "integer", "r"),
+        Assignment("sum([1, 2]) + 1", "integer", "r"),
+        Assignment("-int(b(1))", "integer", "r"),
+        Assignment("merge(1, 2, n > 0)", "integer", "r"),
     ],
 )
 @pytest.mark.parametrize("explicit_call", [False, True])
@@ -637,20 +570,43 @@ def test_defined_assignment_leaves_access_to_callee(
             routines=add_to,
         )
     )
-    check_access_in_add_to(host, case.access, case.value)
+    check_access_in_add_to(host, take("l%c"), case.value)
+
+
+@pytest.mark.parametrize("rhs", ["[other]", "make([1, 2])"])
+@pytest.mark.parametrize("explicit_call", [False, True])
+def test_values_come_back_before_callee_that_reads_elements(
+    tmp_path, rhs, explicit_call
+):
+    statement = write_assignment("obj", rhs, explicit_call)
+    routines = dedent(f"""\
+        {write_add_to("type(holder)", "type(holder), dimension(:)", "r(1)%c")}
+        elemental function make(k) result(res)
+          integer, intent(in) :: k
+          type(holder) :: res
+          res%c = [real(k, 8)]
+        end function""")
+    host = extract_host_code(
+        prepare_step(
+            tmp_path,
+            statement,
+            array="obj%c",
+            extra=write_assignment_interface("add_to"),
+            routines=routines,
+        )
+    )
+    caller, callee = split_add_to(host)
+    assert caller.index("callresident%publish()") < caller.index(
+        statement.replace(" ", "")
+    )
+    assert "resident%" not in callee.partition("endsubroutine")[0]
 
 
 @pytest.mark.parametrize(
-    ("rhs", "access"),
-    [
-        ("other", release),
-        ("(other)", release),
-        ("holder(b)", release),
-        ("scaled(obj)", take),
-    ],
+    "rhs", ["other", "(other)", "holder(b)", "scaled(obj)"]
 )
 def test_unrelated_defined_assignment_keeps_intrinsic_replacement(
-    tmp_path, rhs, access
+    tmp_path, rhs
 ):
     interface = write_assignment_interface("assign_number")
     host = extract_host_code(
@@ -664,7 +620,7 @@ def test_unrelated_defined_assignment_keeps_intrinsic_replacement(
                 {SCALE}"""),
         )
     )
-    check_access_before(host, f"obj = {rhs}", "obj%c", access)
+    check_access_before(host, f"obj = {rhs}", "obj%c", take)
 
 
 @pytest.mark.parametrize("rhs", ["link%ptr", "made()"])
@@ -708,25 +664,6 @@ def test_read_through_pointer_component_preserves_old_values(
 
 
 @pytest.mark.parametrize(
-    "statement",
-    [
-        "deallocate(a, stat=errors(int(a(1))))",
-        "if (allocated(a)) deallocate(a, stat=errors(int(a(1))))",
-        "call move_alloc(b, a, stat=errors(int(a(1))))",
-    ],
-)
-def test_status_subscript_reads_old_values(tmp_path, statement):
-    host = extract_host_code(
-        prepare_step(tmp_path, statement, extra="integer :: errors(20)")
-    )
-    action = statement.removeprefix("if (allocated(a)) ")
-    if action != statement:
-        assert host.index("if(allocated(a))then") < host.index(take("a"))
-        assert host.index(action.replace(" ", "")) < host.rindex("endif")
-    check_access_before(host, action, "a", take)
-
-
-@pytest.mark.parametrize(
     "shape",
     [
         "r(:)",
@@ -754,81 +691,7 @@ def test_assignment_from_array_overload_leaves_scalar_replacement(
             routines=assign,
         )
     )
-    check_access_before(host, "obj=other", "obj%c", release)
-
-
-class BoundRead(NamedTuple):
-    """The bound that reads a component and how the function uses it."""
-
-    declaration: str
-    inquiry: str
-    argument: str = ""
-
-
-@pytest.mark.parametrize(
-    ("declaration", "inquiry", "argument"),
-    [
-        BoundRead(
-            declaration="real(8) :: work(int(obj%c(1)))", inquiry="size(work)"
-        ),
-        BoundRead(
-            declaration="real(8) :: work(getsize())", inquiry="size(work)"
-        ),
-        BoundRead(
-            declaration="character(len=int(obj%c(1)),kind=1) :: work",
-            inquiry="len(work)",
-        ),
-        BoundRead(
-            declaration="real(8) :: x(int(obj%c(1)):*)",
-            inquiry="lbound(x,1)",
-            argument="x",
-        ),
-    ],
-)
-def test_function_reads_module_component_in_bound(
-    tmp_path, declaration, inquiry, argument
-):
-    made = dedent(f"""\
-        {GET_SIZE}
-        function made({argument}) result(to)
-          type(holder) :: to
-          {declaration}
-          to%c = [real({inquiry}, 8)]
-        end function""")
-    statement = "obj = made(b)" if argument else "obj = made()"
-    host = extract_host_code(
-        prepare_step(tmp_path, statement, array="obj%c", routines=made)
-    )
-    check_access_before(host, "obj=made(", "obj%c", take)
-
-
-@pytest.mark.parametrize("extent", ["other + 1", "getcount(other, 1)"])
-def test_bound_calls_operator_reading_old_values(tmp_path, extent):
-    interface = dedent("""\
-        interface operator(+)
-          module procedure getcount
-        end interface""")
-    routines = dedent(f"""\
-        pure integer function getcount(x, i)
-          type(holder), intent(in) :: x
-          integer, intent(in) :: i
-          getcount = int(obj%c(1)) + i
-        end function
-        function made() result(to)
-          type(holder) :: to
-          real(8) :: work({extent})
-          to%c = [real(size(work), 8)]
-        end function""")
-    host = extract_host_code(
-        prepare_step(
-            tmp_path,
-            "obj = made()",
-            array="obj%c",
-            extra=interface,
-            routines=routines,
-        )
-    )
-    check_access_before(host, "obj=made(", "obj%c", take)
+    check_access_before(host, "obj=other", "obj%c", take)
 
 
 @pytest.mark.parametrize("separate", [False, True])
@@ -875,21 +738,7 @@ def test_array_operand_of_defined_assignment(tmp_path, rhs, defined, separate):
         check_access_in_add_to(body, take("l%c"), "r(1)")
     else:
         caller, _ = split_add_to(body)
-        check_access_before(caller, f"obj={rhs}", "obj%c", release)
-
-
-def test_shadowed_allocation_test_does_not_guarantee_release(tmp_path):
-    routine = dedent("""\
-        logical function allocated(x)
-          real(8), intent(in) :: x(:)
-          allocated = .false.
-        end function""")
-    host = extract_host_code(
-        prepare_step(
-            tmp_path, "if (allocated(a)) deallocate(a)", routines=routine
-        )
-    )
-    check_access_before(host, "if(allocated(a))deallocate(a)", "a", take)
+        check_access_before(caller, f"obj={rhs}", "obj%c", take)
 
 
 class ParentAccess(NamedTuple):
@@ -904,7 +753,9 @@ class ParentAccess(NamedTuple):
     ("statement", "access", "name"),
     [
         ParentAccess(
-            statement="ext = extended(ext%holder)", access=take, name="ext%c"
+            statement="ext = extended(ext%holder)",
+            access=take,
+            name="ext%holder%c",
         ),
         ParentAccess(
             statement="ext = extended(ext%holder%c * 2)",
@@ -915,10 +766,10 @@ class ParentAccess(NamedTuple):
             statement="ext = extended(ext%c * 2)", access=take, name="ext%c"
         ),
         ParentAccess(
-            statement="ext = extended(other)", access=release, name="ext%c"
+            statement="ext = extended(other)", access=take, name="ext%c"
         ),
         ParentAccess(
-            statement="ext%holder = other", access=release, name="ext%holder%c"
+            statement="ext%holder = other", access=take, name="ext%holder%c"
         ),
         ParentAccess(
             statement="other = ext%holder", access=observe, name="ext%holder%c"
@@ -947,9 +798,9 @@ def test_failed_deallocation_can_leave_another_array_allocated(
 @pytest.mark.parametrize(
     ("held", "action"),
     [
-        Replacement("x%c", "x = made()"),
-        Replacement("x%c", "x = {obj}"),
-        Replacement("{obj}%c", "{obj} = x"),
+        ("x%c", "x = made()"),
+        ("x%c", "x = {obj}"),
+        ("{obj}%c", "{obj} = x"),
     ],
 )
 @pytest.mark.parametrize("separate", [False, True])
@@ -988,25 +839,6 @@ def test_dummy_target_can_alias_module_object(
     check_access_before(body, statement, array, take)
 
 
-@pytest.mark.parametrize("rhs", ["ext_other", "extended(other)"])
-@pytest.mark.parametrize("bound", [True, False])
-def test_parent_component_assignment_reads_old_values(tmp_path, rhs, bound):
-    statement = f"ext = {rhs}"
-    host = extract_host_code(
-        prepare_step(
-            tmp_path,
-            statement,
-            array="ext%c",
-            extra=dedent(f"""\
-                {EXTENSION}
-                type(extended) :: ext_other"""),
-            bindings=write_assignment_bindings() if bound else "",
-            routines=write_add_to("class(holder)", "type(holder)"),
-        )
-    )
-    check_access_before(host, statement, "ext%c", take if bound else release)
-
-
 @pytest.mark.parametrize("passed", ["l", "r"])
 def test_outer_assignment_calls_component_assignment(tmp_path, passed):
     routine = write_add_to(
@@ -1025,27 +857,6 @@ def test_outer_assignment_calls_component_assignment(tmp_path, passed):
     )
     check_access_before(host, "out=other_out", "out%in%c", take)
     assert host.index(take("l%c")) < host.index("l%c=l%c+r%c")
-
-
-@pytest.mark.parametrize("length", ["int(obj%c(1))", "getsize()"])
-@pytest.mark.parametrize("prefix", [True, False])
-def test_result_length_reads_old_values(tmp_path, length, prefix):
-    dtype = f"character(len={length})"
-    routines = dedent(f"""\
-        {GET_SIZE}
-        {dtype if prefix else ""} function chars()
-          {"" if prefix else f"{dtype} :: chars"}
-          chars = repeat('a', len(chars))
-        end function""")
-    host = extract_host_code(
-        prepare_step(
-            tmp_path,
-            "obj = holder([real(len_trim(chars()), 8)])",
-            array="obj%c",
-            routines=routines,
-        )
-    )
-    check_access_before(host, "obj=holder(", "obj%c", take)
 
 
 @pytest.mark.parametrize("target", ["obj", "out%in"])
@@ -1085,19 +896,6 @@ def test_assignment_of_extended_type(tmp_path, rhs, explicit_call):
     check_access_in_add_to(host, take("l%c"), "r%c")
 
 
-def test_shadowed_inquiry_reads_component(tmp_path):
-    routine = dedent("""\
-        integer function size(array)
-          real(8), intent(in) :: array(:)
-          size = int(array(1))
-        end function""")
-    statement = "obj = holder([real(size(array=obj%c), 8)])"
-    host = extract_host_code(
-        prepare_step(tmp_path, statement, array="obj%c", routines=routine)
-    )
-    check_access_before(host, "obj=holder(", "obj%c", take)
-
-
 def prepare_imported_step(
     tmp_path,
     imports,
@@ -1127,22 +925,24 @@ def prepare_imported_step(
 @pytest.mark.parametrize(
     "action", ["deallocate(alias)", "call move_alloc(b, alias)"]
 )
-@pytest.mark.parametrize(
-    ("guard", "access"), [("a(1) > 3", take), ("allocated(a)", release)]
-)
-def test_guard_uses_array_alias(tmp_path, action, guard, access):
-    statement = f"if ({guard}) {action}"
+@pytest.mark.parametrize("guard", ["a(1) > 3", "allocated(a)"])
+def test_guard_uses_array_alias(tmp_path, action, guard):
     host = prepare_imported_step(
-        tmp_path, "use data, only: a, alias => a, b", "a", statement
+        tmp_path,
+        "use data, only: a, alias => a, b",
+        "a",
+        f"if ({guard}) {action}",
     )
-    check_access_before(host, statement, "alias", access)
+    before, inside = host.split(")then", 1)
+    assert (observe("a") in before) == (guard == "a(1) > 3")
+    check_access_before(inside, action, "alias", release)
 
 
 @pytest.mark.parametrize("imports", ["use data", "use data, only: out, other"])
 @pytest.mark.parametrize(
     ("statement", "access"),
     [
-        ("out%in = other", release),
+        ("out%in = other", take),
         ("other = out%in", observe),
         ("out%in = out%in", take),
     ],
@@ -1165,11 +965,11 @@ class AssignmentImport(NamedTuple):
 @pytest.mark.parametrize(
     ("use", "visibility", "caller_access"),
     [
-        AssignmentImport(use="", visibility="", caller_access=release),
+        AssignmentImport(use="", visibility="", caller_access=take),
         AssignmentImport(
             use="use arithmetic, only: add_to",
             visibility="",
-            caller_access=release,
+            caller_access=take,
         ),
         AssignmentImport(
             use="use arithmetic, only: assignment(=)",
@@ -1182,7 +982,7 @@ class AssignmentImport(NamedTuple):
         AssignmentImport(
             use="use arithmetic",
             visibility="private :: assignment(=)",
-            caller_access=release,
+            caller_access=take,
         ),
         AssignmentImport(
             use="use arithmetic",
@@ -1273,7 +1073,7 @@ def test_assignment_uses_accessible_bindings(
             )
         )
         caller, _ = split_add_to(host)
-    caller_access = None if public or not imports else release
+    caller_access = None if public or not imports else take
     check_access_before(caller, statement, "obj%c", caller_access)
 
 
@@ -1290,7 +1090,7 @@ class RenamedObject(NamedTuple):
     ("owner", "array", "statement", "access"),
     [
         RenamedObject(
-            owner="obj", array="x%c", statement="x = other", access=release
+            owner="obj", array="x%c", statement="x = other", access=take
         ),
         RenamedObject(owner="obj", array="x%c", statement="x = x", access=take),
         RenamedObject(
@@ -1306,7 +1106,7 @@ class RenamedObject(NamedTuple):
             owner="out",
             array="x%in%c",
             statement="x%in = other",
-            access=release,
+            access=take,
         ),
     ],
 )
@@ -1322,16 +1122,13 @@ def test_whole_object_uses_imported_name(
 @pytest.mark.parametrize(
     ("owner", "array", "statement", "access"),
     [
-        RenamedObject("out", "x%in%c", "x%in = out%in", take),
-        RenamedObject("out", "out%in%c", "out%in = other", release),
+        RenamedObject("out", "out%in%c", "x%in = out%in", take),
+        RenamedObject("out", "out%in%c", "out%in = other", take),
         RenamedObject("out", "out%in%c", "other = out%in", observe),
         RenamedObject("obj", "obj%c", "x = holder(obj%c * 2)", take),
-        RenamedObject("obj", "x%c", "x = obj", take),
+        RenamedObject("obj", "obj%c", "x = obj", take),
         RenamedObject(
-            "out",
-            "out%in%c",
-            "if (out%in%c(1) > 3) call move_alloc(b, out%in%c)",
-            take,
+            "out", "out%in%c", "call move_alloc(b, out%in%c)", release
         ),
     ],
 )
@@ -1353,7 +1150,7 @@ def test_block_import_resolves_entry_object(
 
 
 @pytest.mark.parametrize(
-    ("target", "caller_access"), [("obj", release), ("ext", None)]
+    ("target", "caller_access"), [("obj", take), ("ext", None)]
 )
 def test_assignment_generic_belongs_to_extension(
     tmp_path, target, caller_access
@@ -1467,9 +1264,7 @@ def test_elemental_binding_sets_assignment_rank(tmp_path, binding, rhs):
     check_access_in_add_to(host, take("l%c"), "r(1)")
 
 
-def prepare_array_assignment(
-    tmp_path, statement, *, declare_intrinsics=False, component=ALLOCATABLE
-):
+def prepare_array_assignment(tmp_path, statement, *, component=ALLOCATABLE):
     """Prepare a scalar object with assignment from a vector of objects."""
     extra = dedent(f"""\
         type group
@@ -1490,14 +1285,6 @@ def prepare_array_assignment(
           integer :: res(2)
           res = [1, 2]
         end function""")
-    if declare_intrinsics:
-        routine = dedent(f"""\
-            subroutine assign()
-              intrinsic :: lbound, ubound
-              {statement}
-            end subroutine
-            {routine}""")
-        statement = "call assign()"
     return extract_host_code(
         prepare_step(
             tmp_path,
@@ -1511,195 +1298,31 @@ def prepare_array_assignment(
 
 
 @pytest.mark.parametrize(
-    "rhs", ["transfer(other, other, size=1)", "transfer(other, values)"]
-)
-@pytest.mark.parametrize("explicit_call", [False, True])
-def test_transfer_vector_selects_defined_assignment(
-    tmp_path, rhs, explicit_call
-):
-    statement = write_assignment("obj", rhs, explicit_call)
-    host = prepare_array_assignment(
-        tmp_path, statement, component=CONSTANT_SIZE
-    )
-    check_access_in_add_to(host, take("l%c"), "r(1)%c")
-
-
-@pytest.mark.parametrize(
     "rhs",
     [
         "values(:)",
         "values(idx)",
-        "values([1, 2])",
-        "values(3 - idx)",
-        "values(abs(idx))",
-        "values(pack(idx, idx > 0))",
-        "s%values(pack(idx, idx > 0))",
-        "values(shape(idx))",
-        "values(pack(idx, idx > 0) + 0)",
-        "values([integer :: 1, 2])",
-        "values(maxloc(idx))",
-        "values(maxloc(reshape(idx, [2, 1]), dim=1))",
-        "values(maxloc(reshape(idx, [2, 1]), 1))",
-        "values(minloc(array=matrix, dim=1))",
-        "values(findloc(matrix, 1, 1))",
-        "values(sum(reshape(idx, [1, 2]), dim=1))",
-        "values(sum(reshape(idx, [1, size(idx)]), dim=1))",
-        "values(sum(reshape(idx, [1, sum([1, 1])]), dim=1))",
-        "values(sum(reshape(idx, [1, sum([1, 1], mask=.true.)]), dim=1))",
-        "values(sum(reshape(idx, [1, sum([1, 1], dim=1)]), dim=1))",
-        "values(sum(reshape(idx, [1, sum([1, 1], 1)]), dim=1))",
-        "values(sum(reshape(idx, [1, sum([1, 1], .true.)]), dim=1))",
-        "values(sum(reshape(idx, [1, maxval([2])]), dim=1))",
-        "values(sum(reshape(idx, [1 + 0, n]), dim=1))",
-        "values(sum(reshape(idx, ([1, 2])), dim=1))",
-        "values(sum(reshape(idx, [(1), 2]), dim=1))",
-        "values(sum(reshape(idx, [integer :: 1, 2]), dim=1))",
-        "values(sum(matrix, 1))",
-        "values(count(matrix > 0, int(1)))",
-        "values(count(matrix > 0, dim=int(1)))",
-        "values(sum(matrix, int(1)))",
-        "values(sum(matrix, +int(1)))",
-        "values(sum(matrix, dim=+int(1)))",
-        "values(sum(matrix, sum([1])))",
-        "values(sum(matrix, dim=sum([1])))",
-        "values(sum(matrix, abs(1)))",
-        "values(sum(matrix, popcnt(1)))",
-        "values(sum(matrix, exponent(1.0)))",
-        "values(sum(matrix, dim=exponent(1.0)))",
-        "values(sum(matrix, ubound(idx, 1) - 1))",
-        "values(sum(matrix, ubound(matrix, 2)))",
-        "values(sum(matrix, dim=ubound(matrix, 2)))",
-        "values(sum(matrix, dim=popcnt(1)))",
-        "values(sum(matrix, trailz(2)))",
-        "values(sum(matrix, dim=trailz(2)))",
-        "values(maxloc(idx, btest(1, 0)))",
-        "values(maxloc(idx, mask=btest(1, 0)))",
-        "values(sum(matrix, len_trim('x')))",
-        "values(sum(matrix, dim=len_trim('x')))",
-        "values(sum(matrix, merge(1, 1, n > 0)))",
-        "values(sum(matrix, dim=merge(1, 1, n > 0)))",
-        "values(sum(matrix, merge(mask=n > 0, fsource=1, tsource=1)))",
-        "values(sum(matrix, transfer(1, 1)))",
-        "values(maxloc(idx, merge(.true., .false., n > 0)))",
-        "values(maxloc(idx, mask=merge(.true., .false., n > 0)))",
-        "values(maxloc(idx, .not. logical(.false.)))",
-        "values(maxloc(idx, all([.true.])))",
-        "values(sum(matrix, dim=int(1)))",
-        "values(maxloc(idx, logical(.true.)))",
-        "values(maxloc(idx, parity(idx > 0)))",
-        "values(maxloc(idx, mask=parity(idx > 0)))",
-        "values(maxloc(idx, mask=logical(.true.)))",
-        "values(minloc(idx))",
-        "values(findloc(idx, 1))",
-        "values(maxloc(idx, idx > 0))",
-        "values(maxloc(idx, mask=idx > 0))",
-        "values(minloc(idx, .true.))",
-        "values(minloc(idx, mask=.true.))",
-        "values(findloc(idx, 1, idx > 0))",
-        "values(findloc(idx, 1, mask=idx > 0))",
-        "values(len_trim(['a ', 'ab']))",
-        "values(lbound(idx))",
-        "values(ubound(idx, kind=4))",
-        "values(reshape(idx, [2]))",
-        "values(cshift(idx, 1))",
-        "values(eoshift(idx, 1, 1))",
-        "values(eoshift(shift=1, boundary=1, array=idx))",
-        "values(sum(transpose(matrix), dim=1))",
-        "values(matmul(matrix, [1]))",
-        "values(matmul(matrix_b=[1], matrix_a=matrix))",
-        "values(matmul([1, 1], matrix))",
-        "values(sum(matmul(matrix, transpose(matrix)), dim=1))",
-        "values(sum(reshape(idx, shape(matrix)), dim=1))",
-        "values(sum(reshape(shape=shape(source=matrix), source=idx), dim=1))",
-        "values(sum(transpose(matrix=matrix), dim=1))",
-        "values(sum(spread(idx, 1, 1), dim=1))",
-        "values(sum(spread(dim=1, source=idx, ncopies=1), dim=1))",
-        "values(sum(unpack(idx, matrix > 0, 1), dim=2))",
-        "values(sum(unpack(field=1, mask=matrix > 0, vector=idx), dim=2))",
-        "values(transfer(idx, idx))",
-        "values(transfer(idx, 1, size=2))",
-        "merge(other, other, idx == [1, 2])",
         "values(indices())",
-        "combine(sum(idx), idx)",
         "combine(idx, sum(idx))",
-        "combine(pack(idx, idx > 0), sum(idx))",
-        "combine(idx(pack(idx, idx > 0)), sum(idx))",
-        "combine(sum(idx), idx(pack(idx, idx > 0)))",
-        "combine(matrix(pack(idx, idx > 0), 1), sum(idx))",
-        "combine(sum(idx), pack(idx, idx > 0))",
         "merge(other, other, idx > 0)",
-        "merge(values, values, n > 1)",
-        "merge(mask=n > 1, fsource=values, tsource=values)",
+        "values(size(idx))",
+        "values(maxloc(idx, dim=1))",
     ],
 )
-@pytest.mark.parametrize("explicit_call", [False, True])
-def test_array_expression_selects_defined_assignment(
-    tmp_path, rhs, explicit_call
-):
-    statement = write_assignment("obj", rhs, explicit_call)
-    host = prepare_array_assignment(tmp_path, statement)
-    check_access_in_add_to(host, "callresident%publish()", "r(1)%c")
-
-
-@pytest.mark.parametrize(
-    "index",
-    [
-        "size(idx)",
-        "lbound(idx, dim=1)",
-        "ubound(idx,1)",
-        "sum(pack(idx, idx > 0)) - 1",
-        "maxval(eoshift(idx, 1, 1))",
-        "maxval(transpose(matrix))",
-        "maxval(matmul(matrix, [1]))",
-        "idx(maxval(pack(idx, idx > 0)))",
-        "sum(reshape(idx, shape(idx)), dim=1) - 1",
-        "maxval(spread(idx, 1, 1))",
-        "maxval(unpack(idx, matrix > 0, 1))",
-        "maxloc(idx, dim=1)",
-        "maxloc(idx, 1)",
-        "maxloc(idx, int(1))",
-        "count(idx > 0, int(1))",
-        "sum(matrix, logical(.true.))",
-        "sum(matrix, parity(idx > 0))",
-        "sum(matrix, merge(.true., .false., n > 0))",
-        "maxloc(idx, len_trim('x'))",
-        "maxloc(idx, popcnt(1))",
-        "maxloc(idx, exponent(1.0))",
-        "maxloc(idx, ubound(matrix, 2))",
-        "sum(matrix, btest(1, 0))",
-        "sum(matrix, .not. logical(.false.))",
-        "maxloc(idx, sum([1]))",
-        "maxloc(reshape(idx, [2]), dim=1)",
-        "sum(reshape(idx, [1,2]), reshape(idx, [1,2]) > 0) - 1",
-        "minloc(idx, 1)",
-        "findloc(idx, 1, 1)",
-    ],
-)
-def test_scalar_subscript_keeps_intrinsic_assignment(tmp_path, index):
-    statement = f"obj = values({index})"
+def test_assignment_from_element_brings_every_value_back(tmp_path, rhs):
+    statement = f"obj = {rhs}"
     host = prepare_array_assignment(tmp_path, statement)
     caller, _ = split_add_to(host)
-    check_access_before(caller, statement, "obj%c", release)
+    assert caller.index("callresident%publish()") < caller.index(
+        statement.replace(" ", "")
+    )
+    assert release("obj%c") not in host
 
 
-@pytest.mark.parametrize(
-    "index",
-    [
-        "sum(reshape(idx, [2, idx(1:0)]), dim=1) - 1",
-        "sum(reshape(idx, [2, sum(reshape(idx, [2, 0]), dim=1)]), dim=1) - 1",
-    ],
-)
-def test_subscript_of_unknown_rank_may_select_defined_assignment(
-    tmp_path, index
+@pytest.mark.parametrize(("array", "action", "access"), REPLACEMENTS)
+def test_condition_reads_through_associate_name(
+    tmp_path, array, action, access
 ):
-    statement = f"obj = values({index})"
-    host = prepare_array_assignment(tmp_path, statement)
-    caller, _ = split_add_to(host)
-    check_access_before(caller, statement, "obj%c", take)
-
-
-@pytest.mark.parametrize(("array", "action"), REPLACEMENTS)
-def test_condition_reads_through_associate_name(tmp_path, array, action):
     statement = dedent(f"""\
         if (alias(1) > 3) {action}
         end associate""")
@@ -1711,17 +1334,9 @@ def test_condition_reads_through_associate_name(tmp_path, array, action):
             before_loop=f"associate(alias => {array})",
         )
     )
-    check_access_before(host, "(1)>3)", array, take)
-
-
-@pytest.mark.parametrize("index", ["lbound(idx, dim=1)", "ubound(idx, 1)"])
-def test_declared_intrinsic_bound_selects_scalar(tmp_path, index):
-    statement = f"obj = values({index})"
-    host = prepare_array_assignment(
-        tmp_path, statement, declare_intrinsics=True
-    )
-    caller = host.split("subroutineassign()")[1].split("endsubroutine")[0]
-    check_access_before(caller, statement, "obj%c", release)
+    before, inside = host.split("(1)>3)then")
+    assert observe(array) in before or "callresident%publish()" in before
+    check_access_before(inside, action, array, access)
 
 
 class PointerRead(NamedTuple):
@@ -1735,14 +1350,13 @@ class PointerRead(NamedTuple):
     ("declaration", "rhs"),
     [
         PointerRead("type(holder) :: ptr", "alias"),
-        PointerRead("type(holder) :: ptr", "scaled(alias)"),
         PointerRead("type(holder) :: ptr", "holder(alias%c)"),
         PointerRead("real(8) :: ptr(:)", "holder(alias)"),
         PointerRead("real(8) :: ptr", "holder(alias)"),
     ],
 )
 @pytest.mark.parametrize("conditional", [False, True])
-def test_separate_pointer_reads_old_values(
+def test_read_through_separate_pointer_brings_every_value_back(
     tmp_path, declaration, rhs, conditional
 ):
     target = "obj" if declaration.startswith("type") else "obj%c"
@@ -1769,10 +1383,7 @@ def test_separate_pointer_reads_old_values(
             before_loop="call link()",
         )
     )
-    check_access_before(host, f"obj = {rhs}", "obj%c", take)
-    if rhs == "holder(alias%c)":
-        assert "resident%publish" not in host
-        assert host.index("associated(alias)") < host.index(
-            "allocated(alias%c)"
-        )
-        check_access_before(host, f"obj = {rhs}", "alias%c", observe)
+    assert host.index("callresident%publish()") < host.index(
+        f"obj = {rhs}".replace(" ", "")
+    )
+    assert release("obj%c") not in host

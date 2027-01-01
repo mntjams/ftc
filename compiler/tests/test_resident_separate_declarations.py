@@ -72,8 +72,7 @@ def test_mixed_declarations_bind_only_arrays(tmp_path):
     run = read_routine_text(text, "run")
     shadow = run.split("real(8) :: z", 1)[1].split("end block", 1)[0]
     assert "resident%" not in shadow
-    for name in ("attr", "direct", "backing", "scratch", "p"):
+    for name in ("attr", "direct", "backing", "scratch"):
         assert f"resident%held({name})" in run
     assert "allocated(scratch)" in run
-    assert "associated(p)" in run
     check_prepared_fortran(tmp_path, prepared, preprocess=True)

@@ -46,10 +46,11 @@ ENDINGS = [
     Ending("return_in_branch", "return"),
     #
     # The condition reads the array first.
-    Ending("return_after_read", "end subroutine"),
+    Ending("return_after_read", "return"),
     #
     Ending("free_array", "deallocate"),
     Ending("free_in_one_line", "deallocate", launches=2),
+    Ending("hand_on", "end subroutine", launches=2),
     #
     # Storage that outlasts the call, or that the domain lends.
     Ending("keep_saved", None, launches=2),
@@ -89,7 +90,7 @@ HIDINGS = [
 ]
 
 
-# All but `hand_on`.
+# All but `hand_on`, which the preparation follows.
 ROUTINES = (
     *("arrays::divide", "arrays::double", "arrays::copy", "arrays::end_*"),
     *("arrays::return_*", "arrays::keep_*", "arrays::free_*"),
@@ -145,21 +146,14 @@ def test_release_takes_no_arrays_from_device(prepared):
     assert collect_statements(releases) == {}
 
 
-def test_epoch_ends_before_host_routine_hands_on_its_own_array(prepared):
-    assert {
-        (finding["access"], finding["text"])
-        for finding in prepared.project["audit"]
-        if finding["access"] == "leave"
-        and finding["routine"] == "$program::main"
-    } == {("leave", "CALL hand_on(p, w)")}
-
-
 @pytest.mark.parametrize("row", HIDINGS, ids=lambda row: row.routine)
-def test_epoch_ends_where_name_of_array_means_something_else(prepared, row):
+def test_all_values_come_back_where_name_of_array_means_something_else(
+    prepared, row
+):
     (finding,) = (
         finding
         for finding in prepared.project["audit"]
         if finding["routine"] == f"arrays::{row.routine}"
         and finding["text"] == row.text
     )
-    assert finding["access"] == "leave"
+    assert finding["access"] == "publish"

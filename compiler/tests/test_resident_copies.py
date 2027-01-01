@@ -529,7 +529,12 @@ def test_stay_ends_before_routine_with_entries_reads_section(tmp_path):
             "CALL reader(w(1 : 11 : 2, :), z)",
             ["w(1 : 11 : 2, :)"],
             "it hands a section of w",
-        )
+        ),
+        (
+            "CALL scale(w(1 : 11 : 2, :))",
+            ["w(1 : 11 : 2, :)"],
+            "it hands a section of w",
+        ),
     ]
     sections = read_routine_text(text, "sections")
     assert sections.index("resident%end_epoch()") < sections.index(
@@ -544,7 +549,6 @@ def test_stay_ends_before_routine_with_entries_reads_section(tmp_path):
         ("CALL reader(w(1 : 11 : 2, :), z)", "leave"),
         ("CALL quiet(w(1 : 11 : 2, :))", "arrays"),
         ("CALL scale(w(1 : 11 : 2, :))", "leave"),
-        ("CALL reader(w(:, 2 : 5), z)", "arrays"),
     ]
     assert "call quiet(w(1:11:2, :))" in sections
     assert "call scale(w(1:11:2, :))" in sections
@@ -641,7 +645,7 @@ VALUE_FORMS = [
     ValueForm("intrinsic", temporary=True),
     ValueForm("keywords", temporary=True),
     ValueForm("explicit shape", temporary=True),
-    ValueForm("no intent", temporary=True, leaves=True),
+    ValueForm("no intent", temporary=True),
     ValueForm("mask", temporary=True),
     #
     # Element fields.
@@ -654,13 +658,13 @@ VALUE_FORMS = [
     ValueForm("function", leaves=True),
     ValueForm("unknown rank", leaves=True),
     ValueForm("changed field", leaves=True),
+    ValueForm("guarded component", leaves=True),
     #
     # Storage that lasts longer than the call.
     ValueForm("whole array"),
     ValueForm("column"),
     ValueForm("slice"),
     ValueForm("pointer function"),
-    ValueForm("guarded component", launches=2),
 ]
 
 
@@ -698,10 +702,12 @@ def test_complex_part_is_handed_over_as_written(tmp_path):
             end subroutine"""),
         "  ",
     )
-    result, _ = prepare_work(
+    result, text = prepare_work(
         tmp_path, "", more=more, routines=("work::scale", "work::halve")
     )
-    assert result["copies"] == []
+    (copied,) = result["copies"]
+    assert copied["leave"] == "z % re may stand in a copy"
+    assert "call scale(z%re)" in read_routine_text(text, "halve")
     dump_compiled_tree(result, tmp_path, "work.f90")
 
 

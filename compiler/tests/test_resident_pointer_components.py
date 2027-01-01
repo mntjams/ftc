@@ -25,26 +25,19 @@ def prepare_run(tmp_path, outside=("ext",), source: Path | str = SOURCE):
     return read_routine_text(text, "run")
 
 
-def test_fixed_pointer_component_follows_target(tmp_path):
+def test_values_come_back_before_use_of_pointer_target(tmp_path):
     run = "".join(prepare_run(tmp_path).lower().split()).split("h(2)%p=>")[0]
     show = "print*,int(one%p(1,1))"
     read, after_read = run.split("callfill_s(d,64)", 1)[1].split(show, 1)
     write, _ = after_read.split("one%p(1,1)=7", 1)
-    assert "associated(one%p)" in write
-    assert "resident%host_takes" in write
-    assert "resident%held(one%p)" in write
-
     rebound = run.rsplit("one%p=>d%s", 1)[1]
     guard = run.split("nullify(one%p)")[1]
     assert guard.index("if(associated(one%p))then") < guard.index(
-        "resident%observe"
+        "resident%publish()"
     )
     assert guard.index(show) < guard.rindex("endif")
-    for section in (read, rebound.split(show)[0], guard.split(show)[0]):
-        assert "associated(one%p)" in section
-        assert "resident%observe" in section
-        assert "resident%held(one%p)" in section
-    assert "resident%publish" not in run
+    for before in (read, write, rebound.split(show)[0], guard.split(show)[0]):
+        assert "resident%publish()" in before
     assert "resident%end_epoch" not in run
 
 
@@ -107,16 +100,13 @@ def test_runtime_arguments_keep_device_handles_live(
     assert "resident%end_epoch" not in before
 
 
-def test_handed_object_checks_pointer_target(tmp_path):
+def test_values_come_back_before_pointer_component_is_handed(tmp_path):
     run = prepare_run(
         tmp_path,
         source=SOURCE.read_text().replace("call ext(link)", "call ext(one)"),
     )
     before = run.rsplit("call fill_s(d,64)", 1)[1].split("call ext(one)")[0]
-    assert "associated(one%p)" in before
-    assert "resident%host_takes" in before
-    assert "resident%held(one%p)" in before
-    assert "resident%publish" not in before
+    assert "resident%publish()" in before
 
 
 def test_table_pointer_keeps_precise_list_access(tmp_path):

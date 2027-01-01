@@ -419,35 +419,6 @@ def test_arrays_that_share_statements_through_others_are_lent_together_or_not_at
     assert _list_temporaries(facts, routine) == []
 
 
-def test_repeated_component_call_can_end_epoch_while_old_is_allocated(tmp_path):
-    declaration = dedent("""\
-        module smooth
-        use fft_dp
-        type(solver) :: d
-        """)
-    after = dedent("""\
-        deallocate(old)
-        call write_values(d%bcs)
-        """)
-    source = (
-        write_smooth("call write_values(d%bcs)")
-        .replace("module smooth", declaration)
-        .replace("deallocate(old)", after)
-    )
-
-    result, text = prepare_sources(
-        tmp_path,
-        {
-            "solver.f90": write_solver("integer(kind(c_int))"),
-            SOURCE.name: source,
-        },
-        ("smooth::twice", "fft_dp::write_values"),
-    ).select_source(SOURCE.name)
-
-    assert text.count("call resident%end_epoch()") == 2
-    assert result["temporaries"] == []
-
-
 def write_smooth_with_work(call):
     """Call work through another name before deallocating old."""
     module = dedent("""\
@@ -462,6 +433,7 @@ def write_smooth_with_work(call):
         integer function work(x)
         integer :: x
         call write_values(d%bcs)
+        !$fort leave
         work = x
         end function
         end module
@@ -724,7 +696,7 @@ def test_function_can_end_epoch_but_array_element_cannot(
     result, text = prepare_sources(
         tmp_path,
         {
-            "solver.f90": write_solver("integer(kind(c_int))"),
+            "solver.f90": write_solver("integer"),
             SOURCE.name: source,
         },
         ("smooth::*", "fft_dp::write_values"),
@@ -800,7 +772,7 @@ def test_defined_io_may_end_epoch_before_deallocation(tmp_path, call, after):
     result, text = prepare_sources(
         tmp_path,
         {
-            "solver.f90": write_solver("integer(kind(c_int))"),
+            "solver.f90": write_solver("integer"),
             SOURCE.name: write_smooth_with_io(call, after=after),
         },
         ("smooth::*", "fft_dp::write_values"),

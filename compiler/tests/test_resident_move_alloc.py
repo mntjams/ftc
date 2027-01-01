@@ -19,7 +19,7 @@ def write_move(arguments="box, other", *, dtype="type(token)"):
     )
 
 
-@pytest.mark.parametrize("dtype", ["integer", "type(token)", "class(*)"])
+@pytest.mark.parametrize("dtype", ["integer", "type(token)"])
 def test_move_alloc_leaves_unrelated_arrays_on_device(dtype, tmp_path):
     report, text = prepare_sources(
         tmp_path,
@@ -29,6 +29,17 @@ def test_move_alloc_leaves_unrelated_arrays_on_device(dtype, tmp_path):
     ).select_source(WORK.name)
     assert report["audit"] == []
     assert "resident%end_epoch()" not in text
+
+
+def test_values_come_back_before_object_of_any_type_is_moved(tmp_path):
+    report, _ = prepare_sources(
+        tmp_path,
+        {WORK.name: write_move(dtype="class(*)")},
+        ("work::step",),
+        minimum_nests=1,
+    )
+    (finding,) = report["audit"]
+    assert finding["access"] == "publish"
 
 
 def test_move_alloc_preserves_status_write_before_destination(tmp_path):

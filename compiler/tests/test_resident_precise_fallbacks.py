@@ -213,32 +213,21 @@ def test_field_keeps_array_name_used_by_routine(tmp_path):
     ("words", "access"),
     [
         ("character(3) :: words(:)", None),
-        ("character(width) :: words(:)", None),
-        ("character :: words(:)*3", None),
-        ("character(3), allocatable :: words(:)", None),
-        ("character(3), pointer :: words(:)", None),
+        ("character(*) :: words(:)", None),
+        ("character(:), allocatable :: words(:)", None),
+        ("character(kind=c_char) :: words(:)", None),
+        ("character(3) :: words(2)", None),
         #
-        # GNU Fortran compiles the question for these lengths only.
-        ("character(*) :: words(:)", "arrays"),
-        ("character(:), allocatable :: words(:)", "arrays"),
-        #
-        # The bytes of any array may be handed on as single characters.
-        ("character(kind=c_char) :: words(:)", "publish"),
-        ("character(3) :: words(:)*1", "publish"),
-        ("character(size(a)) :: words(:)", "publish"),
-        #
-        # Such a dummy argument also takes them three by three.
-        ("character(3) :: words(2)", "publish"),
+        # A pointer can give the bytes of any array as characters.
+        ("character(3), pointer :: words(:)", "publish"),
+        ("character(kind=c_char), pointer :: words(:)", "publish"),
     ],
 )
-def test_characters_get_access_only_if_they_may_be_bytes_of_array(
-    tmp_path, words, access
-):
+def test_characters_get_access_only_through_pointer(tmp_path, words, access):
     source = dedent(f"""\
         module work
           use iso_c_binding, only: c_char
           implicit none
-          integer, parameter :: width = 3
         contains
           subroutine step(a, words, counts)
             real(8), intent(inout) :: a(:)
@@ -250,18 +239,27 @@ def test_characters_get_access_only_if_they_may_be_bytes_of_array(
             end do
             words(1) = 'n'
             counts(1) = 3
+            call show(words)
+          end subroutine
+          subroutine show(words)
+            character(*), intent(in) :: words(:)
+            print *, words
           end subroutine
         end module
         """)
-    prepared, texts = prepare_sources(
+    prepared, _ = prepare_sources(
         tmp_path, {"work.f90": source}, ("work::step",)
     )
 
+    # A routine that gets the characters asks for nothing itself.
     assert {item["text"]: item["access"] for item in prepared["audit"]} == {
         "counts(1) = 3": "arrays",
-        **({"words(1) = 'n'": access} if access else {}),
+        **(
+            {"words(1) = 'n'": access, "CALL show(words)": access}
+            if access
+            else {}
+        ),
     }
-    assert ("%held(words)" in texts["work.f90"]) == (access == "arrays")
     check_prepared_fortran(tmp_path, prepared)
 
 

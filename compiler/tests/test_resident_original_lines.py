@@ -937,8 +937,10 @@ def test_array_in_selector_keeps_line_of_select_case(tmp_path: Path, default):
         integer, intent(inout) :: a(n, n)
         type(cell), intent(inout), target :: cells(n)
         integer :: x
+        do x = 1, n
+        cells(x)%v = 2
+        end do
         x = 0
-        cells%v = 2
         select case (cells(1)%v)
         @DEFAULT@
         case (1)

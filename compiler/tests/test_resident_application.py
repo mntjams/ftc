@@ -713,15 +713,14 @@ def test_wrapper_that_only_passes_arrays_on_counts_as_what_it_calls(tmp_path):
         "CALL twice(a)",
     ]
 
-    # Passing a section hands over other storage than the array an entry binds:
-    # that is a use here.
-    section = AUDITED.replace("call finish(a)", "call finish(a(2:n))")
-    assert list_finding_texts(
-        tmp_path / "section", ("audited::step", "audited::finish"), section
-    ) == [
-        "b(1) = a(n)",
-        "CALL finish(a(2 : n))",
-    ]
+    # A section that stands in memory as an array of its own is handed over in
+    # its place, and any other through a copy: that is a use here.
+    for section, uses in {"a(2:n)": [], "a(1:n:2)": ["a(1 : n : 2)"]}.items():
+        assert list_finding_texts(
+            tmp_path / f"section{len(uses)}",
+            ("audited::step", "audited::finish"),
+            AUDITED.replace("call finish(a)", f"call finish({section})"),
+        ) == ["b(1) = a(n)", *(f"CALL finish({use})" for use in uses)]
 
 
 def test_host_statements_get_their_access_generated(tmp_path):
@@ -2277,16 +2276,11 @@ def test_routine_called_in_loop_over_points_or_threads_is_not_followed(
         for finding in result["audit"]
     }
 
-    # The section is the host's for the call, which reaches no entry: nothing
-    # ends the stay on the device.
-    # The routine asks for what it is handed where its statements stand, and
-    # no array is held across the call: the host takes it before the call.
-    assert found["sweeps::step", "CALL clear(a(1 : 2))"] == (["a"], "arrays")
+    # The routine asks for what it is handed where its statements stand, also
+    # for a section that stands in one piece.
+    assert ("sweeps::step", "CALL clear(a(1 : 2))") not in found
+    assert found["sweeps::clear", "part = 0"] == (["part"], "arrays")
     assert "end_epoch" not in text
-    call = text.index("call clear(a(1:2))")
-    assert text.rindex("call resident%host_takes", 0, call) > text.rindex(
-        "block", 0, call
-    )
     assert "host_modify" not in text
 
     # The statement of the followed routine gets its array and the one that

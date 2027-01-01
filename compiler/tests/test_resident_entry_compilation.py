@@ -878,7 +878,7 @@ def test_missing_binding_interface_keeps_possible_external_writer(
     )
     assert result["callees"]["work::step"] == ["$external::put"]
     (call,) = result["host_statements"]
-    assert call["opaque"]
+    assert call["unseen"]
 
 
 @pytest.mark.parametrize("binding", ["bind(c)", ""])
@@ -914,9 +914,14 @@ def test_selection_and_export_follow_defined_operator(tmp_path):
     assert reached["selection"]["entries"] == 2
     assert result["callees"]["ops::step"] == ["ops::touch"]
     assert [
-        (item["text"], item.get("opaque", False))
+        (item["text"], item.get("unseen", False))
         for item in result["host_statements"]
-    ] == [("CALL missing", True), ("DO i = 1, SIZE(a) a(i) = x END DO", False)]
+    ] == [
+        ("k = .FOO. 1", False),
+        ("CALL mpi_ping", False),
+        ("CALL missing", True),
+        ("DO i = 1, SIZE(a) a(i) = x END DO", False),
+    ]
 
 
 def test_selection_and_export_follow_block_local_binding(tmp_path):

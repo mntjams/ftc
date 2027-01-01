@@ -1136,10 +1136,11 @@ def test_host_writes_to_gathered_table_without_bound_field_emit_access(
     assert [r["compiled"] for r in prepared["gathered_lists"]] == [True]
     text = prepared_texts["walls.f90"]
     assert "fort_gath1_key" in text
-    assert text.count("resident%host_objects(.true.") >= 4
+    _, drive = text.split("subroutine drive()")
+    assert drive.count("call resident%publish()") == 4
     before, _ = text.split("allocate(points(1)%ip, source=")
     assert (
-        "resident%host_objects(.true."
+        "call resident%publish()"
         in before.split("deallocate(points(1)%ip)")[-1]
     )
 
@@ -1208,12 +1209,13 @@ def test_change_of_unallocated_table_moves_key_of_gathered_copies(tmp_path):
     assert [r["compiled"] for r in prepared["gathered_lists"]] == [True]
     text = prepared_texts["walls.f90"]
     step = text[text.index("subroutine step") : text.index("call build(a, v)")]
-    assert [line.strip() for line in step.splitlines()][-5:-1] == [
-        "fort_host1 = allocated(a)",
-        "fort_host1 = fort_host1 .and. fort_host",
-        "if (fort_host1) call resident%host_objects(.true.)",
-        "if (fort_host .and. .not. fort_host1) call resident%host_gives_elements()",
-    ]
+    lines = [line.strip() for line in step.splitlines()]
+    assert "fort_host1 = allocated(a)" in lines
+    assert "if (fort_host1) then" in lines
+    assert "call resident%host_objects(.true., c_loc(a)" in step
+    assert lines[-2] == (
+        "if (fort_host .and. .not. fort_host1) call resident%host_gives_elements()"
+    )
 
 
 def test_guard_list_gathers_does_not_cache_unallocated_module_table():

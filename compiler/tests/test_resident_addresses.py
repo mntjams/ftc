@@ -21,8 +21,11 @@ ANY_FRAME = "class(frame), target, intent(inout) :: d"
 POINTER = "type(frame), pointer :: d"
 ASSOCIATE = "call c_f_pointer(p, d)"
 
+# The access of a call for which every value comes back.
+PUBLISHED = [("publish", ["d%u"])]
+
 # The start of the reason that keeps a Nest on the host.
-UNNAMED = "host code that the selection calls reaches fields the entry would"
+UNNAMED = "a callback that C may run on a thread reaches components"
 
 
 class Edit(NamedTuple):
@@ -142,43 +145,42 @@ def write_guarded(call, guard="type is (frame)"):
         end select""")
 
 
+def bring_thread(case: Case) -> Case:
+    """Run the callee on a thread as well, if no call of the case does."""
+    if "c_funloc" in case.statements:
+        return case
+    return case._replace(statements=f"{THREAD}\n{case.statements}")
+
+
 @pytest.mark.parametrize("call", [DIRECT, THREAD], ids=["direct", "thread"])
 @pytest.mark.parametrize(
-    ("write_statements", "d", "arrays"),
+    ("write_statements", "d"),
     [
-        (lambda call: call, FRAME, ["d%u"]),
+        (lambda call: call, FRAME),
+        (lambda call: call.replace("(d)", "(d%frame)"), SFRAME),
+        (lambda call: write_associated(call.replace("(d)", "(f)")), SFRAME),
+        (lambda call: write_guarded(call.replace("(d)", "(f)")), ANY_FRAME),
+        # `d` has no component `frame`, and `f` alone tells its type.
         (
-            lambda call: call.replace("(d)", "(d%frame)"),
-            SFRAME,
-            ["d%frame%u"],
-        ),
-        (
-            lambda call: write_associated(call.replace("(d)", "(f)")),
-            SFRAME,
-            ["d%frame%u"],
-        ),
-        (
-            lambda call: write_guarded(call.replace("(d)", "(f)")),
+            lambda call: write_guarded(
+                call.replace("(d)", "(f%frame)"), "type is (sframe)"
+            ),
             ANY_FRAME,
-            ["d%u"],
         ),
     ],
-    ids=["object", "parent", "associated parent", "guarded"],
+    ids=["object", "parent", "associated parent", "guarded", "guarded parent"],
 )
-def test_call_with_address_passes_object(
-    tmp_path, call, write_statements, d, arrays
+def test_call_with_address_brings_every_value_back(
+    tmp_path, call, write_statements, d
 ):
     prepared, texts = prepare_case(tmp_path, Case(write_statements(call), d=d))
     assert prepared["selection"]["entries"] == 1
 
-    # The callee may change the object, but no other array comes back.
-    assert list_accesses(prepared) == [("arrays", arrays)]
     step = read_routine_text(texts["m.f90"], "step")
     *_, before = (
         step.split("call pcreate")[0].split("call save_p")[0].split("end do")
     )
-    assert "resident%host_takes" in before
-    assert "resident%publish" not in before
+    assert "resident%publish" in before
 
     # C may run the callee on a thread of its own.
     assert "resident" not in read_routine_text(texts["m.f90"], "save_p")
@@ -188,7 +190,7 @@ def test_call_with_address_passes_object(
     ("statements", "body", "accesses"),
     [
         ("call save_d(d)", "print *, d%u", []),
-        (DIRECT, "call save_d(d)", [("arrays", ["d%u"])]),
+        (DIRECT, "call save_d(d)", ["publish"]),
     ],
     ids=["dummy argument", "handed on"],
 )
@@ -197,8 +199,9 @@ def test_callee_with_plain_dummy_asks_for_array(
 ):
     prepared, _ = prepare_case(tmp_path, Case(statements, body=body))
     assert prepared["selection"]["entries"] == 1
-    assert list_accesses(prepared) == accesses
-    assert list_accesses(prepared, "m::save_d") == [("arrays", ["d%u"])]
+    assert [access for access, _ in list_accesses(prepared)] == accesses
+    if not accesses:
+        assert list_accesses(prepared, "m::save_d") == [("arrays", ["d%u"])]
 
 
 SAVE_GRID = dedent("""\
@@ -251,8 +254,9 @@ def test_other_callbacks_leave_proof_alone(tmp_path):
     )
     assert prepared["selection"]["entries"] == 1
     assert list_accesses(prepared) == [
-        ("arrays", ["d%u"]),
-        ("arrays", ["g%v"]),
+        ("publish", ["d%u"]),
+        # C may run any callback that it got.
+        *[("publish", [])] * 3,
     ]
 
 
@@ -454,12 +458,31 @@ REFUSED = {
 
 
 @pytest.mark.parametrize("case", REFUSED.values(), ids=REFUSED.keys())
-def test_unproven_address_keeps_nest_on_host(tmp_path, case):
-    prepared, _ = prepare_case(tmp_path, case)
+def test_unproven_address_for_thread_keeps_nest_on_host(tmp_path, case):
+    prepared, _ = prepare_case(tmp_path, bring_thread(case))
     assert prepared["selection"]["entries"] == 0
     reason = prepared["selection"]["rejected"][0]["reason"]
     assert reason.startswith(UNNAMED)
     assert "frame%u" in reason
+
+
+CALLED = {
+    name: case
+    for name, case in REFUSED.items()
+    if "c_funloc" not in case.statements
+}
+
+
+@pytest.mark.parametrize("case", CALLED.values(), ids=CALLED.keys())
+def test_callee_on_same_thread_brings_every_value_back(tmp_path, case):
+    prepared, _ = prepare_case(tmp_path, case)
+    assert prepared["selection"]["entries"] == 1
+    accesses = [
+        access
+        for routine in ("m::step", "m::save_p")
+        for access, _ in list_accesses(prepared, routine)
+    ]
+    assert "publish" in accesses
 
 
 def add_component(component):
@@ -589,7 +612,7 @@ def test_callee_may_point_at_array_during_call(tmp_path, declaration, entries):
     prepared, _ = prepare_case(
         tmp_path,
         Case(
-            DIRECT,
+            THREAD,
             body="part => d%u\nprint *, part\npart = part / 2",
             edits=(Edit(POINTER, f"{POINTER}\n{declaration}"),),
         ),
@@ -834,7 +857,7 @@ ELSEWHERE = dedent("""\
 )
 def test_calls_under_other_names_count(tmp_path, body, entries):
     prepared, _ = prepare_case(
-        tmp_path, Case(DIRECT, units=ELSEWHERE.format(indent(body, " " * 8)))
+        tmp_path, Case(THREAD, units=ELSEWHERE.format(indent(body, " " * 8)))
     )
     assert prepared["selection"]["entries"] == entries
 
@@ -867,7 +890,7 @@ def test_calls_under_other_names_count(tmp_path, body, entries):
 def test_calls_outside_modules_count(tmp_path, unit, argument, entries):
     call = "call save_p(c_loc(q))" if entries else "call save_p(q)"
     prepared, _ = prepare_case(
-        tmp_path, Case(DIRECT, units=unit.format(argument, call))
+        tmp_path, Case(THREAD, units=unit.format(argument, call))
     )
     assert prepared["selection"]["entries"] == entries
 
@@ -907,7 +930,7 @@ def write_caller(statements, declarations=""):
     ],
 )
 def test_lines_without_parsed_names_count(tmp_path, unit, entries):
-    prepared, _ = prepare_case(tmp_path, Case(DIRECT, units=unit))
+    prepared, _ = prepare_case(tmp_path, Case(THREAD, units=unit))
     assert prepared["selection"]["entries"] == entries
 
 
@@ -946,7 +969,7 @@ PASSED = {
         dedent("""\
             select type (d)
             type is (frame)
-              call save_p(c_loc(d))
+              call pcreate(c_funloc(save_p), c_loc(d))
             end select
             """),
         d=ANY_FRAME,
@@ -986,29 +1009,28 @@ PASSED = {
 
 @pytest.mark.parametrize("case", PASSED.values(), ids=PASSED.keys())
 def test_equivalent_forms_pass_object(tmp_path, case):
-    prepared, _ = prepare_case(tmp_path, case)
+    prepared, _ = prepare_case(tmp_path, bring_thread(case))
     assert prepared["selection"]["entries"] == 1
-    assert list_accesses(prepared) == [("arrays", ["d%u"])]
 
 
 @pytest.mark.parametrize(
-    ("declaration", "designator", "array"),
+    ("declaration", "designator"),
     [
-        ("type(frame), target :: s", "s", "s%u"),
-        ("type(frame), allocatable, target :: s", "s", "s%u"),
-        ("type(frame), pointer :: s", "s", "s%u"),
-        ("type(run), target :: s", "s%last", "s%last%u"),
+        ("type(frame), target :: s", "s"),
+        ("type(frame), allocatable, target :: s", "s"),
+        ("type(frame), pointer :: s", "s"),
+        ("type(run), target :: s", "s%last"),
     ],
     ids=["variable", "allocatable", "pointer", "component"],
 )
 def test_module_object_may_be_kept_under_other_name(
-    tmp_path, declaration, designator, array
+    tmp_path, declaration, designator
 ):
     # A caller of `step` may pass the module's object as `d`.
     prepared, _ = prepare_case(
         tmp_path,
         Case(
-            f"call save_p(c_loc({designator}))",
+            f"call pcreate(c_funloc(save_p), c_loc({designator}))",
             declarations=dedent(f"""\
                 type run
                   type(frame) :: last
@@ -1018,47 +1040,31 @@ def test_module_object_may_be_kept_under_other_name(
         ),
     )
     assert prepared["selection"]["entries"] == 1
-    assert list_accesses(prepared) == [("arrays", [array])]
+    assert [access for access, _ in list_accesses(prepared)] == ["publish"]
 
 
-@pytest.mark.parametrize(
-    ("component", "arrays"),
-    [
-        ("real(8) :: w(4)", ["d%u", "d%w"]),
-        ("type(grid) :: g", ["d%g%v", "d%u"]),
-        ("type(c_ptr) :: thread", ["d%u"]),
-        ("real(8), allocatable :: scale", ["d%u"]),
-        ("type(grid), allocatable :: g", ["d%u"]),
-        ("real(8), pointer :: w(:)", ["d%u"]),
-    ],
-)
-def test_each_array_of_object_comes_back(tmp_path, component, arrays):
-    prepared, _ = prepare_case(
-        tmp_path, Case(DIRECT, edits=add_component(component))
-    )
-    assert prepared["selection"]["entries"] == 1
-    assert list_accesses(prepared) == [("arrays", arrays)]
-
-
+@pytest.mark.parametrize("call", [DIRECT, THREAD], ids=["direct", "thread"])
 @pytest.mark.parametrize(
     ("component", "reference"),
     [
+        ("real(8) :: w(4)", "d%w"),
+        ("type(grid) :: g", "d%g%v"),
         ("type(grid), allocatable :: g", "d%g%v"),
         ("real(8), pointer :: w(:)", "d%w"),
     ],
-    ids=["allocatable object", "pointer"],
+    ids=["constant size", "object", "allocatable object", "pointer"],
 )
-def test_arrays_apart_from_object_are_published(tmp_path, component, reference):
+def test_each_array_of_object_comes_back(tmp_path, call, component, reference):
     prepared, _ = prepare_case(
         tmp_path,
         Case(
-            DIRECT,
+            call,
             body=f"print *, d%u, {reference}",
             edits=add_component(component),
         ),
     )
     assert prepared["selection"]["entries"] == 1
-    assert list_accesses(prepared) == [("publish", ["d%u"])]
+    assert [access for access, _ in list_accesses(prepared)] == ["publish"]
 
 
 def test_element_of_kept_array_is_published(tmp_path):
@@ -1077,20 +1083,7 @@ def test_element_of_kept_array_is_published(tmp_path):
         ),
     )
     assert prepared["selection"]["entries"] == 1
-    assert list_accesses(prepared) == [("publish", ["d%u", "d%w"])]
-
-
-def test_unnameable_arrays_are_published(tmp_path):
-    # `d` has no component `frame`, and `f` alone tells its type.
-    prepared, _ = prepare_case(
-        tmp_path,
-        Case(
-            write_guarded("call save_p(c_loc(f%frame))", "type is (sframe)"),
-            d=ANY_FRAME,
-        ),
-    )
-    assert prepared["selection"]["entries"] == 1
-    assert list_accesses(prepared) == [("publish", [])]
+    assert [access for access, _ in list_accesses(prepared)] == ["publish"]
 
 
 @pytest.mark.parametrize(
@@ -1126,20 +1119,19 @@ def test_wrapper_without_access_is_published_before(tmp_path, routine):
     assert "resident%publish" in before.rsplit("end do", 1)[-1]
 
 
-@pytest.mark.parametrize(
-    ("call", "asks"),
-    [(DIRECT, True), (THREAD, False)],
-    ids=["direct", "thread"],
-)
-def test_thread_never_asks_for_arrays(tmp_path, call, asks):
+def test_thread_never_asks_for_arrays(tmp_path):
     _, texts = prepare_case(
         tmp_path,
         Case(
-            f"{call}\ncall save_d(d)",
+            f"{THREAD}\nif (n > 3) call save_d(d)",
             body="call save_d(d)\nprint *, shared",
             declarations="real(8), allocatable :: shared(:)",
         ),
     )
     for name in ("save_p", "save_d"):
-        text = read_routine_text(texts["m.f90"], name)
-        assert ("resident" in text) == asks, name
+        assert "resident" not in read_routine_text(texts["m.f90"], name)
+
+    # The call on the thread of the Entries asks for what `save_d` reads.
+    step = read_routine_text(texts["m.f90"], "step")
+    _, after = step.split("call pcreate")
+    assert "resident%" in after.split("call save_d")[0]

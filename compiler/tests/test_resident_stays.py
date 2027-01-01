@@ -6,6 +6,7 @@ that it calls.
 
 import json
 import re
+from textwrap import dedent
 from typing import NamedTuple
 
 import pytest
@@ -282,6 +283,44 @@ def test_selection_reaches_what_it_calls_where_entries_run_wherever_else_it_is_c
     assert (reached["selection"]["entries"], reached["followed"]) == (1, [])
 
 
+# A loop over points that calls a Helper with a loop of its own.
+POINTS = dedent("""\
+    module walls
+      implicit none
+      real(8), allocatable :: profile(:)
+    contains
+      subroutine advance(u)
+        real(8), contiguous, intent(inout) :: u(:)
+        integer :: i
+        do i = 1, size(u)
+          call relax(u(i), i)
+        end do
+      end subroutine
+      subroutine relax(x, i)
+        real(8), intent(inout) :: x
+        integer, intent(in) :: i
+        integer :: k
+        do k = 1, 3
+          x = 0.5d0 * x + profile(k)
+        end do
+      end subroutine
+    end module
+    """)
+
+
+def test_selection_leaves_out_what_loop_over_points_calls(tmp_path):
+    reached, prepared_texts = prepare_sources(
+        tmp_path, {"walls.f90": POINTS}, (), reach=("advance",)
+    )
+
+    # The loop is an entry with what it calls.
+    # Selected as well, `relax` would get a refusal and Host access per point.
+    assert reached["selection"]["entries"] == 1
+    assert reached["selection"]["rejected"] == []
+    relax = read_routine_text(prepared_texts["walls.f90"], "relax")
+    assert "resident" not in relax
+
+
 FRAMES = RESIDENT / "stays/frames/frames.f90"
 
 
@@ -469,21 +508,19 @@ def list_writer_accesses(prepared):
     ]
 
 
-def test_buffer_that_host_code_reaches_through_address_comes_back_alone(
-    tmp_path,
-):
+def test_values_come_back_before_writer_gets_address(tmp_path):
     reached, _ = prepare_sources(
         tmp_path, (ADDRESSED,), (), reach=("advance",), output="reached"
     )
 
-    # Every call of write_frame hands over the address of a frame.
-    # Its caller asks for the buffer, and no other value comes back.
+    # Every call of write_frame hands over the address of a frame, and its
+    # caller asks for what the writer reaches through it.
     assert reached["selection"]["entries"] == 2
     assert reached["selection"]["rejected"] == []
-    assert list_writer_accesses(reached) == [("arrays", ["last%buffer"])]
+    assert list_writer_accesses(reached) == [("publish", ["last%buffer"])]
 
 
-def test_buffer_handed_to_plain_dummy_comes_back_alone(tmp_path):
+def test_values_come_back_for_buffer_handed_to_plain_dummy(tmp_path):
     source = (
         ADDRESSED.read_text()
         .replace("fill(this,", "fill(buffer,")
@@ -498,7 +535,7 @@ def test_buffer_handed_to_plain_dummy_comes_back_alone(tmp_path):
         tmp_path, {"addressed.f90": source}, (), reach=("advance",)
     )
     assert report["selection"]["entries"] == 2
-    assert list_writer_accesses(report) == [("arrays", ["last%buffer"])]
+    assert list_writer_accesses(report) == [("publish", ["last%buffer"])]
 
 
 ADDRESSED_MAIN = RESIDENT / "stays/addressed/main.f90"

@@ -1395,7 +1395,7 @@ def test_dummy_argument_receives_routines_from_direct_and_renamed_calls(
         for item in exported["host_statements"]
         if item["routine"] == "work::apply"
     ]
-    assert call["opaque"]
+    assert call["unseen"]
     assert exported["callees"]["work::apply"] == [
         "work::touch_a",
         "work::touch_b",
