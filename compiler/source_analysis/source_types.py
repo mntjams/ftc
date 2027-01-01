@@ -21,6 +21,7 @@ from compiler.frontend.syntax import (
     list_children,
     list_parts,
     read_generic_binding,
+    read_generic_specs,
     read_specific_binding,
 )
 from compiler.source_analysis.names import (
@@ -28,7 +29,6 @@ from compiler.source_analysis.names import (
     DerivedType,
     VisibleNames,
     read_derived_type,
-    read_generic_specs,
 )
 from compiler.source_analysis.routines import normalize
 
@@ -81,7 +81,7 @@ class SourceType:
     specifics: dict[str, TypeBinding] = field(default_factory=dict)
 
     # The specific bindings that each generic name, operator or assignment
-    # lists here (see ``names.read_generic_specs``).
+    # lists here (see ``syntax.read_generic_specs``).
     generics: dict[str, list[str]] = field(default_factory=dict)
 
     # Generic bindings accessible only in the declaring scope.

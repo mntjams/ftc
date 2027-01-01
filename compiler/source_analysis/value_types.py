@@ -56,6 +56,7 @@ from compiler.frontend.syntax import (
     list_operands,
     list_prefix_specs,
     parse_alone,
+    read_generic_specs,
     read_index_scope,
     read_intrinsic_selector,
     require_part,
@@ -73,7 +74,6 @@ from compiler.source_analysis.names import (
     list_path_parts,
     list_subscripts,
     read_derived_type_name,
-    read_generic_specs,
     read_path,
 )
 from compiler.source_analysis.routines import (

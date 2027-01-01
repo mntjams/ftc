@@ -1364,7 +1364,7 @@ def list_access_names(statement: Base) -> list[str] | None:
         return None
 
     return [
-        str(item).lower()
+        _read_generic_spec(item)
         for item in walk(named)
         if kind_of(item) in {"Name", "Generic_Spec"}
     ]
@@ -1736,6 +1736,42 @@ def list_written_in(node: Base) -> Iterator[Base]:
                 yield item
 
 
+# The generic spec of an operator or of assignment, as an interface, a
+# binding or a USE statement writes it: ``operator(+)`` or ``assignment(=)``.
+_GENERIC_SPEC = re.compile(r"(?i)\b(operator|assignment)\s*\(\s*([^)\s]+)\s*\)")
+
+# The relational operators that have two forms, by the one with dots.
+_RELATIONAL = {
+    ".eq.": "==",
+    ".ne.": "/=",
+    ".lt.": "<",
+    ".le.": "<=",
+    ".gt.": ">",
+    ".ge.": ">=",
+}
+
+
+def read_generic_specs(text: str) -> frozenset[str]:
+    """
+    Read the generic specs of operators and of assignment that a statement
+    writes, in lower case and with the symbol of a relational operator:
+    ``operator(==)`` for ``interface operator(.EQ.)``.
+    """
+    return frozenset(
+        f"{kind.lower()}({_RELATIONAL.get(symbol.lower(), symbol.lower())})"
+        for kind, symbol in _GENERIC_SPEC.findall(text)
+    )
+
+
+def _read_generic_spec(node: Base) -> str:
+    """
+    Read a name or a generic spec in lower case, with one form for each operator
+    (see ``read_generic_specs``).
+    """
+    text = str(node).lower()
+    return next(iter(read_generic_specs(text)), text)
+
+
 def get_generic_name(block: Base, *, operations: bool = False) -> str | None:
     """
     Read the lower-case generic name of an interface block.
@@ -1750,7 +1786,7 @@ def get_generic_name(block: Base, *, operations: bool = False) -> str | None:
         or operations
         and kind_of(generic) == "Generic_Spec"
     ):
-        return str(generic).lower()
+        return _read_generic_spec(generic)
     return None
 
 

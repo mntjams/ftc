@@ -96,6 +96,7 @@ from compiler.frontend.syntax import (
     list_implicit_statements,
     parse_fortran,
     read_base_name,
+    read_generic_specs,
     read_implicit_types,
     walk_nodes,
 )
@@ -133,7 +134,6 @@ from compiler.source_analysis.names import (
     Redefinitions,
     Variable,
     list_entry_specifications,
-    read_generic_specs,
 )
 from compiler.source_analysis.openmp_directives import read_directive
 from compiler.source_analysis.reach import walk_closure

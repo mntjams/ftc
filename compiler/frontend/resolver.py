@@ -74,6 +74,7 @@ from compiler.frontend.syntax import (
 from compiler.frontend.uses import (
     OPENMP_MODULE,
     OPENMP_PREFIXES,
+    UseItem,
     is_intrinsic_module,
     may_bring_intrinsic_name,
     may_mean_source,
@@ -171,6 +172,23 @@ class Import(NamedTuple):
     # it means, else empty (see ``uses.is_intrinsic_module``).
     nature: str
 
+    # The operators and the assignment that it lists, which are no names of
+    # variables, by their generic specs: ``operator(+)``.
+    operations: tuple[UseItem, ...] = ()
+
+    def list_items(self, name: str) -> Iterator[UseItem]:
+        """List what it lists of the kind of ``name``: names or operations."""
+        if is_operation(name):
+            yield from self.operations
+        else:
+            for local, remote in self.names.items():
+                yield UseItem(local, remote, renamed=local != remote)
+
+
+def is_operation(name: str) -> bool:
+    """Tell a generic spec such as ``operator(+)`` from a name."""
+    return "(" in name
+
 
 def read_imports(node: Base) -> list[Import]:
     """Read the USE statements of a scope."""
@@ -181,7 +199,6 @@ def read_imports(node: Base) -> list[Import]:
 
         use = read_use_statement(statement)
 
-        # Operators and assignments are no names of variables.
         names: dict[str, str] = {}
         for item in use.items:
             if not (
@@ -201,7 +218,12 @@ def read_imports(node: Base) -> list[Import]:
             else:
                 names[item.local] = item.remote
 
-        found.append(Import(use.module, use.only, names, use.nature))
+        operations = tuple(
+            item for item in use.items if is_operation(item.local)
+        )
+        found.append(
+            Import(use.module, use.only, names, use.nature, operations)
+        )
     return found
 
 
@@ -252,18 +274,19 @@ def list_brought_from(
     """
     imports = list(imports)
     renamed = {
-        (statement.module, there)
+        (statement.module, item.remote)
         for statement in imports
-        for local, there in statement.names.items()
-        if local != there
+        for item in statement.list_items(name)
+        if item.local != item.remote
     }
     for statement in imports:
         module, nature = statement.module, statement.nature
-        if name in statement.names:
-            yield Brought(
-                module, statement.names[name], listed=True, nature=nature
-            )
-        elif not statement.only and (module, name) not in renamed:
+        listed = [
+            item for item in statement.list_items(name) if item.local == name
+        ]
+        for item in listed:
+            yield Brought(module, item.remote, listed=True, nature=nature)
+        if not listed and not statement.only and (module, name) not in renamed:
             yield Brought(module, name, listed=False, nature=nature)
 
 
@@ -524,7 +547,8 @@ class ScopeNames(NamedTuple):
     # enumerators.
     not_variables: frozenset[str]
 
-    # Those of ``not_variables`` that its generic interfaces give.
+    # The names and generic specs that its generic interfaces give, such as
+    # ``step`` and ``operator(+)``.
     generics: frozenset[str]
 
     # The derived types that it defines.
@@ -674,7 +698,9 @@ def _read_scope_names(node: Base) -> ScopeNames:
             attributed |= names
 
         generic = (
-            get_generic_name(statement) if kind == "Interface_Block" else None
+            get_generic_name(statement, operations=True)
+            if kind == "Interface_Block"
+            else None
         )
         if generic is not None:
             generics.add(generic)
@@ -1299,9 +1325,11 @@ class Resolver:
                     module, original, type_name=type_name
                 )
             elif self.means_intrinsic_module(brought):
+                # The operators of these modules take types of their own.
                 found = (
                     Origins(intrinsic_names=frozenset({brought}))
                     if self._may_bring_intrinsic(module, original)
+                    or (brought.listed and is_operation(original))
                     else _EMPTY
                 )
             else:
@@ -1333,6 +1361,10 @@ class Resolver:
         """
         if module == OPENMP_MODULE:
             return name.startswith(OPENMP_PREFIXES)
+
+        # The patterns are those of names.
+        if is_operation(name):
+            return True
         return self._outside_patterns is None or any(
             fnmatchcase(name, pattern) for pattern in self._outside_patterns
         )

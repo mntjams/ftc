@@ -8,7 +8,7 @@ from dataclasses import dataclass
 
 from fparser.two.utils import Base
 
-from compiler.frontend.syntax import kind_of
+from compiler.frontend.syntax import kind_of, read_generic_specs
 
 # The intrinsic modules of the IEEE routines.
 IEEE_MODULES = frozenset({"ieee_arithmetic", "ieee_exceptions"})
@@ -251,8 +251,8 @@ class UseItem:
     One name of the list of a USE statement: the name in the scope and the name
     in the module, in lower case.
 
-    An operator or an assignment is named as it is written, such as
-    ``operator(+)``.
+    An operator or an assignment is named by its generic spec, such as
+    ``operator(+)`` (see ``syntax.read_generic_specs``).
     """
 
     local: str
@@ -285,10 +285,12 @@ class UseStatement:
 
 def _read_use_item(node: Base) -> UseItem:
     if kind_of(node) == "Rename":
-        return UseItem(
-            str(node.items[1]).lower(), str(node.items[2]).lower(), True
-        )
-    return UseItem(str(node).lower(), str(node).lower(), False)
+        # The first item is set for an operator: ``OPERATOR``.
+        written = "{}" if node.items[0] is None else "operator({})"
+        local, remote = (str(item).lower() for item in node.items[1:])
+        return UseItem(written.format(local), written.format(remote), True)
+    name = next(iter(read_generic_specs(str(node))), str(node).lower())
+    return UseItem(name, name, False)
 
 
 def read_use_statement(node: Base) -> UseStatement:

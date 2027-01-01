@@ -76,6 +76,7 @@ from compiler.frontend.syntax import (
     list_procedure_statement_names,
     parse_alone,
     read_generic_binding,
+    read_generic_specs,
     read_specific_binding,
     require_part,
     walk_ancestors,
@@ -165,20 +166,6 @@ ELEMENTWISE_OPERATIONS = frozenset(
 
 # Statements that give a name a shape or storage outside its type declaration.
 ELSEWHERE = ARRAY_ATTRIBUTES | {"Equivalence_Stmt"}
-
-# The generic spec of an operator or of assignment, as an interface, a
-# binding or a USE statement writes it: ``operator(+)`` or ``assignment(=)``.
-_GENERIC_SPEC = re.compile(r"(?i)\b(operator|assignment)\s*\(\s*([^)\s]+)\s*\)")
-
-# The relational operators that have two forms, by the one with dots.
-_RELATIONAL = {
-    ".eq.": "==",
-    ".ne.": "/=",
-    ".lt.": "<",
-    ".le.": "<=",
-    ".gt.": ">",
-    ".ge.": ">=",
-}
 
 # What makes a variable more than storage of one call of its routine, besides
 # keeping its value from call to call (see ``Names.keeps_value``).
@@ -785,18 +772,6 @@ def read_scope(node: Base) -> _Scope:
 
 # The generic spec of a defined assignment.
 ASSIGNMENT = "assignment(=)"
-
-
-def read_generic_specs(text: str) -> frozenset[str]:
-    """
-    Read the generic specs of operators and of assignment that a statement
-    writes, in lower case and with the symbol of a relational operator:
-    ``operator(==)`` for ``interface operator(.EQ.)``.
-    """
-    return frozenset(
-        f"{kind.lower()}({_RELATIONAL.get(symbol.lower(), symbol.lower())})"
-        for kind, symbol in _GENERIC_SPEC.findall(text)
-    )
 
 
 def list_specific_names(block: Base) -> Iterator[str]:
