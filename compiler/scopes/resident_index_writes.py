@@ -69,7 +69,10 @@ from compiler.scopes.resident_records import (
     ResourceRecord,
 )
 from compiler.scopes.resident_uses import collect_structure_fields
-from compiler.source_analysis.component_bindings import find_source_scope
+from compiler.source_analysis.component_bindings import (
+    ComponentAccess,
+    find_source_scope,
+)
 from compiler.source_analysis.evaluations import Between
 from compiler.source_analysis.names import list_path_parts
 from compiler.source_analysis.segments import list_loop_body
@@ -1458,7 +1461,7 @@ def _find_integer_component(
         not isinstance(structure, Binding)
         or structure.rank
         or structure.attributes & (ABSENT | {"parameter"})
-        or access is None
+        or not isinstance(access, ComponentAccess)
         or access.binding.rank
         or access.binding.dtype != "integer"
         or access.binding.attributes & ABSENT

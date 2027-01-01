@@ -10,7 +10,7 @@ and expression selectors deliberately retain an explicit source boundary.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from copy import copy
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, NamedTuple, overload
@@ -19,7 +19,12 @@ from fparser.two import Fortran2003
 from fparser.two.utils import Base, BlockBase
 
 from compiler.frontend.kinds import NUMERIC_TYPES, PLAIN_TYPES
-from compiler.frontend.resolver import NAMING_CONSTRUCTS, opens_naming_construct
+from compiler.frontend.resolver import (
+    NAMING_CONSTRUCTS,
+    UNKNOWN,
+    Unknown,
+    opens_naming_construct,
+)
 from compiler.frontend.syntax import (
     KEYWORD_ARGUMENTS,
     NodeOrSequence,
@@ -30,42 +35,33 @@ from compiler.frontend.syntax import (
     kind_of,
     list_associations,
     list_children,
-    list_type_parameters,
     parse_alone,
-    require_part,
     walk_ancestors,
     walk_nodes,
 )
 from compiler.ir import CompilationError, FileLine, SourceLocation
 from compiler.ir.integers import fits_integer
 from compiler.ir.kinds import DEFAULT_KIND, DOUBLE_KIND
-from compiler.source_analysis.names import read_scope
-from compiler.source_analysis.routines import DeclaredEntity
 from compiler.source_analysis.source_scopes import (
     Binding,
-    ComponentSchema,
     Routine,
     Scope,
 )
+from compiler.source_analysis.source_types import OwnedComponent, SourceType
 
 if TYPE_CHECKING:
     from compiler.source_analysis.source_effects import SourceEffects
 
 __all__ = [
     "ComponentAccess",
-    "ComponentSchema",
     "Member",
     "bind_component",
     "find_component_access",
-    "find_declaring_schema",
-    "find_declaring_type",
     "find_member",
     "find_references",
     "find_source_scope",
     "list_array_components",
-    "list_type_hierarchy",
     "register_associates",
-    "register_types",
     "resolve_binding",
 ]
 
@@ -145,103 +141,6 @@ class Member(NamedTuple):
     scope: Scope
 
 
-def register_types(scope: Scope) -> None:
-    """
-    Register the derived types that the specification part of ``scope`` defines.
-
-    Nothing is rejected here. A type with type parameters cannot be used whole
-    and is kept with the ``reason``.
-
-    For
-
-        type, extends(base) :: t
-            real :: w(3)
-        end type
-
-    ``scope.component_types["t"]`` has the member ``w`` and the parent
-    ``base``.
-    """
-    scope.component_types = {
-        name: ComponentSchema(
-            name,
-            scope,
-            derived.definition,
-            {
-                member: declared.syntax
-                for member, declared in derived.components.items()
-                if declared.syntax is not None
-            },
-            derived.private_components,
-            "parameterized derived types require a complete field-layout proof"
-            if list_type_parameters(
-                require_part(derived.definition, "Derived_Type_Stmt")
-            )
-            else None,
-            derived.parent,
-        )
-        for name, derived in read_scope(scope.node).types.items()
-    }
-
-
-class ComponentDeclaration(NamedTuple):
-    """The declaring type and component, or the selected parent type alone."""
-
-    schema: ComponentSchema
-    component: DeclaredEntity | None
-
-    def read_dtype(self) -> str:
-        """The selected type as a lower-case declaration."""
-        if self.component is None:
-            return f"type({self.schema.name})"
-        return str(self.component.dtype).lower()
-
-
-def find_declaring_schema(
-    schema: ComponentSchema,
-    member: str,
-    resolve: Callable[[Scope, str], ComponentSchema | None],
-) -> ComponentDeclaration | None:
-    """
-    Find the type that declares a component of a type, and the declaration.
-
-    It is ``schema`` itself or one it extends: for ``type, extends(base) :: t``
-    and a component that only ``base`` declares, it is ``base``.
-
-    For an explicit parent component like ``ext%base``, return just the
-    selected type: there is no separate component declaration.
-
-    ``resolve`` gives the type a name means in a scope. Returns None where no
-    type of the line declares the component, or where one of them is not known
-    whole.
-    """
-    for current in list_type_hierarchy(schema, resolve):
-        if member in current.members:
-            return ComponentDeclaration(current, current.members[member])
-        if current.parent == member:
-            parent = resolve(current.scope, member)
-            return ComponentDeclaration(parent, None) if parent else None
-    return None
-
-
-def list_type_hierarchy(
-    schema: ComponentSchema,
-    resolve: Callable[[Scope, str], ComponentSchema | None],
-) -> Iterator[ComponentSchema]:
-    """Visit a type followed by each of its ancestors."""
-    seen: set[int] = set()
-    current: ComponentSchema | None = schema
-    while (
-        current is not None
-        and not current.reason
-        and id(current.node) not in seen
-    ):
-        seen.add(id(current.node))
-        yield current
-        current = (
-            resolve(current.scope, current.parent) if current.parent else None
-        )
-
-
 def _read_derived_name(keyword: str, dtype: Base | str) -> str | None:
     """
     Read the name of a derived type from ``type(name)`` or ``class(name)``.
@@ -301,17 +200,11 @@ def list_array_components(
         typename = _read_typename(parent.dtype) or (
             _read_classname(parent.dtype) if not depth else None
         )
-        schema = (
-            analysis.derived_types.resolve(defining, typename)
-            if typename
-            else None
-        )
-        if schema is None or depth >= _NESTED_OBJECTS:
+        derived = analysis.find_type(defining, typename) if typename else None
+        if not isinstance(derived, SourceType) or depth >= _NESTED_OBJECTS:
             return
-        for current in list_type_hierarchy(
-            schema, analysis.derived_types.resolve
-        ):
-            for member in current.members:
+        for current in derived.list_chain():
+            for member in current.derived.components:
                 try:
                     binding, inner = bind_component(
                         analysis,
@@ -343,40 +236,27 @@ def list_array_components(
 
 def find_component_declaration(
     analysis: SourceEffects, scope: Scope, typename: str | None, member: str
-) -> ComponentDeclaration | None:
+) -> OwnedComponent | Unknown | None:
     """
     Find the type that declares a component of the type that ``typename`` means
     in ``scope``, and the declaration.
 
-    Returns None if the type or the component is unknown.
+    Returns None where there is no such component, as for an intrinsic type,
+    and UNKNOWN where the sources do not show a type on the way.
     """
-    schema = (
-        analysis.derived_types.resolve(scope, typename) if typename else None
-    )
-    if schema is None:
+    if typename is None:
         return None
-    return find_declaring_schema(schema, member, analysis.derived_types.resolve)
-
-
-def find_declaring_type(
-    analysis: SourceEffects, scope: Scope, dtype: Base | str, member: str
-) -> str | None:
-    """
-    Find the name of the type that declares a component of a derived type.
-
-    It is the type itself or one it extends. ``dtype`` is the type as a binding
-    has it, such as ``type(t)``, and ``scope`` is where its name is looked up.
-    Returns None where the sources do not say.
-    """
-    found = find_component_declaration(
-        analysis, scope, _read_typename(dtype) or _read_classname(dtype), member
+    found = analysis.find_type(scope, typename)
+    return (
+        found.find_component(member)
+        if isinstance(found, SourceType)
+        else UNKNOWN
     )
-    return found.schema.name if found is not None else None
 
 
 def find_member(
     analysis: SourceEffects, scope: Scope, dtype: Base | str, member: str
-) -> Member | None:
+) -> Member | Unknown | None:
     """
     Find a component of a derived type: its type, attributes and rank, and the
     scope that defines the type.
@@ -385,21 +265,22 @@ def find_member(
     ``t``, the type is ``real``, the attributes are ``{"allocatable"}`` and the
     rank is 3.
 
-    Returns None where the sources do not say. Unlike a binding, this is also
-    there for a pointer or an allocatable component.
+    Returns None where there is no such component, and UNKNOWN where the sources
+    do not show a type. Unlike a binding, this is also there for a pointer or an
+    allocatable component.
     """
     found = find_component_declaration(
         analysis, scope, _read_typename(dtype) or _read_classname(dtype), member
     )
-    if found is None:
-        return None
+    if not isinstance(found, OwnedComponent):
+        return found
 
-    component = found.component
+    component = found.syntax
     return Member(
         found.read_dtype(),
         component.flags if component else frozenset(),
         len(component.axes) if component else 0,
-        found.schema.scope,
+        analysis.get_defining_scope(found.owner),
     )
 
 
@@ -443,41 +324,40 @@ def bind_component(
         # whatever else its object holds.
         typename = _read_classname(parent.dtype)
 
-    schema = (
-        analysis.derived_types.resolve(scope, typename) if typename else None
-    )
-    if schema is None:
+    derived = analysis.find_type(scope, typename) if typename else None
+    if not isinstance(derived, SourceType):
         raise CompilationError(
             "source component type is unavailable or ambiguous: "
             + str(parent.dtype)
         )
 
-    if schema.reason:
-        raise CompilationError(schema.reason)
+    if derived.is_parameterized:
+        raise CompilationError(
+            "parameterized derived types require a complete field-layout proof"
+        )
 
-    found = find_declaring_schema(
-        schema, member, analysis.derived_types.resolve
-    )
-    if found is None:
+    found = derived.find_component(member)
+    if not isinstance(found, OwnedComponent):
         raise CompilationError(
             "source component declaration is unavailable: " + member
         )
 
-    if found.component is None:
+    declaring = analysis.get_defining_scope(found.owner)
+    if found.syntax is None:
         # A parent component narrows the declared type without changing
         # storage: ext%base%c and ext%c have the same resource.
         binding = replace(
             parent,
             name=str(node).lower(),
             dtype=found.read_dtype(),
-            declaring_scope=found.schema.scope,
+            declaring_scope=declaring,
         )
         binding.component_object = getattr(parent, "component_object", parent)
-        return binding, found.schema.scope
+        return binding, declaring
 
-    schema, component = found.schema, found.component
+    component = found.syntax
     flags = component.flags
-    if schema.hides(component, consumer_scope):
+    if found.owner.hides(component, consumer_scope.module):
         raise CompilationError(
             "source component is private in its defining module: " + member
         )
@@ -497,9 +377,9 @@ def bind_component(
             "source component association or lifetime is uncertain: " + member
         )
 
-    base, width = _read_field_type(component.dtype, schema.scope, scope, member)
+    base, width = _read_field_type(component.dtype, declaring, scope, member)
     axes = component.axes
-    lowers = _read_fixed_lower_bounds(axes, schema.scope, deferred, member)
+    lowers = _read_fixed_lower_bounds(axes, declaring, deferred, member)
     if len(axes) > _COMPONENT_RANK or deferred and not axes:
         raise CompilationError(
             "source component rank exceeds supported layout: " + member
@@ -517,10 +397,10 @@ def bind_component(
         tuple(lowers),
         tuple(axis.items[0] for axis in axes),
         axes,
-        declaring_scope=schema.scope,
+        declaring_scope=declaring,
     )
     binding.component_object = getattr(parent, "component_object", parent)
-    return binding, schema.scope
+    return binding, declaring
 
 
 def _read_field_type(
@@ -660,10 +540,10 @@ def _bind_list(
         _read_typename(table.dtype),
         member,
     )
-    if found is None or found.component is None:
+    if not isinstance(found, OwnedComponent) or found.syntax is None:
         raise unsupported
 
-    schema, component = found.schema, found.component
+    component = found.syntax
     flags, axes = component.flags, component.axes
     if (
         len(axes) != 1
@@ -673,7 +553,7 @@ def _bind_list(
     ):
         raise unsupported
 
-    if schema.hides(component, scope):
+    if found.owner.hides(component, scope.module):
         raise CompilationError(
             "source component is private in its defining module: " + member
         )
@@ -699,7 +579,7 @@ def _bind_list(
         ("1",),
         (None,),
         axes,
-        declaring_scope=schema.scope,
+        declaring_scope=analysis.get_defining_scope(found.owner),
     )
 
 

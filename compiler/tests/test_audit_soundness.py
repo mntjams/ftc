@@ -17,6 +17,7 @@ from compiler.analysis import ParallelizationError, build_execution_plan
 from compiler.driver.options import CompilerOptions
 from compiler.emission.common.c_family import render_expression
 from compiler.emission.cuda.scoped import ScopedEmission, generate_scoped
+from compiler.frontend.resolver import UNKNOWN
 from compiler.frontend.syntax import is_declared_pure, parse_fortran
 from compiler.ir import (
     Assignment,
@@ -380,8 +381,9 @@ def test_unsupported_associate_does_not_leak_enclosing_scope(tmp_path: Path):
     )
     inner = find_source_scope(se, inner_assign, None)
     assert inner is not None
-    assert se._find_binding(inner, "x") is None
-    assert se._find_binding(inner, "y") is se._find_binding(routine.scope, "y")
+    assert se.find_variable(inner, "x") is UNKNOWN
+    y = narrow(se.find_variable(inner, "y"), Binding)
+    assert y is se.find_variable(routine.scope, "y")
 
 
 def test_unsupported_associate_alias_hides_routine_of_same_name(
@@ -413,7 +415,7 @@ def test_unsupported_associate_alias_hides_routine_of_same_name(
 
     # Inside the construct the alias is neither a variable nor the module's
     # routine.
-    assert se._find_binding(inner, "take") is None
+    assert se.find_variable(inner, "take") is UNKNOWN
     assert se.resolve_routine(inner, "take") is None
     found = se.resolve_routine(routine.scope, "take")
     assert find_only_routine(found) == "m::take"
@@ -507,7 +509,7 @@ def test_name_that_begins_like_ieee_name_is_still_modules_own(
     )
     analysis = SourceEffects([source])
     scope = analysis.routines["m::s"].scope
-    binding = narrow(analysis._find_binding(scope, "ieee_scale"), Binding)
+    binding = narrow(analysis.find_known_variable(scope, "ieee_scale"), Binding)
     assert binding.root == "m::ieee_scale"
     found = analysis.resolve_routine(scope, "ieee_helper")
     assert find_only_routine(found) == "m::ieee_helper"

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Collection, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
+from functools import cached_property
 from typing import NamedTuple
 
 from fparser.two.utils import Base, walk
@@ -19,17 +20,21 @@ from compiler.frontend.syntax import (
     find_part,
     kind_of,
     list_children,
+    list_declared_names,
     list_parts,
+    list_type_parameters,
     read_generic_binding,
     read_specific_binding,
+    require_part,
 )
 from compiler.source_analysis.names import (
     DERIVED_TYPE,
     DerivedType,
     VisibleNames,
     read_derived_type,
+    read_scope,
 )
-from compiler.source_analysis.routines import normalize
+from compiler.source_analysis.routines import DeclaredEntity, normalize
 
 
 # Compared by identity: each binding statement is one binding.
@@ -85,6 +90,59 @@ class SourceType:
     # Generic bindings accessible only in the declaring scope.
     private_generics: set[str] = field(default_factory=set)
 
+    @cached_property
+    def name(self) -> str:
+        """Its lower-case name where it is defined."""
+        (name,) = list_declared_names(self._statement)
+        return name
+
+    @property
+    def module(self) -> str:
+        """
+        The name of the module that holds it, ``$external`` or ``$program`` for
+        one of another unit.
+        """
+        return self.lookup.qualified.split("::", 1)[0]
+
+    @cached_property
+    def is_parameterized(self) -> bool:
+        """Tell whether it has type parameters, so that no layout is known."""
+        return bool(list_type_parameters(self._statement))
+
+    @property
+    def _statement(self) -> Base:
+        """The statement that opens the definition."""
+        return require_part(self.derived.definition, "Derived_Type_Stmt")
+
+    def hides(self, component: DeclaredEntity, module: str) -> bool:
+        """
+        Tell whether it hides one of its components from the scopes of a module:
+        the component, or the type as a whole, is PRIVATE in another module.
+        """
+        return (
+            self.derived.private_components or "private" in component.flags
+        ) and module != self.module
+
+    def find_component(self, name: str) -> OwnedComponent | Unknown | None:
+        """
+        Find the type that declares a component, itself or one it extends.
+
+        For a parent component such as ``ext%base``, it is the parent type
+        alone.
+        Returns None where no type of the line declares it, and UNKNOWN where
+        the sources do not show one of them whole.
+        """
+        for current in self.list_chain():
+            if current.is_parameterized:
+                return UNKNOWN
+            declared = current.derived.components.get(name)
+            if declared is not None and declared.syntax is not None:
+                return OwnedComponent(current, declared.syntax)
+            if current.derived.parent == name:
+                parent = current.parent
+                return UNKNOWN if parent is None else OwnedComponent(parent)
+        return UNKNOWN if self.extends_unknown() else None
+
     def get_module(self) -> Base:
         """Get the module, or other outermost scope, that holds it."""
         return self.lookup.chain[-1]
@@ -138,6 +196,23 @@ class SourceType:
             if not any(other.overrides(binding) for other in nearer):
                 yield binding
             nearer.append(binding)
+
+
+class OwnedComponent(NamedTuple):
+    """A component of a derived type, and the type that declares it."""
+
+    owner: SourceType
+
+    # None for a parent component, which is an object of ``owner``.
+    syntax: DeclaredEntity | None = None
+
+    def read_dtype(self) -> str:
+        """Read the type that it has as a lower-case declaration."""
+        return (
+            f"type({self.owner.name})"
+            if self.syntax is None
+            else str(self.syntax.dtype).lower()
+        )
 
 
 class ObjectType(NamedTuple):
@@ -353,7 +428,12 @@ def read_source_types(lookups: Sequence[VisibleNames]) -> SourceTypes:
 
 def _read_source_type(definition: Base, lookup: VisibleNames) -> SourceType:
     """Read a derived type definition, without the types that it names."""
-    found = SourceType(read_derived_type(definition), lookup)
+    # A definition in an interface body is none of the scope's own.
+    own = read_scope(lookup.innermost).types.values()
+    derived = next(
+        (each for each in own if each.definition is definition), None
+    )
+    found = SourceType(derived or read_derived_type(definition), lookup)
     bindings = list_children(find_part(definition, "Type_Bound_Procedure_Part"))
     private = any(kind_of(item) == "Binding_Private_Stmt" for item in bindings)
 

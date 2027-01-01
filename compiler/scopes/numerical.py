@@ -15,6 +15,8 @@ from fparser.two.utils import Base
 
 from compiler.frontend.lowering import SCALARIZED_ELEMENTS
 from compiler.frontend.resolver import (
+    UNKNOWN,
+    Unknown,
     list_listed_names,
     list_whole_uses,
     read_scope_names,
@@ -86,17 +88,17 @@ class DummyArgument:
 
 def find_known_access(
     analysis: SourceEffects, scope: Scope, node: Base
-) -> ComponentAccess | None:
+) -> ComponentAccess | Unknown | None:
     """
     Find what a component reference accesses.
 
-    Returns None for any other node, and for a reference that does not
-    resolve.
+    Returns None for any other node, and UNKNOWN for a reference that cannot be
+    followed.
     """
     try:
         return find_component_access(analysis, scope, node)
     except CompilationError:
-        return None
+        return UNKNOWN
 
 
 def resolve_resource_binding(

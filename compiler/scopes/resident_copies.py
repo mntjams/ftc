@@ -269,9 +269,9 @@ def _names_variable(facts: ExportFacts, routine: Routine, value: Base) -> bool:
         return False
     lead = find_leading_name(value)
     scope = find_source_scope(facts.analysis, value, routine.scope)
-    return facts.analysis._find_binding(
-        scope, lead
-    ) is not None or facts.get_routine_scopes(routine).is_associate_name(
+    return isinstance(
+        facts.analysis.find_variable(scope, lead), Binding
+    ) or facts.get_routine_scopes(routine).is_associate_name(
         str(lead).lower(), lead
     )
 

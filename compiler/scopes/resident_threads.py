@@ -46,13 +46,18 @@ from compiler.scopes.resident_calls import list_sites
 from compiler.scopes.resident_facts import ExportFacts
 from compiler.source_analysis.associations import Scopes, TypedPath
 from compiler.source_analysis.component_bindings import (
+    ComponentAccess,
     find_component_declaration,
 )
 from compiler.source_analysis.reach import compute_closure
 from compiler.source_analysis.segments import IF_PARTS
 from compiler.source_analysis.source_effects import Routine, SourceEffects
 from compiler.source_analysis.source_scopes import Binding
-from compiler.source_analysis.source_types import ObjectType, SourceType
+from compiler.source_analysis.source_types import (
+    ObjectType,
+    OwnedComponent,
+    SourceType,
+)
 from compiler.source_analysis.statement_effects import read_call_kind
 from compiler.source_analysis.syntax_queries import (
     DERIVED_TYPE,
@@ -137,9 +142,13 @@ class ThreadArrays(NamedTuple):
                 typename[1] if typename is not None else None,
                 component,
             )
-            if declared is None or id(declared.schema.node) in self.definitions:
+            if (
+                not isinstance(declared, OwnedComponent)
+                or id(declared.owner.derived.definition) in self.definitions
+            ):
                 return True
-            dtype, scope = declared.read_dtype(), declared.schema.scope
+            dtype = declared.read_dtype()
+            scope = analysis.get_defining_scope(declared.owner)
         return False
 
 
@@ -356,7 +365,7 @@ def _find_evaluated_arrays(
             name = get_designator(node) if kind == "Part_Ref" else node
             binding = (
                 access.binding
-                if access is not None
+                if isinstance(access, ComponentAccess)
                 else analysis.find_variable(routine.scope, name)
                 if kind != "Data_Ref"
                 else None

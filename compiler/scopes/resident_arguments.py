@@ -25,11 +25,13 @@ from compiler.scopes.resident_references import (
     read_component_reference,
 )
 from compiler.source_analysis.associate_names import (
+    StandIn,
     find_leading_name,
     follow_name,
     follow_selectors,
 )
 from compiler.source_analysis.component_bindings import (
+    Member,
     find_member,
     find_source_scope,
 )
@@ -128,22 +130,22 @@ def find_handed_copy(
             dummy, text, f"{text} is an associate name of a value"
         )
     followed = follow_selectors(facts.analysis, routine, value)
-    if followed is not None and not followed.whole:
+    if isinstance(followed, StandIn) and not followed.whole:
         return describe_copy(dummy, text, f"{text} is a part of an array")
 
     scope = (
         followed.scope
-        if followed is not None
+        if isinstance(followed, StandIn)
         else find_source_scope(facts.analysis, value, routine.scope)
     )
-    reference = followed.reference if followed is not None else value
+    reference = followed.reference if isinstance(followed, StandIn) else value
     last = (
         list_reference_parts(reference)[-1]
         if kind_of(reference) == "Data_Ref"
         else reference
     )
     binding = find_named_array(facts, scope, reference)
-    if binding is None:
+    if not isinstance(binding, Binding):
         # Such as ``z%re``, and what only a type guard shows.
         return describe_copy(dummy, text, f"{text} may stand in a copy")
     if not binding.rank:
@@ -322,8 +324,8 @@ def reads_element_field(
 
     scope = find_source_scope(analysis, value, routine.scope)
     parts = list_reference_parts(value)
-    owner = analysis._find_binding(scope, find_leading_name(parts[0]))
-    if owner is None:
+    owner = analysis.find_variable(scope, find_leading_name(parts[0]))
+    if not isinstance(owner, Binding):
         return False
 
     rank, dtype = owner.rank, owner.dtype
@@ -332,7 +334,7 @@ def reads_element_field(
         # None for ``z%re``, which GNU Fortran 11 cannot copy.
         name = str(find_leading_name(following)).lower()
         member = find_member(analysis, scope, dtype, name)
-        if member is None:
+        if not isinstance(member, Member):
             return False
 
         if rank and (

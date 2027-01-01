@@ -609,7 +609,7 @@ class _RoutineScan:
         entity = root.rsplit("::", 1)[-1]
         module = root.split("::", 1)[0]
         variable, separator, component = entity.partition("%")
-        here = self.analysis._find_binding(self.routine.scope, variable)
+        here = self.analysis.find_variable(self.routine.scope, variable)
 
         item: ArrayItem = {
             "name": entity,
@@ -624,7 +624,7 @@ class _RoutineScan:
         }
         if root in arrays:
             item["name"] = arrays[root].name
-        elif here is not None and here.root == (
+        elif isinstance(here, Binding) and here.root == (
             root.split("%", 1)[0] if component else root
         ):
             pass
@@ -1438,9 +1438,9 @@ class _SelectedRoutine(_RoutineScan):
         }
         for node in nodes:
             for name in walk(node, Name):
-                binding = self.analysis._find_binding(self.routine.scope, name)
+                binding = self.analysis.find_variable(self.routine.scope, name)
                 if (
-                    binding is not None
+                    isinstance(binding, Binding)
                     and rename_binding_as_written(binding, name) is not binding
                 ):
                     spelled[binding.root] = str(name)
@@ -1556,9 +1556,9 @@ class _SelectedRoutine(_RoutineScan):
             ):
                 continue
 
-            here = self.analysis._find_binding(self.routine.scope, entity)
+            here = self.analysis.find_variable(self.routine.scope, entity)
             if (
-                here is not None
+                isinstance(here, Binding)
                 and here.root == root
                 or any(
                     binding.root == root
