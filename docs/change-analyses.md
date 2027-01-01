@@ -145,24 +145,19 @@ Unresolved calls and `CALL` statements in the Nest prevent gathering.
 
 ### Which arrays can host code change?
 
-`scopes.resident_uses.collect_array_uses` and `resident.project.HostAudit.collect_reached`
-follow calls after export. They track arrays and pointers by declaring scope, omit scalars
-and flag calls that might reach unknown code.
+`scopes.resident_uses.collect_array_uses` reads the shared answer about the statements (`statement_effects.describe`)
+and the calls in them, and sorts what they name by array. `resident.host_access.HostAudit` adds what the host
+Routines behind the calls do, and [decides which access the code gets](residency.md#plain-statements).
 
-| Change by | Read from |
+| Found | Read from |
 | --- | --- |
-| Assignment, `READ` item, status or other specifier, `ALLOCATE`, `DEALLOCATE` | `list_changed_references` |
-| Call | `Passing.may_change` for each Dummy argument of each known target. An unknown target may change every Actual argument. |
-| `READ` of a namelist group | `Names.list_namelist_variables`. `WRITE` reads the same variables. |
+| The arrays that a reference names, and the components that it reaches beside them | `scopes.resident_references.read_reference` |
+| What a call does with an Actual argument | `Passing.may_change` for each Dummy argument of each known target. An unknown target may change every Actual argument. |
+| Whether a call gets the argument in its place or a copy | `scopes.resident_arguments.find_handed_copy` |
+| Arrays that end with their Routine or `BLOCK` | `scopes.resident_lifetimes.collect_ending_arrays` |
 
-A namelist group makes the statement `publish` where:
-
-- the sources do not show a variable of it;
-- the Routine cannot name one that has arrays;
-- one is a pointer that may be undefined and may point at values that Entries keep,
-  such as `p` where the sources have `integer, pointer :: p(:)`, without `=> null()`, and `p => a`;
-- one may hold an array that export does not list, such as `flow%u` of an allocatable `flow`,
-  or `box%pts` for `type(point) :: pts(10)`.
+A component goes by the type that declares it, such as `frames::frame%u`. So the audit can tell whether an Entry may
+keep it in any object, also in one that the code reaches through a pointer or an element.
 
 ### May a call change an Actual argument?
 
