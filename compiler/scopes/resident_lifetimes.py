@@ -20,21 +20,26 @@ from compiler.frontend.component_bindings import (
     find_source_scope,
     list_array_components,
 )
+from compiler.frontend.control_flow import (
+    JumpKind,
+    UnknownPart,
+    list_leaving_jumps,
+)
 from compiler.frontend.source_effects import Binding, Routine, Scope
 from compiler.frontend.syntax import (
+    NodeOrSequence,
     find_header,
     find_part,
     get_result_name,
     kind_of,
     list_children,
 )
+from compiler.ir import CompilationError
 from compiler.scopes.resident_facts import ExportFacts
 from compiler.scopes.resident_temporaries import _list_temporaries
 from compiler.source_analysis.syntax_queries import (
     DERIVED_TYPE,
-    JUMPING,
     is_dummy_resource,
-    leaves_inner_construct,
 )
 
 
@@ -62,7 +67,12 @@ def collect_ending_arrays(facts: ExportFacts) -> dict[int, list[Binding]]:
     does the epoch end for it: the domain keeps it after its storage ended.
     """
     found: dict[int, list[Binding]] = {}
-    for routine in facts.analysis.routines.values():
+    for name, routine in facts.analysis.routines.items():
+        # One with a refused form gets no Host access, and its branches to
+        # labels leave at places that are not listed.
+        if name in facts.analysis.refused:
+            continue
+
         # Each call of the routine deallocates these on its own.
         freed = {item["resource"] for item in _list_temporaries(facts, routine)}
         for scope, exits in _list_scopes(facts, routine):
@@ -80,12 +90,13 @@ def _list_scopes(
     facts: ExportFacts, routine: Routine
 ) -> Iterator[tuple[Scope, list[Base]]]:
     """List a routine's scope and those of its BLOCKs with what leaves each."""
-    returns = [
-        node
-        for node in walk(routine.execution)
-        if kind_of(node) == "Return_Stmt"
-    ]
-    yield routine.scope, [*returns, find_fallthrough(routine.scope.node)]
+    yield (
+        routine.scope,
+        [
+            *_list_exits(list_children(routine.execution)),
+            find_fallthrough(routine.scope.node),
+        ],
+    )
 
     for node in walk(routine.execution):
         if kind_of(node) != "Block_Construct":
@@ -95,24 +106,25 @@ def _list_scopes(
             scope = find_source_scope(
                 facts.analysis, declarations, routine.scope
             )
-            yield scope, list(_list_block_exits(node))
+            # An EXIT that names the BLOCK goes past its END BLOCK too.
+            _, *body = list_children(node)
+            yield scope, [*_list_exits(body), body[-1]]
 
 
-def _list_block_exits(block: Base) -> Iterator[Base]:
+def _list_exits(nodes: NodeOrSequence) -> list[Base]:
     """
-    List the statements of a BLOCK that leave it, and its END BLOCK.
+    List the statements through which control leaves ``nodes`` for others.
 
     Nothing gets the storage of an array after a STOP, and ``stop code(1)`` may
     still read it.
+    Raises where they are not known, which no accepted form causes.
     """
-    for node in walk(block):
-        kind = kind_of(node)
-        if kind in JUMPING and not (
-            kind in {"Exit_Stmt", "Cycle_Stmt"}
-            and leaves_inner_construct(node, block)
-        ):
-            yield node
-    yield list_children(block)[-1]
+    jumps = list_leaving_jumps(nodes)
+    if isinstance(jumps, UnknownPart):
+        raise CompilationError(
+            f"control may leave at an unknown place: {jumps}"
+        )
+    return [jump.statement for jump in jumps if jump.kind is not JumpKind.STOP]
 
 
 def _list_own_arrays(facts: ExportFacts, scope: Scope) -> Iterator[Binding]:

@@ -109,8 +109,7 @@ def test_nest_that_changes_its_lists_unseen_runs_as_it_is_written(
     tmp_path,
     resident_builder,
 ):
-    # A defined assignment changes a list where the nest names none, and no
-    # entry takes it.
+    # A defined assignment changes a list where the nest names none.
     flagging = (
         WALLS.replace(
             "real(8), allocatable :: u(:), w(:)\n",
@@ -144,9 +143,9 @@ def test_nest_that_changes_its_lists_unseen_runs_as_it_is_written(
     )
     run = _run_interpolating(tmp_path, resident_builder, flagging)
     assert run.values == run.native_values
-    assert [
-        record["compiled"] for record in run.prepared["gathered_lists"]
-    ] == [False]
+    assert [record["reason"] for record in run.prepared["gathered_lists"]] == [
+        "the nest may run a routine that an interface defines: t = s > 0"
+    ]
     assert count_launches(run.trace) == 0
 
 

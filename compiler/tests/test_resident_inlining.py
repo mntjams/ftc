@@ -1060,6 +1060,16 @@ def test_entry_keeps_call_unless_routine_is_named(old, new):
       do i""",
             "it has a RETURN statement",
         ),
+        (
+            """\
+      integer :: i
+      do i""",
+            """\
+      integer :: i
+      if (size(a) == 0) error stop
+      do i""",
+            "it has a STOP statement",
+        ),
     ],
 )
 def test_call_that_keeps_its_nest_on_host_and_does_not_fit_stays_with_its_reason(

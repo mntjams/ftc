@@ -20,11 +20,11 @@ from fparser.two.Fortran2003 import (
     Intrinsic_Name,
     Name,
     Part_Ref,
-    Return_Stmt,
 )
 from fparser.two.utils import Base, walk
 
 from compiler.frontend.component_bindings import find_source_scope
+from compiler.frontend.control_flow import list_leaving_jumps
 from compiler.frontend.source_effects import Binding, Routine, SourceEffects
 from compiler.frontend.syntax import (
     collect_other_names,
@@ -51,10 +51,7 @@ from compiler.frontend.syntax import (
 )
 from compiler.ir import CompilationError
 from compiler.scopes.helper_closure import (
-    HELPER_CALLS,
-    find_component_selectors,
     find_helper_of,
-    is_named_call,
     is_pure,
     read_helper_lower,
     resolve_helper_actuals,
@@ -73,6 +70,10 @@ from compiler.scopes.resident_records import (
 )
 from compiler.scopes.resident_uses import collect_structure_fields
 from compiler.source_analysis.segments import list_loop_body
+from compiler.source_analysis.statement_effects import (
+    may_call,
+    read_called_name,
+)
 from compiler.source_analysis.syntax_queries import (
     ABSENT,
     DO_CONSTRUCT,
@@ -454,7 +455,7 @@ def _read_nest(
     analysis = facts.analysis
     promised = read_promise(loop) is not None
     computed = collect_assigned_names([loop], target=_read_written_name)
-    forwarded = _find_forwarded_scalars(analysis, routine, loop, computed)
+    forwarded = _find_forwarded_scalars(facts, routine, loop, computed)
     set_otherwise = _list_names_set_otherwise(facts, routine, loop)
     arrays_set = _list_arrays_set(loop)
 
@@ -1752,7 +1753,7 @@ def _list_loop_variables(loops: Iterable[Base]) -> set[str]:
 
 
 def _find_forwarded_scalars(
-    analysis: SourceEffects,
+    facts: ExportFacts,
     routine: Routine,
     loop: Base,
     computed: Collection[str],
@@ -1772,8 +1773,11 @@ def _find_forwarded_scalars(
     those of loop variables, constants, scalars the loop does not set and
     arrays it does not write, so the scalar is the same function of the
     iteration wherever the body that sets it reads it after the assignment.
+    A function may give another value each time, so none may be called.
     ``computed`` are the scalars that the loop assigns.
     """
+    analysis = facts.analysis
+    scopes = facts.get_routine_scopes(routine)
     body = [
         statement
         for inner in (
@@ -1814,10 +1818,7 @@ def _find_forwarded_scalars(
             continue
 
         name = str(statement.items[0]).lower()
-        if counts.get(name) != 1 or any(
-            kind_of(item) in {"Call_Stmt", "Function_Reference"}
-            for item in walk(statement)
-        ):
+        if counts.get(name) != 1 or may_call(statement, scopes):
             continue
 
         others = collect_other_names(statement.items[2])
@@ -1918,9 +1919,6 @@ _UNSUPPORTED_CONSTRUCTS = frozenset(
         "Select_Type_Construct",
     }
 )
-
-# Loop-leaving statements inside a helper loop.
-_LOOP_EXITS = frozenset({"Exit_Stmt", "Cycle_Stmt"})
 
 # Default integer kind: emitted simply as ``integer``.
 _DEFAULT_INTEGER_KIND = 4
@@ -2083,7 +2081,7 @@ def _collect_actual_array_roots(
 
 
 def _find_helper_forwarded(
-    analysis: SourceEffects, helper: Routine, computed: set[str]
+    facts: ExportFacts, helper: Routine, computed: set[str]
 ) -> dict[str, Base]:
     """
     Find helper-local integer scalars assigned once from unchanged values.
@@ -2092,12 +2090,13 @@ def _find_helper_forwarded(
     """
     assert helper.execution is not None
     forwarded = _find_forwarded_scalars(
-        analysis, helper, helper.execution, computed
+        facts, helper, helper.execution, computed
     )
     return {
         name: assignment
         for name, assignment in forwarded.items()
-        if (binding := analysis._find_binding(helper.scope, name)) is not None
+        if (binding := facts.analysis._find_binding(helper.scope, name))
+        is not None
         and binding.dtype == "integer"
     }
 
@@ -2143,16 +2142,12 @@ def _has_unsupported_enclosure(node: Base, top: Base) -> bool:
         if kind in _UNSUPPORTED_CONSTRUCTS:
             return True
 
-        if kind == DO_CONSTRUCT:
-            variable = find_do_variable(above)
-            if variable is None:
-                return True
-            if any(
-                kind_of(item) in _LOOP_EXITS
-                for item in walk(above)
-                if _is_inside(item, above)
-            ):
-                return True
+        # An iteration may leave out what a jump goes past.
+        if kind == DO_CONSTRUCT and (
+            find_do_variable(above) is None
+            or list_leaving_jumps(list_loop_body(above))
+        ):
+            return True
     return False
 
 
@@ -2581,7 +2576,9 @@ def _build_helper_frame(
     if (
         helper is None
         or helper.execution is None
-        or not is_pure(nest.analysis, helper)
+        or not is_pure(
+            nest.analysis, helper, nest.facts.get_routine_scopes(helper)
+        )
         or helper.qualified in visiting
         or len(visiting) >= nest.analysis.depth_limit
     ):
@@ -2609,7 +2606,7 @@ def _build_helper_frame(
         routine=helper,
         actuals=bound_actuals,
         iterators=_collect_helper_loop_vars(helper, nest.checks.next_iterator),
-        forwarded=_find_helper_forwarded(nest.analysis, helper, computed),
+        forwarded=_find_helper_forwarded(nest.facts, helper, computed),
         modified_scalars=frozenset(modified.intersection(helper.arguments)),
         parent=caller_frame,
     )
@@ -2637,7 +2634,7 @@ def _refuse_module_arrays(
             nest.checks.refused.add(binding.root)
 
     for node in walk(routine.execution):
-        if not is_named_call(node):
+        if read_called_name(node) is None:
             continue
 
         callee = find_helper_of(nest.analysis, routine, get_designator(node))
@@ -2752,18 +2749,19 @@ def _collect_helper_reads(nest: _Nest) -> None:
         visiting: tuple[str, ...],
         prefix: _CheckPath,
     ) -> None:
-        selectors = find_component_selectors(body, include_first=False)
-        has_return = frame.parent is not None and bool(
-            list(walk(body, Return_Stmt))
-        )
+        # A subscripted component looks like an element or a call.
+        selectors = {
+            id(part)
+            for reference in walk(body, Data_Ref)
+            for part in list_reference_parts(reference)[1:]
+        }
+        has_return = frame.parent is not None and bool(list_leaving_jumps(body))
 
         if frame.parent is not None:
             _record_helper_writes(frame, nest)
 
             for reference in walk(body, Part_Ref):
-                if id(reference) in selectors or _is_inside_call_designator(
-                    reference
-                ):
+                if id(reference) in selectors:
                     continue
                 _record_helper_reference(
                     reference,
@@ -2775,7 +2773,7 @@ def _collect_helper_reads(nest: _Nest) -> None:
                 )
 
         for node in walk(body):
-            if id(node) in selectors or not is_named_call(node):
+            if id(node) in selectors or read_called_name(node) is None:
                 continue
 
             designator = get_designator(node)
@@ -2809,11 +2807,3 @@ def _collect_helper_reads(nest: _Nest) -> None:
             )
 
     scan_body(root_frame, nest.loop, (), _CheckPath())
-
-
-def _is_inside_call_designator(reference: Base) -> bool:
-    """Tell whether ``reference`` is the callee designator itself."""
-    parent = get_parent(reference)
-    return (
-        kind_of(parent) in HELPER_CALLS and get_designator(parent) is reference
-    )

@@ -11,9 +11,9 @@ from typing import NamedTuple
 
 import pytest
 
+from compiler.resident.associations import expand_associations
 from compiler.resident.helpers import prepare_helpers
 from compiler.resident.project import Assumption
-from compiler.source_analysis.associations import expand_associations
 from compiler.source_analysis.line_maps import follow_line_map, trace_changes
 from compiler.tests.pairwise_support import PairwiseCases
 from compiler.tests.resident_application_support import prepare_sources

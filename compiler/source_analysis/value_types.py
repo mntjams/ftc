@@ -507,13 +507,17 @@ def means_intrinsic(name: str, at: Base, scopes: Scopes) -> bool:
     return origins is not None and origins.is_empty()
 
 
-def may_be_redefined(operation: Base, scopes: Scopes) -> bool:
+def may_be_redefined(
+    operation: Base, scopes: Scopes, at: Base | None = None
+) -> bool:
     """
     Tell whether an interface that ``operation`` sees may redefine its
     intrinsic operator. A module that no source holds may bring one.
+
+    ``at`` stands for the operation where it is no part of the routine's tree.
     """
     visible = scopes.names.modules.read_redefinitions_at(
-        scopes.routine, operation
+        scopes.routine, operation if at is None else at
     )
     specs = read_generic_specs(f"operator({get_operator(operation)})")
     return visible.outside or bool(specs & visible.specs)
@@ -779,7 +783,7 @@ class ValueTypes(NamedTuple):
                 found = self.read_type(alias.selector, alias.construct)
                 return ValueType(found.rank) if alias.is_guarded else found
             return self._find_implicit_type(value, at)
-        return self.find_result(value) or self._find_constructed_type(value, at)
+        return self.find_result(value) or self.find_constructed_type(value, at)
 
     def _find_constructor_type(self, value: Base, at: Base) -> ValueType | None:
         """Without a **Type spec** all elements have the same type and kind."""
@@ -801,7 +805,7 @@ class ValueTypes(NamedTuple):
                 return element._replace(rank=1)
         return None
 
-    def _find_constructed_type(self, value: Base, at: Base) -> ValueType | None:
+    def find_constructed_type(self, value: Base, at: Base) -> ValueType | None:
         """
         Find the type of a structure constructor: ``type(box)`` for
         ``box(1, 2)``, where no generic interface shares the name.

@@ -28,17 +28,17 @@ from compiler.frontend.syntax import (
     get_reference_name,
     is_declared_pure,
     kind_of,
+    list_parts,
     parse_fortran_once,
     walk_ancestors,
 )
-from compiler.source_analysis.associations import Change, Scopes, calls_function
+from compiler.source_analysis.associations import Change, Scopes
 from compiler.source_analysis.names import (
-    ALWAYS_CALLING,
-    CALL_REFERENCES,
     Named,
     Names,
     Reach,
     Unchanged,
+    list_entry_specifications,
     list_path_parts,
     read_path,
 )
@@ -51,6 +51,13 @@ from compiler.source_analysis.routines import (
     list_written_in,
     read_declarations,
     read_routine_name,
+)
+from compiler.source_analysis.statement_effects import (
+    CallKind,
+    is_explicit_call,
+    may_call,
+    read_call_kind,
+    read_called_name,
 )
 from compiler.source_analysis.syntax_queries import (
     Reachable,
@@ -108,6 +115,15 @@ def check_repeated_reads(
     scopes = Scopes(names.scope, names)
     _check_meanings(statement, scopes)
 
+    # The types of the operands show in the statement, not in the loops, whose
+    # variables are not declared.
+    # What the assignment itself runs is for the caller to ask.
+    for node in walk(statement):
+        if node is not statement and (
+            read_call_kind(node, scopes) is CallKind.REDEFINITION
+        ):
+            raise Unchanged("it may call a function: " + collapse_blanks(node))
+
     body = _parse_loops(lines, statement, scopes)
     (assignment,) = walk(body, Fortran2003.Assignment_Stmt)
     assigned = _read_reference(get_assignment_target(assignment), names)
@@ -116,7 +132,7 @@ def check_repeated_reads(
     inquired = collect_inquired_arguments(body)
     excluded = collect_other_names(body)
     for node in walk(body):
-        if calls_function(node, statement, scopes):
+        if is_explicit_call(node, scopes, statement):
             if not _is_repeatable(node, assigned, statement, names):
                 raise Unchanged(
                     "it may call a function: " + collapse_blanks(node)
@@ -230,7 +246,7 @@ def _is_repeatable(call: Base, assigned: _Read, at: Base, names: Names) -> bool:
     routine can name that, or the function reads nothing but its arguments.
     The arguments are looked at with the other names of the loops.
     """
-    if kind_of(call) not in {*CALL_REFERENCES, "Part_Ref"}:
+    if read_called_name(call) is None:
         return False
 
     found = names.resolver.find_visible_declaration(
@@ -244,7 +260,7 @@ def _is_repeatable(call: Base, assigned: _Read, at: Base, names: Names) -> bool:
         and is_declared_pure(function)
         and (
             names.find_reach(assigned.path[0]) is Reach.NOTHING
-            or _reads_only_arguments(function)
+            or _reads_only_arguments(function, names)
         )
         for function in list_written_in(
             names.resolver.find_declaring_node(found)
@@ -252,21 +268,31 @@ def _is_repeatable(call: Base, assigned: _Read, at: Base, names: Names) -> bool:
     )
 
 
-def _reads_only_arguments(function: Base) -> bool:
+def _reads_only_arguments(function: Base, names: Names) -> bool:
     """
-    Tell whether a function names nothing from outside itself.
+    Tell whether a function of the sources of ``names`` names nothing from
+    outside itself, and calls no other.
 
-    An object of a derived type can bring operators and bound routines, and
-    ``f()`` or ``.twice. x`` calls another function.
+    An object of a derived type can bring operators and bound routines.
     """
     own = {
         read_routine_name(function),
         *collect_escaping_names(function),
         *read_declarations(function),
     }
-    return own.issuperset(list_names_in(function)) and not any(
-        kind_of(node) in {*ALWAYS_CALLING, "Declaration_Type_Spec"}
-        for node in walk(function)
+    scopes = Scopes(names.scope, names).enter_routine(function)
+    return (
+        own.issuperset(list_names_in(function))
+        and all(
+            kind_of(node) != "Declaration_Type_Spec" for node in walk(function)
+        )
+        and not may_call(
+            [
+                *list_entry_specifications(function),
+                *list_parts(function, "Execution_Part"),
+            ],
+            scopes,
+        )
     )
 
 

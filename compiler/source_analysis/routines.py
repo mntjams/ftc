@@ -27,7 +27,6 @@ from compiler.frontend.syntax import (
     find_header,
     find_part,
     get_array_specs,
-    get_designator,
     get_literal_kind,
     get_module_name,
     get_result_name,
@@ -668,6 +667,12 @@ def list_routines(tree: Base) -> Iterator[Routine]:
             yield from list_internal(scope)
 
 
+def locate_routine(node: Base) -> Routine:
+    """Make the ``Routine`` of a routine's node (see ``list_routines``)."""
+    *_, tree = (node, *walk_ancestors(node))
+    return next(found for found in list_routines(tree) if found.node is node)
+
+
 def list_accepted_routines(tree: Base) -> Iterator[Routine]:
     """
     List the routines of a parsed source that a pass may rewrite or follow.
@@ -1178,30 +1183,6 @@ class Rewrite:
         return "".join(
             apply_edits(self.lines, self.edits, ties_by_text=ties_by_text)
         )
-
-
-# The nodes that may call a routine: a CALL statement, and the references with
-# arguments that may be function references.
-_CALLING = frozenset(
-    {"Call_Stmt", "Part_Ref", "Function_Reference", "Structure_Constructor"}
-)
-
-
-def read_called_name(node: Base) -> str | None:
-    """
-    Read the name that a node may call a routine by, as written.
-
-    ``Step`` for ``call Step(x)`` and for ``Step(x)``; None for
-    ``call o%step(x)`` and for a node that calls nothing.
-    A reference with arguments may name an array too: the caller must check.
-    """
-    if kind_of(node) not in _CALLING:
-        return None
-
-    designator = get_designator(node)
-    if kind_of(designator) not in {"Name", "Type_Name"}:
-        return None
-    return str(designator)
 
 
 def find_local_candidate[Known](

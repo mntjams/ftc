@@ -30,6 +30,7 @@ from compiler.resident.array_statements import (
     lower_array_statements,
     lower_section_operations,
 )
+from compiler.resident.associations import expand_associations
 from compiler.resident.cache_forms import forward_scratch_arrays, join_strips
 from compiler.resident.configure import configure_sources
 from compiler.resident.copies import CopyWriter
@@ -83,7 +84,6 @@ from compiler.scopes.resident_splice import (
     only_releases,
     splice_resident_entries,
 )
-from compiler.source_analysis.associations import expand_associations
 from compiler.source_analysis.change_summaries import (
     ChangeSummaries,
     summarize_changes,

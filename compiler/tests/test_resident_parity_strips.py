@@ -315,6 +315,16 @@ def test_exit_stops_only_current_strip(tmp_path, sweep):
     assert_sweep_stays_tiled(tmp_path, source)
 
 
+@pytest.mark.parametrize("jump", ["return", "error stop"])
+def test_jump_out_of_all_strips_keeps_them(sweep, jump):
+    # Joined loops would come to it after other points.
+    source = sweep.replace(
+        "if (t(", f"if (i == 1) {jump}\n              if (t("
+    )
+    text = serialize(source)
+    assert join_strips(text, ROUTINES) == (text, [])
+
+
 @pytest.mark.parametrize(
     "action",
     [

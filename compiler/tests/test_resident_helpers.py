@@ -807,6 +807,34 @@ def test_exit_of_loop_inside_loop_without_control_leaves_inner_loop_only():
     assert capped.count("if (i >= 3) fort_go_1 = .false.") == 2
 
 
+OUTER_EXITS = RESIDENT / "helpers/outer_exits"
+
+
+_UNCOUNTED = "a loop without control whose iterations are not counted"
+
+
+@pytest.mark.parametrize(
+    ("caller", "helper", "reason"),
+    [
+        ("step", "drain", _UNCOUNTED),
+        ("step_skipping", "skip", _UNCOUNTED),
+        (
+            "step_searching",
+            "search",
+            "an EXIT that is not the last statement of a branch",
+        ),
+    ],
+)
+def test_loop_without_control_that_jump_leaves_from_afar_stays(
+    caller, helper, reason
+):
+    text = (OUTER_EXITS / "work.f90").read_text()
+    assert prepare_helpers(text, [f"work::{caller}"]) == (
+        text,
+        [{"routine": f"work::{helper}", "reason": reason}],
+    )
+
+
 def test_do_while_loop_beside_pointer_at_elements_of_list_is_no_loop_over_them():
     text = dedent("""\
         module m

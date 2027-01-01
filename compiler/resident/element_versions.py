@@ -165,10 +165,12 @@ from compiler.source_analysis.routines import (
     is_derived_array_of_rank_one,
     list_dummy_names,
     normalize,
-    read_called_name,
     read_header,
     read_line_span,
     read_routine_name,
+)
+from compiler.source_analysis.statement_effects import (
+    read_called_name,
 )
 from compiler.source_analysis.syntax_queries import MANY_ASSIGNING
 from compiler.source_analysis.value_types import IntrinsicType, ValueTypes

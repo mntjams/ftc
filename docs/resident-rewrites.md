@@ -85,6 +85,7 @@ It cannot override a proven conflict.
 `num_threads`, `if` and `ordered` can make iterations run in order,
 so FTC [refuses the Routine](../compiler/README.md#refused-forms).
 Called Routines and their callees must have source bodies free of OpenMP for this promise to apply.
+A call that FTC can't resolve by a plain name, such as a type-bound one, ends the promise too.
 
 ## Reductions
 

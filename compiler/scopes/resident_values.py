@@ -37,12 +37,12 @@ from compiler.scopes.resident_calls import (
 from compiler.scopes.resident_facts import ExportFacts
 from compiler.scopes.resident_tree_edits import TreeEdits
 from compiler.scopes.resident_uses import ArrayUses
+from compiler.source_analysis.statement_effects import reads_only_names
 from compiler.source_analysis.syntax_queries import (
     ABSENT,
     CONDITIONAL,
     GENERATED,
     PLAIN,
-    VARYING,
     collect_assigned_scalars,
     list_named_arrays,
     list_subscripts_of,
@@ -237,11 +237,6 @@ def replace_with_scalars(
     return values
 
 
-# The statements that may be ones only the host can run.
-_HOST_ONLY = frozenset(
-    {"Call_Stmt", "Stop_Stmt", "Error_Stop_Stmt", "Write_Stmt", "Print_Stmt"}
-)
-
 # How many branches of nests are tried one by one for being what keeps the nests
 # from the device.
 BRANCH_TRIALS = 8
@@ -297,7 +292,9 @@ class DecidedBranches:
         entry is given as a value is no such scalar: the caller has no variable
         of that name to ask.
         """
-        if any(kind_of(item) in VARYING for item in walk(condition)):
+        if not reads_only_names(
+            condition, self.facts.get_routine_scopes(self.routine)
+        ):
             return False
         return all(
             str(name).lower() not in self.assigned
@@ -409,8 +406,11 @@ class DecidedBranches:
         headers: list[Base] = []
         for node in self.nodes:
             for statement in walk(node):
-                if kind_of(statement) in _HOST_ONLY and is_host_only(
-                    self.analysis, self.routine, statement
+                if is_host_only(
+                    self.analysis,
+                    self.routine,
+                    statement,
+                    self.facts.get_routine_scopes(self.routine),
                 ):
                     header = self.find_header_around(statement, node)
                     if header is None:

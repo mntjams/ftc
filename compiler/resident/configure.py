@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import re
 import subprocess
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import NamedTuple, TypedDict
@@ -28,13 +28,16 @@ from compiler.frontend.openmp import (
     skip_comments,
 )
 from compiler.frontend.syntax import (
+    find_index_of,
     get_item_span,
+    list_parts,
     parse_alone,
     parse_fortran,
     require_part,
 )
 from compiler.ir import CompilationError, FileLine, SourceLocation
 from compiler.resident.files import Identity, make_distinct_name, read_identity
+from compiler.resident.openmp_calls import OpenMPCalls
 from compiler.source_analysis.editing import (
     normalize_line_ends,
     read_code,
@@ -49,6 +52,7 @@ from compiler.source_analysis.line_maps import (
     trace_changes,
 )
 from compiler.source_analysis.routines import (
+    Routine,
     RoutinePatterns,
     Selected,
     list_routines,
@@ -123,19 +127,6 @@ _PROMISING_CLAUSES = frozenset(
         "proc_bind",
     }
 )
-
-# What in a loop keeps its directive from promising: a line of OpenMP, a
-# directive or a line that only an OpenMP build compiles, and a call of a
-# routine that may hold one.
-_OPENMP_LINE = re.compile(r"(?i)\s*!\$(?:omp\b|\s)")
-_CALL = re.compile(r"(?i)(?<![\w%])call\s+(\w+)(\s*%)?")
-
-# The statements that open and close a routine, as far as its lines are told
-# from those of the others.
-_ROUTINE = re.compile(
-    r"(?i)^[ \t]*(?:(?:[a-z]\w*(?:[ \t]*\([^)]*\))?)[ \t]+)*(?:subroutine|function)[ \t]+(\w+)"
-)
-_ROUTINE_END = re.compile(r"(?i)^[ \t]*end[ \t]*(?:subroutine|function)\b")
 
 # The directive that gives each thread its own copy of a variable.
 _THREADPRIVATE = re.compile(r"(?i)threadprivate\b")
@@ -273,26 +264,21 @@ def configure_sources(
         for _, directive in scan_directives(text.splitlines())
     )
 
-    # A loop that calls a routine keeps its promise where neither the routine
-    # nor what it calls runs a line of OpenMP, such as a CRITICAL construct,
-    # which lets iterations that are not independent take turns.
-    free = find_routines_without_openmp(texts) if promising else frozenset()
+    parsed = [_parse_preprocessed(output) for output in outputs]
+    calls = OpenMPCalls([tree for _, _, tree in parsed])
 
-    for output in outputs:
+    for output, (text, line_map, tree) in zip(outputs, parsed, strict=True):
         source, before, command = output.source, output.before, output.command
-
-        # Every build of the copies uses OpenMP, so the lines that only OpenMP
-        # compiles become ordinary ones.
-        #
-        # One statement to a line, so that an edit of the lines of a statement
-        # changes no other, and lines that end where the parser's do.
-        normalized = replace_openmp_sentinels(normalize_line_ends(output.text))
-        with trace_changes():
-            text = separate_statements(normalized)
-            line_map = follow_line_map(normalized, output.line_map, text)
         lines = text.splitlines(keepends=True)
         removed: list[dict[str, int | str]] = []
-        tree = parse_configured(text, line_map)
+        bodies = _map_loop_bodies(tree) if promising else {}
+
+        def runs_no_openmp(
+            line: int, bodies: Mapping[int, _LoopBody] = bodies
+        ) -> bool:
+            """Tell whether the loop whose DO statement ends on a line does."""
+            found = bodies.get(line)
+            return found is not None and not calls.may_run_openmp(*found)
 
         # A source with a directive that cannot be read stays as it is, for the
         # check that names its line (see ``refusals.list_refused_forms``).
@@ -304,7 +290,6 @@ def configure_sources(
                 get_item_span(read_header(scope.node))[0],
                 get_item_span(scope.node.content[-1])[1],
             )
-            ends = _find_loop_ends(scope.node) if promising else None
             removed += [
                 {
                     "line": index + 1,
@@ -312,7 +297,7 @@ def configure_sources(
                     "routine": scope.qualified,
                 }
                 for index, directive in serialize_openmp(
-                    lines, first - 1, last, ends=ends, free=free
+                    lines, first - 1, last, runs_no_openmp
                 )
             ]
 
@@ -360,6 +345,30 @@ def configure_sources(
         "routines": sorted(selected.patterns),
         "sources": records,
     }
+
+
+class _Parsed(NamedTuple):
+    """A preprocessed source as the preparation reads it."""
+
+    text: str
+    line_map: LineMap
+    tree: Program
+
+
+def _parse_preprocessed(output: Preprocessed) -> _Parsed:
+    """
+    Parse what the preprocessor made of a source.
+
+    Every build of the copies uses OpenMP, so the lines that only OpenMP
+    compiles become ordinary ones.
+    One statement goes to a line, so that an edit of the lines of a statement
+    changes no other, and lines end where the parser's do.
+    """
+    normalized = replace_openmp_sentinels(normalize_line_ends(output.text))
+    with trace_changes():
+        text = separate_statements(normalized)
+        line_map = follow_line_map(normalized, output.line_map, text)
+    return _Parsed(text, line_map, parse_configured(text, line_map))
 
 
 def parse_configured(text: str, line_map: LineMap) -> Program:
@@ -505,88 +514,34 @@ def _find_construct_clauses(
     return found
 
 
-def _find_loop_ends(node: Base) -> dict[int, int]:
+class _LoopBody(NamedTuple):
+    """What a loop repeats, and the routine whose statements they are."""
+
+    statements: Sequence[Base]
+    routine: Routine
+
+
+def _map_loop_bodies(tree: Base) -> dict[int, _LoopBody]:
     """
-    Find the line of the END DO statement of each DO construct in ``node``.
-
-    Returns the lines by the last line of the opening DO statement. Both
-    are counted from 0, as the lines of the text are.
+    Map the body of each DO construct by the last line of its DO statement,
+    counted from 0 as the lines of the text are.
     """
-    ends: dict[int, int] = {}
-    for loop in walk(node, Block_Nonlabel_Do_Construct):
-        ends[get_item_span(require_part(loop, "Nonlabel_Do_Stmt"))[1] - 1] = (
-            get_item_span(require_part(loop, "End_Do_Stmt"))[1] - 1
-        )
-    return ends
-
-
-def find_routines_without_openmp(texts: Iterable[str]) -> frozenset[str]:
-    """
-    Find the routines of a project that run no line of OpenMP.
-
-    Returns their names in lower case; ``texts`` are the sources of the
-    project.
-
-    Those are the routines whose lines hold none (a directive, or a line that
-    only an OpenMP build compiles) and whose CALL statements call only such
-    routines. A name stands for every routine of the project that has it, and
-    the lines of an internal routine count for its host as well; a routine that
-    calls one the project does not define, or calls through a component, is not
-    one of them. Function references are not looked at.
-    """
-    # Whether the lines of each routine hold a line of OpenMP, and what its CALL
-    # statements call: None for a call through a component.
-    holds: dict[str, bool] = {}
-    calls: dict[str, set[str | None]] = {}
-
-    for text in texts:
-        # The routine of the line and its hosts, the innermost last.
-        opened: list[str] = []
-        for line in text.splitlines():
-            if _ROUTINE_END.match(line):
-                if opened:
-                    opened.pop()
-                continue
-
-            begun = _ROUTINE.match(line)
-            if begun is not None and not re.match(r"(?i)\s*end\b", line):
-                opened.append(begun.group(1).lower())
-                holds.setdefault(opened[-1], False)
-                calls.setdefault(opened[-1], set())
-                continue
-
-            if not opened:
-                continue
-
-            openmp = _OPENMP_LINE.match(line) is not None
-            called = [
-                None if found.group(2) else found.group(1).lower()
-                for found in _CALL.finditer(read_code(line))
-            ]
-            for name in opened:
-                holds[name] = holds[name] or openmp
-                calls[name].update(called)
-
-    # A routine whose lines hold none still runs one where it calls a routine
-    # that does: such routines go until none is left.
-    free = {name for name, held in holds.items() if not held}
-    while True:
-        kept = {
-            name
-            for name in free
-            if all(callee in free for callee in calls[name])
-        }
-        if kept == free:
-            return frozenset(free)
-        free = kept
+    bodies: dict[int, _LoopBody] = {}
+    for routine in list_routines(tree):
+        for part in list_parts(routine.node, "Execution_Part"):
+            for loop in walk(part, Block_Nonlabel_Do_Construct):
+                # fparser puts the comments before a loop into it, the loop's
+                # own directive among them.
+                opening = require_part(loop, "Nonlabel_Do_Stmt")
+                start = find_index_of(loop.content, opening) + 1
+                bodies[get_item_span(opening)[1] - 1] = _LoopBody(
+                    loop.content[start:], routine
+                )
+    return bodies
 
 
 def _count_independent_loops(
-    directive: str,
-    lines: Sequence[str],
-    loop: int,
-    ends: Mapping[int, int] | None,
-    free: Collection[str] = (),
+    directive: str, loop: int, runs_no_openmp: Callable[[int], bool]
 ) -> int | None:
     """
     Count the loops whose iterations a PARALLEL DO promises to be independent.
@@ -600,12 +555,10 @@ def _count_independent_loops(
     depend on another (REDUCTION, LASTPRIVATE and the like are not taken) and
     nothing in the loop does: an OpenMP line inside it, such as an ATOMIC or a
     CRITICAL construct, or a call of a routine that may hold one.
-    ``free`` are the routines that hold none (see
-    ``find_routines_without_openmp``). ``ends`` are the END DO lines of the
-    loops by their DO lines, as ``serialize_openmp`` has them.
+    ``runs_no_openmp`` tells it of the loop (see ``openmp_calls``).
     """
     start = _PARALLEL_DO.match(directive)
-    if ends is None or loop not in ends or start is None:
+    if start is None:
         return None
 
     clauses = read_parts(directive[start.end() :])
@@ -615,13 +568,7 @@ def _count_independent_loops(
     ):
         return None
 
-    for line in lines[loop + 1 : ends[loop]]:
-        if _OPENMP_LINE.match(line) or any(
-            called.group(2) or called.group(1).lower() not in free
-            for called in _CALL.finditer(read_code(line))
-        ):
-            return None
-    return read_collapse(directive)
+    return read_collapse(directive) if runs_no_openmp(loop) else None
 
 
 def _find_associated_loop(
@@ -644,9 +591,7 @@ def serialize_openmp(
     lines: list[str],
     first: int,
     last: int,
-    *,
-    ends: Mapping[int, int] | None = None,
-    free: Collection[str] = (),
+    runs_no_openmp: Callable[[int], bool] = lambda _: False,
 ) -> list[tuple[int, str]]:
     """
     Blank the OpenMP directives in ``lines[first:last]``.
@@ -679,9 +624,9 @@ def serialize_openmp(
     its loops are independent of each other leaves ``!$fort independent(n)``
     there as well (see ``_count_independent_loops``).
 
-    ``ends`` are the lines of the END DO statements of the loops, by those of
-    their DO statements, without which no directive is taken to promise it;
-    ``free`` are the routines that a promising loop may call.
+    ``runs_no_openmp`` tells of the loop whose DO statement ends on a line
+    whether neither it nor what it calls runs a line of OpenMP. Without it, no
+    directive is taken to promise anything.
 
     Returns ``(index, text)`` of each removed line.
     """
@@ -721,7 +666,7 @@ def serialize_openmp(
                 + (" " + comment if comment else "")
                 + "\n"
             )
-        independent = _count_independent_loops(text, lines, loop, ends, free)
+        independent = _count_independent_loops(text, loop, runs_no_openmp)
         if independent:
             lines[loop] = (
                 lines[loop].rstrip("\n")

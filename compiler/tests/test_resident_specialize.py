@@ -1744,6 +1744,28 @@ SETTINGS = dedent("""\
     """)
 
 
+# Comparing `state` with a number runs a function that also reads `mode`.
+SETTINGS_WITH_OPERATOR = dedent("""\
+    module settings
+      implicit none
+      integer :: mode = 1
+      type flag
+        integer :: n = 1
+      end type
+      type(flag) :: state
+      interface operator(==)
+        module procedure match
+      end interface
+    contains
+      logical function match(a, n)
+        type(flag), intent(in) :: a
+        integer, intent(in) :: n
+        match = a%n == n .and. mode == 1
+      end function
+    end module
+    """)
+
+
 def write_settings_step(statement, condition, use, internal, routines):
     """
     Write `config::step`, which sets `v` by `condition` after `statement`.
@@ -2637,6 +2659,13 @@ HOLES_OF_153 = [
         "mode = 2",
         prints="2",
         condition="get_mode() == 1",
+    ),
+    list_settings_program(
+        "condition runs a redefined operator",
+        "mode = 2",
+        prints="2",
+        condition="state == 1",
+        settings=SETTINGS_WITH_OPERATOR,
     ),
 ]
 

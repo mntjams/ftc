@@ -10,6 +10,11 @@ subroutine guarded(x)
 !$omp atomic
 x = x + 1
 end subroutine
+real function count_calls(x)
+!$omp atomic
+calls = calls + 1
+count_calls = x
+end function
 subroutine through(x)
 call plain(x)
 call guarded(x)

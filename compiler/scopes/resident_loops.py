@@ -25,7 +25,6 @@ from compiler.frontend.source_effects import Binding, Routine, SourceEffects
 from compiler.frontend.syntax import (
     find_do_counter,
     find_parent_begun_by,
-    get_reference_name,
     kind_of,
     list_children,
 )
@@ -38,7 +37,9 @@ from compiler.scopes.resident_parts import (
     is_handed,
     is_whole_part,
 )
+from compiler.source_analysis.associations import Scopes
 from compiler.source_analysis.segments import list_loop_body, read_directive
+from compiler.source_analysis.statement_effects import may_call
 from compiler.source_analysis.syntax_queries import (
     DO_CONSTRUCT,
     SUBSCRIPTS,
@@ -196,31 +197,11 @@ def states_host(node: Base) -> bool:
     return kind_of(node) == "Comment" and str(node).split() == _HOST_DIRECTIVE
 
 
-def _may_call_function(
-    analysis: SourceEffects, routine: Routine, node: Base
-) -> bool:
-    """Tell whether a loop bound could call a function at this node."""
-    scope = routine.scope
-    match kind_of(node):
-        case "Function_Reference":
-            return True
-        case "Part_Ref":
-            # A typed external function also has a scalar binding.
-            binding = analysis._find_binding(scope, get_reference_name(node))
-            return binding is None or not binding.rank
-        case "Structure_Constructor":
-            # pick() parses like box().
-            # Even a known type may share its name with a generic function.
-            name = get_reference_name(node)
-            return analysis.derived_types.resolve(scope, name) is None or bool(
-                analysis._list_candidates(scope, name)
-            )
-        case _:
-            return False
-
-
 def write_runs_condition(
-    analysis: SourceEffects, routine: Routine, nodes: Sequence[Base]
+    analysis: SourceEffects,
+    routine: Routine,
+    nodes: Sequence[Base],
+    scopes: Scopes,
 ) -> str | None:
     """
     Write a condition under which any of the given counted loops runs at all.
@@ -232,7 +213,8 @@ def write_runs_condition(
     Each loop has no stated step. The condition is asked before the first of
     them: a later loop's bounds can only have changed where an earlier loop
     ran. Bounds that read an array's values are not asked that early, since
-    the values on the host may not be the newest. The directives of an
+    the values on the host may not be the newest. ``scopes`` are those of the
+    routine, which tell whether a bound calls a function. The directives of an
     OpenMP construct that holds nothing but such loops run no statement.
     """
     conditions: list[str] = []
@@ -273,10 +255,7 @@ def write_runs_condition(
                     return None
 
             # The loop itself must be the only call to a bound's function.
-            if any(
-                _may_call_function(analysis, routine, item)
-                for item in walk(bound)
-            ):
+            if may_call(bound, scopes):
                 return None
 
             # Nor are bounds that read an array component of an object.

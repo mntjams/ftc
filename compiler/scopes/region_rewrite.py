@@ -66,6 +66,9 @@ from compiler.scopes.numerical import (
     find_known_access,
 )
 from compiler.scopes.section_operations import expand_full_sections
+from compiler.source_analysis.associations import (
+    Scopes,
+)
 from compiler.source_analysis.line_maps import map_printed_lines
 from compiler.source_analysis.syntax_queries import LASTING, is_whole_axis
 
@@ -346,6 +349,7 @@ class Rewriter:
         routine: Routine,
         bodies: Sequence[tuple[Routine, Base | None]],
         interface: Interface,
+        scopes: Scopes,
     ) -> None:
         self.analysis, self.routine, self.bodies, self.interface = (
             analysis,
@@ -353,6 +357,9 @@ class Rewriter:
             bodies,
             interface,
         )
+
+        # Those of the routine.
+        self.scopes = scopes
 
         # The index variables of whole-array sections.
         self.section_variables: list[str] = []
@@ -748,6 +755,7 @@ class Rewriter:
             value,
             self.section_variables,
             self.section_guards,
+            self.scopes,
         )
         return None if expanded is None else self.rewrite(expanded, owner)
 

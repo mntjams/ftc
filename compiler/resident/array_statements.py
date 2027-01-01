@@ -140,9 +140,9 @@ from compiler.source_analysis.routines import (
     normalize,
     read_line_span,
 )
+from compiler.source_analysis.statement_effects import reads_only_names
 from compiler.source_analysis.syntax_queries import (
     MANY_ASSIGNING,
-    VARYING,
     collect_assigned_scalars,
     collect_inquired_arguments,
     is_whole_axis,
@@ -261,10 +261,10 @@ def _collect_operands(
         if str(node).lower() not in reductions and names.read_rank(str(node)):
             found.append(node)
     elif kind == "Part_Ref":
-        if names.is_call(node) and not _is_section(node):
+        base = str(node.items[0])
+        if not names.is_array(base) and not _is_section(node):
             raise Unchanged("it may call a function: " + collapse_blanks(node))
 
-        base = str(node.items[0])
         if not names.read_rank(base):
             raise Unchanged(f"{base} is not an array")
 
@@ -1028,7 +1028,7 @@ def _find_host_loops(
             elif kind_of(above) == "If_Construct":
                 branches.append(_list_branch_conditions(above, child))
             elif kind_of(above) == LOOP and not any(
-                _leaves_alone(above, conditions, scopes.names)
+                _leaves_alone(above, conditions, scopes)
                 for conditions in branches
             ):
                 found.add(id(above))
@@ -1053,17 +1053,19 @@ def _list_branch_conditions(construct: Base, child: Base) -> list[Base]:
     return conditions[-1:]
 
 
-def _leaves_alone(loop: Base, conditions: Iterable[Base], names: Names) -> bool:
+def _leaves_alone(
+    loop: Base, conditions: Iterable[Base], scopes: Scopes
+) -> bool:
     """
     Check whether conditions name nothing but scalars that a loop neither
     changes nor hands to a CALL (see ``DecidedBranches.is_fixed``).
     """
     changed = collect_assigned_scalars([loop], passed=True)
     return all(
-        not any(kind_of(item) in VARYING for item in walk(condition))
+        reads_only_names(condition, scopes)
         and all(
             name not in changed
-            and (found := names.find(name)) is not None
+            and (found := scopes.names.find(name)) is not None
             and found.bounds is None
             for name in list_names_in(condition)
         )
@@ -1883,10 +1885,11 @@ def _may_need_its_if(condition: Base, node: Base, names: Names) -> bool:
     loop = next(
         above for above in walk_ancestors(node) if kind_of(above) == LOOP
     )
-    if not _leaves_alone(loop, [condition], names):
+    scopes = Scopes(names.scope, names)
+    if not _leaves_alone(loop, [condition], scopes):
         return False
 
-    values = ValueTypes(Scopes(names.scope, names))
+    values = ValueTypes(scopes)
 
     def is_taken(operand: Base) -> bool:
         kind = kind_of(operand)
