@@ -823,6 +823,7 @@ TYPES = dedent("""\
       end type
       type, extends(base) :: grown
         integer :: n
+        procedure(), pointer, nopass :: run
       end type
       type, extends(unseen) :: partial
         integer :: n
@@ -842,6 +843,7 @@ TYPES = dedent("""\
         ("grown", "w", "real"),
         ("grown", "base", "type(base)"),
         ("grown", "m", None),
+        ("grown", "run", None),
         ("partial", "n", "integer"),
         ("partial", "w", UNKNOWN),
         ("partial", "unseen", UNKNOWN),

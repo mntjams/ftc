@@ -129,8 +129,8 @@ class SourceType:
 
         For a parent component such as ``ext%base``, it is the parent type
         alone.
-        Returns None where no type of the line declares it, and UNKNOWN where
-        the sources do not show one of them whole.
+        Returns None where no type of the line declares it, also for a procedure
+        pointer, and UNKNOWN where the sources do not show one of them whole.
         """
         for current in self.list_chain():
             if current.is_parameterized:
