@@ -63,10 +63,13 @@ from fparser.two import Fortran2003
 from fparser.two.utils import Base, NoMatchError, walk
 
 from compiler.frontend.arguments import Actual, pair_arguments
-from compiler.frontend.changed_references import ChangeKind
+from compiler.frontend.changed_references import (
+    ChangeKind,
+    collect_changed_names,
+)
 from compiler.frontend.control_flow import UnknownPart, list_jumps
 from compiler.frontend.dummies import read_passing
-from compiler.frontend.resolver import UNKNOWN, Declared, Resolver
+from compiler.frontend.resolver import UNKNOWN, Resolver
 from compiler.frontend.syntax import (
     ASSOCIATION_HEADERS,
     find_parent_of_kind,
@@ -78,6 +81,7 @@ from compiler.frontend.syntax import (
     get_assignment_value,
     get_construct_name,
     get_keyword,
+    get_literal_kind,
     get_parent,
     get_reference_name,
     kind_of,
@@ -89,19 +93,13 @@ from compiler.frontend.syntax import (
     require_part,
     walk_ancestors,
 )
-from compiler.ir.intrinsics import ARRAY_INQUIRIES
 from compiler.source_analysis.associations import (
-    Change,
     Scopes,
     list_associate_names,
 )
 from compiler.source_analysis.calls import find_reason_in_caller
 from compiler.source_analysis.change_summaries import (
     ChangeSummaries,
-    FollowedChanges,
-    find_variable_at,
-    list_referenced_variables,
-    may_change_variable,
     summarize_changes,
 )
 from compiler.source_analysis.editing import (
@@ -121,6 +119,7 @@ from compiler.source_analysis.editing import (
     uncomment_openmp_line,
     uncomment_openmp_lines,
 )
+from compiler.source_analysis.evaluations import Between, Evaluation
 from compiler.source_analysis.named_constants import (
     NO_CONSTANTS,
     IntegerConstants,
@@ -129,7 +128,6 @@ from compiler.source_analysis.names import (
     Modules,
     Names,
     Unchanged,
-    Variable,
     list_subscripts,
 )
 from compiler.source_analysis.routines import (
@@ -140,7 +138,6 @@ from compiler.source_analysis.routines import (
     RoutinePatterns,
     Selected,
     collapse_blanks,
-    find_do_variable,
     find_local_candidate,
     join_split_words,
     list_accepted_routines,
@@ -154,11 +151,12 @@ from compiler.source_analysis.routines import (
 )
 from compiler.source_analysis.segments import read_private_names
 from compiler.source_analysis.statement_effects import (
+    ReadKind,
     describe,
     read_called_name,
 )
 from compiler.source_analysis.syntax_queries import (
-    collect_inquired_arguments,
+    PLAIN,
     is_whole_axis,
 )
 
@@ -324,8 +322,7 @@ class _Callee:
                         " that names a loop" if jump.target is not None else ""
                     )
 
-        assigned: set[str] = set()
-        passed: set[str] = set()
+        assigned = collect_changed_names(self.execution, whole=True)
         constructs: dict[int, str] = {}
         for item in walk(self.execution):
             kind = kind_of(item)
@@ -380,24 +377,16 @@ class _Callee:
                 target = get_assignment_target(item)
                 if kind_of(target) == "Name":
                     name = str(target).lower()
-                    assigned.add(name)
                     if name in self.declared and name not in self.dummies:
                         self.local_values.update(
                             list_referenced_names(get_assignment_value(item))
                         )
 
-            if (
-                kind == "Nonlabel_Do_Stmt"
-                and (variable := find_do_variable(item)) is not None
-            ):
-                assigned.add(variable)
-
             if kind == "Call_Stmt":
                 # What a call changes is not visible here; the arguments could
                 # be the dummies.
-                passed.update(list_names_in(item.items[1]))
+                assigned.update(list_names_in(item.items[1]))
 
-        assigned |= passed
         self.assigned = assigned
 
         scalar_dummies = {
@@ -729,7 +718,7 @@ def _list_kept_locals(execution: Base, scopes: Scopes) -> set[str]:
 
 
 def _keeps_value(
-    value: str, names: Names, dtype: str, changes: FollowedChanges
+    value: str, scopes: Scopes, dtype: str, changes: Between
 ) -> bool:
     """
     Tell whether assigning ``value`` to an integer local of type ``dtype``
@@ -739,7 +728,7 @@ def _keeps_value(
     type under + - * / and parentheses: substituted for the local, it then has
     the local's value.
     A name has the type that its declaration gives it where the callee's
-    ``names`` mean it, a USE statement of the callee's module included.
+    ``scopes`` mean it, a USE statement of the callee's module included.
     A real, a call, an element or another kind would lose the conversion of
     the assignment.
     """
@@ -747,36 +736,31 @@ def _keeps_value(
     if not wanted.startswith("integer"):
         return False
 
-    # A name takes the parenthesis that follows it, so that a call or an element
-    # is no name the checks below find.
-    for token in re.findall(r"[a-z_]\w*(?:\s*\()?|\d\w*|\S", value.lower()):
-        if token[0].isdigit():
-            if not token.isdigit():
-                return False
-        elif token[0].isalpha() or token[0] == "_":
-            declared = None if token.endswith("(") else names.find(token)
-            if (
-                declared is None
-                or declared.bounds is not None
-                or normalize(declared.dtype) != wanted
-                or may_change_variable(
-                    changes,
-                    names.find_variable(token),
-                    any(names.read_aliasing([[token]])),
-                )
-            ):
-                return False
-        elif token not in "+-*/()":
-            return False
-    return True
+    try:
+        expression = parse_alone(Fortran2003.Expr, value)
+    except NoMatchError:
+        return False
+    return all(
+        (
+            (declared := scopes.names.find(str(node))) is not None
+            and declared.bounds is None
+            and normalize(declared.dtype) == wanted
+            if kind_of(node) == "Name"
+            else get_literal_kind(node) is None
+            if kind_of(node) == "Int_Literal_Constant"
+            else kind_of(node) in PLAIN
+        )
+        for node in walk(expression)
+        if isinstance(node, Base)
+    ) and not Evaluation(expression, scopes).find_change(changes)
 
 
 def _substitute_locals(
     lines: Sequence[str],
     callee: _Callee,
     indent: str,
-    names: Names,
-    changes: FollowedChanges,
+    scopes: Scopes,
+    changes: Between,
 ) -> tuple[list[str], set[str]]:
     """
     Replace locals that are assigned once, at the top, from values the
@@ -825,7 +809,7 @@ def _substitute_locals(
             and name in callee.locals
             and name not in callee.kept
             and _keeps_value(
-                match.group(2), names, callee.locals[name], changes
+                match.group(2), scopes, callee.locals[name], changes
             )
             and sum(
                 bool(compile_name_pattern(name, r"\s*=(?!=)").search(other))
@@ -915,43 +899,28 @@ def _check_argument_values(
     arguments: Sequence[Base],
     caller: Routine,
     summaries: ChangeSummaries,
-) -> FollowedChanges:
+) -> Between:
     """Check arguments and return what the call may change."""
     scopes = Scopes(caller, Names(caller, summaries.modules))
-    changes = summaries.list_statement_changes(call, scopes)
+    changes = Between(call, scopes, summaries=summaries)
     for actual in arguments:
         if kind_of(actual) == "Name":
             continue
 
-        if summaries.list_functions(actual, scopes) != frozenset():
+        if Evaluation(actual, scopes).find_effect() is not None:
             raise Unchanged(
                 f"the argument {collapse_blanks(actual)} may call a function"
             )
 
-        for read, reference in list_referenced_variables(actual, scopes):
-            # For an element or a section, it is the subscripts that need
-            # their values at the call.
-            # The array itself can change.
-            if reference is actual and kind_of(actual) == "Part_Ref":
-                continue
-            if not isinstance(read, Change):
-                if (
-                    changes.stores_aliased or changes.reasons
-                ) and summaries.may_return_pointer(read, scopes):
-                    raise Unchanged(
-                        f"the argument {collapse_blanks(actual)} may read a changed pointer target"
-                    )
-                continue
-
-            # A BLOCK local with no SAVE is omitted from summaries, even
-            # when the call writes it through a different argument.
-            variable = find_variable_at(read.name, read.at, scopes)
-            if not isinstance(variable, Variable) or may_change_variable(
-                changes,
-                variable,
-                scopes.may_designate_pointer(reference, actual)
-                or scopes.may_designate_target(reference, actual),
-            ):
+        # For an element or a section, it is the subscripts that need their
+        # values at the call.
+        # The array itself can change.
+        for part in (
+            list_subscripts(actual)
+            if kind_of(actual) == "Part_Ref"
+            else [actual]
+        ):
+            if Evaluation(part, scopes).find_change(changes) is not None:
                 raise Unchanged(
                     f"the statements change what the argument {collapse_blanks(actual)} names"
                 )
@@ -1077,7 +1046,7 @@ def _write_statements(
     lines: Sequence[str],
     constants: IntegerConstants,
     modules: Modules,
-    changes: FollowedChanges,
+    changes: Between,
 ) -> _Taken:
     """
     Write the statements of a callee for one call, the ``number``-th inlined.
@@ -1120,7 +1089,11 @@ def _write_statements(
     serialize_openmp(body_lines, 0, len(body_lines))
 
     body_lines, gone = _substitute_locals(
-        body_lines, callee, indent, Names(callee.scope, modules), changes
+        body_lines,
+        callee,
+        indent,
+        Scopes(callee.scope, Names(callee.scope, modules)),
+        changes,
     )
     fresh = {
         name: f"{Prefix.INLINED}{number}_{name}"
@@ -1282,32 +1255,12 @@ def _check_construct_names(
     _check_scopes(callee, call, resolver, around, inside)
 
 
-def _reads_elements(bound: str, array: str, names: Names) -> bool:
-    """Tell whether a bound may read values of the array's elements."""
-    try:
-        expression = parse_alone(Fortran2003.Expr, bound)
-    except NoMatchError:
-        return True
-
-    # A change of idx(1) cannot affect size(idx) or lbound(idx, 1).
-    inquiries = {
-        name for name in ARRAY_INQUIRIES if names.find_meaning(name) is None
-    }
-    inquired = collect_inquired_arguments(expression, inquiries)
-    return any(
-        kind_of(item) in {"Name", "Intrinsic_Name"}
-        and str(item).lower() == array
-        and id(item) not in inquired
-        for item in walk(expression)
-    )
-
-
 def _check_section_bounds(
     callee: _Callee,
     call: Base,
     given: _Arguments,
-    names: Names,
-    changes: FollowedChanges,
+    scopes: Scopes,
+    changes: Between,
 ) -> None:
     """Check names in the offsets that adjust each subscript."""
     offsets: set[str] = set()
@@ -1322,7 +1275,7 @@ def _check_section_bounds(
     if not bounds:
         return
 
-    resolver = names.resolver
+    resolver = scopes.names.resolver
 
     # A caller's array can be declared outside a BLOCK around the call.
     for block in (
@@ -1347,31 +1300,20 @@ def _check_section_bounds(
 
     # A declared bound is evaluated on entry.
     # An offset written into each subscript reads it again.
-    for name in sorted(bounds):
-        found = names.find_meaning(name)
-        if not isinstance(found, Declared):
-            continue
+    for bound in sorted(offsets):
+        try:
+            expression = parse_alone(Fortran2003.Expr, bound)
+        except NoMatchError as error:
+            raise Unchanged(f"cannot read the lower bound {bound}") from error
 
-        # A separate POINTER or ALLOCATABLE statement also gives shape.
-        scope = names.modules.read_declaring(found)
-        if found.name in scope.not_variables:
-            continue
-
-        if may_change_variable(
-            changes,
-            names.find_variable(name),
-            any(names.read_aliasing([[name]])),
-        ) and (
-            found.name not in scope.arrays
-            or (
-                name not in assumed_shape
-                and found.name in scope.allocatables | scope.pointers
-            )
-            or any(_reads_elements(bound, name, names) for bound in offsets)
-        ):
-            raise Unchanged(
-                f"the statements may change {name} in a lower bound"
-            )
+        reads = describe(expression, scopes).reads
+        for read in () if isinstance(reads, UnknownPart) else reads:
+            if (
+                read.kind is ReadKind.VALUE or read.name not in assumed_shape
+            ) and changes.find_change_of(read, scopes, call):
+                raise Unchanged(
+                    f"the statements may change {read.name} in a lower bound"
+                )
 
 
 def _check_scopes(
@@ -1602,7 +1544,11 @@ def inline_calls(
 
                 if given.sections:
                     _check_section_bounds(
-                        callee, call, given, Names(scope, modules), changes
+                        callee,
+                        call,
+                        given,
+                        Scopes(scope, Names(scope, modules)),
+                        changes,
                     )
 
                 _check_names_keep_meaning(callee, call, scope, modules.resolver)
