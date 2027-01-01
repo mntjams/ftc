@@ -886,3 +886,198 @@ def test_operator_that_nothing_takes_is_unknown_call():
         "runs the operator +, which no source defines for its operands"
     )
     assert [each.routine for each in found.routines] == ["shapes::add_mat"]
+
+
+# Two modules define operators and an assignment for `vec`.
+OPERATORS = dedent("""\
+    module vecs
+      implicit none
+      type vec
+        real(8) :: x = 0
+      end type
+      interface operator(+)
+        module procedure add_v
+      end interface
+      interface operator(.EQ.)
+        module procedure same_v
+      end interface
+      interface operator(.add.)
+        module procedure add_v
+      end interface
+      interface assignment(=)
+        module procedure set_v
+      end interface
+    contains
+      function add_v(l, r) result(s)
+        type(vec), intent(in) :: l, r
+        type(vec) :: s
+        s%x = l%x + r%x
+      end function
+      logical function same_v(l, r)
+        type(vec), intent(in) :: l, r
+        same_v = l%x == r%x
+      end function
+      subroutine set_v(l, r)
+        type(vec), intent(out) :: l
+        real(8), intent(in) :: r
+        l%x = r
+      end subroutine
+    end module
+    module other
+      use vecs, only: vec
+      implicit none
+      {access}
+      interface operator(+)
+        module procedure add_w, add_n
+      end interface
+      interface operator(==)
+        module procedure same_w
+      end interface
+      interface operator(.add.)
+        module procedure add_w
+      end interface
+      interface assignment(=)
+        module procedure set_w
+      end interface
+    contains
+      function add_w(l, r) result(s)
+        type(vec), intent(in) :: l, r
+        type(vec) :: s
+        s%x = l%x - r%x
+      end function
+      function add_n(l, r) result(s)
+        type(vec), intent(in) :: l
+        integer, intent(in) :: r
+        type(vec) :: s
+        s%x = l%x + r
+      end function
+      logical function same_w(l, r)
+        type(vec), intent(in) :: l
+        integer, intent(in) :: r
+        same_w = l%x == r
+      end function
+      subroutine set_w(l, r)
+        type(vec), intent(out) :: l
+        real(8), intent(in) :: r
+        l%x = -r
+      end subroutine
+    end module
+    module passes
+      use other
+    end module
+    module passes_some
+      use other, only: operator(+)
+      private
+      public :: operator(+)
+    end module
+    module work
+      use vecs, only: vec
+      implicit none
+    contains
+      subroutine step(u, v, w, same, x)
+        {uses}
+        type(vec) :: u, v, w
+        logical :: same
+        real(8) :: x
+        {statement}
+      end subroutine
+    end module
+    """)
+
+
+def write_operators(uses: str, statement: str, access: str = "") -> str:
+    """Write `OPERATORS` with the USE statements of `step`."""
+    return OPERATORS.format(
+        uses=indent(uses, " " * 4).lstrip(), statement=statement, access=access
+    )
+
+
+@pytest.mark.parametrize(
+    ("uses", "statement", "targets"),
+    [
+        ("use vecs", "w = u + v", {"add_v"}),
+        ("use other, only: operator(+)", "w = u + v", {"add_w"}),
+        ("use passes", "w = u + v", {"add_w"}),
+        ("use passes_some", "w = u + v", {"add_w"}),
+        # Both modules, where only one takes an INTEGER.
+        ("use vecs\nuse passes_some", "w = u + 1", {"add_n"}),
+        (
+            "use vecs\nuse other, only: operator(==)",
+            "same = u == 1",
+            {"same_w"},
+        ),
+        (
+            "use vecs\nuse other, only: operator(.eq.)",
+            "same = u == v",
+            {"same_v"},
+        ),
+        # A defined operator by another name.
+        (
+            "use vecs, operator(.near.) => operator(.add.)\n"
+            "use other, only: operator(.add.)",
+            "w = (u .near. v) .add. v",
+            {"add_v", "add_w"},
+        ),
+        (
+            "use other, only: operator(.near.) => operator(.add.)",
+            "w = u .near. v",
+            {"add_w"},
+        ),
+        ("use vecs", "w = x", {"set_v"}),
+        ("use other, only: assignment(=)", "w = x", {"set_w"}),
+        # A module without a source may pass on those of `other`, but none that
+        # takes what one in sight does.
+        ("use vecs\nuse lib", "w = u + v", {"add_v"}),
+        ("use vecs\nuse lib", "same = u == 1", {"same_w"}),
+        (
+            "use vecs\nuse lib, only: operator(.eq.)",
+            "same = u == 1",
+            {"same_w"},
+        ),
+        ("use vecs\nuse, intrinsic :: iso_c_binding", "w = u + v", {"add_v"}),
+        ("use vecs\nuse omp_lib", "w = u + v", {"add_v"}),
+    ],
+)
+def test_operator_runs_routines_of_interfaces_in_sight(
+    uses, statement, targets
+):
+    source = write_operators(uses, statement)
+    assert list_targets(source, "work::step") == targets
+
+
+@pytest.mark.parametrize(
+    "access", ["private :: operator(+)", "private\npublic :: operator(==)"]
+)
+def test_private_operator_is_out_of_sight(access):
+    source = write_operators("use vecs\nuse other", "w = u + v", access)
+    assert list_targets(source, "work::step") == {"add_v"}
+
+
+def test_operator_in_block_is_in_sight_there():
+    source = write_operators(
+        "use vecs, only: operator(==)",
+        "block\nuse other\nw = u + v\nend block\nsame = u == v",
+    )
+    assert list_targets(source, "work::step") == {"add_w", "same_v"}
+
+
+def test_operator_out_of_sight_is_unknown_call():
+    source = write_operators("use vecs, only: operator(==)", "w = u .add. v")
+    found = find_callees(source, "work::step")
+    assert found.reason == "runs the operator .add., which no source defines"
+
+
+# `n` of `wide` decides between the routines of two generic bindings.
+PRIVATE_BINDINGS = (SOURCES / "private.f90").read_text()
+
+
+@pytest.mark.parametrize(
+    ("routine", "targets"),
+    [
+        ("outer::gpu_inherited", {"set_hidden", "put_hidden", "add_hidden"}),
+        ("outer::gpu_outside", {"add_here"}),
+        ("bases::gpu_inside", {"set_hidden", "add_hidden"}),
+    ],
+)
+def test_private_generic_runs_where_accessible(routine, targets):
+    assert list_targets(PRIVATE_BINDINGS, routine) == targets
