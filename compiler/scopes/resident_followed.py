@@ -69,6 +69,7 @@ from compiler.source_analysis.syntax_queries import (
     DO_CONSTRUCT,
     OPAQUE,
     REENTRANT,
+    UNRESOLVED,
     collect_inquired_arguments,
     is_dummy_resource,
     read_resource_owner,
@@ -324,33 +325,26 @@ def _follow_calls(
 
 def _find_routines_naming_arrays(
     facts: ExportFacts, names: Collection[str]
-) -> tuple[set[str], set[str]]:
+) -> set[str]:
     """
     Find the routines among ``names`` that name an array not local to them.
 
-    Returns them, and those that are not understood. A routine that formats a
-    number names none. The call of one that is not understood is judged where it
-    stands, as one that may do anything.
+    A routine that formats a number names none. The call of one that only uses
+    what the sources do not show is judged where it stands.
     """
     naming: set[str] = set()
-    unknown: set[str] = set()
     for name in sorted(names):
         routine = facts.analysis.routines[name]
-        try:
-            uses = collect_array_uses(
-                facts, routine, tuple(list_children(routine.execution))
-            )
-        except CompilationError:
-            unknown.add(name)
-            continue
-
+        uses = collect_array_uses(
+            facts, routine, tuple(list_children(routine.execution))
+        )
         if (
             uses.fields != FieldUse()
             or uses.points
             or any(not root.startswith(name + "::") for root in uses.arrays)
         ):
             naming.add(name)
-    return naming, unknown
+    return naming
 
 
 def find_reached_selection(
@@ -647,7 +641,7 @@ def find_followed_routines(
         held,
         anticipating=bool(anticipated),
     )
-    naming, unknown = _find_routines_naming_arrays(facts, reach.seen - chosen)
+    naming = _find_routines_naming_arrays(facts, reach.seen - chosen)
     barred = (
         _collect_with_their_calls(facts, reach.threaded)
         | _collect_with_their_calls(facts, reach.looped) - set(serialized)
@@ -655,7 +649,7 @@ def find_followed_routines(
         | set(_find_run_by_c(facts) if run_by_c is None else run_by_c)
     ) - chosen
 
-    seen = reach.seen - unknown - barred
+    seen = reach.seen - barred
     callers = invert_edges(reach.calls)
     kept = set(
         compute_closure(
@@ -950,6 +944,7 @@ class HostRecord(TypedDict):
     used: list[str]
     calls: list[str]
     opaque: bool
+    may_launch: bool
     reentrant: bool
     outside: dict[str, OutsideArray]
     fields: dict[str, list[str]]
@@ -1000,19 +995,18 @@ def build_host_routine_records(
     Returns a function from a name to a record, and all the records that the
     function has made, by name.
 
-    The function answers None for a selected routine, which sees to its own
-    arrays, and for one that is no routine of the sources: a library routine
-    sees only what it is handed. A routine with a form that is not accepted
-    may do anything. A record has the arrays the routine ``used``
-    other than by passing them whole, by resource; the routines it ``calls``;
-    ``opaque`` where a call of it may reach a routine of the sources that is not
-    known; and under ``outside`` the arrays it touches that are not its own
-    dummies or locals, each with whether it is only ``passed`` whole to
-    routines, may be ``written`` or ``released``, and the ``host`` routine it
-    belongs to if it is no module array (an internal routine sees the variables
-    of its host). ``fields``, ``handed_fields`` and ``given_fields`` are as in
-    ``ArrayUses``. ``hands_own`` names the routines to which it hands arrays
-    that end with it.
+    The function answers None only for a selected routine, which sees to its own
+    arrays, and for ``UNRESOLVED``. A routine with a form that is not accepted
+    may do anything, and so may one without an analysis, such as an external
+    function. A record has the arrays the routine ``used`` other than by passing
+    them whole, by resource; the routines it ``calls``; ``opaque`` where what it
+    does is not all known; ``may_launch`` as in ``ArrayUses``; and under
+    ``outside`` the arrays it touches that are not its own dummies or locals,
+    each with whether it is only ``passed`` whole to routines, may be
+    ``written`` or ``released``, and the ``host`` routine it belongs to if it is
+    no module array (an internal routine sees the variables of its host).
+    ``fields``, ``handed_fields`` and ``given_fields`` are as in ``ArrayUses``.
+    ``hands_own`` names the routines to which it hands arrays that end with it.
 
     For a routine that only doubles its dummy argument ``arr``:
 
@@ -1030,6 +1024,7 @@ def build_host_routine_records(
             "used": sorted(used),
             "calls": sorted(calls - {OPAQUE, REENTRANT}),
             "opaque": OPAQUE in calls or (uses is not None and uses.unseen),
+            "may_launch": uses is None or uses.may_launch,
             "reentrant": REENTRANT in calls,
             "outside": {},
             "fields": uses.fields.make_record() if uses else {},
@@ -1046,21 +1041,20 @@ def build_host_routine_records(
             records[name] = make_record(None)
             return records[name]
 
+        if name in selected or name == UNRESOLVED:
+            return None
+
         routine = find_routine(analysis, name)
-        if name in selected or routine is None:
-            return None
-
-        statements = list_host_nodes(facts, routine)
-        if not statements:
-            return None
-
-        # Whoever hands over an object by its address names its arrays.
-        try:
-            with bind_objects(facts, routine):
-                uses = collect_array_uses(facts, routine, statements)
-        except CompilationError:
+        if routine is None:
+            # Calls of it count as those of a routine that is not known.
             records[name] = {**make_record(None), "reentrant": False}
             return records[name]
+
+        statements = list_host_nodes(facts, routine)
+
+        # Whoever hands over an object by its address names its arrays.
+        with bind_objects(facts, routine):
+            uses = collect_array_uses(facts, routine, statements)
 
         record = records[name] = make_record(uses, uses.elsewhere)
         for root, binding in {**uses.on_entry, **uses.arrays}.items():

@@ -226,6 +226,7 @@ class HostUses(TypedDict):
     uses_shared_storage: NotRequired[bool]
     transfers: NotRequired[bool]
     unseen: NotRequired[bool]
+    may_launch: NotRequired[bool]
 
     # What the statements do is not all known, or may run an Entry unseen.
     opaque: NotRequired[bool]
@@ -297,8 +298,7 @@ class IncomingReadReason(str):
 
 class Rejection(TypedDict, total=False):
     """
-    Nests that stay on the host, with the reason; the keys of ``HostCode`` are
-    there too where they are known.
+    Nests that stay on the host, with the reason and the keys of ``HostCode``.
     """
 
     routine: str

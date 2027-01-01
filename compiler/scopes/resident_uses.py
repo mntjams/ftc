@@ -292,6 +292,9 @@ class ArrayUses(NamedTuple):
     # Whether a call may run a routine that the sources do not show.
     unseen: bool = False
 
+    # Whether such a routine may run an Entry.
+    may_launch: bool = False
+
     # Whether the statements read or change what a pointer component points at.
     points: bool = False
 
@@ -366,7 +369,7 @@ class _ArrayUses:
         self.given_fields: set[str] = set()
         self.on_entry: dict[str, Binding] = {}
         self.moves: list[tuple[str, str]] = []
-        self.unseen = self.uses_shared_storage = False
+        self.unseen = self.may_launch = self.uses_shared_storage = False
         self.points = self.given_points = False
         self.reads_unnamed = self.changes_unnamed = False
         self.transfers = False
@@ -605,14 +608,15 @@ class _ArrayUses:
         if found.reason:
             # Even a PURE callback can read module data.
             self.unseen = True
+            launches = not calls_pure_scalar_function(
+                self.analysis, self.routine, site
+            )
+            self.may_launch = self.may_launch or launches
 
             # An unknown target can run an Entry and then read its result.
             # Publishing alone would leave that Entry active.
             if call.receiver is not None or (
-                self.facts.unguarded_reentry
-                and not calls_pure_scalar_function(
-                    self.analysis, self.routine, site
-                )
+                self.facts.unguarded_reentry and launches
             ):
                 self.calls.add(REENTRANT)
         if found.reason or found.outside:
@@ -758,6 +762,7 @@ class _ArrayUses:
         effects = describe(nodes, self.facts.get_routine_scopes(self.routine))
         if isinstance(effects.calls, UnknownPart):
             self.calls |= {OPAQUE, REENTRANT}
+            self.may_launch = True
             return
         if isinstance(effects.reads, UnknownPart) or isinstance(
             effects.changes, UnknownPart
@@ -858,6 +863,7 @@ class _ArrayUses:
             reads_unnamed=self.reads_unnamed,
             changes_unnamed=self.changes_unnamed,
             unseen=self.unseen,
+            may_launch=self.may_launch,
             uses_shared_storage=self.uses_shared_storage,
             on_entry=self.on_entry,
             moves=tuple(self.moves),

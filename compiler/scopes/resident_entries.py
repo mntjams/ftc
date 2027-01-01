@@ -243,8 +243,9 @@ def _keep_arrays_of_callbacks_on_host(
     C may run one of the ``callbacks`` on a thread of its own, where it makes a
     pointer of the address of an object. Without a proof of which object that
     is (see ``resident_addresses``), no Nest can tell whether it uses an array
-    that the thread may still change (see ``resident_threads``). An entry that
-    the export may still split (``descends``) stays.
+    that the thread may still change (see ``resident_threads``). Any component
+    counts where it is not all known what a callback does. An entry that the
+    export may still split (``descends``) stays.
     """
     calls = {
         name
@@ -256,8 +257,8 @@ def _keep_arrays_of_callbacks_on_host(
         )
         for name in code.get("calls", ())
     }
-    unnamed = {
-        f"{related}%{component}"
+    running = [
+        host_routines[name]
         for name in compute_closure(
             sorted(calls & host_routines.keys() & set(callbacks)),
             lambda name: (
@@ -265,7 +266,12 @@ def _keep_arrays_of_callbacks_on_host(
             ),
         )
         if name in host_routines
-        for field in host_routines[name]["fields"].get("inside", ())
+    ]
+    unknown = any(record["opaque"] for record in running)
+    unnamed = {
+        f"{related}%{component}"
+        for record in running
+        for field in record["fields"].get("inside", ())
         for typename, _, component in [field.rpartition("%")]
         for related in (typename, *families.get(typename, ()))
     }
@@ -277,7 +283,7 @@ def _keep_arrays_of_callbacks_on_host(
                     origin.rpartition("::")[2]
                     for resource in entry.get("resources", ())
                     if (origin := resource.get("field_origin")) is not None
-                    and origin in unnamed
+                    and (unknown or origin in unnamed)
                 }
             )
             if not reached or entry.get("descends"):

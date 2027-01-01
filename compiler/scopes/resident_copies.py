@@ -53,9 +53,11 @@ from compiler.frontend.syntax import (
     unwrap_parentheses,
 )
 from compiler.scopes.resident_arguments import (
+    UNKNOWN_DUMMY,
     HandedCopy,
     describe_copy,
     find_handed_copy,
+    may_hand_copy,
     reads_element_field,
     takes_descriptor,
 )
@@ -142,8 +144,11 @@ class CopiedCall(TypedDict):
     first_line: int
     last_line: int
 
-    # Empty for an Opaque call.
     callees: list[str]
+
+    # Whether the call may run a routine that the sources do not show, or hand a
+    # known one its arguments in an unknown order.
+    unseen: NotRequired[bool]
 
     # The statement, its id as the audit gives it (see
     # ``make_host_statement_id``), and the call: its syntax class and its text
@@ -369,6 +374,7 @@ def _find_handing_calls(
         for site in _list_handing_sites(facts, routine):
             reached: dict[str, None] = {}
             handed: dict[int, _Handed] = {}
+            unseen = site.call.callees.reason is not None
 
             # The operands of an intrinsic assignment look the same as those
             # of a defined one.
@@ -388,6 +394,7 @@ def _find_handing_calls(
             plans: list[dict[int, _Handed]] = []
             for target, associated in targets_reached:
                 if associated is None:
+                    unseen = unseen or target.qualified in launching
                     continue
 
                 plan: dict[int, _Handed] = {}
@@ -435,6 +442,21 @@ def _find_handing_calls(
                     reached[callee] = None
                 handed.update(plan)
 
+            if unseen and certain:
+                for position, value in enumerate(site.list_argument_values()):
+                    if may_hand_copy(facts, routine, value):
+                        text = write_text_of(value)
+                        handed[position] = _Handed(
+                            describe_copy(
+                                UNKNOWN_DUMMY,
+                                text,
+                                f"a routine that is not known may get {text}"
+                                " through a copy",
+                            ),
+                            text,
+                            optional=False,
+                        )
+
             if handed:
                 # What stands in replaces the argument for every target.
                 # A different binding can write through the original descriptor.
@@ -446,9 +468,12 @@ def _find_handing_calls(
                     and len(plans) == len(found.routines)
                     and all(plan == handed for plan in plans)
                 )
-                yield _build_call_record(
+                record = _build_call_record(
                     routine, site.node, list(reached), handed, safe=safe
                 )
+                if unseen:
+                    record["unseen"] = True
+                yield record
 
 
 def find_copied_calls(

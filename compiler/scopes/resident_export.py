@@ -744,6 +744,7 @@ class _RoutineScan:
             "reads_unnamed": uses.reads_unnamed,
             "changes_unnamed": uses.changes_unnamed,
             "unseen": uses.unseen,
+            "may_launch": uses.may_launch,
             "reentrant": REENTRANT in uses.calls,
             "points": uses.points,
             "given_points": uses.given_points,
@@ -755,20 +756,6 @@ class _RoutineScan:
             cast(HostCode, {key: item for key, item in more.items() if item})
         )
         return found
-
-    def describe_host_code(
-        self, nodes: Sequence[Base]
-    ) -> HostCode | dict[str, Any]:
-        """
-        Describe how a nest that stays on the host touches arrays.
-
-        The description is for the access the nest then needs. Returns {} if
-        that is unknown.
-        """
-        try:
-            return self.collect_uses(nodes)
-        except CompilationError:
-            return {}
 
     def record_host_statements(
         self, nodes: Sequence[Base], acknowledged: bool, outer: Outer = ()
@@ -1368,7 +1355,7 @@ class _SelectedRoutine(_RoutineScan):
                     "reason": reason,
                 },
                 group.outer,
-                self.describe_host_code(group.nodes),
+                self.collect_uses(group.nodes),
             )
         )
 
@@ -1492,7 +1479,7 @@ class _SelectedRoutine(_RoutineScan):
             "checked_tuples": checked_tuples,
             # For the case that the entry does not compile and the nests stay
             # host code.
-            "host_code": self.describe_host_code(nodes),
+            "host_code": self.collect_uses(nodes),
         }
 
         # Where no nest has an iteration, there is nothing to bind and nothing

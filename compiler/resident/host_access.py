@@ -87,11 +87,10 @@ def list_host_code(
     yield from extracted.get("host_statements", ())
     for package in packages:
         yield from package.get("host_statements", ())
-        yield from (nest for nest in package["rejected"] if "arrays" in nest)
+        yield from package["rejected"]
         yield from (
             {**item["entry_nests"]["host_code"], "routine": routine}
             for item in package["entries"]
-            if item["entry_nests"].get("host_code")
             for routine in [item["entry_nests"]["routine"]]
         )
 
@@ -143,6 +142,7 @@ class HostAudit:
             },
         }
         codes = list(list_host_code(extracted, packages))
+        self._check_described(codes)
 
         # The routines in whose calls an entry runs: those with entries of their
         # own, and those that call one of them, themselves or through the host
@@ -159,15 +159,11 @@ class HostAudit:
         # Those that call something the sources do not show, which may run one.
         self.hiding = _collect_callers(
             calls,
-            {
-                code["routine"]
-                for code in codes
-                if code.get("unseen") or code.get("opaque")
-            }
+            {code["routine"] for code in codes if code.get("may_launch")}
             | {
                 name
                 for name, record in self.forwarders.items()
-                if record["opaque"]
+                if record["may_launch"]
             },
         )
         self._collect_kept(packages, codes)
@@ -177,13 +173,31 @@ class HostAudit:
         self.publishing: set[str] = set()
         self._find_publishing(extracted.get("host_statements", ()))
 
+    def _check_described(self, codes: Iterable[Mapping[str, Any]]) -> None:
+        """
+        Check that the export describes each Routine that host code calls.
+
+        What it does not tell of would count as nothing to ask for.
+        """
+        called = {
+            call
+            for record in (*codes, *self.forwarders.values())
+            for call in record["calls"]
+        }
+        missing = called - {UNRESOLVED} - self.asking - self.forwarders.keys()
+        if missing:
+            raise ValueError(
+                "Expected a description of each called routine, found none of "
+                + ", ".join(sorted(missing))
+            )
+
     def _find_publishing(self, statements: Iterable[Mapping[str, Any]]) -> None:
         """Find the routines that publish, or call one that does, each time."""
         certain = [
             statement
             for statement in statements
             if statement.get("certain")
-            and not self._may_reach(statement["routine"])
+            and not self.may_launch(statement["routine"])
         ]
         found = True
         while found:
@@ -234,12 +248,10 @@ class HostAudit:
         for code in codes:
             for source, target in code.get("moves", ()):
                 moves.setdefault(source, set()).add(target)
-            if self.launching and (
-                code.get("unseen") or any(map(self._may_reach, code["calls"]))
-            ):
+            if self._may_run_entry(code):
                 self._note_given(code, code["arrays"])
         for name, record in self.forwarders.items():
-            if self.launching and self._may_reach(name):
+            if self.may_launch(name):
                 self._note_given(
                     record,
                     (
@@ -285,18 +297,23 @@ class HostAudit:
                 self.bound.add(item["resource"])
                 self._note_kept(item)
 
-    def reaches(self, call: str) -> bool:
+    def may_launch(self, call: str) -> bool:
         """
-        Check whether an entry may run in a call (see ``launching``).
+        Tell whether an entry may run in a call (see ``launching`` and
+        ``hiding``).
 
         A selected routine without entries, which calls none that has one, runs
         host code only: what a call into it hands over stays handed.
         """
-        return call in self.launching
+        return bool(self.launching) and (
+            call in self.launching or call in self.hiding
+        )
 
-    def _may_reach(self, call: str) -> bool:
-        """Tell whether an entry may run in a call, as far as is known."""
-        return call in self.launching or call in self.hiding
+    def _may_run_entry(self, code: Mapping[str, Any]) -> bool:
+        """Tell whether an entry may run in a call of host code."""
+        return any(map(self.may_launch, code["calls"])) or (
+            bool(self.launching) and bool(code.get("may_launch"))
+        )
 
     def may_hold_kept(self, item: Mapping[str, Any]) -> bool:
         """
@@ -378,6 +395,18 @@ class HostAudit:
             )
         )
 
+    def _hands_on(self, code: Mapping[str, Any]) -> bool:
+        """
+        Tell whether all that code calls sees to what it is handed (see
+        ``is_covered``). All values come back before a call of a routine that is
+        not known.
+        """
+        return all(
+            self.is_covered(name)
+            for name in code["calls"]
+            if not (name == UNRESOLVED and code.get("unseen"))
+        )
+
     def _is_unknown(self, record: Mapping[str, Any]) -> bool:
         """Tell whether code may reach a kept array that it does not name."""
         return (
@@ -403,10 +432,12 @@ class HostAudit:
             calls,
             lambda name: self.forwarders.get(name, {}).get("calls", ()),
         ):
-            record = self.forwarders.get(name)
-            if record is None:
+            if name not in self.forwarders:
+                # It asks the domain itself, or the call says that it is not
+                # known.
                 continue
 
+            record = self.forwarders[name]
             handed_on = all(map(self.is_covered, record["calls"]))
             found = found._replace(
                 unknown=found.unknown
@@ -432,7 +463,7 @@ class HostAudit:
         A host routine behind it can hand an entry an array of its own.
         """
         return any(
-            self.reaches(taker)
+            self.may_launch(taker)
             for name in compute_closure(
                 calls,
                 lambda name: self.forwarders.get(name, {}).get("calls", ()),
@@ -447,15 +478,7 @@ class HostAudit:
         List the arrays that may be kept and that the code, or host code behind
         its calls, uses itself.
         """
-        calls = code["calls"]
-
-        # All values come back before a call of a routine that is not known.
-        known = [
-            name
-            for name in calls
-            if not (name == UNRESOLVED and code.get("unseen"))
-        ]
-        covered = bool(calls) and all(map(self.is_covered, known))
+        covered = bool(code["calls"]) and self._hands_on(code)
 
         used: dict[str, dict[str, Any]] = {}
         for item in code["arrays"]:
@@ -519,7 +542,7 @@ class HostAudit:
         behind = (
             not self.publishing.isdisjoint(calls)
             or reached.unknown
-            or not all(map(self.is_covered, calls))
+            or not self._hands_on(code)
             and self._keeps_fields(code.get("handed_fields", {}))
         )
         unknown = behind or self._is_unknown(code)
@@ -536,7 +559,7 @@ class HostAudit:
         # A single statement reads what it names itself before or apart from an
         # Entry that one of its calls runs, but the bounds of another routine
         # that it calls may come later.
-        if any(map(self.reaches, calls)) and (
+        if self._may_run_entry(code) and (
             through
             or behind
             or code.get("opaque")
@@ -574,9 +597,6 @@ class HostAudit:
 
     def judge(self, code: Mapping[str, Any]) -> dict[str, Any]:
         """Record the **Host access** that the splice writes around the code."""
-        if "arrays" not in code:
-            # Nothing is known of what the statements touch.
-            return {**code, "arrays": [], "publish": True, "leave": False}
         return apply_need(code, self.decide(code))
 
     def list_findings(
@@ -635,6 +655,7 @@ class HostAudit:
                     "calls": calls,
                     "reentrant": False,
                     "unseen": False,
+                    "may_launch": False,
                 }
                 # Every call must be to a target that the test names.
                 local = callback["targets"]
@@ -680,7 +701,7 @@ class HostAudit:
         codes += list_host_code({}, packages)
 
         callers: dict[str, set[str]] = {}
-        uncovered = {name for name in self.asking if self._may_reach(name)}
+        uncovered = set(filter(self.may_launch, self.asking))
         for code in codes:
             # The exit before a callback can be skipped for a known target.
             need = self.decide(code) if code["calls"] else None
@@ -688,8 +709,7 @@ class HostAudit:
                 need is not None
                 and "callback" not in code
                 and need.access in {PUBLISH, LEAVE}
-                and not code.get("unseen")
-                and not any(map(self._may_reach, code["calls"]))
+                and not self._may_run_entry(code)
             )
             for name in code["calls"]:
                 callers.setdefault(name, set()).update(

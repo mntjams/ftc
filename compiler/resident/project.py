@@ -2178,7 +2178,8 @@ def _list_copied_calls(
         for call in calls
         if "leave" not in call
         or any(item["whole"] for item in call["arguments"])
-        or any(judge.reaches(name) for name in call["callees"])
+        or any(map(judge.may_launch, call["callees"]))
+        or (call.get("unseen") and judge.launching)
     ]
 
 
@@ -2271,7 +2272,7 @@ def _find_host_access(
                     "entry_nests": {
                         **item["entry_nests"],
                         "fallback": judge.judge(
-                            item["entry_nests"].get("host_code", {})
+                            item["entry_nests"]["host_code"]
                         ),
                     },
                 }

@@ -38,6 +38,7 @@ from compiler.source_analysis.source_effects import (
     Routine,
     SourceEffects,
 )
+from compiler.source_analysis.statement_effects import read_called_name
 from compiler.source_analysis.syntax_queries import (
     is_whole_axis,
     list_subscripts_of,
@@ -47,6 +48,12 @@ from compiler.source_analysis.value_types import OperandRank, ValueTypes
 
 # What names a variable, or a part of one.
 _VARIABLES = frozenset({"Data_Ref", "Name", "Part_Ref"})
+
+# Stands for one that is not known.
+# It takes what is not contiguous through a copy, as one of explicit shape does.
+UNKNOWN_DUMMY = Binding(
+    "", "", "", None, 1, attributes=frozenset({"contiguous"})
+)
 
 
 class HandedCopy(NamedTuple):
@@ -173,6 +180,38 @@ def stands_in_place(
         return False
     copy = find_handed_copy(facts, routine, value, dummy)
     return copy is None or not copy.section
+
+
+def may_hand_copy(facts: ExportFacts, routine: Routine, value: Base) -> bool:
+    """
+    Tell whether a routine whose **Dummy arguments** are not known may get an
+    array of numbers through a copy.
+
+    An array that is not known to be contiguous is copied for a dummy of
+    explicit shape.
+    """
+    value = follow_name(facts.analysis, read_component_reference(value))
+    values = facts.make_value_types(routine)
+    if (read_called_name(value) or "").lower() == "null" or (
+        values.infer_rank(value).is_scalar()
+        and values.excludes_scalar_object(value)
+    ):
+        return False
+
+    known = values.read_type(value).intrinsic
+    if known is not None and known.base == "character":
+        return False
+    if kind_of(value) not in _VARIABLES:
+        return True
+
+    scope = find_source_scope(facts.analysis, value, routine.scope)
+    return (
+        kind_of(value) != "Name"
+        or facts.analysis.find_variable(scope, value) is not None
+    ) and (
+        reads_element_field(facts.analysis, routine, value, values)
+        or find_handed_copy(facts, routine, value, UNKNOWN_DUMMY) is not None
+    )
 
 
 def _write_end(reference: Base) -> str:
