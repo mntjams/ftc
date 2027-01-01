@@ -26,7 +26,7 @@ from compiler.scopes.resident_references import (
 )
 from compiler.source_analysis.associate_names import (
     find_leading_name,
-    find_selector,
+    follow_name,
     follow_selectors,
 )
 from compiler.source_analysis.component_bindings import (
@@ -104,16 +104,6 @@ def _is_contiguous(binding: Binding) -> bool:
     )
 
 
-def _follow_name(facts: ExportFacts, value: Base) -> Base:
-    """Follow an associate name to the selector that it stands for."""
-    while kind_of(value) == "Name":
-        selector = find_selector(facts.analysis, str(value).lower(), value)
-        if selector is None:
-            break
-        value = selector
-    return value
-
-
 def find_handed_copy(
     facts: ExportFacts, routine: Routine, value: Base, dummy: Binding
 ) -> HandedCopy | None:
@@ -125,7 +115,7 @@ def find_handed_copy(
     assumed shape any section without a vector subscript.
     """
     text = write_text_of(value)
-    value = _follow_name(facts, value)
+    value = follow_name(facts.analysis, value)
     if kind_of(value) not in _VARIABLES:
         return describe_copy(
             dummy, text, f"{text} is an associate name of a value"
@@ -172,7 +162,7 @@ def stands_in_place(
     ``resident_copies`` asks that when the call runs. ``dummy`` is None for a
     routine that the sources do not show.
     """
-    value = _follow_name(facts, read_component_reference(value))
+    value = follow_name(facts.analysis, read_component_reference(value))
     if kind_of(value) not in _VARIABLES:
         return False
     if dummy is None or not dummy.rank or takes_descriptor(dummy):

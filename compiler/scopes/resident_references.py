@@ -31,10 +31,14 @@ from compiler.frontend.syntax import (
     unwrap_substring,
 )
 from compiler.scopes.numerical import find_known_access
-from compiler.scopes.resident_calls import list_scope_nodes
+from compiler.scopes.resident_calls import (
+    find_expression_call,
+    list_scope_nodes,
+)
 from compiler.scopes.resident_facts import ExportFacts
 from compiler.source_analysis.associate_names import (
     find_leading_name,
+    follow_name,
     follow_selectors,
 )
 from compiler.source_analysis.component_bindings import (
@@ -58,6 +62,11 @@ _NUMERIC = re.compile(r"(real|integer|logical|double)")
 
 # The type of an object that can hold anything.
 ANY_TYPE = "class(*)"
+
+# The runtime's modules, whose variables direct clients of the runtime use.
+_RUNTIME_MODULES = frozenset(
+    {"fort_resident_application", "fort_resident_domain", "fort_scoped_memory"}
+)
 
 # What a component reference can end in that is no component.
 _PROPERTIES = frozenset({"re", "im", "kind", "len"})
@@ -255,6 +264,15 @@ def _holds_no_arrays(facts: ExportFacts, scope: Scope, dtype: str) -> bool:
     return is_interoperable_pointer(origins) or origins == Origins(
         (Declared("fort_scoped_memory", "fort_scope_access"),)
     )
+
+
+def _is_of_runtime(facts: ExportFacts, scope: Scope, name: str) -> bool:
+    """Tell whether a name can only come from the runtime's own modules."""
+    origins = facts.analysis.resolver.find_origins(scope.list_nodes(), name)
+    if origins is None or origins.intrinsic:
+        return False
+    holders = origins.outside | {found.module for found in origins.declared}
+    return bool(holders) and holders <= _RUNTIME_MODULES
 
 
 def read_type_fields(
@@ -494,16 +512,33 @@ def read_reference(
         )._replace(renamed=True)
 
     lead = find_leading_name(reference)
-    if kind_of(lead) not in {"Name", "Intrinsic_Name"} or (
-        facts.get_routine_scopes(routine).is_associate_name(
-            str(lead).lower(), lead
-        )
-    ):
-        # The value of a selector was read where the construct begins.
+    if kind_of(lead) not in {"Name", "Intrinsic_Name"}:
         return Reference()
+    selector = follow_name(facts.analysis, lead)
+    if selector is not lead:
+        # The value of a selector was read where the construct begins.
+        return Reference(unknown=_may_hold_pointer(facts, routine, selector))
 
     scope = find_source_scope(facts.analysis, at, routine.scope)
     return _read_reference(facts, scope, reference)
+
+
+def _may_hold_pointer(
+    facts: ExportFacts, routine: Routine, selector: Base
+) -> bool:
+    """
+    Tell whether the value of a selector may be a pointer, as the result of a
+    function can be, or an object, which can hold one.
+    """
+    if facts.make_value_types(routine).read_type(selector).intrinsic is None:
+        return True
+    site = find_expression_call(facts, routine, selector)
+    return (
+        site is not None
+        and not facts.get_call_model().routines.pointer_results.isdisjoint(
+            site.list_source_targets()
+        )
+    )
 
 
 def read_component_reference(value: Base) -> Base:
@@ -523,11 +558,19 @@ def read_component_reference(value: Base) -> Base:
 def _read_reference(
     facts: ExportFacts, scope: Scope, reference: Base
 ) -> Reference:
-    """Read a reference that begins with a variable of ``scope``."""
+    """
+    Read a reference that begins with a name of ``scope``.
+
+    A whole USE of a module that no source holds may bring any name, and so
+    hides what the scopes around it make the name.
+    """
     lead = find_leading_name(reference)
-    owner = facts.analysis._find_binding(scope, lead)
-    if owner is None:
-        return Reference()
+    owner = facts.analysis.find_variable(scope, lead)
+    if not isinstance(owner, Binding):
+        return Reference(
+            unknown=owner is not None
+            and not _is_of_runtime(facts, scope, str(lead).lower())
+        )
     return _read_named(facts, scope, reference, owner)._replace(
         shared=facts.shares_storage(owner)
     )

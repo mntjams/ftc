@@ -64,6 +64,16 @@ def find_selector(
     return found.selector if isinstance(found, AssociateName) else None
 
 
+def follow_name(analysis: SourceEffects, value: Base) -> Base:
+    """Follow an associate name to the selector that it stands for."""
+    while kind_of(value) == "Name":
+        selector = find_selector(analysis, str(value).lower(), value)
+        if selector is None:
+            break
+        value = selector
+    return value
+
+
 def find_leading_name(reference: Base) -> Base:
     """Find the name that a reference begins with: ``p`` in ``p(i)%left``."""
     first = (
@@ -137,7 +147,9 @@ def follow_selectors(
     Follow the associate name that a reference begins with to variables of the
     routine.
 
-    Another name can hide such a variable where the reference stands.
+    Another name can hide such a variable where the reference stands. None for
+    an associate name of a value, and for any other name. What the sources do
+    not show may be a variable.
     """
     name = find_leading_name(reference)
     selector = (
@@ -173,8 +185,11 @@ def follow_selectors(
         stand_in = _replace_leading_name(stand_in, followed.reference)
         scope = followed.scope
         whole = whole and followed.whole
-    elif analysis._find_binding(scope, lead) is None:
-        # A function, say.
+    elif (
+        follow_name(analysis, lead) is not lead
+        or analysis.find_variable(scope, lead) is None
+    ):
+        # A value, or a function, say.
         return None
 
     return StandIn(_replace_leading_name(reference, stand_in), scope, whole)
