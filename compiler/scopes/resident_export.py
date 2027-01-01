@@ -161,6 +161,7 @@ _CUT = "..."
 
 # The constructs whose own statements are host code and whose parts are looked
 # at one by one.
+# Own statement list: the constructs that the export goes into.
 _OPENED_CONSTRUCTS = frozenset(
     {
         "If_Construct",

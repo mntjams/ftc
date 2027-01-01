@@ -172,6 +172,7 @@ def _is_around_nests(loop: Base, conditional: bool) -> bool:
         for item in items:
             if kind_of(item) == DO_CONSTRUCT:
                 count += 1
+            # Own statement list: the constructs that the export goes into.
             elif conditional and kind_of(item) in {
                 "If_Construct",
                 "Block_Construct",

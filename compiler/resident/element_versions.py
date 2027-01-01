@@ -212,6 +212,7 @@ _CONVERSION = "int"
 _REBINDING = r"\s*(?:=>|:(?!:))"
 
 # The constructs that give no name another meaning.
+# Own statement list: it tells of names, not of what statements do.
 # The index of a FORALL or of a DO CONCURRENT has the type of the routine's
 # variable of its name, and is never an array.
 _PLAIN_CONSTRUCTS = frozenset(

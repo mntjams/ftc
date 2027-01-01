@@ -696,6 +696,7 @@ def list_interface_bodies(
 
 # The statements of a nest that holds nothing but loops, conditions and
 # assignments.
+# Own statement list: what the passes that rewrite nests can write.
 NEST_STATEMENTS = frozenset(
     {
         "Nonlabel_Do_Stmt",

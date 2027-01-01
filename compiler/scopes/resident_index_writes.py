@@ -24,7 +24,11 @@ from fparser.two.utils import Base, walk
 
 from compiler.frontend.changed_references import ChangeKind
 from compiler.frontend.component_bindings import find_source_scope
-from compiler.frontend.control_flow import UnknownPart, list_leaving_jumps
+from compiler.frontend.control_flow import (
+    CONDITIONAL,
+    UnknownPart,
+    list_leaving_jumps,
+)
 from compiler.frontend.source_effects import Binding, Routine, SourceEffects
 from compiler.frontend.syntax import (
     collect_other_names,
@@ -1877,16 +1881,8 @@ _ATOMIC_NODES = _LITERAL_NODES | frozenset(
 )
 
 # Control constructs inside a helper that prevent translating a read's path.
-_UNSUPPORTED_CONSTRUCTS = frozenset(
-    {
-        "Case_Construct",
-        "Where_Construct",
-        "Where_Stmt",
-        "Forall_Construct",
-        "Forall_Stmt",
-        "Select_Type_Construct",
-    }
-)
+# Own statement list: it tests the conditions of IFs alone.
+_UNSUPPORTED_CONSTRUCTS = CONDITIONAL - {"If_Construct", "If_Stmt"}
 
 # Default integer kind: emitted simply as ``integer``.
 _DEFAULT_INTEGER_KIND = 4

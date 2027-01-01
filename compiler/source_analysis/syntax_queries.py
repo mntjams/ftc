@@ -22,6 +22,7 @@ from fparser.two.Fortran2003 import (
 from fparser.two.utils import Base, walk
 
 from compiler.frontend.arguments import find_sole_actual, pair_arguments
+from compiler.frontend.control_flow import MANY_ASSIGNING
 from compiler.frontend.source_effects import Binding, Routine, SourceEffects
 from compiler.frontend.syntax import (
     NodeOrSequence,
@@ -473,7 +474,7 @@ def find_exit_statement(node: Base) -> Base:
         statement = get_parent(statement)
 
     for above in walk_ancestors(statement):
-        if kind_of(above) in {"Where_Construct", "Forall_Construct"}:
+        if kind_of(above) in MANY_ASSIGNING:
             statement = above
 
     if getattr(statement, "item", None) is None:

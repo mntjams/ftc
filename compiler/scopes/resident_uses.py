@@ -1453,6 +1453,7 @@ class _ArrayUses:
         What is reached may not be known (see ``_list_group_arrays``).
         """
         scopes = self.facts.get_routine_scopes(self.routine)
+        # Own statement list: those that can name a namelist group.
         for statement in walk(node, (Read_Stmt, Write_Stmt)):
             group = get_namelist_group(statement)
             if group is None:

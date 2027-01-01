@@ -7,6 +7,7 @@ program main
   call guard(x, 1, 0)
   call choose(x, [10, 20, 30])
   call keep(x, [10, 20, 30], 1)
+  call flushing(x, 1)
   !$fort end stay
   !$fort close
   print *, x

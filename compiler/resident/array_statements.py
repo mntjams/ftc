@@ -1076,6 +1076,7 @@ def _list_masked_in_nests(
         for node in list_outside_nests(list_children(execution), host_loops)
         for inner in walk(node)
     }
+    # Own statement list: the forms of ``MANY_ASSIGNING`` that are one line.
     for statement in walk(
         execution, (Fortran2003.Where_Stmt, Fortran2003.Forall_Stmt)
     ):

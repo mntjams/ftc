@@ -35,7 +35,7 @@ from compiler.frontend.syntax import (
 from compiler.source_analysis.associations import Scopes
 from compiler.source_analysis.names import Names, Reach
 from compiler.source_analysis.routines import list_names_in
-from compiler.source_analysis.statement_effects import read_call_kind
+from compiler.source_analysis.statement_effects import CallKind, read_call_kind
 
 
 class LaterReads:
@@ -125,10 +125,10 @@ class LaterReads:
         A CALL or a defined assignment may read the scalars that it names, or
         set them.
         """
-        if (
-            kind_of(part) in {"Call_Stmt", "Assignment_Stmt"}
-            and read_call_kind(part, self._scopes) is not None
-        ):
+        if read_call_kind(part, self._scopes) in {
+            CallKind.CALL,
+            CallKind.REDEFINITION,
+        }:
             return Effects(unsure=_list_names(part))
         return _read_effects(part)
 

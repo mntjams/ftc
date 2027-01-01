@@ -24,6 +24,7 @@ from compiler.frontend.arguments import (
 from compiler.frontend.changed_references import ChangeKind
 from compiler.frontend.component_bindings import find_source_scope
 from compiler.frontend.control_flow import (
+    INPUT_OUTPUT_STATEMENTS,
     JumpKind,
     UnknownPart,
     read_jump_kind,
@@ -97,13 +98,13 @@ def is_host_only(
     """
     Tell whether a statement of a nest is one that only the host can run.
 
-    It stops the program, writes, or calls a routine that a nest cannot take in:
-    one the sources do not give as a numerical routine, one that is not pure, or
-    one that calls itself. ``scopes`` are those of ``routine``.
+    It stops the program, does input or output, or calls a routine that a nest
+    cannot take in: one the sources do not give as a numerical routine, one that
+    is not pure, or one that calls itself. ``scopes`` are those of ``routine``.
     """
     kind = kind_of(statement)
     if (
-        kind in {"Write_Stmt", "Print_Stmt"}
+        kind in INPUT_OUTPUT_STATEMENTS
         or read_jump_kind(statement) is JumpKind.STOP
     ):
         return True

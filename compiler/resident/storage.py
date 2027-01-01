@@ -915,6 +915,7 @@ def _lend_deallocation(
 
 
 # What writes each kind of statement that names a lent array.
+# Own statement list: each has a writer of its own.
 _LENDERS: dict[
     str, Callable[[Base, Collection[str], Sequence[str], str], _Lent | None]
 ] = {

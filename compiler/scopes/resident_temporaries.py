@@ -183,12 +183,14 @@ def _list_temporaries(
     if not candidates:
         return []
 
+    # Own statement list: the pairs that lend storage.
     statements: dict[str, dict[str, list[Base]]] = {
         "Allocate_Stmt": {},
         "Deallocate_Stmt": {},
     }
     allowed: set[int] = set()
     refused: set[str] = set()
+    # Own statement list: the same pairs.
     for statement in walk(execution, (Allocate_Stmt, Deallocate_Stmt)):
         kind = kind_of(statement)
         if kind == "Allocate_Stmt":

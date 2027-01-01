@@ -75,6 +75,7 @@ from fparser.two.Fortran2003 import (
 )
 from fparser.two.utils import Base, walk
 
+from compiler.frontend.control_flow import MANY_ASSIGNING
 from compiler.frontend.syntax import (
     find_part,
     find_statement_of,
@@ -118,6 +119,7 @@ if TYPE_CHECKING:
 
 # The statements whose reference of a function can be written anew in a branch
 # of their own.
+# Own statement list: each can stand in a branch as it is written.
 _PLAIN = frozenset({"Assignment_Stmt", "Call_Stmt", "If_Stmt"})
 
 # What a reference that is not a CALL statement can be.
@@ -410,7 +412,7 @@ def _rewrite_statement(
             kind_of(statement) not in _PLAIN
             or not alone
             or any(
-                kind_of(above) in {"Where_Construct", "Forall_Construct"}
+                kind_of(above) in MANY_ASSIGNING
                 for above in walk_ancestors(statement)
             )
         )

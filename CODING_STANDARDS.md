@@ -119,6 +119,16 @@ establishes it. Keep the rule in one place and let each caller decide how to han
 List the forms that a check accepts, not those it excludes, so that a form nobody thought of
 gives an unknown result. Test an equivalent form and a nearby case where the rule no longer applies.
 
+Ask the [shared answer](docs/change-analyses.md#what-does-a-statement-do) what a statement reads, changes or calls.
+A list of two or more kinds of statements elsewhere needs a reason above it, which
+[a test](compiler/tests/test_statement_kinds.py) checks:
+
+```python
+# What a nest may hold beside its loops.
+# Own statement list: what the rewrite can write.
+_PLAIN = frozenset({"Assignment_Stmt", "If_Stmt"})
+```
+
 > **Example — A rewrite that requires a loop step of one**
 >
 > - `do i = 1, n` — The step defaults to one.

@@ -34,9 +34,11 @@ _UNBROKEN = 5
 
 # The constructs whose statements the check that a selection takes OpenMP groups
 # whole goes into.
+# Own statement list: the constructs that hold such groups.
 GROUP_CONSTRUCTS = frozenset({"If_Construct", "Associate_Construct"})
 
 # The constructs that ``regions._are_consecutive`` looks into.
+# Own statement list: the constructs that hold adjacent nests.
 SEQUENCE_CONSTRUCTS = frozenset(
     {
         "If_Construct",

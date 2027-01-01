@@ -1337,6 +1337,7 @@ class Rewriter:
 
     # What rewrites a node of each kind; a node of another kind, or one that
     # these leave (None), is copied with its parts rewritten.
+    # Own statement list: each has a writer of its own.
     _BY_KIND: ClassVar[
         dict[str, Callable[[Rewriter, Base, Routine], object | None]]
     ] = {

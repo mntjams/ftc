@@ -13,16 +13,16 @@ from compiler.tests.resident_application_support import (
 from compiler.tests.source_paths import RESIDENT
 
 SOURCE = RESIDENT / "asked_ahead"
-ROUTINES = ("work::guard", "work::choose", "work::keep")
+ROUTINES = ("work::guard", "work::choose", "work::keep", "work::flushing")
 
 
 def test_host_asks_no_condition_that_may_fail(tmp_path):
     prepared, texts = prepare_sources(
         tmp_path, (SOURCE / "work.f90", SOURCE / "main.f90"), ROUTINES
     )
-    assert prepared["selection"]["entries"] == 3
+    assert prepared["selection"]["entries"] == 4
     asked = re.findall(r"= \.not\. \((.*)\)\n", texts["work.f90"])
-    assert asked == ["m > 0", "n > 9"]
+    assert asked == ["m > 0", "n > 9", "n > 9", "n > 8"]
 
 
 @pytest.mark.cuda
@@ -36,4 +36,4 @@ def test_device_sees_values_of_source(tmp_path, resident_builder):
     )
     device, native = run_twins(binaries, "ahead")
     assert device.output == native.output
-    assert count_launches(device.trace) == 3
+    assert count_launches(device.trace) == 4

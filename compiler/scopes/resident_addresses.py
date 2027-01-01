@@ -131,6 +131,7 @@ _USING_VALUES = ELEMENTWISE_OPERATIONS | {
 }
 
 # The statements that do so outside calls and pointer assignments.
+# Own statement list: a proof about addresses, any other fails it.
 _STATEMENTS_USING_VALUES = TRANSFERRING | {
     *("Assignment_Stmt", "Allocate_Stmt", "Deallocate_Stmt", "Nullify_Stmt"),
     *("Open_Stmt", "Close_Stmt", "Inquire_Stmt"),

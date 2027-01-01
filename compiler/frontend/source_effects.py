@@ -121,6 +121,8 @@ def _attach_execution_directives(node: Base) -> None:
 
         children: list[Base] = []
         for child in parent.content:
+            # Own statement list: the constructs into which fparser puts the
+            # comments before them.
             if kind_of(child) in {
                 "Block_Nonlabel_Do_Construct",
                 "Block_Label_Do_Construct",

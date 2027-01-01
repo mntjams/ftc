@@ -46,6 +46,18 @@ contains
     end do
   end subroutine
 
+  ! Only the host can run either FLUSH.
+  subroutine flushing(x, n)
+    integer, intent(inout) :: x(:)
+    integer, intent(in) :: n
+    integer :: i
+    do i = 1, size(x)
+      if (n > 9) flush (6)
+      if (n > 8) flush (7)
+      x(i) = x(i) + 1
+    end do
+  end subroutine
+
   pure subroutine add(x, k)
     integer, intent(inout) :: x
     integer, intent(in) :: k

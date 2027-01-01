@@ -115,6 +115,7 @@ _ACCESSES = ("read", "write", "release")
 
 # The kinds of statements that surely replace or end what a release discards,
 # besides those through which control leaves.
+# Own statement list: it compares the records of an export, not nodes.
 _RELEASING = frozenset({"Assignment_Stmt", "Call_Stmt", "Deallocate_Stmt"})
 
 # The kinds of statements that end a routine or a BLOCK construct.

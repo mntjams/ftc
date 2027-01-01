@@ -22,6 +22,7 @@ from compiler.frontend.source_effects import (
     SourceEffects,
 )
 from compiler.frontend.syntax import (
+    ASSOCIATION_HEADERS,
     get_association_header,
     get_designator,
     kind_of,
@@ -86,10 +87,7 @@ def _find_selector(
         ):
             return None
 
-        if kind_of(construct) in {
-            "Associate_Construct",
-            "Select_Type_Construct",
-        }:
+        if kind_of(construct) in ASSOCIATION_HEADERS:
             header = get_association_header(construct)
             if inner is not header:
                 for name, selector in list_associations(header):

@@ -998,6 +998,7 @@ def _check_origin(routine: Routine, items: Iterable[Base]) -> None:
 
 # Statements and constructs that the loops of entry nests and the helpers they
 # call may hold.
+# Own statement list: what the extraction can write, any other is refused.
 _ADMITTED = frozenset(
     {
         "Execution_Part",

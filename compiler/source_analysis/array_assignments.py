@@ -8,6 +8,7 @@ from typing import NamedTuple
 from fparser.two import Fortran2003
 from fparser.two.utils import Base, walk
 
+from compiler.frontend.control_flow import MANY_ASSIGNING
 from compiler.frontend.syntax import (
     find_parent_of_kind,
     find_statement_of,
@@ -75,9 +76,10 @@ def list_assignments(
             else (None, node)
         )
         kind = kind_of(statement)
+        # Own statement list: each assigns an array by itself.
         if kind in {"Assignment_Stmt", "Where_Stmt"}:
             yield Assignment(node, condition, statement)
-        elif kind in {"Where_Construct", "Forall_Construct", "Forall_Stmt"}:
+        elif kind in MANY_ASSIGNING:
             for assignment in walk(statement, Fortran2003.Assignment_Stmt):
                 masked = find_parent_of_kind(assignment, "Where_Stmt")
                 inner = assignment if masked is None else masked
@@ -86,7 +88,7 @@ def list_assignments(
 
 def get_target(statement: Base) -> Base:
     """Get what an assignment or the one in a WHERE or FORALL assigns."""
-    if kind_of(statement) in {"Where_Stmt", "Forall_Stmt"}:
+    if kind_of(statement) in MANY_ASSIGNING:
         (statement, *_) = walk(statement, Fortran2003.Assignment_Stmt)
     return get_assignment_target(statement)
 
