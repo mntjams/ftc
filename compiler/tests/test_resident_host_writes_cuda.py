@@ -348,7 +348,7 @@ WRITING_SOLVERS = {
         write_shaped_solver("dimension a(6)", "integer"), 1
     ),
     "pointer-default": Solver(write_indirect_solver("integer"), 1),
-    "pointer": Solver(write_indirect_solver("integer(kind(c_int))"), 1),
+    "pointer": Solver(write_indirect_solver("integer(kind(c_int))"), 0),
     "function": Solver(write_indirect_function_solver(), 0),
     "separate": Solver(write_separate_pointer_solver(block=True), 0),
     "member": Solver(write_component_function_solver(), 0),

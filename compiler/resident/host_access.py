@@ -395,18 +395,6 @@ class HostAudit:
             )
         )
 
-    def _hands_on(self, code: Mapping[str, Any]) -> bool:
-        """
-        Tell whether all that code calls sees to what it is handed (see
-        ``is_covered``). All values come back before a call of a routine that is
-        not known.
-        """
-        return all(
-            self.is_covered(name)
-            for name in code["calls"]
-            if not (name == UNRESOLVED and code.get("unseen"))
-        )
-
     def _is_unknown(self, record: Mapping[str, Any]) -> bool:
         """Tell whether code may reach a kept array that it does not name."""
         return (
@@ -478,7 +466,15 @@ class HostAudit:
         List the arrays that may be kept and that the code, or host code behind
         its calls, uses itself.
         """
-        covered = bool(code["calls"]) and self._hands_on(code)
+        calls = code["calls"]
+
+        # All values come back before a call of a routine that is not known.
+        known = [
+            name
+            for name in calls
+            if not (name == UNRESOLVED and code.get("unseen"))
+        ]
+        covered = bool(calls) and all(map(self.is_covered, known))
 
         used: dict[str, dict[str, Any]] = {}
         for item in code["arrays"]:
@@ -542,7 +538,7 @@ class HostAudit:
         behind = (
             not self.publishing.isdisjoint(calls)
             or reached.unknown
-            or not self._hands_on(code)
+            or not all(map(self.is_covered, calls))
             and self._keeps_fields(code.get("handed_fields", {}))
         )
         unknown = behind or self._is_unknown(code)
