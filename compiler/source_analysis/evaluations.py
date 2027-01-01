@@ -236,8 +236,9 @@ class Evaluation:
         An IF or a loop without iterations may keep the source from evaluating
         ``n / m``, ``idx(i)`` or a variable that is not there. What is listed
         here works everywhere: constants, variables that always exist, their
-        bounds, and operations on those without a division of integers. So does
-        a function that only computes its result, as far as it is known.
+        bounds, and operations on those without a division of integers. A
+        function that ``functions`` lists is taken to work where its arguments
+        do.
         """
         return self._find_failing(self.expression)
 
