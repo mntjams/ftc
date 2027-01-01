@@ -216,8 +216,8 @@ directly while another passes a pointer to a Routine.
   Export keeps the passed object's Dummy argument by name.
 - **Arguments** — A call drops the targets whose Dummy arguments its arguments cannot be for, by number,
   keyword or a missing required one. If they fit none, all targets stay and the call may run another
-  Routine, with the first mismatch as the reason. `takes_arguments` then matches types, kinds and ranks:
-  yes, no, or None where the sources do not tell.
+  Routine, with the first mismatch as the reason.
+  A generic reference also [compares types, kinds and ranks](#which-routine-does-a-generic-reference-run).
 - **Receivers** — The declared type of a Receiver excludes bindings that a type-bound call cannot run.
   See [which bindings remain](#which-bindings-can-a-receiver-run).
 - **Forwarded Dummy arguments** — When a caller forwards a Dummy argument naming a Routine,
@@ -228,6 +228,48 @@ directly while another passes a pointer to a Routine.
   keeps the call Opaque.
 - **Outside candidates** — A matching source Routine or intrinsic operation can rule out an
   outside candidate unless an inner import may hide it.
+
+### Which Routine does a generic reference run?
+
+`callees.list_calls` and `list_hidden_calls` decide it for every pass: selection, export, change summaries,
+Host access, copies, Threaded routines and `TARGET`. No pass filters their targets again.
+
+**A specific Routine goes only if the sources prove that it can't run.** A wrong drop gives wrong values and no error,
+while a Routine too many costs a transfer.
+
+| Reference | Specific Routines to choose among |
+| --- | --- |
+| `call put(x)`, `y = val(x)` | Those of each scope that makes the name generic, the nearest scope first |
+| `call obj%put(x)` | Those of the generic binding in the Receiver's type and the types that it extends |
+| `u + v`, `u .plus. v`, `a = b` | Those of each interface in sight, through `USE`, `ONLY`, `PUBLIC`, `PRIVATE` and renames, and those of the generic bindings of both operands |
+
+Each answer of `_takes_call` is yes, no, or None where the sources don't tell.
+
+- **No** — The number or a keyword is wrong, or a known type, kind or rank can't match. Kinds count by value, so
+  `real(8)`, `double precision` and `real(rp)` are one. `type(t)` takes a declared type `t`, and `class(t)` also its extensions.
+  Ranks must be equal unless the Routine is `ELEMENTAL`.
+- **Yes** — Each argument surely fits. Then no other Routine of the same interface runs, since Fortran requires them
+  to differ for every call, and none of a scope further out. This never counts between two interfaces for an operator.
+- **None** — The Routine stays. So it is for a type from a missing module, a name under a type guard, an array for an
+  `ELEMENTAL` Routine, an argument that names a Routine, `SEQUENCE` and `BIND(C)` types with two definitions, and a
+  Routine with `NO_ARG_CHECK` or `IGNORE_TKR`.
+
+| If no Routine is left | The reference |
+| --- | --- |
+| The name is also that of a derived type or an intrinsic Routine | constructs an object, or runs the intrinsic Routine |
+| The types allow intrinsic assignment or an intrinsic operation | has that meaning |
+| A module that no source holds may define the operation | runs Outside code |
+| Otherwise | is an unknown call: all targets stay, and it has a reason |
+
+- **Overrides** — The declared type of an operand or Receiver chooses the binding. All overrides in its extensions stay,
+  although their own Dummy argument is narrower.
+- **Intrinsic assignment** runs the type-bound assignments of the components and of the parent, at any depth. An interface
+  for a component's type doesn't count. A call for an assignment has both sides as `actuals` only if one of its
+  Routines surely runs.
+- **`PRIVATE` generic bindings** count only in their module. GNU Fortran also runs them outside if an extension
+  has an accessible generic binding of the same name, so they stay then.
+- **A module without a source** may pass on each interface for an operator or assignment that the sources have. Such
+  Routines stay, unless one in sight surely takes the operands.
 
 ### Which bindings can a Receiver run?
 
