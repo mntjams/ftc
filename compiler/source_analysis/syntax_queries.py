@@ -22,7 +22,6 @@ from fparser.two.Fortran2003 import (
 from fparser.two.utils import Base, walk
 
 from compiler.frontend.arguments import find_sole_actual, pair_arguments
-from compiler.frontend.control_flow import JumpKind, read_jump_kind
 from compiler.frontend.source_effects import Binding, Routine, SourceEffects
 from compiler.frontend.syntax import (
     NodeOrSequence,
@@ -95,29 +94,6 @@ CONSTRUCT_HEADERS = frozenset(
     }
 )
 
-# Statements a PURE routine may not hold, or that act on storage beyond the
-# routine's own, besides those that end the program.
-_IMPURE = frozenset(
-    {
-        "Write_Stmt",
-        "Print_Stmt",
-        "Read_Stmt",
-        "Open_Stmt",
-        "Close_Stmt",
-        "Inquire_Stmt",
-        "Backspace_Stmt",
-        "Rewind_Stmt",
-        "Endfile_Stmt",
-        "Flush_Stmt",
-        "Wait_Stmt",
-        "Pointer_Assignment_Stmt",
-        "Allocate_Stmt",
-        "Deallocate_Stmt",
-        "Nullify_Stmt",
-        "Data_Stmt",
-    }
-)
-
 # The attributes of storage that something else may reach or that an allocation
 # decides.
 REACHABLE = frozenset({"allocatable", "pointer", "target"})
@@ -185,26 +161,6 @@ def may_share_storage(one: Reachable, other: Reachable) -> bool:
     )
 
 
-# The constructs and statements under which a statement runs only where a
-# condition holds.
-CONDITIONAL = frozenset(
-    {
-        "If_Construct",
-        "If_Stmt",
-        "Case_Construct",
-        "Where_Construct",
-        "Where_Stmt",
-        "Forall_Construct",
-        "Forall_Stmt",
-        "Select_Type_Construct",
-    }
-)
-
-# The statements and constructs that assign many values wherever they stand.
-MANY_ASSIGNING = frozenset(
-    {"Forall_Stmt", "Forall_Construct", "Where_Stmt", "Where_Construct"}
-)
-
 # What an expression of integer constants and scalars is made of.
 PLAIN = frozenset(
     {
@@ -246,17 +202,6 @@ _BLANKS = re.compile(r"\s+")
 
 # The characters of a hash that stands for a longer name or names a record.
 ID_LENGTH = 16
-
-
-def is_impure(statement: Base) -> bool:
-    """
-    Tell whether a routine with the statement is no PURE one, whatever the
-    variables and the routines that it names.
-    """
-    return (
-        kind_of(statement) in _IMPURE
-        or read_jump_kind(statement) is JumpKind.STOP
-    )
 
 
 def is_do_construct(node: Base) -> bool:

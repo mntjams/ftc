@@ -37,6 +37,7 @@ from typing import NamedTuple
 
 from fparser.two.utils import Base, walk
 
+from compiler.frontend.control_flow import TRANSFERRING
 from compiler.frontend.resolver import list_specification_statements
 from compiler.frontend.source_effects import Routine
 from compiler.frontend.syntax import (
@@ -76,7 +77,6 @@ from compiler.source_analysis.associations import Scopes
 from compiler.source_analysis.callees import (
     INTRINSIC,
     INTRINSIC_ROUTINES,
-    TRANSFERRING,
     Callee,
     list_calls,
     list_value_dummies,

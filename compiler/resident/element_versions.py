@@ -115,6 +115,7 @@ from fparser.two.Fortran2003 import Comment, Name
 from fparser.two.utils import Base, walk
 
 from compiler.frontend.arguments import pair_arguments
+from compiler.frontend.control_flow import MANY_ASSIGNING
 from compiler.frontend.dummies import read_passing
 from compiler.frontend.resolver import read_imports
 from compiler.frontend.syntax import (
@@ -172,7 +173,6 @@ from compiler.source_analysis.routines import (
 from compiler.source_analysis.statement_effects import (
     read_called_name,
 )
-from compiler.source_analysis.syntax_queries import MANY_ASSIGNING
 from compiler.source_analysis.value_types import IntrinsicType, ValueTypes
 
 # The attributes that keep a dummy argument from standing for an element: the

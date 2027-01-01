@@ -92,6 +92,7 @@ from typing import NamedTuple, NotRequired, TypedDict
 from fparser.two.utils import Base, walk
 
 from compiler.frontend.control_flow import (
+    MANY_ASSIGNING,
     JumpKind,
     UnknownPart,
     list_jumps,
@@ -169,10 +170,7 @@ from compiler.source_analysis.statement_effects import (
     list_explicit_calls,
     may_call,
 )
-from compiler.source_analysis.syntax_queries import (
-    MANY_ASSIGNING,
-    is_whole_axis,
-)
+from compiler.source_analysis.syntax_queries import is_whole_axis
 
 from .array_statements import guard_loops, write_nest
 from .forms import counts_by_one

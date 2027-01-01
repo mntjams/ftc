@@ -175,32 +175,49 @@ class Reads(NamedTuple):
 type Describe = Callable[[Base], Effects]
 
 
+# The statements that transfer values between variables and a file, by a Routine
+# where a type defines its own input or output.
+TRANSFERRING = frozenset({"Print_Stmt", "Read_Stmt", "Write_Stmt"})
+
+# Those, and the others that do input or output.
+INPUT_OUTPUT_STATEMENTS = TRANSFERRING | {
+    "Backspace_Stmt",
+    "Close_Stmt",
+    "Endfile_Stmt",
+    "Flush_Stmt",
+    "Inquire_Stmt",
+    "Open_Stmt",
+    "Rewind_Stmt",
+    "Wait_Stmt",
+}
+
+# The statements and constructs that assign many values wherever they stand.
+MANY_ASSIGNING = frozenset(
+    {"Forall_Construct", "Forall_Stmt", "Where_Construct", "Where_Stmt"}
+)
+
 # What runs and goes on to the next statement.
-_PLAIN = frozenset(
-    {
+_PLAIN = (
+    INPUT_OUTPUT_STATEMENTS
+    | MANY_ASSIGNING
+    | {
         "Allocate_Stmt",
         "Assignment_Stmt",
-        "Backspace_Stmt",
         "Call_Stmt",
-        "Close_Stmt",
         "Deallocate_Stmt",
-        "Endfile_Stmt",
-        "Flush_Stmt",
-        "Forall_Construct",
-        "Forall_Stmt",
-        "Inquire_Stmt",
         "Nullify_Stmt",
-        "Open_Stmt",
         "Pointer_Assignment_Stmt",
-        "Print_Stmt",
-        "Read_Stmt",
-        "Rewind_Stmt",
-        "Wait_Stmt",
-        "Where_Construct",
-        "Where_Stmt",
-        "Write_Stmt",
     }
 )
+
+# The constructs and statements under which a statement runs only where a
+# condition holds.
+CONDITIONAL = MANY_ASSIGNING | {
+    "Case_Construct",
+    "If_Construct",
+    "If_Stmt",
+    "Select_Type_Construct",
+}
 
 # What only leads to the next statement.
 _INERT = frozenset(

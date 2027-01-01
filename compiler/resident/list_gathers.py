@@ -119,6 +119,7 @@ from typing import Any, NamedTuple, NotRequired, TypedDict
 from fparser.two.Fortran2003 import Intrinsic_Type_Spec
 from fparser.two.utils import Base, walk
 
+from compiler.frontend.control_flow import INPUT_OUTPUT_STATEMENTS
 from compiler.frontend.kinds import NUMERIC_TYPES, KindScope
 from compiler.frontend.resolver import Declared, Resolver
 from compiler.frontend.syntax import (
@@ -183,7 +184,6 @@ from compiler.source_analysis.names import (
 )
 from compiler.source_analysis.reach import walk_closure
 from compiler.source_analysis.routines import (
-    INPUT_OUTPUT_STATEMENTS,
     LOOP,
     Declaration,
     Rewrite,

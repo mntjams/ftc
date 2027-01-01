@@ -29,6 +29,7 @@ from compiler.frontend.changed_references import (
     list_reassociated_objects,
     list_transferred_items,
 )
+from compiler.frontend.control_flow import TRANSFERRING
 from compiler.frontend.dummies import read_passing
 from compiler.frontend.openmp import list_directives
 from compiler.frontend.resolver import (
@@ -177,10 +178,6 @@ _OPENMP_DECLARATION = re.compile(
 
 # Operations whose operands a Routine can receive as Actual arguments.
 OPERATIONS = DEFINED_OPERATIONS | INTRINSIC_OPERATIONS | {"Assignment_Stmt"}
-
-
-# The statements that may run a routine of defined input or output.
-TRANSFERRING = frozenset({"Read_Stmt", "Write_Stmt", "Print_Stmt"})
 
 # The nodes that hold the **Actual arguments** of a call by name.
 _CALLING = CALL_REFERENCES | {

@@ -59,6 +59,8 @@ from compiler.frontend.changed_references import (
     list_reassociated_objects,
 )
 from compiler.frontend.control_flow import (
+    INPUT_OUTPUT_STATEMENTS,
+    TRANSFERRING,
     JumpKind,
     UnknownPart,
     list_jumps,
@@ -102,7 +104,6 @@ from compiler.source_analysis.callees import (
     INTRINSIC,
     INTRINSIC_ROUTINES,
     OUTSIDE,
-    TRANSFERRING,
     Call,
     Callees,
     IntrinsicRoutine,
@@ -140,7 +141,6 @@ from compiler.source_analysis.openmp_directives import read_directive
 from compiler.source_analysis.reach import walk_closure
 from compiler.source_analysis.residency_directives import read_active_variable
 from compiler.source_analysis.routines import (
-    INPUT_OUTPUT_STATEMENTS,
     Routine,
     collapse_blanks,
     collect_escaping_names,
@@ -151,9 +151,10 @@ from compiler.source_analysis.routines import (
 )
 from compiler.source_analysis.statement_effects import (
     is_explicit_call,
+    is_impure,
     list_explicit_calls,
 )
-from compiler.source_analysis.syntax_queries import LASTING, is_impure
+from compiler.source_analysis.syntax_queries import LASTING
 
 # The attributes of a variable that may outlive a call.
 _LASTING = re.compile(rf"\b(?:{'|'.join(sorted(LASTING))})\b")
@@ -1293,15 +1294,19 @@ def list_referenced_variables(
         ):
             continue
 
-        variable = _find_read_reference(str(node).lower(), part, scopes)
+        variable = find_read_reference(str(node).lower(), part, scopes)
         if variable is not None:
             yield VariableReference(variable, path or reference)
 
 
-def _find_read_reference(
+def find_read_reference(
     name: str, at: Base, scopes: Scopes
 ) -> Change | Base | None:
-    """Follow a read to a variable or a possible pointer result."""
+    """
+    Follow a read to a variable, or to a selector that may give a pointer.
+
+    None for an associate name whose construct took the value of an expression.
+    """
     selector = scopes.find_reference(name, at)
     if isinstance(selector, Change):
         return selector

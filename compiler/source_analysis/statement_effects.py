@@ -40,13 +40,18 @@ from compiler.frontend.changed_references import (
     ChangeKind,
     get_unit,
     list_changed_references,
+    list_reassociated_objects,
 )
 from compiler.frontend.control_flow import (
+    INPUT_OUTPUT_STATEMENTS,
+    TRANSFERRING,
     Answer,
     Jump,
+    JumpKind,
     UnknownPart,
     list_jumps,
     list_leaving_jumps,
+    read_jump_kind,
 )
 from compiler.frontend.syntax import (
     NodeOrSequence,
@@ -69,7 +74,6 @@ from compiler.frontend.syntax import (
 )
 from compiler.source_analysis.associations import Change, Scopes
 from compiler.source_analysis.callees import (
-    TRANSFERRING,
     is_internal_file,
     may_finalize,
     may_run_defined_assignment,
@@ -516,6 +520,21 @@ class StatementEffects:
                     map(id, _list_actual_values(reference))
                 )
         return inquired
+
+
+def is_impure(statement: Base) -> bool:
+    """
+    Tell whether a routine with the statement is no PURE one, whatever the
+    variables and the routines that it names.
+
+    It does input or output, ends the program, or gives a variable other
+    storage or a value that lasts.
+    """
+    return (
+        kind_of(statement) in INPUT_OUTPUT_STATEMENTS | {"Data_Stmt"}
+        or read_jump_kind(statement) is JumpKind.STOP
+        or bool(list_reassociated_objects(statement))
+    )
 
 
 def describe(nodes: NodeOrSequence, scopes: Scopes) -> StatementEffects:

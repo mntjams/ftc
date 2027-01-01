@@ -47,9 +47,10 @@ from compiler.scopes.numerical import DEFAULT_INTEGER
 from compiler.source_analysis.associations import Scopes
 from compiler.source_analysis.statement_effects import (
     describe,
+    is_impure,
     read_called_name,
 )
-from compiler.source_analysis.syntax_queries import LASTING, is_impure
+from compiler.source_analysis.syntax_queries import LASTING
 
 
 def find_helper_of(

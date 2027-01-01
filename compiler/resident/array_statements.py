@@ -75,6 +75,7 @@ from fparser.two import Fortran2003
 from fparser.two.utils import Base, walk
 
 from compiler.frontend.arguments import pair_arguments
+from compiler.frontend.control_flow import MANY_ASSIGNING
 from compiler.frontend.syntax import (
     collect_other_names,
     find_statement_of,
@@ -149,7 +150,6 @@ from compiler.source_analysis.routines import (
 )
 from compiler.source_analysis.statement_effects import may_call
 from compiler.source_analysis.syntax_queries import (
-    MANY_ASSIGNING,
     collect_inquired_arguments,
     is_whole_axis,
 )

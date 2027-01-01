@@ -16,6 +16,7 @@ from typing import NamedTuple
 from fparser.two.Fortran2003 import Name, Part_Ref
 from fparser.two.utils import Base, walk
 
+from compiler.frontend.control_flow import CONDITIONAL
 from compiler.frontend.source_effects import Binding, Routine, SourceEffects
 from compiler.frontend.syntax import (
     find_index_of,
@@ -42,7 +43,6 @@ from compiler.scopes.resident_uses import ArrayUses
 from compiler.source_analysis.evaluations import Evaluation, decides_ahead
 from compiler.source_analysis.syntax_queries import (
     ABSENT,
-    CONDITIONAL,
     GENERATED,
     list_named_arrays,
     list_subscripts_of,

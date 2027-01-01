@@ -93,23 +93,6 @@ SMALL_ARRAY_ELEMENTS = 16
 _LOOP_DIRECTIVE = re.compile(r"(?i)\s*!(?:gcc|dir|dec)\$(?!\s*attributes\b)")
 
 
-INPUT_OUTPUT_STATEMENTS = frozenset(
-    {
-        "Read_Stmt",
-        "Write_Stmt",
-        "Print_Stmt",
-        "Open_Stmt",
-        "Close_Stmt",
-        "Inquire_Stmt",
-        "Backspace_Stmt",
-        "Endfile_Stmt",
-        "Rewind_Stmt",
-        "Flush_Stmt",
-        "Wait_Stmt",
-    }
-)
-
-
 def read_constant_bounds(
     declaration: Declaration,
 ) -> tuple[tuple[int, int], ...] | None:
