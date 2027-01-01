@@ -456,7 +456,9 @@ class Rewriter:
         captures, names = self.interface.captures, self.interface.capture_names
         if kind_of(value) == "Part_Ref" and kind_of(value.items[0]) == "Name":
             # An element of a default LOGICAL array.
-            array = self.analysis._find_binding(owner.scope, value.items[0])
+            array = self.analysis.find_known_variable(
+                owner.scope, value.items[0]
+            )
             if (
                 array is None
                 or array.root not in captures
@@ -741,7 +743,7 @@ class Rewriter:
 
         target = value.items[0]
         base = target.items[0] if kind_of(target) == "Part_Ref" else target
-        target_binding = self.analysis._find_binding(owner.scope, base)
+        target_binding = self.analysis.find_known_variable(owner.scope, base)
         bounded = kind_of(target) == "Part_Ref" and any(
             kind_of(index) == "Subscript_Triplet" and not is_whole_axis(index)
             for index in list_children(target.items[1])
@@ -1050,7 +1052,7 @@ class Rewriter:
         captures, names = self.interface.captures, self.interface.capture_names
         arguments = list_children(value.items[1])
         original_array = (
-            self.analysis._find_binding(
+            self.analysis.find_known_variable(
                 find_source_scope(self.analysis, arguments[0], owner.scope),
                 arguments[0],
             )
@@ -1181,7 +1183,7 @@ class Rewriter:
             return self._rewrite_helper_call(value, helper, owner)
 
         interface = self.interface
-        binding = self.analysis._find_binding(owner.scope, value.items[0])
+        binding = self.analysis.find_known_variable(owner.scope, value.items[0])
 
         # A dummy argument or another variable of a helper's own is the
         # helper's, whatever array of the entry nests goes by the same name.
@@ -1281,7 +1283,7 @@ class Rewriter:
         ):
             return F.Name(self.interface.helper_names[owner.qualified])
 
-        binding = self.analysis._find_binding(owner.scope, value)
+        binding = self.analysis.find_known_variable(owner.scope, value)
         if binding is None and owner.scope.kinds.names_default_integer(
             str(value).lower()
         ):

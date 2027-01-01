@@ -196,6 +196,7 @@ from compiler.source_analysis.reach import compute_closure
 from compiler.source_analysis.routines import (
     LOOP,
     SMALL_ARRAY_ELEMENTS,
+    Declaration,
     Loop,
     Routine,
     RoutinePatterns,
@@ -1749,14 +1750,14 @@ class _GivingCall(NamedTuple):
         if len(path) > 1:
             declared = self.scopes.find_component(path, self.call)
             return (
-                None
-                if declared is None
-                else _Given(
+                _Given(
                     may_be_unset=any(
                         attribute in declared.attributes
                         for attribute in ("allocatable", "pointer")
                     )
                 )
+                if isinstance(declared, Declaration)
+                else None
             )
 
         # ASSOCIATE and SELECT TYPE give a name to what is there.

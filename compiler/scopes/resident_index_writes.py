@@ -28,6 +28,7 @@ from compiler.frontend.control_flow import (
     UnknownPart,
     list_leaving_jumps,
 )
+from compiler.frontend.resolver import Unknown
 from compiler.frontend.syntax import (
     collect_other_names,
     find_do_counter,
@@ -500,7 +501,7 @@ def _read_nest(
     accesses: dict[str, _Accesses] = {}
     for reference in walk(loop, Part_Ref):
         binding = _find_numeric_array(analysis, routine, reference)
-        if binding is None:
+        if not isinstance(binding, Binding):
             continue
 
         item = accesses.setdefault(
@@ -522,11 +523,11 @@ def _read_nest(
     for statement in walk(loop, Assignment_Stmt):
         target = get_assignment_target(statement)
         binding = (
-            analysis._find_binding(routine.scope, get_designator(target))
+            analysis.find_variable(routine.scope, get_designator(target))
             if kind_of(target) == "Part_Ref"
             else None
         )
-        if binding is not None and binding.root in accesses:
+        if isinstance(binding, Binding) and binding.root in accesses:
             accesses[binding.root]["written"].add(_write_tuple_text(target))
 
     return _Nest(
@@ -1221,10 +1222,10 @@ def _list_forwarded_before(
     }
     found: dict[str, Base] = {}
     for name, assignment in forwarded.items():
-        binding = analysis._find_binding(routine.scope, name)
+        binding = analysis.find_variable(routine.scope, name)
         if (
             name in names
-            and binding is not None
+            and isinstance(binding, Binding)
             and binding.dtype == "integer"
             and _is_after(assignment, condition)
         ):
@@ -1261,11 +1262,11 @@ def _find_numeric_array(
     Returns None for an array of derived type, for the element before a ``%``,
     as ``points(i)`` in ``points(i)%left``, and for a name of no array.
     """
-    binding = analysis._find_binding(
+    binding = analysis.find_variable(
         routine.scope, require_part(reference, "Name")
     )
     if (
-        binding is None
+        not isinstance(binding, Binding)
         or not binding.rank
         or str(binding.dtype).lower().startswith("type")
         or find_parent_begun_by(reference, "Data_Ref") is not None
@@ -1313,8 +1314,8 @@ def _reads_only_keyed_values(
             if id(name) in others or id(name) in indexed_names:
                 continue
 
-            binding = analysis._find_binding(routine.scope, name)
-            if binding is None:
+            binding = analysis.find_variable(routine.scope, name)
+            if not isinstance(binding, Binding):
                 return False
 
             if id(name) in keyed:
@@ -1400,10 +1401,10 @@ def _write_condition_keys(
     for condition in conditions:
         others = collect_other_names(condition)
         for name in walk(condition, Name):
-            binding = analysis._find_binding(routine.scope, name)
+            binding = analysis.find_variable(routine.scope, name)
             if (
                 id(name) in others
-                or binding is None
+                or not isinstance(binding, Binding)
                 or binding.rank
                 or "parameter" in binding.attributes
             ):
@@ -1451,10 +1452,10 @@ def _find_integer_component(
     if any(kind_of(part) != "Name" for part in parts):
         return None
 
-    structure = analysis._find_binding(routine.scope, parts[0])
+    structure = analysis.find_variable(routine.scope, parts[0])
     access = find_known_access(analysis, routine.scope, reference)
     if (
-        structure is None
+        not isinstance(structure, Binding)
         or structure.rank
         or structure.attributes & (ABSENT | {"parameter"})
         or access is None
@@ -1497,8 +1498,8 @@ def _find_inquired_array(
     ):
         return None
 
-    array = analysis._find_binding(routine.scope, arguments[0])
-    if array is None or not array.rank:
+    array = analysis.find_variable(routine.scope, arguments[0])
+    if not isinstance(array, Binding) or not array.rank:
         return None
     return array
 
@@ -1576,11 +1577,11 @@ def _collect_inquired_arrays(
         inquired_names = collect_inquired_arguments(node, ARRAY_INQUIRIES)
         for name in walk(node, Name):
             binding = (
-                analysis._find_binding(routine.scope, name)
+                analysis.find_variable(routine.scope, name)
                 if id(name) in inquired_names and id(name) not in keyed
                 else None
             )
-            if binding is not None and binding.rank:
+            if isinstance(binding, Binding) and binding.rank:
                 found.add(binding.root)
     return found
 
@@ -1594,16 +1595,17 @@ def _is_declared_by_construct(
 
     A name whose scope is not known counts as one that a construct declares.
     """
-    scope = find_source_scope(analysis, name)
-    return scope is None or analysis._find_binding(
-        scope, name
-    ) is not analysis._find_binding(routine.scope, name)
+    return (
+        find_source_scope(analysis, name) is None
+        or analysis.resolver.find_construct_naming(str(name).lower(), name)
+        is not None
+    )
 
 
 def _is_constant(analysis: SourceEffects, routine: Routine, name: str) -> bool:
     """Tell whether a name of the routine's scope is a named constant."""
-    binding = analysis._find_binding(routine.scope, name)
-    return binding is not None and "parameter" in binding.attributes
+    binding = analysis.find_variable(routine.scope, name)
+    return isinstance(binding, Binding) and "parameter" in binding.attributes
 
 
 def _has_non_constant_value(
@@ -1703,9 +1705,9 @@ def _list_integer_scalars(
     found: set[str] = set()
     for node in nodes:
         for name in walk(node, Name):
-            binding = analysis._find_binding(routine.scope, name)
+            binding = analysis.find_variable(routine.scope, name)
             if (
-                binding is not None
+                isinstance(binding, Binding)
                 and not binding.rank
                 and binding.dtype == "integer"
                 and str(name).lower() not in variables
@@ -1995,8 +1997,12 @@ def _resolve_array_target(
     ):
         return None
 
-    binding = nest.analysis._find_binding(frame.routine.scope, name_node)
-    if binding is None or not binding.rank or _is_derived_type(binding):
+    binding = nest.analysis.find_variable(frame.routine.scope, name_node)
+    if (
+        not isinstance(binding, Binding)
+        or not binding.rank
+        or _is_derived_type(binding)
+    ):
         return None
 
     if frame.parent is None:
@@ -2063,8 +2069,9 @@ def _find_helper_forwarded(
     return {
         name: assignment
         for name, assignment in forwarded.items()
-        if (binding := facts.analysis._find_binding(helper.scope, name))
-        is not None
+        if isinstance(
+            binding := facts.analysis.find_variable(helper.scope, name), Binding
+        )
         and binding.dtype == "integer"
     }
 
@@ -2341,8 +2348,8 @@ def _translate_expr(
 
         if name in frame.forwarded and _is_after(frame.forwarded[name], node):
             assignment = frame.forwarded[name]
-            binding = nest.analysis._find_binding(frame.routine.scope, name)
-            if binding is None or binding.dtype != "integer":
+            binding = nest.analysis.find_variable(frame.routine.scope, name)
+            if not isinstance(binding, Binding) or binding.dtype != "integer":
                 return None
 
             rhs = _translate_expr(
@@ -2378,8 +2385,8 @@ def _translate_expr(
                 return None
             return _parenthesize(actual.node, text)
 
-        binding = nest.analysis._find_binding(frame.routine.scope, node)
-        if binding is None:
+        binding = nest.analysis.find_variable(frame.routine.scope, node)
+        if not isinstance(binding, Binding):
             return None
 
         if "parameter" in binding.attributes:
@@ -2590,8 +2597,11 @@ def _refuse_module_arrays(
     seen.add(routine.qualified)
 
     for name in walk(routine.execution, Name):
-        binding = nest.analysis._find_binding(routine.scope, name)
-        if (
+        binding = nest.analysis.find_variable(routine.scope, name)
+        if isinstance(binding, Unknown):
+            # It may be any of them.
+            nest.checks.refused.update(nest.accesses)
+        elif (
             binding is not None
             and binding.rank
             and not _is_derived_type(binding)

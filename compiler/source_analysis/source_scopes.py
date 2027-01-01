@@ -8,7 +8,7 @@ Which scope gives a name its meaning is what ``resolver.Resolver`` says.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
@@ -18,10 +18,6 @@ from fparser.two.utils import Base
 
 from compiler.frontend.dummies import Passing
 from compiler.frontend.kinds import KindScope, KindValue
-from compiler.frontend.resolver import (
-    Declared,
-    Resolver,
-)
 from compiler.frontend.syntax import (
     find_dimension,
     find_entity_shape,
@@ -206,11 +202,15 @@ class Scope:
             find_part(self.node, "Specification_Part")
         ) or (self.parent is not None and self.parent.requires_external)
 
+    def list_scopes(self) -> Iterator[Scope]:
+        """List this scope and those around it, innermost first."""
+        yield self
+        if self.parent is not None:
+            yield from self.parent.list_scopes()
+
     def list_nodes(self) -> Iterator[Base]:
         """List the nodes of this scope and of those around it."""
-        yield self.node
-        if self.parent is not None:
-            yield from self.parent.list_nodes()
+        return (scope.node for scope in self.list_scopes())
 
     def evaluate_constant(self, node: KindValue) -> int:
         """
@@ -287,126 +287,3 @@ class ComponentSchema:
         return (
             self.private or "private" in component.flags
         ) and scope.module != self.scope.module
-
-
-class Lookup[Found]:
-    """
-    Finds what a name means in a scope, for one kind of thing that names mean.
-
-    ``local`` gives what a scope declares under a name: a binding or a derived
-    type.
-    Where it gives nothing, the resolver decides which scope gives the name
-    its meaning (see ``resolver.Resolver.find_in_scope``): a module that the
-    scope uses, or one of the scopes around.
-    The name means nothing of this kind where the scope names it as something
-    else.
-    ``visit`` is called with the depth of every lookup that is made.
-    """
-
-    def __init__(
-        self,
-        resolver: Resolver,
-        modules: Mapping[str, Scope],
-        local: Callable[[Scope, str], Found | None],
-        *,
-        visit: Callable[[int], None] = lambda depth: None,
-        type_names: bool = False,
-    ):
-        self.resolver, self.modules, self.local = resolver, modules, local
-        self.visit = visit
-
-        # Whether the names are of derived types (see
-        # ``resolver.Resolver.find_in_scope``).
-        self.type_names = type_names
-
-        # What the names of modules mean, kept from ``remember`` on.
-        # None before that.
-        self._kept: dict[tuple[int, str], Found | None] | None = None
-
-        # The number of lookups that ended at a scope and name they were already
-        # looking through.
-        self._cycles = 0
-
-    def remember(self) -> None:
-        """
-        Keep, from here on, what the names of modules mean.
-
-        It is called once the declarations of the modules are complete.
-        What a name means in a routine or a construct is not kept, since a
-        consumer may give such a scope names for a while.
-        """
-        self._kept = {}
-
-    def resolve(
-        self,
-        scope: Scope | None,
-        name: str,
-        active: tuple[tuple[int, str], ...] = (),
-    ) -> Found | None:
-        """
-        Find what a name, in lower case, means in a scope.
-
-        Returns None where it means nothing of this kind, or what the sources
-        do not show.
-        ``active`` holds the lookups that this one is part of, each a scope, by
-        identity, and a name.
-        """
-        if scope is None:
-            return None
-
-        key = id(scope), name
-        if key in active:
-            self._cycles += 1
-            return None
-
-        self.visit(len(active))
-        if self._kept is None or self.modules.get(scope.module) is not scope:
-            return self._resolve(scope, name, (*active, key))
-
-        if key not in self._kept:
-            cycles = self._cycles
-            found = self._resolve(scope, name, (*active, key))
-            if cycles != self._cycles:
-                # A lookup that met itself depends on where it started.
-                return found
-
-            self._kept[key] = found
-        return self._kept[key]
-
-    def _resolve(
-        self, scope: Scope, name: str, active: tuple[tuple[int, str], ...]
-    ) -> Found | None:
-        local = self.local(scope, name)
-        if local is not None:
-            return local
-
-        found = self.resolver.find_in_scope(
-            scope.node, name, type_name=self.type_names
-        )
-        if found is None:
-            return (
-                self.resolve(scope.parent, name, active)
-                if scope.parent
-                else None
-            )
-        if not isinstance(found, Declared) or found.module is None:
-            return None
-
-        # The scope of a module that the sources hold.
-        return self.resolve(self.modules[found.module], found.name, active)
-
-
-def make_schema_lookup(
-    resolver: Resolver,
-    modules: Mapping[str, Scope],
-    *,
-    visit: Callable[[int], None] = lambda depth: None,
-) -> Lookup[ComponentSchema]:
-    """Make a lookup of the names of derived types."""
-    return Lookup(
-        resolver,
-        modules,
-        lambda scope, name: scope.component_types.get(name),
-        visit=visit,
-        type_names=True,
-    )

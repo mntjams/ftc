@@ -65,6 +65,7 @@ from compiler.source_analysis.editing import (
     uncomment_openmp_line,
 )
 from compiler.source_analysis.names import VisibleNames, read_path
+from compiler.source_analysis.routines import Declaration
 from compiler.source_analysis.source_effects import Routine, Scope
 from compiler.source_analysis.syntax_queries import DO_CONSTRUCT, REENTRANT
 
@@ -274,7 +275,9 @@ def is_function_pointer(
         if (
             kind_of(value) == "Data_Ref"
             and (path := read_path(value))
-            and scopes.find_selected_declaration(path, value) is not None
+            and isinstance(
+                scopes.find_selected_declaration(path, value), Declaration
+            )
         ):
             return False
         return None

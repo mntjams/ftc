@@ -66,11 +66,22 @@ class CallModel:
 
 
 def read_call_model(
-    texts: Sequence[str], trees: Sequence[Base], outside_code: Sequence[str]
+    texts: Sequence[str],
+    trees: Sequence[Base],
+    outside_code: Sequence[str],
+    resolver: Resolver | None = None,
 ) -> CallModel:
-    """Read call targets from the same trees that the caller will walk."""
+    """
+    Read call targets from the same trees that the caller will walk.
+
+    ``resolver`` is that of the trees, where the caller has read them.
+    """
     units = map_modules(trees)
-    modules = Modules(Resolver(units.get, outside_code))
+    modules = Modules(
+        Resolver(units.get, outside_code)
+        if resolver is None
+        else resolver.copy_with_lookup_rules(outside_patterns=outside_code)
+    )
     named = [
         Scopes(routine, Names(routine, modules))
         for tree in trees

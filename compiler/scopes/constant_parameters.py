@@ -380,7 +380,7 @@ class _Outline:
                     )
 
         def replace_name(value: Base) -> object:
-            other = self.analysis._find_binding(scope, value)
+            other = self.analysis.find_known_variable(scope, value)
             if other is None or "parameter" not in other.attributes:
                 raise CompilationError(_OPERANDS)
 
@@ -453,7 +453,7 @@ class _Outline:
                 raise CompilationError(_BOUNDED)
 
         def replace_name(value: Base) -> object:
-            other = self.analysis._find_binding(scope, value)
+            other = self.analysis.find_known_variable(scope, value)
             if (
                 other is None
                 or "parameter" not in other.attributes

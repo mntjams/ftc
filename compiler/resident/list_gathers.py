@@ -183,6 +183,8 @@ from compiler.source_analysis.editing import (
 )
 from compiler.source_analysis.line_maps import GivenLines
 from compiler.source_analysis.names import (
+    Entity,
+    Located,
     Modules,
     Names,
     Unchanged,
@@ -979,12 +981,12 @@ def _find_list_reads(
             [table, component, str(field).lower()]
         )
         if (
-            table_declaration is None
+            not isinstance(table_declaration, Declaration)
             or table_declaration.rank != len(element_subscripts)
             or "pointer" in table_declaration.attributes
             or "*" in (table_declaration.bounds or "")
-            or list_declaration is None
-            or field_located is None
+            or not isinstance(list_declaration, Declaration)
+            or not isinstance(field_located, Located)
             or "allocatable" not in list_declaration.attributes
             or not is_derived_array_of_rank_one(list_declaration)
         ):
@@ -1212,11 +1214,12 @@ def _may_name_list(reference: Base, names: Names) -> bool:
     not declare what it selects.
     """
     path = read_path(reference)
-    if path is None or names.find_component(path) is None:
+    if path is None or not isinstance(names.find_component(path), Declaration):
         return True
 
     return any(
-        _is_list(names.find_component(path[:end]))
+        isinstance(holder := names.find_component(path[:end]), Declaration)
+        and _is_list(holder)
         for end in range(2, len(path) + 1)
     )
 
@@ -1298,7 +1301,7 @@ def _check_assigned(
         return
 
     path = read_path(target)
-    if path is None or names.find_component(path) is None:
+    if path is None or not isinstance(names.find_component(path), Declaration):
         raise Unchanged(
             f"the nest assigns what the sources do not declare: {target}"
         )
@@ -1355,7 +1358,7 @@ def _check_object(
 
     # A component that the sources do not declare is a function that a type
     # binds.
-    if kind_of(reference) == "Data_Ref" and located is None:
+    if kind_of(reference) == "Data_Ref" and not isinstance(located, Located):
         raise Unchanged(
             f"the nest names what the sources do not declare: {reference}"
         )
@@ -1363,7 +1366,7 @@ def _check_object(
     # An operator or an assignment may call a routine for an object of derived
     # type, and the end of such a value its final routine.
     if (
-        located is not None
+        isinstance(located, Located)
         and _is_derived(located.declaration)
         and not _is_inquired(reference)
     ):
@@ -2030,7 +2033,7 @@ def _collect_helper_plan(
     for key, read in raw_reads.items():
         table = read.lists.table
         mod_var = callee_names.find_module_variable(table)
-        if mod_var is not None:
+        if isinstance(mod_var, Entity):
             caller_table = (
                 table
                 if root_names.find_module_variable(table) == mod_var
@@ -2045,7 +2048,7 @@ def _collect_helper_plan(
             callee.is_internal()
             and callee.hosts[-1] is root_scope.node
             and table not in read_declarations(callee.node)
-            and root_names.find(table) is not None
+            and isinstance(root_names.find(table), Declaration)
         ):
             caller_table = table
         else:
@@ -2343,14 +2346,14 @@ def _collect_gathered_fields(
         located = names.locate_component(
             [read.lists.table, read.lists.component]
         )
-        assert located is not None
+        assert isinstance(located, Located)
         matched = _TYPE_NAME.search(located.declaration.dtype)
         assert matched is not None
         name = matched.group(1).lower()
         declared = (
             names.resolver.find_within(located.module, name, type_name=True)
             if located.module
-            else names.resolver.find_declared(names.chain, name, type_name=True)
+            else names.resolver.find_meaning(names.chain, name, type_name=True)
         )
         if isinstance(declared, Declared):
             name = declared.name
@@ -2379,13 +2382,13 @@ def _collect_gathered_tables(
         is_dummy = lists.table in dummies
         own_decl = own.get(lists.table)
         is_local = (
-            mod_var is None
+            not isinstance(mod_var, Entity)
             and not is_dummy
             and own_decl is not None
             and "save" not in own_decl.attributes
             and not own_decl.initialized
         )
-        if mod_var is not None:
+        if isinstance(mod_var, Entity):
             resource = f"{mod_var.module}::{mod_var.name}"
         elif is_dummy:
             resource = f"argument::{lists.table}"

@@ -66,11 +66,39 @@ A pass may evaluate an expression once more or at another place, such as ahead o
 | Those of an **Entry** | `helpers=`, or `scopes.resident_calls.follow_nests` | What a **Helper** is handed and its `INTENT` says |
 | Functions known to only compute their results | `pure=True` | Nothing |
 
+## What does a name mean?
+
+One resolver answers for every pass, for Entry extraction and for direct compilation: `frontend.resolver.Resolver`.
+The innermost scope that names a name gives its meaning: an `ASSOCIATE`, `SELECT TYPE` or `BLOCK` construct around the place,
+the Routine, its hosts and their module. A `USE` belongs to the scope that holds it, with its renames.
+
+| Question | API |
+| --- | --- |
+| Which scope gives a name its meaning? | `Resolver.find_meaning`, or `find_origins` for each meaning that it may have |
+| What does it mean at a node of a Routine? | `associations.Scopes`, also through associate names |
+| What does a declaration say? | `names.Names`, by name in one Routine, or `look_at` a node of it |
+| Which variable with a resource of the export is it? | `SourceEffects.find_variable`, or `find_known_variable` for a Nest |
+| Which Routines does it call? | `callees.list_calls` for a call, `SourceEffects.resolve_routine` for a name alone |
+| Which derived type is it? | `SourceTypes.find_type` |
+
+- **Three answers** — Each lookup gives what it found, `None` or `UNKNOWN`.
+  Pyright reports a caller that forgets one, unless it only tests for a truth value.
+  - `None` means that there is none: no scope names it, or it is something else, such as a Routine.
+  - `UNKNOWN` means that the sources don't tell. A module without a source may bring the name, two `USE` statements
+    disagree, or a separate statement such as `target :: w(8)` keeps the type declaration from telling all.
+- **Unknown stays unknown** — Refuse, or count every variable that the name may be (`list_possible_variables`).
+  `find_known_variable` raises, which keeps the Nest on the host.
+- **Generic names** — A generic name keeps the Routines of each scope around the call that makes it generic.
+  A call whose arguments fit none of the nearer ones runs one of a host.
+- **Modules without a source** — For calls, they bring the names that `outside_code` lists.
+  For variables, a whole `USE` of one may bring any name.
+- **Kept per source** — `SourceReader` keeps what a source alone says with its tree, and a tree is kept by its text.
+  So an edit of one source reads that source again and no other. What depends on other sources, a `Resolver` keeps.
+
 ## Name and statement queries
 
 | Question | API | Scope |
 | --- | --- | --- |
-| What does a name denote? | `source_analysis.source_effects.SourceEffects` | All sources at selection and export. Unresolved names have no binding. |
 | Which names alias? | `source_analysis.names.Names.find_entity` | A Routine and its hosts. Local and host variables share `module=None`. |
 | Where was a variable declared? | `Names.find_variable` | Preserves the declaring scope |
 | Which references does a statement change by itself? | `frontend.changed_references.list_changed_references`, or `collect_changed_names` for the names alone | Syntax only. Each comes with its kind: store, allocate, deallocate or associate. Nothing for what a called Routine changes or the objects of a namelist group. `describe` adds both. |
@@ -183,7 +211,7 @@ it calls read, including those that an internal routine takes from its host.
 **A known target does not rule out an Opaque call.** One caller may name a Routine
 directly while another passes a pointer to a Routine.
 
-- **Call resolution** — Selection, export and change summaries use `read_call_model` on their own parse trees.
+- **Call resolution** — Selection, export and change summaries use `call_model.read_call_model` on their own parse trees.
   `source_analysis.callees.list_calls` and `list_hidden_calls` cover generic specifics, type bindings,
   defined operations, assignments, intrinsics and Outside code. `resolve_call` joins explicit targets.
   Export keeps the passed object's Dummy argument by name.

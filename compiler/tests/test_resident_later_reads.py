@@ -491,7 +491,8 @@ READ = {
           y(1) = r(2)
         end associate part
         """),
-    "associate_name_in_later_nest": Example("""\
+    "associate_name_in_later_nest": Example(
+        """\
         associate (r => p, next => n + 1)
           PLAIN
           do i = 1, 5
@@ -499,7 +500,9 @@ READ = {
           end do
           y(1) = hist(1)
         end associate
-        """),
+        """,
+        launches=1,
+    ),
     "associate_name_in_bound": Example("""\
         associate (r => p, next => n + 1)
           PLAIN

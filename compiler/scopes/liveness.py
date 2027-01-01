@@ -78,13 +78,13 @@ def _collect_named(
             for binding, _ in find_references(analysis, routine.scope, node)
         }
     except CompilationError:
-        found = (
-            analysis._find_binding(
+        return {
+            binding.root
+            for name in walk_nodes(node, F.Name)
+            for binding in analysis.list_possible_variables(
                 find_source_scope(analysis, name, routine.scope), name
             )
-            for name in walk_nodes(node, F.Name)
-        )
-        return {binding.root for binding in found if binding is not None}
+        }
 
 
 def _collect_reads(
@@ -179,14 +179,13 @@ def _collect_host_associated_reads(
         except CompilationError:
             # Something in it cannot be resolved: every name of the host that it
             # mentions counts as read.
-            named = (
-                analysis._find_binding(helper.scope, name)
-                for name in walk(part, F.Name)
-            )
             found.update(
                 binding.root
-                for binding in named
-                if binding is not None and binding.root in roots
+                for name in walk(part, F.Name)
+                for binding in analysis.list_possible_variables(
+                    helper.scope, name
+                )
+                if binding.root in roots
             )
 
         for name in walk(part, F.Name):
@@ -237,13 +236,13 @@ def write_loop_control(
         raise refusal
 
     def find_root(loop: Base) -> str:
-        binding = analysis._find_binding(
+        binding = analysis.find_variable(
             find_source_scope(analysis, loop, routine.scope),
             read_loop_iterator(loop)[0],
         )
 
         # The effects of the region refuse an undeclared DO variable.
-        assert binding is not None
+        assert isinstance(binding, Binding)
         return binding.root
 
     def write_control(
@@ -289,14 +288,16 @@ def _find_defined_binding(
     analysis: SourceEffects, routine: Routine, name: Base | str, at: Base
 ) -> Binding | None:
     """
-    Find what a name that the statement ``at`` sets stands for.
+    Find the variable that a name stands for that the statement ``at`` sets,
+    None where the sources do not show one.
 
     The name is looked up in the scope the statement stands in: a BLOCK
     construct has variables of its own, which its reads name as well.
     """
-    return analysis._find_binding(
+    found = analysis.find_variable(
         find_source_scope(analysis, at, routine.scope), name
     )
+    return found if isinstance(found, Binding) else None
 
 
 def _describe_counter(

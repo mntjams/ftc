@@ -62,7 +62,11 @@ from compiler.source_analysis.editing import OPENMP_ONLY_LINE
 from compiler.source_analysis.evaluations import Between
 from compiler.source_analysis.names import VisibleNames
 from compiler.source_analysis.reach import compute_closure
-from compiler.source_analysis.routines import list_dummy_names, normalize
+from compiler.source_analysis.routines import (
+    Declaration,
+    list_dummy_names,
+    normalize,
+)
 from compiler.source_analysis.source_effects import (
     Binding,
     Routine,
@@ -106,8 +110,8 @@ def find_declared_type(
         return None
 
     scope = find_source_scope(analysis, designator, routine.scope)
-    declared = analysis._find_binding(scope, parts[0])
-    if declared is None:
+    declared = analysis.find_variable(scope, parts[0])
+    if not isinstance(declared, Binding):
         return None
 
     scope, dtype = (
@@ -261,7 +265,7 @@ def _is_scalar_input(
     # the variable.
     # ASYNCHRONOUS exposes it, however given.
     if (
-        declared is None
+        not isinstance(declared, Declaration)
         or _POINTER_OR_ALLOCATABLE.search(normalize(declared.attributes))
         or names.look_at(value).find_exposure(name) is not None
     ):
@@ -307,8 +311,10 @@ def _passes_plain_arguments(
     for dummy, value in paired.items():
         if kind_of(value) != "Name":
             return False
-        binding = facts.analysis._find_binding(routine.scope, value)
-        if binding is None or binding.dtype.startswith(("type", "class")):
+        binding = facts.analysis.find_variable(routine.scope, value)
+        if not isinstance(binding, Binding) or binding.dtype.startswith(
+            ("type", "class")
+        ):
             return False
         if binding.rank:
             if not binding.contiguous:

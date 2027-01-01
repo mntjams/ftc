@@ -11,15 +11,19 @@ from textwrap import dedent
 from typing import NamedTuple
 
 import pytest
+from fparser.two.Fortran2003 import Name
+from fparser.two.utils import walk
 
 from compiler.frontend.resolver import UNKNOWN, Declared, Resolver
 from compiler.frontend.syntax import parse_fortran, parse_fortran_once
 from compiler.source_analysis.associations import Scopes
 from compiler.source_analysis.callees import find_only_routine
+from compiler.source_analysis.component_bindings import find_source_scope
 from compiler.source_analysis.named_constants import collect_integer_constants
-from compiler.source_analysis.names import Modules, Names, Variable
+from compiler.source_analysis.names import Located, Modules, Names, Variable
 from compiler.source_analysis.routines import Routine, list_routines
 from compiler.source_analysis.source_effects import SourceEffects
+from compiler.source_analysis.source_scopes import Binding
 from compiler.tests.resident_application_support import (
     prepare_sources,
 )
@@ -103,13 +107,11 @@ def _ask(tmp_path: Path, host: str, sources: str = MODULES) -> Answers:
     value = collect_integer_constants([sources, host]).find_values(routine)
 
     analysis = _analyze(tmp_path, sources, host)
-    binding = analysis.variables.resolve(
-        analysis.routines["host::s"].scope, "x"
-    )
+    binding = analysis.find_variable(analysis.routines["host::s"].scope, "x")
     return Answers(
-        None if located is None else located.module or "host",
+        located.module or "host" if isinstance(located, Located) else None,
         value.get("x"),
-        None if binding is None else binding.root,
+        binding.root if isinstance(binding, Binding) else None,
     )
 
 
@@ -250,10 +252,8 @@ KIND_HOST = dedent("""\
 def _read_kind(tmp_path: Path, host: str) -> int | None:
     """Read the kind that the frontend gives `a` of `host::s` in ``host``."""
     analysis = _analyze(tmp_path, KINDS, host)
-    binding = analysis.variables.resolve(
-        analysis.routines["host::s"].scope, "a"
-    )
-    assert binding is not None
+    binding = analysis.find_variable(analysis.routines["host::s"].scope, "a")
+    assert isinstance(binding, Binding)
     return binding.kind
 
 
@@ -493,7 +493,7 @@ def test_generic_constructor_leaves_type_to_its_name(tmp_path):
     routine = _find_routine(CONSTRUCTED, "boxes::fill")
     names = Names(routine, Modules.read(CONSTRUCTED, []))
     w = names.locate_component(["b", "w"])
-    assert w is not None
+    assert isinstance(w, Located)
     assert w.module == "shapes"
 
     analysis = _analyze(tmp_path, CONSTRUCTED)
@@ -672,3 +672,101 @@ def test_meaning_and_origins_beside_outside_module(
     assert origins is not None
     assert origins.declared == declared
     assert origins.outside == outside
+
+
+# What a name means where it stands: in the statement that names it.
+PLACES = dedent("""\
+    module shown
+      implicit none
+      integer :: count = 0
+    contains
+      subroutine act()
+      end subroutine
+    end module
+    module places
+      use shown, only: total => count, act
+      use hidden, only: secret
+      use iso_fortran_env, only: real64
+      implicit none
+      integer :: level = 1
+      type pair
+        integer :: a = 0
+      end type
+    contains
+      subroutine step(x, shape)
+        real, intent(inout) :: x(:)
+        class(pair), intent(in) :: shape
+        real :: w
+        save w
+        namelist /group/ level
+        {statements}
+      end subroutine
+    end module
+    """)
+
+
+@pytest.mark.parametrize(
+    ("statements", "expected"),
+    [
+        ("w = {name}", {"x": "argument::x", "w": "places::step::w"}),
+        ("w = {name}", {"total": "shown::count", "level": "places::level"}),
+        # No variable: undeclared names, routines, types and namelist groups.
+        ("w = {name}", dict.fromkeys(["z", "act", "pair", "group"])),
+        ("w = {name}", {"real64": None}),
+        ("w = {name}", {"secret": UNKNOWN}),
+        (
+            "associate (p => level, q => x(2))\nw = {name}\nend associate",
+            {
+                "p": "places::level",
+                "level": "places::level",
+                "x": "argument::x",
+            },
+        ),
+        # An associate name of what is no whole scalar variable.
+        (
+            "associate (level => x(2))\nw = {name}\nend associate",
+            {"level": UNKNOWN},
+        ),
+        # The selector of a construct sees the names around it.
+        (
+            "associate (level => {name})\nw = 1\nend associate",
+            {"level": "places::level"},
+        ),
+        (
+            "select type (shape)\ntype is (pair)\nw = {name}\nend select",
+            {"shape": "argument::shape"},
+        ),
+        (
+            "select type (w => shape)\ntype is (pair)\nx(1) = {name}\nend select",
+            {"w": "argument::shape"},
+        ),
+        (
+            "block\nreal :: level\nw = {name}\nend block",
+            {"level": "places::step$block:0::level"},
+        ),
+        (
+            "block\nuse shown\nw = {name}\nend block",
+            {"count": "shown::count", "level": "places::level"},
+        ),
+        (
+            "block\nuse hidden\nw = {name}\nend block",
+            {"level": UNKNOWN, "w": UNKNOWN},
+        ),
+    ],
+)
+def test_variable_lookup_tells_undeclared_from_unknown(
+    tmp_path, statements, expected
+):
+    def find(name):
+        text = PLACES.format(statements=statements.format(name=name))
+        analysis = _analyze(tmp_path, text)
+        step = analysis.routines["places::step"]
+        *_, at = (
+            node for node in walk(step.execution, Name) if str(node) == name
+        )
+        found = analysis.find_variable(
+            find_source_scope(analysis, at, step.scope), name
+        )
+        return found.root if isinstance(found, Binding) else found
+
+    assert {name: find(name) for name in expected} == expected

@@ -21,15 +21,19 @@ from functools import cached_property
 from importlib.resources import files
 from itertools import takewhile
 from pathlib import Path
+from typing import NamedTuple
 
 from fparser.two.utils import Base, walk
 
 from compiler.frontend.accepted_forms import Refusal, find_refusals
-from compiler.frontend.kinds import ConstantEvaluator, KindScope
+from compiler.frontend.kinds import KindScope
 from compiler.frontend.openmp import list_directives
 from compiler.frontend.resolver import (
     NAMING_CONSTRUCTS,
+    UNKNOWN,
+    Declared,
     Resolver,
+    Unknown,
     find_implicit_types,
     read_scope_names,
 )
@@ -73,15 +77,15 @@ from compiler.source_analysis.component_bindings import (
     register_types,
     resolve_binding,
 )
-from compiler.source_analysis.names import VisibleNames
+from compiler.source_analysis.names import Modules, VisibleNames
+from compiler.source_analysis.routines import map_modules
 from compiler.source_analysis.source_scopes import (
     Binding,
     BindingRecord,
-    Lookup,
+    ComponentSchema,
     PartRecord,
     Routine,
     Scope,
-    make_schema_lookup,
 )
 
 __all__ = [
@@ -214,9 +218,6 @@ _INTERFACE_BODIES = frozenset(
 # How deep lookups through USE and host association, and helper calls, may nest.
 _DEPTH = 8
 
-# How many type inspections one call's actual arguments may take.
-_OPERATIONS = 4096
-
 
 def _read_declared_type(spec: Base, scope: Scope) -> tuple[str, int | None]:
     """
@@ -262,6 +263,26 @@ def _only_names_routines(declaration: Base) -> bool:
     )
 
 
+# The module by which direct device clients use the runtime.
+_RUNTIME_MODULE = "fort_scoped_memory"
+
+
+def _read_runtime_interface() -> str:
+    """Read the source of ``_RUNTIME_MODULE``."""
+    return files("compiler.runtime").joinpath("scoped_memory.f90").read_text()
+
+
+class _KnownTypes(NamedTuple):
+    """Finds the derived types whose definitions the sources show."""
+
+    analysis: SourceEffects
+
+    def resolve(self, scope: Scope, name: str) -> ComponentSchema | None:
+        """Find a type, None where the sources do not show one."""
+        found = self.analysis.find_type(scope, name)
+        return found if isinstance(found, ComponentSchema) else None
+
+
 class SourceEffects:
     # Set by a consumer: whether a fixed scalar field of an element of a native
     # array is native metadata (``find_component_access``).
@@ -285,16 +306,12 @@ class SourceEffects:
         parsing the sources again. Directives then stay where fparser puts them
         (see ``_attach_execution_directives``).
 
-        ``outside_code`` are the names and patterns of the routines that the
-        description names **Outside code**.
+        ``outside_code`` are the names and patterns that the description gives
+        **Outside code** (see ``call_model``).
         """
         self._outside_code = tuple(outside_code)
         self._shares_trees = shares_trees
-        self.depth_limit, self.routine_limit, self.operation_limit = (
-            _DEPTH,
-            1,
-            _OPERATIONS,
-        )
+        self.depth_limit, self.routine_limit = _DEPTH, 1
         self.modules: dict[str, Scope]
         self.routines: dict[str, Routine]
         self.modules, self.routines = {}, {}
@@ -313,28 +330,17 @@ class SourceEffects:
         # Identities of derived type definitions with an assignment binding.
         self.assignment_owners: set[int] = set()
 
-        # Which scope gives a name its meaning, in the modules of the sources.
-        self.resolver = Resolver(
-            lambda module: (
-                self.modules[module].node if module in self.modules else None
-            )
-        )
-
-        # What the names of variables and of derived types mean in the scopes.
-        self.variables: Lookup[Binding] = Lookup(
-            self.resolver,
-            self.modules,
-            lambda scope, name: scope.bindings.get(name),
-        )
-        self.derived_types = make_schema_lookup(self.resolver, self.modules)
+        # What the modules of the sources declare, and which scope gives a name
+        # its meaning.
+        # A module that no source holds may bring any name here, and hide a
+        # variable of the sources.
+        self.model = Modules(Resolver(self._find_module_node))
+        self.resolver = self.model.resolver
+        self.derived_types = _KnownTypes(self)
 
         # The scopes of the routines and of the constructs that give names a
         # meaning of their own, by the identity of their nodes.
         self.scopes_by_node: dict[int, Scope] = {}
-
-        # The routine each resolved CALL statement calls, by the identity of its
-        # node.
-        self.resolved_calls: dict[int, Routine] = {}
 
         inputs = SourceInputs(paths)
         self.sources = inputs.sources
@@ -344,8 +350,8 @@ class SourceEffects:
         self.texts = tuple(inputs.texts.values())
         self.trees: list[Base] = []
 
-        # The INTEGER constants of the scopes.
-        self.constants = ConstantEvaluator(self.resolver)
+        # The modules of the runtime that the sources use without holding them.
+        self._runtime_modules: dict[str, Base] = {}
 
         if any(
             not name.startswith(_PROGRAM + "::")
@@ -381,30 +387,33 @@ class SourceEffects:
         for routine in self.numerical_helpers.values():
             register_associates(self, routine)
 
-        self.variables.remember()
-        self.derived_types.remember()
-
     @cached_property
     def call_model(self) -> CallModel:
-        """What names mean in the sources, and which routines calls run."""
-        texts, trees = self.texts, self.trees
+        """
+        What names mean in the sources, and which routines calls run.
 
-        # Direct device clients import the runtime's types and C interfaces.
-        # An erroneous publication here would invalidate live device handles.
-        if "fort_scoped_memory" not in self.modules and any(
-            read_use_statement(node).module == "fort_scoped_memory"
-            for tree in trees
-            for node in walk(tree)
-            if kind_of(node) == "Use_Stmt"
-        ):
-            interface = (
-                files("compiler.runtime")
-                .joinpath("scoped_memory.f90")
-                .read_text()
+        A module that no source holds brings only the names that the
+        description gives **Outside code** (see ``Resolver.__init__``).
+        """
+        if not self._runtime_modules:
+            return read_call_model(
+                self.texts, self.trees, self._outside_code, self.resolver
             )
-            texts = (*texts, interface)
-            trees = [*trees, parse_fortran(interface)]
-        return read_call_model(texts, trees, self._outside_code)
+
+        interface = _read_runtime_interface()
+        return read_call_model(
+            (*self.texts, interface),
+            [*self.trees, parse_fortran(interface)],
+            self._outside_code,
+            self.resolver,
+        )
+
+    def _find_module_node(self, module: str) -> Base | None:
+        """Find a module of the sources, or of the runtime that they use."""
+        scope = self.modules.get(module)
+        return (
+            self._runtime_modules.get(module) if scope is None else scope.node
+        )
 
     def look_in(self, scope: Scope) -> VisibleNames:
         """Look up names as a scope sees them."""
@@ -454,6 +463,7 @@ class SourceEffects:
         external_nodes: list[tuple[Path, Base]] = []
         program_nodes: list[tuple[Path, Base]] = []
         source_nodes = 0
+        used: set[str] = set()
         for filename in inputs.paths:
             tree = inputs.parse(filename, shared=self._shares_trees)
             self.trees.append(tree)
@@ -498,6 +508,8 @@ class SourceEffects:
                     ):
                         self.assignment_owners.add(id(owner))
 
+                if kind_of(node) == "Use_Stmt":
+                    used.add(read_use_statement(node).module)
                 if kind_of(node) != "Module":
                     continue
 
@@ -506,6 +518,13 @@ class SourceEffects:
                     raise CompilationError(f"duplicate source module {module}")
 
                 self.modules[module] = Scope(module, filename, node)
+
+        # Direct device clients import the runtime's types and C interfaces.
+        # An erroneous publication here would invalidate live device handles.
+        if _RUNTIME_MODULE in used - self.modules.keys():
+            self._runtime_modules = map_modules(
+                [parse_fortran(_read_runtime_interface())]
+            )
 
         # One bound for the routines and declarations a lookup may pass: the
         # size of the sources.
@@ -712,7 +731,7 @@ class SourceEffects:
         scope.kinds = (
             scope.parent.kinds.enter(scope.node)
             if scope.parent
-            else KindScope(self.constants, (scope.node,))
+            else KindScope(self.model.constants, (scope.node,))
         )
         attributes = read_attribute_statements(spec)
         issues: list[str] = []
@@ -884,7 +903,124 @@ class SourceEffects:
         """
         if isinstance(name, Base) and kind_of(name) == "Data_Ref":
             return resolve_binding(self, scope, name)
-        return self.variables.resolve(scope, str(name).lower())
+        found = self.find_variable(scope, name)
+        return found if isinstance(found, Binding) else None
+
+    def find_known_variable(
+        self, scope: Scope, name: Base | str
+    ) -> Binding | None:
+        """
+        Find the variable that a name or a component reference means in a
+        scope, None where it means none.
+
+        Raises ``CompilationError`` where it may be one (see
+        ``find_variable``). That keeps a nest that names it on the host.
+        """
+        if isinstance(name, Base) and kind_of(name) == "Data_Ref":
+            return resolve_binding(self, scope, name)
+
+        found = self.find_variable(scope, str(name).lower())
+        if isinstance(found, Unknown):
+            raise CompilationError(f"the sources do not show what {name} means")
+        return found
+
+    def find_variable(
+        self, scope: Scope, name: Base | str
+    ) -> Binding | Unknown | None:
+        """
+        Find the variable that a name means in a scope.
+
+        Returns None where it means none: no scope names it, or the one that
+        does makes it a routine, a type or a name of an intrinsic module.
+        Returns UNKNOWN where it may be a
+        variable: the sources do not show what the name means, no type
+        declaration declares it, or it is an associate name of what FTC does not
+        follow.
+        """
+        name = str(name).lower()
+        for holder in scope.list_scopes():
+            # The exporter gives a routine's scope names of its own for a while.
+            binding = holder.bindings.get(name)
+            if binding is not None:
+                return binding
+
+            found = self.resolver.find_in_scope(holder.node, name)
+            if isinstance(found, Declared):
+                return self._read_variable(found)
+            if found is not None:
+                origins = self.resolver.find_origins((holder.node,), name)
+                return None if origins and origins.is_intrinsic() else found
+        return None
+
+    def list_possible_variables(
+        self, scope: Scope, name: Base | str
+    ) -> list[Binding]:
+        """
+        List the variables that a name may mean in a scope.
+
+        It is the one that ``find_variable`` finds. Where the sources do not
+        show what the name means, it is each variable that a scope around gives
+        the name.
+        """
+        found = self.find_variable(scope, name)
+        if isinstance(found, Binding):
+            return [found]
+        if found is None:
+            return []
+
+        name = str(name).lower()
+        return [
+            variable
+            for holder in scope.list_scopes()
+            if (origins := self.resolver.find_origins((holder.node,), name))
+            for declared in origins.declared
+            if isinstance(variable := self._read_variable(declared), Binding)
+        ] + [
+            holder.bindings[name]
+            for holder in scope.list_scopes()
+            if name in holder.bindings
+        ]
+
+    def find_type(
+        self, scope: Scope, name: str
+    ) -> ComponentSchema | Unknown | None:
+        """
+        Find the derived type that a lower-case name means in a scope.
+
+        Returns None where no scope names it, and UNKNOWN where the sources do
+        not show its definition.
+        """
+        found = self.resolver.find_meaning(
+            scope.list_nodes(), name, type_name=True
+        )
+        if not isinstance(found, Declared):
+            return found
+
+        defining = (
+            self.modules.get(found.module)
+            if found.module is not None
+            else next(
+                holder
+                for holder in scope.list_scopes()
+                if holder.node is found.node
+            )
+        )
+        return (
+            UNKNOWN
+            if defining is None
+            else defining.component_types.get(found.name, UNKNOWN)
+        )
+
+    def _read_variable(self, found: Declared) -> Binding | Unknown | None:
+        """Read the variable that the resolver found declared."""
+        module = self.modules.get(found.module or "")
+        if module is not None and found.name in module.bindings:
+            return module.bindings[found.name]
+
+        named = read_scope_names(self.resolver.find_declaring_node(found))
+        return (
+            None if found.name in named.not_variables | named.types else UNKNOWN
+        )
 
     def find_resource_identity_boundary(self, binding: Binding) -> str | None:
         """

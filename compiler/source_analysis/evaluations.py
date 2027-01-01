@@ -53,6 +53,7 @@ from fparser.two.utils import Base
 
 from compiler.frontend.changed_references import ChangeKind
 from compiler.frontend.control_flow import UnknownPart
+from compiler.frontend.resolver import Declared
 from compiler.frontend.syntax import (
     NodeOrSequence,
     get_actual_value,
@@ -71,6 +72,7 @@ from compiler.frontend.syntax import (
 from compiler.ir.intrinsics import ARRAY_INQUIRIES, MODEL_INQUIRIES
 from compiler.source_analysis.associations import (
     Change,
+    DeclaredStart,
     Scopes,
     list_loop_variables,
 )
@@ -89,12 +91,14 @@ from compiler.source_analysis.change_summaries import (
 from compiler.source_analysis.names import (
     ELEMENTAL,
     ELEMENTWISE_OPERATIONS,
+    Located,
     Named,
     Reach,
     Variable,
     list_path_parts,
 )
 from compiler.source_analysis.routines import (
+    Declaration,
     is_module,
     list_dummy_names,
     list_referenced_names,
@@ -333,7 +337,7 @@ class Evaluation:
             path[0], at, scopes
         )
         if not first or not all(
-            component is not None
+            isinstance(component, Declaration)
             and ABSENT.isdisjoint(re.findall(r"\w+", component.attributes))
             for end in range(2, len(path) + 1)
             for component in (scopes.find_component(path[:end], at),)
@@ -460,7 +464,7 @@ def _find_meaning(name: str, at: Base, scopes: Scopes) -> _Meaning:
                 return _Meaning(id(above), name)
 
     declared = scopes.find_declaration(name, at)
-    if declared is None:
+    if not isinstance(declared, Declared):
         return _Meaning(id(giving), name)
     resolver = scopes.names.modules.resolver
     return _Meaning(id(resolver.find_declaring_node(declared)), declared.name)
@@ -820,9 +824,10 @@ def _always_exists(name: str, at: Base, scopes: Scopes) -> bool:
     declaration, and it is no allocatable, pointer or optional one.
     """
     found = scopes.find_declaration(name, at)
-    if found is None:
-        # An implicitly typed variable of the routine.
-        return scopes.find(name, at) is None
+    if not isinstance(found, Declared):
+        # A name that no scope names is an implicitly typed variable of the
+        # routine.
+        return found is None
 
     scope = scopes.names.modules.read_declaring(found)
     declared = scope.declarations.get(found.name)
@@ -838,7 +843,7 @@ def _always_exists(name: str, at: Base, scopes: Scopes) -> bool:
 def _is_constant(meant: Change, scopes: Scopes) -> bool:
     """Tell whether a name is a **Named constant**."""
     found = scopes.find_declaration(*meant)
-    if found is None:
+    if not isinstance(found, Declared):
         return False
     declared = scopes.names.modules.read_declaring(found).declarations.get(
         found.name
@@ -859,7 +864,7 @@ def _has_fixed_bounds(reference: Base, scopes: Scopes, at: Base) -> bool:
         isinstance(found, Named)
         and found.located is not None
         and all(
-            declared is not None
+            isinstance(declared, Declaration)
             and not re.search(r"\b(allocatable|pointer)\b", declared.attributes)
             for declared in (
                 found.located.declaration,
@@ -883,7 +888,7 @@ def _read_components(
     """
     path = scopes.read_variable_path(reference, at)
     start = None if path is None else scopes.find_start(path, at)
-    if path is None or start is None:
+    if path is None or not isinstance(start, DeclaredStart):
         return None
     if not start.components:
         return ()
@@ -891,9 +896,8 @@ def _read_components(
     name = scopes.find_standing_for(path[0], at).name
     selected = [name, *start.components]
     names = scopes.names
-    if (
-        kind_of(start.origin.node) == "Block_Construct"
-        or names.locate_component(selected) is None
+    if kind_of(start.origin.node) == "Block_Construct" or not isinstance(
+        names.locate_component(selected), Located
     ):
         return None
     _, *components = names.drop_parent_components(selected)
@@ -949,7 +953,9 @@ def _read_sharing(reference: Base, scopes: Scopes, at: Base) -> _Sharing | None:
     declared = scopes.find_declaration(*meant)
     if len(path) > 1:
         component = scopes.find_component(path, at)
-        type_spec = None if component is None else component.dtype
+        type_spec = (
+            component.dtype if isinstance(component, Declaration) else None
+        )
     else:
         found = scopes.find(*meant)
         type_spec = found.type_spec if isinstance(found, Named) else None
@@ -958,7 +964,7 @@ def _read_sharing(reference: Base, scopes: Scopes, at: Base) -> _Sharing | None:
         scopes.goes_through_pointer_component(reference, at),
         Reachable(
             is_target,
-            is_dummy=declared is None
+            is_dummy=not isinstance(declared, Declared)
             or declared.node is None
             or (
                 not is_module(declared.node)

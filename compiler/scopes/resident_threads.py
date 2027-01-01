@@ -51,7 +51,8 @@ from compiler.source_analysis.component_bindings import (
 from compiler.source_analysis.reach import compute_closure
 from compiler.source_analysis.segments import IF_PARTS
 from compiler.source_analysis.source_effects import Routine, SourceEffects
-from compiler.source_analysis.source_types import SourceType
+from compiler.source_analysis.source_scopes import Binding
+from compiler.source_analysis.source_types import ObjectType, SourceType
 from compiler.source_analysis.statement_effects import read_call_kind
 from compiler.source_analysis.syntax_queries import (
     DERIVED_TYPE,
@@ -122,9 +123,9 @@ class ThreadArrays(NamedTuple):
         owner = (
             module.bindings.get(name)
             if module is not None
-            else analysis._find_binding(routine.scope, name)
+            else analysis.find_variable(routine.scope, name)
         )
-        if owner is None:
+        if not isinstance(owner, Binding):
             return True
 
         dtype, scope = owner.dtype, owner.declaring_scope or routine.scope
@@ -159,7 +160,7 @@ def _find_thread_arrays(facts: ExportFacts) -> ThreadArrays:
         yield from found.list_chain()
         for component in found.derived.components.values():
             held = source_types.read_object_type(component.dtype, found.lookup)
-            if held is not None:
+            if isinstance(held, ObjectType):
                 yield from held.type.list_family()
 
     types = compute_closure(
@@ -238,7 +239,7 @@ def _may_name_array(
     source_types = facts.get_call_model().routines.types
     found = source_types.read_object_type(start.type_spec, start.lookup)
     for name in start.components:
-        if found is None:
+        if not isinstance(found, ObjectType):
             return True
         if any(
             owner in types
@@ -356,11 +357,13 @@ def _find_evaluated_arrays(
             binding = (
                 access.binding
                 if access is not None
-                else analysis._find_binding(routine.scope, name)
+                else analysis.find_variable(routine.scope, name)
                 if kind != "Data_Ref"
                 else None
             )
-            if binding is None or (kind == "Part_Ref" and not binding.rank):
+            if not isinstance(binding, Binding) or (
+                kind == "Part_Ref" and not binding.rank
+            ):
                 continue
 
             used.add(binding.root)

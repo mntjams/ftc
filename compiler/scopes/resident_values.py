@@ -101,11 +101,11 @@ def find_fixed_elements(
     for node in nodes:
         for reference in walk(node, Part_Ref):
             binding = (
-                analysis._find_binding(routine.scope, reference.items[0])
+                analysis.find_variable(routine.scope, reference.items[0])
                 if kind_of(reference.items[0]) == "Name"
                 else None
             )
-            if binding is None or not binding.rank:
+            if not isinstance(binding, Binding) or not binding.rank:
                 continue
 
             root = binding.root
@@ -161,8 +161,9 @@ def find_fixed_elements(
                 seen.root
                 for node in nodes
                 for name in walk(node, Name)
-                if (seen := analysis._find_binding(routine.scope, name))
-                is not None
+                if isinstance(
+                    seen := analysis.find_variable(routine.scope, name), Binding
+                )
             )
         return counted[root]
 
@@ -205,12 +206,12 @@ def replace_with_scalars(
             name = texts.setdefault(
                 normalize_text_of(reference), f"{FIXED_NAME}{len(texts) + 1}"
             )
-            binding = analysis._find_binding(routine.scope, reference.items[0])
+            binding = analysis.find_variable(routine.scope, reference.items[0])
             parent = get_parent(reference)
 
             # ``find_fixed_elements`` finds elements of known arrays, inside
             # the nests.
-            assert binding is not None
+            assert isinstance(binding, Binding)
             edits.bind(
                 Binding(
                     name,
@@ -516,8 +517,8 @@ def is_readable_scalar(
         return True
 
     name = argument.resource.rsplit("::", 1)[-1]
-    binding = analysis._find_binding(routine.scope, name)
-    if binding is None or binding.root != argument.resource:
+    binding = analysis.find_variable(routine.scope, name)
+    if not isinstance(binding, Binding) or binding.root != argument.resource:
         try:
             binding = resolve_resource_binding(
                 analysis, routine, argument.resource
@@ -529,7 +530,10 @@ def is_readable_scalar(
                 if module in analysis.modules
                 else None
             )
-            if binding is None or binding.root != argument.resource:
+            if (
+                not isinstance(binding, Binding)
+                or binding.root != argument.resource
+            ):
                 return False
 
     return not binding.attributes & ABSENT

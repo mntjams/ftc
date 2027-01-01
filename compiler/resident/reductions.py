@@ -111,7 +111,7 @@ from fparser.two.utils import Base, NoMatchError, walk
 
 from compiler.frontend.changed_references import collect_changed_names
 from compiler.frontend.openmp import is_ordinary_comment
-from compiler.frontend.resolver import Resolver
+from compiler.frontend.resolver import Resolver, Unknown
 from compiler.frontend.syntax import (
     ASSOCIATION_HEADERS,
     find_header,
@@ -174,6 +174,7 @@ from compiler.source_analysis.line_maps import GivenLines
 from compiler.source_analysis.names import (
     ELEMENTAL,
     Entity,
+    Located,
     Modules,
     Names,
     Unchanged,
@@ -676,7 +677,7 @@ def _analyse(
         declaration = names.find_host_declaration(name, nest)
         stated = operators.get(name)
         if (
-            declaration is None
+            not isinstance(declaration, Declaration)
             or declaration.bounds is not None
             or re.search(
                 r"\b(parameter|pointer|allocatable)\b", declaration.attributes
@@ -783,7 +784,7 @@ def _collect_private_scalars(
     for name in sorted(scalars):
         declaration = names.find_host_declaration(name, nest)
         if (
-            declaration is None
+            not isinstance(declaration, Declaration)
             or declaration.bounds is not None
             or _classify_type(declaration.dtype) is None
         ):
@@ -1682,7 +1683,7 @@ def _find_element_sums(
         declaration = names.find_host_declaration(name, nest)
         if (
             len(elements) != 1
-            or declaration is None
+            or not isinstance(declaration, Declaration)
             or declaration.bounds is None
             or _classify_type(declaration.dtype) not in {"real", "integer"}
             or "pointer" in declaration.attributes
@@ -2259,7 +2260,7 @@ def _is_unaliased(names: Names, name: str) -> bool:
     optional.
     """
     located = names.locate(name)
-    return located is not None and not _NOT_PLAIN.search(
+    return isinstance(located, Located) and not _NOT_PLAIN.search(
         located.declaration.attributes
     )
 
@@ -2322,7 +2323,18 @@ def _has_one_name_per_written_variable(nest: Base, names: Names) -> bool:
     named: dict[Entity, set[str]] = {}
     for name in set(list_names_in(nest)):
         entity = names.find_entity(name)
-        if entity is not None:
+        origins = (
+            names.find_origins(name) if isinstance(entity, Unknown) else None
+        )
+        entities = [
+            *([entity] if isinstance(entity, Entity) else ()),
+            # A module that no source holds may bring one variable by two names.
+            *(
+                Entity(brought.module, brought.original_name)
+                for brought in (origins.outside_names if origins else ())
+            ),
+        ]
+        for entity in entities:
             named.setdefault(entity, set()).add(name)
     return not any(
         len(group) > 1 and group & written for group in named.values()
@@ -3024,13 +3036,13 @@ def _is_one_value(node: object, names: Names) -> bool:
     kind = kind_of(node)
     if kind == "Name":
         found = names.find(str(node))
-        return found is not None and found.bounds is None
+        return isinstance(found, Declaration) and found.bounds is None
 
     if kind == "Part_Ref":
         found = names.find(str(node.items[0]))
         subscripts = list_subscripts(node)
         return (
-            found is not None
+            isinstance(found, Declaration)
             and found.bounds is not None
             and found.rank == len(subscripts)
             and all(
@@ -3256,7 +3268,10 @@ def _find_accumulated_elements(
     for name, nodes in written.items():
         targets = [get_assignment_target(node) for node in nodes]
         declaration = names.find_host_declaration(name, nest)
-        if declaration is None or declaration.bounds is None:
+        if (
+            not isinstance(declaration, Declaration)
+            or declaration.bounds is None
+        ):
             if all(kind_of(target) == "Name" for target in targets):
                 continue
             return None
@@ -3537,7 +3552,7 @@ def _find_iteration_sums(
             name is None
             or name not in sums
             or name in found
-            or declaration is None
+            or not isinstance(declaration, Declaration)
             or declaration.bounds is not None
             or _classify_type(declaration.dtype)
             not in ({"real", "integer"} if unordered else {"integer"})

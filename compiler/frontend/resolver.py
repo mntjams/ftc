@@ -787,6 +787,12 @@ class Origins(NamedTuple):
         """List the modules outside the sources that may bring the name."""
         return frozenset(item.module for item in self.outside_names)
 
+    def is_intrinsic(self) -> bool:
+        """Tell whether the name surely is one of an intrinsic module."""
+        return bool(self.intrinsic_names) and not (
+            self.declared or self.outside_names
+        )
+
     def is_empty(self) -> bool:
         """Tell whether the name may have no meaning here."""
         return not (self.declared or self.intrinsic_names or self.outside_names)
@@ -933,6 +939,10 @@ def _names_without_declaring(module: _Module, name: str) -> bool:
     return name in module.access.named or name in module.names.listed
 
 
+def _lower_patterns(patterns: Iterable[str]) -> tuple[str, ...]:
+    return tuple(pattern.lower() for pattern in patterns)
+
+
 class Resolver:
     """
     The modules of a project's sources, and what a name means in a scope of
@@ -959,7 +969,7 @@ class Resolver:
         self._outside_patterns = (
             None
             if outside_patterns is None
-            else tuple(pattern.lower() for pattern in outside_patterns)
+            else _lower_patterns(outside_patterns)
         )
 
         # Whether a source holds each module, by its name.
@@ -983,9 +993,10 @@ class Resolver:
             [str, str], bool
         ] = may_bring_intrinsic_name,
         skips_unknown: bool = False,
+        outside_patterns: Iterable[str] | None = None,
     ) -> Resolver:
         """
-        Apply lookup rules through re-exports.
+        Apply lookup rules through re-exports, and the patterns of ``read``.
 
         With ``skips_unknown``, ``find_origins`` lists the meanings that the
         sources show also where they do not show all. It is for a caller that
@@ -997,6 +1008,8 @@ class Resolver:
         resolver = copy(self)
         resolver._may_bring_intrinsic = may_bring_intrinsic
         resolver._skips_unknown = skips_unknown
+        if outside_patterns is not None:
+            resolver._outside_patterns = _lower_patterns(outside_patterns)
         resolver._offered = {}
         return resolver
 
@@ -1142,19 +1155,6 @@ class Resolver:
             None,
         )
 
-    def find_declared(
-        self, chain: Iterable[Base], name: str, *, type_name: bool = False
-    ) -> Declared | None:
-        """
-        Find where the lower-case ``name`` is declared in the first scope of
-        ``chain``, as ``find_meaning`` finds it.
-
-        Returns None where no scope names the name, and where the sources do
-        not show what it means.
-        """
-        found = self.find_meaning(chain, name, type_name=type_name)
-        return found if isinstance(found, Declared) else None
-
     def find_in_scope(
         self, node: Base, name: str, *, type_name: bool = False
     ) -> Resolution:
@@ -1217,18 +1217,23 @@ class Resolver:
 
     def find_visible_declaration(
         self, chain: Iterable[Base], name: str
-    ) -> Declared | None:
+    ) -> Resolution:
         """
-        Find the one visible declaration of a variable in the sources.
+        Find the one visible declaration of a variable in the sources, also
+        where a module that no source holds may bring the name into the same
+        scope: a valid reference cannot have two meanings there.
 
-        A valid reference cannot have two meanings in the same scope.
-        An outside module used in an inner scope may hide the declaration.
+        Returns None where no scope names the name or an intrinsic module brings
+        it, and UNKNOWN where such a module may bring another meaning.
         """
         origins = self.find_origins(chain, name)
-        if origins is None or origins.hidden or len(origins.declared) != 1:
+        if origins is None or origins.hidden:
+            return UNKNOWN
+        if len(origins.declared) == 1:
+            return origins.declared[0]
+        if origins.is_empty() or origins.is_intrinsic():
             return None
-
-        return origins.declared[0]
+        return UNKNOWN
 
     def _find_origins_in(
         self, names: ScopeNames, own: Declared, *, type_name: bool

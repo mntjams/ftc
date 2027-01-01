@@ -69,7 +69,7 @@ from compiler.frontend.changed_references import (
 )
 from compiler.frontend.control_flow import UnknownPart, list_jumps
 from compiler.frontend.dummies import read_passing
-from compiler.frontend.resolver import UNKNOWN, Resolver
+from compiler.frontend.resolver import UNKNOWN, Declared, Resolver
 from compiler.frontend.syntax import (
     ASSOCIATION_HEADERS,
     find_parent_of_kind,
@@ -742,7 +742,7 @@ def _keeps_value(
         return False
     return all(
         (
-            (declared := scopes.names.find(str(node))) is not None
+            isinstance(declared := scopes.names.find(str(node)), Declaration)
             and declared.bounds is None
             and normalize(declared.dtype) == wanted
             if kind_of(node) == "Name"
@@ -869,8 +869,8 @@ def _read_argument_declarations(
     """Find declarations of the caller's arrays and their subscripts."""
     declared: dict[str, Declaration] = {}
     for name in set(list_names_in(arguments)):
-        found = modules.resolver.find_declared(chain, name)
-        if found is None:
+        found = modules.resolver.find_meaning(chain, name)
+        if not isinstance(found, Declared):
             continue
 
         scope = modules.read_declaring(found)

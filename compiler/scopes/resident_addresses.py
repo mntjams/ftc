@@ -72,7 +72,7 @@ from compiler.scopes.resident_calls import (
 )
 from compiler.scopes.resident_facts import CallSite, ExportFacts
 from compiler.scopes.resident_handed_routines import read_routine_address
-from compiler.source_analysis.associations import Scopes
+from compiler.source_analysis.associations import Scopes, TypedPath
 from compiler.source_analysis.callees import (
     INTRINSIC,
     INTRINSIC_ROUTINES,
@@ -87,6 +87,7 @@ from compiler.source_analysis.callees import (
 from compiler.source_analysis.names import (
     DERIVED_TYPE,
     ELEMENTWISE_OPERATIONS,
+    Component,
     VisibleNames,
     is_interoperable_pointer,
 )
@@ -98,7 +99,7 @@ from compiler.source_analysis.routines import (
     normalize,
 )
 from compiler.source_analysis.source_effects import Routine
-from compiler.source_analysis.source_types import SourceType
+from compiler.source_analysis.source_types import ObjectType, SourceType
 from compiler.source_analysis.statement_effects import is_explicit_call
 
 # How the parser reads a reference with arguments.
@@ -454,7 +455,11 @@ def _read_pointer_type(
     found = facts.get_call_model().routines.types.read_object_type(
         declared.dtype, scopes.names
     )
-    return None if found is None or found.polymorphic else found.type
+    return (
+        None
+        if not isinstance(found, ObjectType) or found.polymorphic
+        else found.type
+    )
 
 
 def _keeps_association(
@@ -813,19 +818,26 @@ def _find_object(
         if designator is not None
         else None
     )
-    if located is None:
+    if not isinstance(located, TypedPath):
         return None
 
     type_spec, lookup, components = located
     for name in components:
         component = lookup.select_component(type_spec, name)
-        if component is None or component.declaration.bounds is not None:
+        if (
+            not isinstance(component, Component)
+            or component.declaration.bounds is not None
+        ):
             return None
         type_spec, lookup = component.declaration.dtype, component.owner
 
     types = facts.get_call_model().routines.types
     found = types.read_object_type(type_spec, lookup)
-    if found is None or found.polymorphic or found.type is not type_:
+    if (
+        not isinstance(found, ObjectType)
+        or found.polymorphic
+        or found.type is not type_
+    ):
         return None
     return designator
 

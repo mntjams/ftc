@@ -626,7 +626,7 @@ def _untile(
         # default INTEGER scalar, and a named constant fits the ABI as well.
         for value in (lower, upper, step):
             if kind_of(value) == "Name":
-                binding = analysis._find_binding(routine.scope, value)
+                binding = analysis.find_known_variable(routine.scope, value)
                 if binding is None or binding.make_signature() != (
                     *DEFAULT_INTEGER,
                     0,
@@ -1291,7 +1291,7 @@ def _collect_writes(
                 continue
 
             name = target.items[0] if kind_of(target) == "Part_Ref" else target
-            binding = analysis._find_binding(
+            binding = analysis.find_known_variable(
                 find_source_scope(analysis, target, owner.scope), name
             )
             counts = find_parent_of_kind(target, "Loop_Control") is not None
@@ -1352,7 +1352,7 @@ def _collect_call_writes(
 
         name = actual.items[0] if kind_of(actual) == "Part_Ref" else actual
         binding = (
-            analysis._find_binding(
+            analysis.find_known_variable(
                 find_source_scope(analysis, actual, owner.scope), name
             )
             if kind_of(name) in {"Name", "Data_Ref"}
@@ -1646,8 +1646,9 @@ def _find_result_roots(analysis: SourceEffects, routine: Routine) -> set[str]:
     if statement is None:
         return set()
 
-    binding = analysis._find_binding(routine.scope, get_result_name(statement))
-    return {binding.root} if binding is not None else set()
+    # No Entry keeps the result of an object type, which has no binding.
+    binding = analysis.find_variable(routine.scope, get_result_name(statement))
+    return {binding.root} if isinstance(binding, Binding) else set()
 
 
 def _collect_privacy(
@@ -1759,7 +1760,7 @@ def _collect_module_values(
             or (binding.dtype, binding.kind) not in NUMERIC_TYPES
             or binding.attributes
             & (REACHABLE | {"parameter"} | _UNCERTAIN_OR_VALUE)
-            or analysis._find_binding(routine.scope, binding.name)
+            or analysis.find_variable(routine.scope, binding.name)
             is not binding
         ):
             continue
@@ -2062,7 +2063,7 @@ def _name_helpers(
 
             for name in walk(helper.execution, F.Name):
                 if (
-                    analysis._find_binding(helper.scope, name) is binding
+                    analysis.find_known_variable(helper.scope, name) is binding
                     and find_parent_begun_by(name, "Part_Ref") is None
                     and not is_handed_on(analysis, helper, name, helpers)
                 ):

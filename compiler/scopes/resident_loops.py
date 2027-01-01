@@ -20,6 +20,7 @@ from fparser.two.Fortran2003 import (
 )
 from fparser.two.utils import Base, walk
 
+from compiler.frontend.resolver import Unknown
 from compiler.frontend.syntax import (
     find_do_counter,
     find_parent_begun_by,
@@ -251,10 +252,10 @@ def write_runs_condition(
             }
 
             for name in walk(bound, Name):
-                binding = analysis._find_binding(routine.scope, name)
-                if (
-                    binding is not None
-                    and binding.rank
+                found = analysis.find_variable(routine.scope, name)
+                if isinstance(found, Unknown) or (
+                    found is not None
+                    and found.rank
                     and id(name) not in inquired
                 ):
                     return None
@@ -353,11 +354,15 @@ def _is_over_points(facts: ExportFacts, routine: Routine, loop: Base) -> bool:
 
     for reference in walk(loop, Part_Ref):
         binding = (
-            analysis._find_binding(routine.scope, reference.items[0])
+            analysis.find_variable(routine.scope, reference.items[0])
             if kind_of(reference.items[0]) == "Name"
             else None
         )
-        if binding is None or not binding.rank or _is_bound_object(reference):
+        if (
+            not isinstance(binding, Binding)
+            or not binding.rank
+            or _is_bound_object(reference)
+        ):
             continue
 
         subscripts = list_subscripts_of(reference)
@@ -423,12 +428,12 @@ def _is_over_parts(
     found = False
     for reference in walk(loop, Part_Ref):
         binding = (
-            analysis._find_binding(routine.scope, reference.items[0])
+            analysis.find_variable(routine.scope, reference.items[0])
             if kind_of(reference.items[0]) == "Name"
             else None
         )
         if (
-            binding is None
+            not isinstance(binding, Binding)
             or binding.rank < 2
             or kind_of(reference.items[1]) != SUBSCRIPTS
         ):

@@ -28,6 +28,7 @@ from fparser.two.utils import Base
 
 from compiler.frontend.kinds import ConstantEvaluator
 from compiler.frontend.resolver import (
+    Declared,
     Resolver,
     SourceReader,
     list_listed_names,
@@ -150,8 +151,8 @@ class IntegerConstants:
         Returns None where it means none, or one whose value is no integer
         literal.
         """
-        found = self.resolver.find_declared(chain, name)
-        if found is None:
+        found = self.resolver.find_meaning(chain, name)
+        if not isinstance(found, Declared):
             return None
 
         node = self.resolver.find_declaring_node(found)
@@ -182,7 +183,10 @@ class IntegerConstants:
             found.name
             in _CONSTANT_NAMES.read(self.resolver.find_declaring_node(found))
             for name in list_referenced_names(bound)
-            if (found := self.resolver.find_declared(routine.chain, name))
+            if isinstance(
+                found := self.resolver.find_meaning(routine.chain, name),
+                Declared,
+            )
         )
 
     def list_seen(self, chain: Sequence[Base]) -> Iterator[str]:

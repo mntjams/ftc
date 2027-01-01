@@ -91,6 +91,7 @@ from compiler.frontend.syntax import (
 )
 from compiler.frontend.uses import OPENMP_MODULE, read_use_statement
 from compiler.source_analysis.associations import (
+    DeclaredStart,
     Scopes,
 )
 from compiler.source_analysis.names import (
@@ -1362,7 +1363,7 @@ def find_pure_routine(
         scopes.routine.list_scopes_at(call if at is None else at),
         get_reference_name(call),
     )
-    if found is None:
+    if not isinstance(found, Declared):
         return None
     return next(
         (
@@ -2245,7 +2246,9 @@ def read_receiver_type_name(
         return None
     if len(path) > 1:
         declared = scopes.find_selected_declaration(path, at)
-        type_spec = None if declared is None else declared.dtype
+        type_spec = (
+            declared.dtype if isinstance(declared, Declaration) else None
+        )
     else:
         found = scopes.find(path[0], at)
         type_spec = found.type_spec if isinstance(found, Named) else None
@@ -2269,7 +2272,7 @@ def _read_receiver_type(
         return None
 
     start = scopes.find_start(path, at)
-    if start is None:
+    if not isinstance(start, DeclaredStart):
         return None
 
     declaring = scopes.names.modules.read_declaring(start.origin)
@@ -2279,7 +2282,11 @@ def _read_receiver_type(
 
     found = routines.types.read_object_type(type_spec, start.lookup)
     found = routines.types.follow_components(found, start.components)
-    return None if found is None or found.type.extends_unknown() else found
+    return (
+        found
+        if isinstance(found, ObjectType) and not found.type.extends_unknown()
+        else None
+    )
 
 
 def _resolve_name(

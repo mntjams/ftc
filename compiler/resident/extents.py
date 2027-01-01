@@ -38,6 +38,8 @@ from compiler.ir.intrinsics import (
     MODEL_INQUIRIES,
 )
 from compiler.source_analysis.names import (
+    Entity,
+    Located,
     Names,
     list_path_parts,
     list_subscripts,
@@ -94,12 +96,12 @@ class Extents:
         the declaration gives any. The routine may not see the names in them.
         """
         found = self.names.find(name)
-        return found is not None and self._has_constant_axes(
+        return isinstance(found, Declaration) and self._has_constant_axes(
             found, always=self._is_in_module(name)
         )
 
     def _is_in_module(self, name: str) -> bool:
-        return self.names.find_module_variable(name) is not None
+        return isinstance(self.names.find_module_variable(name), Entity)
 
     def _has_constant_axes(self, found: Declaration, *, always: bool) -> bool:
         """
@@ -175,7 +177,10 @@ class Extents:
         found = self.names.find(name)
 
         # No source shows a name such as one of a module outside them.
-        if found is None or "parameter" not in found.attributes:
+        if (
+            not isinstance(found, Declaration)
+            or "parameter" not in found.attributes
+        ):
             return _make_term(name, {name})
 
         # ``name_components`` gives an inquiry such as ``kind(x)`` a name
@@ -251,14 +256,14 @@ class Extents:
 
         if "dim" in arguments:
             dimension = self._read(arguments["dim"])
-        elif found is None:
+        elif not isinstance(found, Located):
             return None
         else:
             # 0 stands for all dimensions together.
             dimension = Form(constant=1 if found.declaration.rank == 1 else 0)
 
         # Those that a type gives its components are constant too.
-        fixed = found is not None and self._has_constant_axes(
+        fixed = isinstance(found, Located) and self._has_constant_axes(
             found.declaration,
             always=bool(holders) or self._is_in_module(asked),
         )

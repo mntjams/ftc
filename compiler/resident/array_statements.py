@@ -132,6 +132,7 @@ from compiler.source_analysis.evaluations import (
 from compiler.source_analysis.names import (
     ELEMENTAL,
     ELEMENTWISE_OPERATIONS,
+    Located,
     Modules,
     Names,
     Unchanged,
@@ -140,6 +141,7 @@ from compiler.source_analysis.names import (
 from compiler.source_analysis.repeated_reads import check_repeated_reads
 from compiler.source_analysis.routines import (
     LOOP,
+    Declaration,
     Kept,
     Place,
     Rewrite,
@@ -499,7 +501,9 @@ def write_nest(
 
     allocatable = kind_of(target) == "Name" and names.is_allocatable(name)
     declared = names.find(name) if allocatable else None
-    if declared is not None and normalize(declared.dtype).startswith("class("):
+    if isinstance(declared, Declaration) and normalize(
+        declared.dtype
+    ).startswith("class("):
         raise Unchanged(
             f"{name} is polymorphic and only the whole array is allocatable"
         )
@@ -1310,7 +1314,7 @@ def _is_named_constant(name: str, names: Names) -> bool:
     """Check whether a name is a scalar **Named constant**."""
     found = names.find(name)
     return (
-        found is not None
+        isinstance(found, Declaration)
         and found.bounds is None
         and "parameter" in found.attributes
     )
@@ -1372,7 +1376,7 @@ def _read_declared_shape(reference: Base, names: Names) -> list[_Section]:
         reference if kind_of(reference) == "Name" else reference.items[0]
     )
     found = names.find(name)
-    declared = found.axes if found is not None else None
+    declared = found.axes if isinstance(found, Declaration) else None
     sections = _list_sections(reference, names)
 
     # The number of the array's dimension, from zero, for each section.
@@ -1449,7 +1453,7 @@ def _read_element_type(arguments: Iterable[Base], names: Names) -> str:
     for node in walk(arguments, Fortran2003.Name):
         located = names.locate(str(node).lower())
         if (
-            located is None
+            not isinstance(located, Located)
             or values.read_type(node, arguments[0]).intrinsic != combined
         ):
             continue
@@ -1783,7 +1787,7 @@ def _is_fixed_vector(reference: Base, names: Names) -> bool:
     name = read_base_name(reference)
     found = names.find(name)
     if names.is_private(name) or (
-        found is not None and "parameter" in found.attributes
+        isinstance(found, Declaration) and "parameter" in found.attributes
     ):
         sections = _read_declared_shape(reference, names)
     else:
@@ -1804,7 +1808,7 @@ def _assigns_array(assignment: Base, names: Names) -> bool:
     """
     target = get_assignment_target(assignment)
     found = names.find(read_base_name(target))
-    if found is None:
+    if not isinstance(found, Declaration):
         return _is_section(target)
 
     return found.bounds is not None and (
@@ -1896,7 +1900,10 @@ def _may_need_its_if(
         types = NUMERIC_TYPES | LOGICAL_TYPES
         if kind == "Name":
             found = names.find(str(operand))
-            if found is not None and "parameter" in found.attributes:
+            if (
+                isinstance(found, Declaration)
+                and "parameter" in found.attributes
+            ):
                 types = NUMERIC_TYPES
         elif kind == "Int_Literal_Constant":
             # The front end refuses ``1_4``, although its type is known.
@@ -1944,7 +1951,7 @@ def _list_array_references(node: Base, names: Names) -> Iterator[Base]:
             continue
         if _is_section(item) or (
             kind_of(item) == "Name"
-            and (found := names.find(str(item))) is not None
+            and isinstance(found := names.find(str(item)), Declaration)
             and found.bounds is not None
         ):
             yield item

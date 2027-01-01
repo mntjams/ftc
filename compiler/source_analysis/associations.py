@@ -27,7 +27,13 @@ from fparser.two.utils import Base, walk
 from compiler.frontend.changed_references import (
     list_changed_references,
 )
-from compiler.frontend.resolver import Declared, Resolver, Unknown
+from compiler.frontend.resolver import (
+    UNKNOWN,
+    Declared,
+    Resolution,
+    Resolver,
+    Unknown,
+)
 from compiler.frontend.syntax import (
     ASSOCIATION_HEADERS,
     Association,
@@ -49,6 +55,7 @@ from compiler.frontend.syntax import (
 )
 from compiler.source_analysis.names import (
     CALL_REFERENCES,
+    Component,
     Named,
     Names,
     Variable,
@@ -227,7 +234,7 @@ class Scopes:
 
     def is_array(self, path: Sequence[str], at: Base) -> bool:
         """
-        Tell whether what a path of names selects at ``at`` is an array.
+        Tell whether what a path of names selects at ``at`` surely is an array.
 
         The path is ``["points"]`` for ``points(j)`` and ``["points", "x"]``
         for ``points(j)%x(2)``.
@@ -237,7 +244,7 @@ class Scopes:
         """
         selected = self._find_selected(path, at)
         return isinstance(selected, AssociateName) or (
-            selected is not None and selected.is_array
+            isinstance(selected, Named) and selected.is_array
         )
 
     def is_variable(self, selector: Base, construct: Base) -> bool:
@@ -288,24 +295,26 @@ class Scopes:
                 selected.selector, selected.construct
             ).is_scalar()
         return (
-            selected is not None
+            isinstance(selected, Named)
             and not selected.is_array
             and selected.type_spec is not None
         )
 
     def find_selected_declaration(
         self, path: Sequence[str], at: Base
-    ) -> Declaration | None:
+    ) -> Declaration | Unknown | None:
         """
         Find the declaration of a component through its visible variable.
 
         The type is the one that the variable is declared with, also where a
         SELECT TYPE guard names another (see ``find_component``).
+        Returns None where nothing declares the variable or the component, and
+        UNKNOWN for an associate name and where the sources do not show it.
         """
         selected = self._find_selected(path, at)
         if isinstance(selected, Named) and selected.located is not None:
             return selected.located.declaration
-        return None
+        return None if selected is None else UNKNOWN
 
     def has_fixed_binding(self, receiver: Base, name: str, at: Base) -> bool:
         """Tell whether the object at a type-bound call fixes its binding."""
@@ -321,21 +330,24 @@ class Scopes:
 
     def _find_selected(
         self, path: Sequence[str], at: Base
-    ) -> AssociateName | Named | None:
+    ) -> AssociateName | Named | Unknown | None:
         """
         Find what a path of names at ``at`` selects: an associate name alone,
         or what the scopes and the types make the last part (see
         ``Names.find_component_of``).
 
         The path is that of ``is_array``.
-        Returns None where the sources do not show it.
+        Returns None where nothing declares the variable or the component, and
+        UNKNOWN where the sources do not show it.
         """
         found = self.find(path[0], at)
         if isinstance(found, AssociateName) and len(path) == 1:
             return found
 
         start = self._follow(path, at)
-        if start is None or start.named is None:
+        if start is None:
+            return UNKNOWN
+        if start.named is None:
             return None
         return self.names.find_component_of(start.named, start.components)
 
@@ -343,41 +355,44 @@ class Scopes:
         """Tell whether a reference goes through a known pointer component."""
         path = self.read_variable_path(reference, at)
         return path is not None and any(
-            component is not None and "pointer" in component.attributes
+            isinstance(component, Declaration)
+            and "pointer" in component.attributes
             for component in self._list_components(path, at)
         )
 
     def find_component(
         self, path: Sequence[str], at: Base
-    ) -> Declaration | None:
+    ) -> Declaration | Unknown | None:
         """
         Find the declaration of the component that a path of names selects at
         ``at``, also in the type that a SELECT TYPE guard names.
 
-        Returns None where the sources do not show it.
+        Returns None where no type declares it, and UNKNOWN where the sources do
+        not show a type on the way.
         """
         components = list(self._list_components(path, at))
         return components[-1] if components else None
 
     def _list_components(
         self, path: Sequence[str], at: Base
-    ) -> Iterator[Declaration | None]:
+    ) -> Iterator[Declaration | Unknown | None]:
         """
         List the declarations of the components that a path of names goes
         through: those of ``b`` and ``c`` for ``a%b%c``.
 
-        The last one is None where the sources do not show the next component.
+        The last one is None where the type does not declare the next component,
+        and UNKNOWN where the sources do not show the type.
         """
         start = self.locate_receiver(path, at)
         if not isinstance(start, TypedPath):
-            yield None
+            yield None if start is None else UNKNOWN
             return
 
         type_spec, lookup, components = start
         for name in components:
             component = lookup.select_component(type_spec, name)
-            if component is None:
-                yield None
+            if not isinstance(component, Component):
+                yield component
                 return
 
             yield component.declaration
@@ -510,8 +525,13 @@ class Scopes:
 
     def locate_receiver(
         self, path: Sequence[str], at: Base
-    ) -> TypedPath | ReceiverExpression | None:
-        """Find the type of the receiver where its name gets its meaning."""
+    ) -> TypedPath | ReceiverExpression | Unknown | None:
+        """
+        Find the type of the receiver where its name gets its meaning.
+
+        Returns None where no scope names it, and UNKNOWN where the sources do
+        not show its type.
+        """
         name, *components = path
         while isinstance(found := self.find(name, at), AssociateName):
             guard = found.find_guard_type(at)
@@ -538,26 +558,30 @@ class Scopes:
                 selector, found.construct, components
             )
             if selected is None:
-                return None
+                return UNKNOWN
             name, *components = selected
             at = found.construct
 
-        if found is None or found.type_spec is None:
+        if found is None:
             return None
+        if found.type_spec is None:
+            return UNKNOWN
         origin = self.find_declaration(name, at)
         lookup = self.names.look_at(at)
-        if origin is not None:
+        if isinstance(origin, Declared):
             lookup = lookup.enter_declaration(origin)
         return TypedPath(found.type_spec, lookup, components)
 
-    def locate_object(self, reference: Base, at: Base) -> TypedPath | None:
+    def locate_object(
+        self, reference: Base, at: Base
+    ) -> TypedPath | Unknown | None:
         """
         Find the type of the one object that a name or a path of components
         stands for: ``type(frame)`` of ``f`` where ``select type (f => d)``
         has ``type is (frame)``.
 
-        Returns None for an array or an element, where an associate name on the
-        way stands for one, and where the sources do not show it.
+        Returns None for an array or an element and where an associate name on
+        the way stands for one, and UNKNOWN where the sources do not show it.
         """
         guarded: TypedPath | None = None
         components: list[str] = []
@@ -584,12 +608,14 @@ class Scopes:
             reference, at = found.selector, found.construct
 
         origin = self.find_declaration(name, at)
-        if origin is None:
-            return None
+        if not isinstance(origin, Declared):
+            return UNKNOWN
         declaring = self.names.modules.read_declaring(origin)
-        type_spec = declaring.type_specs.get(origin.name)
-        if type_spec is None or origin.name in declaring.arrays:
+        if origin.name in declaring.arrays:
             return None
+        type_spec = declaring.type_specs.get(origin.name)
+        if type_spec is None:
+            return UNKNOWN
         if guarded is not None:
             # The guard gives the type of the variable itself.
             return None if components else guarded
@@ -606,21 +632,22 @@ class Scopes:
         selected = self.read_variable_path(selector, at)
         return None if not selected else [*selected, *components]
 
-    def find_start(self, path: Sequence[str], at: Base) -> DeclaredStart | None:
+    def find_start(
+        self, path: Sequence[str], at: Base
+    ) -> DeclaredStart | Unknown | None:
         """
         Find the variable that a path of names at ``at`` starts from and its
         declaration, following associate names to their selectors.
 
-        Returns None where the sources do not show it.
+        Returns None where no scope names it, and UNKNOWN where the sources do
+        not show it.
         """
         start = self._follow(path, at)
-        origin = (
-            None
-            if start is None
-            else self.find_declaration(start.name, start.at)
-        )
-        if start is None or origin is None:
-            return None
+        if start is None:
+            return UNKNOWN
+        origin = self.find_declaration(start.name, start.at)
+        if not isinstance(origin, Declared):
+            return origin
 
         return DeclaredStart(
             origin,
@@ -686,13 +713,14 @@ class Scopes:
 
         return Change(name, at)
 
-    def find_declaration(self, name: str, at: Base) -> Declared | None:
+    def find_declaration(self, name: str, at: Base) -> Resolution:
         """
         Find the declaration of a whole variable at a statement.
 
-        Follow an associate name in the scope of its selector. An element,
-        expression or SELECT TYPE needs its own type analysis.
-        Never fall through to a hidden declaration in those cases.
+        Follow an associate name in the scope of its selector. Returns UNKNOWN
+        for the name of an element or an expression and for one of SELECT TYPE,
+        which need a type analysis of their own, and where the sources do not
+        show what the name means. Returns None where no scope names it.
         """
         while isinstance(
             found := self._find_construct_naming(name, at), AssociateName
@@ -701,7 +729,7 @@ class Scopes:
                 kind_of(found.construct) != "Associate_Construct"
                 or kind_of(found.selector) != "Name"
             ):
-                return None
+                return UNKNOWN
             name = str(found.selector).lower()
             at = found.construct
         return self.names.resolver.find_visible_declaration(

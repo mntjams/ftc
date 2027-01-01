@@ -14,6 +14,7 @@ from compiler.analysis.iteration_space import (
     make_iteration_set,
 )
 from compiler.frontend.arguments import pair_arguments
+from compiler.frontend.resolver import Declared
 from compiler.frontend.syntax import (
     get_operator,
     get_reference_name,
@@ -37,7 +38,7 @@ def read_value(node: Base, scopes: Scopes) -> Affine:
     if kind == "Name":
         name = normalize(node)
         origin = scopes.find_declaration(name, node)
-        if origin is None:
+        if not isinstance(origin, Declared):
             raise Unchanged("unknown declaration")
         declaration = scopes.names.modules.read_declaring(
             origin

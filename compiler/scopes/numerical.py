@@ -120,8 +120,8 @@ def resolve_resource_binding(
         current = current.parent
 
     for name in sorted(candidates):
-        binding = analysis._find_binding(routine.scope, name)
-        if binding and binding.root == resource:
+        binding = analysis.find_variable(routine.scope, name)
+        if isinstance(binding, Binding) and binding.root == resource:
             return binding
 
     raise CompilationError(

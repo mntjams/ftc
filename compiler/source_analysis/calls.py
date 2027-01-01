@@ -84,8 +84,8 @@ class ModuleRoutines[Source: Hashable]:
         names it, or their USE statements bring something else, or what the
         sources do not show.
         """
-        found = resolver.find_declared(scope.list_scopes_at(call), name)
-        if found is None or found.module is None:
+        found = resolver.find_meaning(scope.list_scopes_at(call), name)
+        if not isinstance(found, Declared) or found.module is None:
             return None
 
         # Most names that a module may bring are variables: a source is parsed

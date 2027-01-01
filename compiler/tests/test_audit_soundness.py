@@ -348,7 +348,7 @@ def test_empty_use_only_is_not_wildcard(tmp_path: Path):
     )
     se = SourceEffects([p])
     mod = se.modules["m2"]
-    assert se.variables.resolve(mod, "g") is None
+    assert se.find_variable(mod, "g") is None
     assert se.look_in(mod).find_meaning("ieee_overflow") is None
 
 

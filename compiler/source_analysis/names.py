@@ -492,6 +492,10 @@ class _Scope(NamedTuple):
     # A main program or a scope with a SAVE statement.
     saves_all: bool
 
+    def names_no_variable(self, name: str) -> bool:
+        """Tell whether the scope makes a name a routine or a type."""
+        return name in self.not_variables or name in self.types
+
     def find_type_and_shape(self, name: str) -> Declaration | None:
         """
         Read the type and shape for argument matching only.
@@ -1156,16 +1160,26 @@ class Modules:
         self,
         found: Declared,
         table: Callable[[_Scope], Mapping[str, Offered | None]],
-    ) -> Meaning[Offered] | None:
+    ) -> Meaning[Offered] | Unknown | None:
         """
         Find the declaration or the derived type in ``table`` of what the
         resolver found.
 
         ``table`` gives the variables or the derived types of a scope.
-        Returns None where the scope declares the name as no such thing.
+        Returns None where the scope declares the name as no such thing, and
+        UNKNOWN for a variable of which its type declaration does not tell all
+        (see ``_Scope.variables``).
         """
-        value = table(self.read_declaring(found)).get(found.name)
-        return None if value is None else Meaning(found.module, value)
+        scope = self.read_declaring(found)
+        offered = table(scope)
+        value = offered.get(found.name)
+        if value is not None:
+            return Meaning(found.module, value)
+        return (
+            UNKNOWN
+            if found.name in offered and not scope.names_no_variable(found.name)
+            else None
+        )
 
     def find_within[Offered: (Declaration, DerivedType)](
         self,
@@ -1174,36 +1188,41 @@ class Modules:
         table: Callable[[_Scope], Mapping[str, Offered | None]],
         *,
         type_name: bool = False,
-    ) -> Meaning[Offered] | None:
+    ) -> Meaning[Offered] | Unknown | None:
         """
         Find what ``module`` itself means by ``name`` in ``table``, public or
         not: what it declares, or what its USE statements bring.
 
         ``table`` gives the variables or the derived types of a module, and
         ``type_name`` tells which (see ``resolver.Resolver.find_in_scope``).
-        Returns None if unknown.
+        Returns None where it means no such thing, and UNKNOWN where the
+        sources do not show it.
         """
         found = self.resolver.find_within(module, name, type_name=type_name)
-        if not isinstance(found, Declared):
-            return None
-        return self.read_meaning(found, table)
+        return (
+            self.read_meaning(found, table)
+            if isinstance(found, Declared)
+            else found
+        )
 
-    def find_variable_within(self, module: str, name: str) -> Entity | None:
+    def find_variable_within(
+        self, module: str, name: str
+    ) -> Entity | Unknown | None:
         """
         Find the variable of a module that ``name`` means in ``module`` itself.
 
         It is one that the module declares, or one that its USE statements
         bring, as ``Names.find_module_variable`` finds in a routine.
-        Returns None where the sources do not say.
+        Returns None where it means no variable, and UNKNOWN where the sources
+        do not tell all of it.
         """
         found = self.resolver.find_within(module, name)
         if not isinstance(found, Declared):
-            return None
-        if (
-            found.module == module
-            and self.read_meaning(found, lambda offer: offer.variables) is None
-        ):
-            return None
+            return found
+        if found.module == module:
+            meant = self.read_meaning(found, lambda offer: offer.variables)
+            if not isinstance(meant, Meaning):
+                return meant
         return Entity(found.module, found.name)
 
 
@@ -1436,32 +1455,39 @@ class VisibleNames:
         table: Callable[[_Scope], Mapping[str, Offered | None]],
         *,
         type_name: bool = False,
-    ) -> Meaning[Offered] | None:
+    ) -> Meaning[Offered] | Unknown | None:
         """
         Find what the routine means by ``name`` in ``table``.
 
         The name means what ``resolver.Resolver.find_meaning`` says.
         ``table`` gives the variables or the derived types of a scope, and
         ``type_name`` tells which.
-        Returns None if unknown.
+        Returns None where it means no such thing, and UNKNOWN where the
+        sources do not show it.
         """
-        found = self.modules.resolver.find_declared(
+        found = self.modules.resolver.find_meaning(
             self.list_scopes(), name, type_name=type_name
         )
         return (
-            None if found is None else self.modules.read_meaning(found, table)
+            self.modules.read_meaning(found, table)
+            if isinstance(found, Declared)
+            else found
         )
 
     def _list_type_chain(
         self, module: str | None, type_name: str | None
-    ) -> Iterator[Meaning[DerivedType]]:
-        """Yield the declared type followed by each parent the sources show."""
+    ) -> Iterator[Meaning[DerivedType] | Unknown]:
+        """
+        Yield the declared type followed by each parent, the last one UNKNOWN
+        where the sources do not show it.
+        """
         seen: set[tuple[str | None, str]] = set()
         lookup: VisibleNames = self
         while type_name is not None and (module, type_name) not in seen:
             seen.add((module, type_name))
             defined = lookup._find_derived_type(module, type_name)
-            if defined is None:
+            if not isinstance(defined, Meaning):
+                yield UNKNOWN
                 return
             yield defined
             module, type_name = defined.module, defined.value.parent
@@ -1472,7 +1498,7 @@ class VisibleNames:
 
     def _find_derived_type(
         self, module: str | None, name: str
-    ) -> Meaning[DerivedType] | None:
+    ) -> Meaning[DerivedType] | Unknown | None:
         """
         Find the derived type ``name`` and the module that defines it.
 
@@ -1491,7 +1517,7 @@ class VisibleNames:
 
     def _find_component(
         self, module: str | None, type_name: str | None, name: str
-    ) -> Component[Meaning[DerivedType]] | None:
+    ) -> Component[Meaning[DerivedType]] | Unknown | None:
         """
         Find the type that declares the component ``name``.
 
@@ -1499,40 +1525,60 @@ class VisibleNames:
         None, as the routine sees it.
         A component that the type does not define is looked for in the type it
         extends.
+        Returns None for an intrinsic type and where no type declares it, and
+        UNKNOWN where the sources do not show a type.
         """
         for owner in self._list_type_chain(module, type_name):
+            if isinstance(owner, Unknown):
+                return owner
             component = owner.value.find_component(name)
-            if component is not None:
+            if isinstance(component, Declaration):
                 return Component(component, owner)
         return None
 
     def select_component(
         self, type_spec: str, name: str
-    ) -> Component[VisibleNames] | None:
-        """Read a component and enter the scope that defines its type."""
+    ) -> Component[VisibleNames] | Unknown | None:
+        """
+        Read a component and enter the scope that defines its type.
+
+        Returns None where no type declares it, and UNKNOWN where the sources
+        do not show a type.
+        """
         found = self._find_component(
             None, read_derived_type_name(type_spec), name
         )
-        if found is None:
-            return None
+        if not isinstance(found, Component):
+            return found
         scope = found.owner.value.scope
         if scope is None:
-            return None
+            return UNKNOWN
         return Component(found.declaration, self.enter(scope))
 
-    def find_visible_module_variable(self, name: str) -> Entity | None:
-        """Find a visible module variable, including names brought by BLOCKs."""
+    def find_visible_module_variable(
+        self, name: str
+    ) -> Entity | Unknown | None:
+        """
+        Find a visible module variable, including names brought by BLOCKs.
+
+        Returns None for any other name, and UNKNOWN where the sources do not
+        tell all of it.
+        """
         found = self.modules.resolver.find_visible_declaration(
             self.list_scopes(), name
         )
-        if found is None:
-            return None
+        if not isinstance(found, Declared):
+            return found
 
         scope = self.modules.read_declaring(found)
         module = found.module or scope.module
-        if module is None or scope.variables.get(found.name) is None:
+        if module is None or scope.names_no_variable(found.name):
             return None
-        return Entity(module, found.name)
+        return (
+            UNKNOWN
+            if scope.variables.get(found.name) is None
+            else Entity(module, found.name)
+        )
 
     def read_scope_name(self, found: Declared) -> str:
         """Read the name of the scope where a name was found."""
@@ -1636,17 +1682,22 @@ class Names(VisibleNames):
 
     def find_host_declaration(
         self, name: str, statement: Base
-    ) -> Declaration | None:
+    ) -> Declaration | Unknown | None:
         """
         Read the type declaration in this routine or its hosts at a statement.
 
         A type spec copied into the routine may rely on names it cannot see
         if a BLOCK or a different module declares the variable.
+        Returns None for such a variable and for one without a type
+        declaration, and UNKNOWN where the sources do not show what the name
+        means.
         """
-        found = self.resolver.find_declared(
+        found = self.resolver.find_meaning(
             self.scope.list_scopes_at(statement), name
         )
-        if found is None or found.node is None or found.is_in_construct():
+        if not isinstance(found, Declared):
+            return found
+        if found.node is None or found.is_in_construct():
             return None
 
         # A header supplies the type to copy, but says nothing about
@@ -1668,23 +1719,29 @@ class Names(VisibleNames):
         header = find_part(self.node, "Function_Stmt")
         return header is not None and get_result_name(header) == name
 
-    def find(self, name: str) -> Declaration | None:
+    def find(self, name: str) -> Declaration | Unknown | None:
         """
-        Find the declaration of ``name``; None when the sources do not say.
+        Find the declaration of ``name`` (see ``locate``).
         """
         found = self.locate(name)
-        return None if found is None else found.declaration
+        return found.declaration if isinstance(found, Located) else found
 
-    def locate(self, name: str) -> Located | None:
+    def locate(self, name: str) -> Located | Unknown | None:
         """
         Find the declaration of ``name`` and the module that declares it.
 
-        Returns None when the sources do not say.
+        Returns None where the name means no variable that a scope declares,
+        and UNKNOWN where the sources do not show what it means or its type
+        declaration does not tell all of it (see ``Modules.read_meaning``).
         """
         found = self._find_in_scopes(
             name.lower(), lambda offer: offer.variables
         )
-        return None if found is None else Located(found.module, found.value)
+        return (
+            Located(found.module, found.value)
+            if isinstance(found, Meaning)
+            else found
+        )
 
     def find_changed_kind(
         self, spec: Base, module: str | None, *, variable: str | None = None
@@ -1704,8 +1761,8 @@ class Names(VisibleNames):
             node = self.modules.find_module(module)
             origin = () if node is None else (node,)
         elif variable is not None:
-            declared = self._find_declared(variable)
-            if declared is not None:
+            declared = self.find_meaning(variable)
+            if isinstance(declared, Declared):
                 origin = tuple(
                     dropwhile(
                         lambda node: node is not declared.node, self.chain
@@ -1736,7 +1793,7 @@ class Names(VisibleNames):
             return None
         return Variable(self.read_scope_name(found), found.name)
 
-    def find_module_variable(self, name: str) -> Entity | None:
+    def find_module_variable(self, name: str) -> Entity | Unknown | None:
         """
         Find the variable of a module that ``name`` means: the module that
         holds it and the name it has there.
@@ -1745,16 +1802,18 @@ class Names(VisibleNames):
         ``Entity("fields", "velocity")``.
         A variable of the module that the routine is written in goes by its
         own name.
-        Returns None for a variable of the routine or of a host routine, and
-        where the sources do not say.
+        Returns None for a variable of the routine or of a host routine and for
+        a name of no variable, and UNKNOWN where the sources do not tell all of
+        it (see ``locate``).
         """
         name = name.lower()
-        if self.find(name) is None:
-            return None
+        declaration = self.find(name)
+        if not isinstance(declaration, Declaration):
+            return declaration
 
-        found = self._find_declared(name)
-        if found is None:
-            return None
+        found = self.find_meaning(name)
+        if not isinstance(found, Declared):
+            return found
 
         # The scope that declares the variable: a module, or a routine.
         module = found.module or self.modules.read_declaring(found).module
@@ -1828,7 +1887,7 @@ class Names(VisibleNames):
         names: set[str] = set()
         for name in objects:
             variable = self.modules.find_variable_within(found.module, name)
-            if variable is None:
+            if not isinstance(variable, Entity):
                 return None
 
             names.update(self.list_names_of(variable))
@@ -1913,13 +1972,6 @@ class Names(VisibleNames):
         """
         return self._read_named(self.find_meaning(name))
 
-    def _find_declared(self, name: str) -> Declared | None:
-        """
-        Find where the routine's ``name`` is declared (see
-        ``resolver.Resolver.find_declared``).
-        """
-        return self.resolver.find_declared(self.chain, name)
-
     def find_named_in(self, block: Base, name: str) -> Named | None:
         """
         Find what a BLOCK construct makes ``name``, as ``find_named`` finds it
@@ -1963,22 +2015,27 @@ class Names(VisibleNames):
             return found
         return Variable(self.read_scope_name(found), found.name)
 
-    def find_entity(self, name: str) -> Entity | None:
+    def find_entity(self, name: str) -> Entity | Unknown | None:
         """
         Find the ``Entity`` that ``name`` stands for, as ``locate`` finds it.
 
         Two names of one variable find the same.
-        Returns None where the sources do not show what the name is.
+        Returns None where no scope names it, and UNKNOWN where the sources do
+        not show what it means.
         """
-        found = self._find_declared(name.lower())
-        return None if found is None else Entity(found.module, found.name)
+        found = self.find_meaning(name.lower())
+        return (
+            Entity(found.module, found.name)
+            if isinstance(found, Declared)
+            else found
+        )
 
     def find_module_type(self, dummy: str) -> DerivedType | None:
         """Find the type of a dummy if the routine's own module defines it."""
         declared = self.locate(dummy)
         name = (
             read_derived_type_name(declared.declaration.dtype)
-            if declared is not None
+            if isinstance(declared, Located)
             else None
         )
         if name is None or self.scopes[-1].module is None:
@@ -1986,33 +2043,38 @@ class Names(VisibleNames):
 
         # A USE in the routine may hide a type of the module's.
         found = self._find_derived_type(None, name)
-        if found is None or found.value is not self.scopes[-1].types.get(name):
-            return None
-        return found.value
+        return (
+            found.value
+            if isinstance(found, Meaning)
+            and found.value is self.scopes[-1].types.get(name)
+            else None
+        )
 
-    def find_component(self, path: Sequence[str]) -> Declaration | None:
+    def find_component(
+        self, path: Sequence[str]
+    ) -> Declaration | Unknown | None:
         """
         Find the declaration of what a path of names selects, that of ``coef``
         for ``("last", "coef")`` (see ``locate_component``).
-
-        Returns None when the sources do not say.
         """
         found = self.locate_component(path)
-        return None if found is None else found.declaration
+        return found.declaration if isinstance(found, Located) else found
 
-    def locate_component(self, path: Sequence[str]) -> Located | None:
+    def locate_component(self, path: Sequence[str]) -> Located | Unknown | None:
         """
         Locate what a path of names selects, as ``locate`` does.
 
         The path selects a variable, ``("a",)`` for ``a``, or a component of
         one, ``("object", "a")`` for ``object%a``. A component is declared where
         its type, or a type that it extends, is defined.
+        Returns None where no scope declares the variable or no type the
+        component, and UNKNOWN where the sources do not show it.
         """
         return self._locate_components(self.locate(path[0]), path[1:])
 
     def find_component_of(
         self, found: Named, components: Sequence[str]
-    ) -> Named | None:
+    ) -> Named | Unknown | None:
         """
         Find what a path of components selects of what ``found`` names: ``x``
         for what names ``one`` and ``["x"]`` in ``one%x``.
@@ -2020,14 +2082,17 @@ class Names(VisibleNames):
         The components are those of the type that the name's declaration gives,
         as the scope that declares it sees the type (see ``locate_component``).
         No components select what ``found`` names itself.
-        Returns None where the types do not show the component.
+        Returns None where no type declares the component, and UNKNOWN where
+        the sources do not show a type on the way.
         """
         if not components:
             return found
 
-        located = self._locate_components(found.located, components)
-        if located is None:
-            return None
+        located = self._locate_components(
+            UNKNOWN if found.located is None else found.located, components
+        )
+        if not isinstance(located, Located):
+            return located
 
         declared = located.declaration
         return Named(
@@ -2052,7 +2117,10 @@ class Names(VisibleNames):
             return not found.attributes_known or found.is_pointer
 
         located = self._locate_components(found.located, components)
-        return located is None or "pointer" in located.declaration.attributes
+        return (
+            not isinstance(located, Located)
+            or "pointer" in located.declaration.attributes
+        )
 
     def may_be_target(self, found: Named, components: Sequence[str]) -> bool:
         """
@@ -2067,7 +2135,10 @@ class Names(VisibleNames):
 
         for end in range(1, len(components) + 1):
             located = self._locate_components(found.located, components[:end])
-            if located is None or "target" in located.declaration.attributes:
+            if (
+                not isinstance(located, Located)
+                or "target" in located.declaration.attributes
+            ):
                 return True
         return False
 
@@ -2111,29 +2182,29 @@ class Names(VisibleNames):
         """
         selected = self.find_component_of(found, components)
         return (
-            selected is None
+            not isinstance(selected, Named)
             or selected.type_spec is None
             or not _INTRINSIC_TYPE.match(normalize(selected.type_spec))
         )
 
     def _locate_components(
-        self, found: Located | None, components: Sequence[str]
-    ) -> Located | None:
+        self, found: Located | Unknown | None, components: Sequence[str]
+    ) -> Located | Unknown | None:
         """
         Locate what a path of components selects of the variable that
         ``found`` locates, as ``locate_component`` does.
         """
         for name in components:
-            if found is None:
-                return None
+            if not isinstance(found, Located):
+                return found
 
             selected = self._find_component(
                 found.module,
                 read_derived_type_name(found.declaration.dtype),
                 name,
             )
-            if selected is None:
-                return None
+            if not isinstance(selected, Component):
+                return selected
             found = Located(selected.owner.module, selected.declaration)
         return found
 
@@ -2149,15 +2220,18 @@ class Names(VisibleNames):
         for end, name in enumerate(path[1:], 1):
             holder = self.locate_component(path[:end])
             selected = (
-                None
-                if holder is None
-                else self._find_component(
+                self._find_component(
                     holder.module,
                     read_derived_type_name(holder.declaration.dtype),
                     name,
                 )
+                if isinstance(holder, Located)
+                else holder
             )
-            if selected is None or selected.owner.value.parent != name:
+            if (
+                not isinstance(selected, Component)
+                or selected.owner.value.parent != name
+            ):
                 kept.append(name)
         return tuple(kept)
 
@@ -2190,7 +2264,7 @@ class Names(VisibleNames):
             return False
 
         found = self._find_derived_type(None, name)
-        if found is None:
+        if not isinstance(found, Meaning):
             return is_interoperable_pointer(self.find_origins(name))
 
         return found.value.parent is None and all(
@@ -2206,10 +2280,12 @@ class Names(VisibleNames):
         binding, even when every implementation in the sources is safe.
         """
         polymorphic = normalize(receiver.declaration.dtype).startswith("class(")
-        for _, derived in self._list_type_chain(
+        for owner in self._list_type_chain(
             receiver.module, read_derived_type_name(receiver.declaration.dtype)
         ):
-            for binding in walk(derived.definition):
+            if isinstance(owner, Unknown):
+                return False
+            for binding in walk(owner.value.definition):
                 if kind_of(binding) == "Specific_Binding":
                     specific = read_specific_binding(binding)
                     if specific.name == name:
@@ -2233,7 +2309,7 @@ class Names(VisibleNames):
         ``find_named`` tells it for an array.
         """
         found = self.find(name)
-        return found is not None and found.bounds is not None
+        return isinstance(found, Declaration) and found.bounds is not None
 
     def read_rank(self, name: str) -> int:
         """
@@ -2244,7 +2320,7 @@ class Names(VisibleNames):
         """
         name = name.lower()
         found = self.find(name)
-        if found is None:
+        if not isinstance(found, Declaration):
             raise Unchanged(
                 f"{name} is not declared in the project's sources with all its attributes"
             )
@@ -2272,7 +2348,7 @@ class Names(VisibleNames):
         Raises ``Unchanged`` when the sources do not say.
         """
         found = self.find(name)
-        if found is None:
+        if not isinstance(found, Declaration):
             raise Unchanged(
                 f"{name} is not declared in the project's sources with all its attributes"
             )

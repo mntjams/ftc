@@ -88,7 +88,8 @@ def _reads_in_subscript(
         id(name) not in inquired
         # A dummy argument of a helper may have the name of the array.
         and (owner is routine or str(name).lower() not in owner.arguments)
-        and (binding := analysis._find_binding(owner.scope, name)) is not None
+        and (binding := analysis.find_known_variable(owner.scope, name))
+        is not None
         and binding.root == output.root
         for owner, body in (
             (routine, subscripts),
@@ -113,7 +114,7 @@ def _find_shared_read(
     inquired = collect_inquired_arguments([assignment])
     family = read_storage_family(output.dtype)
     for name in walk(assignment, F.Name):
-        binding = analysis._find_binding(routine.scope, name)
+        binding = analysis.find_known_variable(routine.scope, name)
         if binding is None or id(name) in inquired:
             continue
 
@@ -182,7 +183,7 @@ def expand_full_sections(
         return None
 
     base = target.items[0] if kind_of(target) == "Part_Ref" else target
-    output = analysis._find_binding(routine.scope, base)
+    output = analysis.find_known_variable(routine.scope, base)
     if output is None or not output.rank:
         return None
 
@@ -329,7 +330,7 @@ def expand_full_sections(
 
         if kind in {"Name", "Part_Ref"}:
             name = item.items[0] if kind == "Part_Ref" else item
-            binding = analysis._find_binding(routine.scope, name)
+            binding = analysis.find_known_variable(routine.scope, name)
             if binding is None:
                 raise CompilationError(
                     "nested array expression requires resolved scalar operands"

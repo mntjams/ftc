@@ -1681,7 +1681,7 @@ class _ArrayUses:
 
         scopes = self.facts.get_routine_scopes(self.routine)
         found = scopes.find_declaration(str(name).lower(), name)
-        if found is None:
+        if not isinstance(found, Declared):
             return False
 
         declaring = scopes.names.modules.read_declaring(found)

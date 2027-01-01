@@ -35,6 +35,7 @@ from compiler.source_analysis.associations import Change, Scopes
 from compiler.source_analysis.callees import find_pure_routine
 from compiler.source_analysis.evaluations import Between
 from compiler.source_analysis.names import (
+    Located,
     Names,
     Reach,
     Unchanged,
@@ -198,7 +199,7 @@ def _check_meanings(statement: Base, scopes: Scopes) -> None:
         if (
             not isinstance(meant, Change)
             or meant.name != name
-            or declared is not None
+            or isinstance(declared, Located)
             and any(
                 found.located is None
                 or found.located.declaration != declared.declaration

@@ -153,6 +153,7 @@ from compiler.source_analysis.editing import (
     rename_in_lines,
 )
 from compiler.source_analysis.names import (
+    Entity,
     Names,
     Unchanged,
     list_path_parts,
@@ -497,7 +498,7 @@ def _list_names_of_arrays(
     names: set[str] = set()
     for item in handed:
         variable = caller_names.find_module_variable(item.given)
-        if variable is not None:
+        if isinstance(variable, Entity):
             names.update(caller_names.list_names_of(variable))
     return sorted(names)
 
@@ -712,12 +713,13 @@ def _find_reason_in_assignments(
         return f"{place} assigns to {array}"
 
     for item in handed:
-        declared = caller_names.find(item.given)
-        if declared is not None and re.search(
-            r"\btarget\b", declared.attributes
+        given = caller_names.find_named(item.given)
+        if given is not None and (
+            given.is_target or not given.attributes_known
         ):
+            known = "is" if given.is_target else "may be"
             return (
-                f"{place} assigns, and {item.given} is a TARGET that a "
+                f"{place} assigns, and {item.given} {known} a TARGET that a "
                 "pointer may name"
             )
     return None
@@ -957,7 +959,7 @@ def _list_handed_elements(
             )
 
         variable = caller_names.find_module_variable(array.name)
-        if variable is None:
+        if not isinstance(variable, Entity):
             raise Unchanged(f"{array.name} is no variable of a module")
 
         # A version reads the element that the pointer points at when it reads
@@ -1018,7 +1020,9 @@ def _read_element_array(
 
     name = get_reference_name(actual)
     declared = caller_names.find(name)
-    if declared is None or not is_derived_array_of_rank_one(declared):
+    if not isinstance(
+        declared, Declaration
+    ) or not is_derived_array_of_rank_one(declared):
         return None
     return _ElementArray(name, declared)
 
@@ -1466,4 +1470,7 @@ def _is_default_integer(index: str, caller_names: Names) -> bool:
         return False
 
     declared = caller_names.find(index)
-    return declared is not None and normalize(declared.dtype) == "integer"
+    return (
+        isinstance(declared, Declaration)
+        and normalize(declared.dtype) == "integer"
+    )

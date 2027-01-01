@@ -125,7 +125,9 @@ def is_handed(
         and kind_of(above) == "Part_Ref"
         and above.items[0] is not reference
         and kind_of(above.items[0]) == "Name"
-        and analysis._find_binding(routine.scope, above.items[0]) is None
+        and not isinstance(
+            analysis.find_variable(routine.scope, above.items[0]), Binding
+        )
     )
 
 
@@ -173,9 +175,9 @@ def find_handed_parts(facts: ExportFacts, routine: Routine) -> set[str]:
             ):
                 continue
 
-            binding = analysis._find_binding(owner.scope, value.items[0])
+            binding = analysis.find_variable(owner.scope, value.items[0])
             if (
-                binding is not None
+                isinstance(binding, Binding)
                 and len(parts) == binding.rank
                 and is_whole_part(facts, owner, binding, value)
                 and is_handed(analysis, owner, value)
@@ -201,9 +203,11 @@ def is_plain_integer(
     """
     kind = kind_of(node)
     if isinstance(node, Base) and kind == "Name":
-        scalar = analysis._find_binding(routine.scope, node)
+        scalar = analysis.find_variable(routine.scope, node)
         return (
-            scalar is not None and not scalar.rank and scalar.dtype == "integer"
+            isinstance(scalar, Binding)
+            and not scalar.rank
+            and scalar.dtype == "integer"
         )
 
     if isinstance(node, Base) and kind == "Intrinsic_Function_Reference":
@@ -239,9 +243,9 @@ def _read_inquiry(
     ):
         return None
 
-    binding = analysis._find_binding(routine.scope, arguments[0])
+    binding = analysis.find_variable(routine.scope, arguments[0])
     dimension = int(str(arguments[1].items[0]))
-    if binding is None or not 1 <= dimension <= binding.rank:
+    if not isinstance(binding, Binding) or not 1 <= dimension <= binding.rank:
         return None
     return arguments[0], dimension
 
@@ -416,10 +420,10 @@ def rewrite_as_sections(
 
     for number, (root, references) in enumerate(sorted(parts.items()), 1):
         name = f"{PART_NAME}{number}"
-        binding = analysis._find_binding(routine.scope, references[0].items[0])
+        binding = analysis.find_variable(routine.scope, references[0].items[0])
 
         # ``find_fixed_sections`` found each array by its binding.
-        assert binding is not None
+        assert isinstance(binding, Binding)
         edits.bind(
             Binding(
                 name,

@@ -59,6 +59,7 @@ from compiler.ir.intrinsics import INTRINSICS, REAL_MATH
 from compiler.ir.kinds import CHARACTER_KIND, DEFAULT_KIND, DOUBLE_KIND
 from compiler.source_analysis.names import (
     ELEMENTAL,
+    Component,
     Entity,
     VisibleNames,
     list_path_parts,
@@ -395,7 +396,8 @@ def _read_kind(
     value = lookup.find_constant_value(selector)
     if value is not None or not selector.isidentifier():
         return value
-    return lookup.find_visible_module_variable(selector.lower())
+    found = lookup.find_visible_module_variable(selector.lower())
+    return found if isinstance(found, Entity) else None
 
 
 def _read_type_spec(
@@ -424,10 +426,10 @@ def _read_type_spec(
 
 def _find_definition(name: str, lookup: VisibleNames) -> Base | None:
     """Find the definition that a type name means to a scope."""
-    origin = lookup.modules.resolver.find_declared(
+    origin = lookup.modules.resolver.find_meaning(
         lookup.list_scopes(), name, type_name=True
     )
-    if origin is None:
+    if not isinstance(origin, Declared):
         return None
     derived = lookup.modules.read_declaring(origin).types.get(origin.name)
     return None if derived is None else derived.definition
@@ -1012,7 +1014,7 @@ class ValueTypes(NamedTuple):
             axes = rank if place == 0 else 0
             if place:
                 component = owner.select_component(dtype, path[place])
-                if component is None:
+                if not isinstance(component, Component):
                     return None
                 dtype, owner = component.declaration.dtype, component.owner
                 axes = _read_rank(component.declaration)
@@ -1041,7 +1043,7 @@ class ValueTypes(NamedTuple):
             )
 
         origin = self.scopes.find_declaration(name, at)
-        if origin is None:
+        if not isinstance(origin, Declared):
             return None
         modules = self.scopes.names.modules
         declared = modules.read_declaring(origin).find_type_and_shape(
@@ -1587,7 +1589,7 @@ def _match_storage(
         if kind_of(value) == "Name"
         else None
     )
-    if origin is not None:
+    if isinstance(origin, Declared):
         source = scopes.names.modules.read_declaring(origin)
         if passing.is_allocatable and origin.name in source.pointers:
             return False

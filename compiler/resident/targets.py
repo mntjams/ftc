@@ -10,6 +10,7 @@ from compiler.frontend.arguments import find_sole_actual, pair_arguments
 from compiler.frontend.resolver import (
     Declared,
     Resolver,
+    Unknown,
     list_scope_statements,
     list_specification_statements,
 )
@@ -509,7 +510,9 @@ class _Targets:
 
     def resolve(self, lookup: VisibleNames, name: str) -> ScopedName | None:
         resolver = self.model.modules.resolver
-        found = resolver.find_declared(lookup.list_scopes(), name)
+        found = lookup.find_meaning(name)
+        if isinstance(found, Unknown):
+            return None
         if found is None:
             # An external routine has an explicit interface in its own
             # body and in scopes that inherit its name.
@@ -535,7 +538,7 @@ class _Targets:
         start = scopes.locate_receiver(
             [read_base_name(part) for part in parts], node
         )
-        if start is None:
+        if start is None or isinstance(start, Unknown):
             return None
         if isinstance(start, ReceiverExpression):
             key = self.find_expression_type(start, scopes)
@@ -545,7 +548,7 @@ class _Targets:
                 start.type_spec, start.lookup
             )
         receiver = self.types.follow_components(receiver, start.components)
-        return receiver.type if receiver else None
+        return receiver.type if isinstance(receiver, ObjectType) else None
 
     def find_expression_type(
         self, start: ReceiverExpression, scopes: Scopes
@@ -567,7 +570,8 @@ class _Targets:
         }
         if results:
             return results.pop() if len(results) == 1 else None
-        return self.types.find_type(name, start.lookup)
+        found = self.types.find_type(name, start.lookup)
+        return found if isinstance(found, SourceType) else None
 
     def find_result_type(self, body: Base) -> SourceType | None:
         """Read a function result from its explicit interface or definition."""
@@ -580,7 +584,8 @@ class _Targets:
         if dtype is None:
             dtype = str(find_result_type_spec(read_header(lookup.innermost)))
         name = read_derived_type_name(dtype)
-        return self.types.find_type(name, lookup) if name else None
+        found = self.types.find_type(name, lookup) if name else None
+        return found if isinstance(found, SourceType) else None
 
     def find_result_name(self, body: Base) -> ScopedName | None:
         """Find the result variable of a function."""
@@ -729,7 +734,7 @@ class _Targets:
         if not actuals:
             return
         key = self.types.find_type(get_reference_name(node), lookup)
-        if key is None or key not in self.constructors:
+        if not isinstance(key, SourceType) or key not in self.constructors:
             return
 
         # An extension can take a whole parent, including a function
@@ -745,7 +750,10 @@ class _Targets:
         }:
             parent = get_reference_name(first)
         supplied = self.types.find_type(parent, lookup) if parent else None
-        if supplied is not None and supplied not in self.constructors:
+        if (
+            not isinstance(supplied, SourceType)
+            or supplied not in self.constructors
+        ):
             supplied = None
         fields: list[str] = []
         for owner in key.list_chain():
@@ -785,8 +793,8 @@ class _Targets:
         # its result type.
         # An unseen USE may supply an explicit interface.
         chain = lookup.list_scopes()
-        origin = self.imports.find_declared(chain, name)
-        if origin is not None:
+        origin = self.imports.find_meaning(chain, name)
+        if isinstance(origin, Declared):
             return (
                 origin.name
                 in self.model.modules.read_declaring(origin).declarations
@@ -877,7 +885,11 @@ class _Targets:
             return None
 
         found = scopes.find_declaration(reference.name, reference.at)
-        return None if found is None or found.node is None else found
+        return (
+            found
+            if isinstance(found, Declared) and found.node is not None
+            else None
+        )
 
     def forward(
         self,

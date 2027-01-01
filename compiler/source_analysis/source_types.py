@@ -13,6 +13,7 @@ from typing import NamedTuple
 
 from fparser.two.utils import Base, walk
 
+from compiler.frontend.resolver import UNKNOWN, Unknown
 from compiler.frontend.syntax import (
     SpecificBinding,
     find_part,
@@ -178,7 +179,8 @@ class SourceTypes:
             if each.derived.parent is None:
                 continue
 
-            each.parent = self.find_type(each.derived.parent, each.lookup)
+            found = self.find_type(each.derived.parent, each.lookup)
+            each.parent = found if isinstance(found, SourceType) else None
 
             # A module that no source holds may bring any type of the sources,
             # so an unknown parent may be each of them.
@@ -188,25 +190,32 @@ class SourceTypes:
     def __iter__(self) -> Iterator[SourceType]:
         return iter(self._types.values())
 
-    def find_type(self, name: str, lookup: VisibleNames) -> SourceType | None:
+    def find_type(
+        self, name: str, lookup: VisibleNames
+    ) -> SourceType | Unknown | None:
         """
         Find the type that a name means to a scope.
 
-        Returns None where the sources do not show it, or show several.
+        Returns None where no scope names it, and UNKNOWN where the sources do
+        not show its definition, or show several.
         """
         origins = lookup.find_origins(name, type_name=True)
+        if origins is not None and origins.is_empty():
+            return None
         if (
             origins is None
             or len(origins.declared) != 1
             or origins.outside_names
             or origins.intrinsic_names
         ):
-            return None
+            return UNKNOWN
 
         (found,) = origins.declared
         derived = lookup.modules.read_declaring(found).types.get(found.name)
         return (
-            None if derived is None else self._types.get(id(derived.definition))
+            UNKNOWN
+            if derived is None
+            else self._types.get(id(derived.definition), UNKNOWN)
         )
 
     def read_definition(
@@ -273,54 +282,62 @@ class SourceTypes:
                 ):
                     continue
                 part = self.read_object_type(declared.dtype, current.lookup)
-                if part is None:
+                if not isinstance(part, ObjectType):
                     return True
                 pending += part.type.list_chain()
         return False
 
     def read_object_type(
         self, type_spec: str, lookup: VisibleNames
-    ) -> ObjectType | None:
+    ) -> ObjectType | Unknown | None:
         """
         Read a **Type spec** as the scope of ``lookup`` means it.
 
-        Returns None for an intrinsic type, ``class(*)``, and where the sources
-        do not show the type.
+        Returns None for an intrinsic type, and UNKNOWN for ``class(*)`` and
+        where the sources do not show the type.
         """
         written = normalize(type_spec)
         named = DERIVED_TYPE.fullmatch(written)
         if named is None:
-            return None
+            return UNKNOWN if written.startswith(("class(", "type(")) else None
 
         found = self.find_type(named[1], lookup)
         return (
-            None
-            if found is None
-            else ObjectType(found, polymorphic=written.startswith("class("))
+            ObjectType(found, polymorphic=written.startswith("class("))
+            if isinstance(found, SourceType)
+            else UNKNOWN
         )
 
     def follow_components(
-        self, found: ObjectType | None, components: Sequence[str]
-    ) -> ObjectType | None:
-        """Find the type selected by a path of component names."""
+        self, found: ObjectType | Unknown | None, components: Sequence[str]
+    ) -> ObjectType | Unknown | None:
+        """
+        Find the type selected by a path of component names.
+
+        Returns None for an intrinsic type and where no type declares a
+        component, and UNKNOWN where the sources do not show a type.
+        """
         for component in components:
-            if found is None:
-                return None
+            if not isinstance(found, ObjectType):
+                return found
             found = self.select_component(found, component)
         return found
 
     def select_component(
         self, object_type: ObjectType, name: str
-    ) -> ObjectType | None:
+    ) -> ObjectType | Unknown | None:
         """
         Read the type of a component of an object, or of its parent component:
         ``frame`` in ``self%frame`` is of ``type(frame)``.
+
+        Returns None for an intrinsic type and where no type declares it, and
+        UNKNOWN where the sources do not show a type.
         """
         for owner in object_type.type.list_chain():
             component = owner.derived.find_component(name)
             if component is not None:
                 return self.read_object_type(component.dtype, owner.lookup)
-        return None
+        return UNKNOWN if object_type.type.extends_unknown() else None
 
 
 def read_source_types(lookups: Sequence[VisibleNames]) -> SourceTypes:

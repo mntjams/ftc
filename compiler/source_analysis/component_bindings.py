@@ -741,7 +741,7 @@ def _bind_list(
     stay as they are while the list is used, and that nothing is written
     where another name may reach.
     """
-    table = analysis._find_binding(scope, element.items[0])
+    table = analysis.find_known_variable(scope, element.items[0])
     subscripts = tuple(list_children(element.items[1]))
     unsupported = CompilationError(
         "source component needs one element of a rank-one array of derived type: "
@@ -846,7 +846,7 @@ def _read_element_field(
             analysis, scope, selector[0], str(reference.items[0]).lower()
         )
         if selector
-        else analysis._find_binding(scope, reference.items[0])
+        else analysis.find_known_variable(scope, reference.items[0])
     )
     if root is None:
         raise CompilationError(
@@ -1002,7 +1002,7 @@ def _read_component_access(
             "source component needs one scalar variable object: " + str(node)
         )
 
-    root = analysis._find_binding(scope, parts[0])
+    root = analysis.find_known_variable(scope, parts[0])
     if root is None:
         raise CompilationError(
             "source component object is unresolved: " + str(parts[0])
@@ -1099,7 +1099,7 @@ def _read_native_element(
         )
 
     base, subscripts = parts[0].items
-    root = analysis._find_binding(scope, base)
+    root = analysis.find_known_variable(scope, base)
     if (
         root is None
         or not root.rank
@@ -1261,10 +1261,9 @@ class _ConstructScopes:
         component ``object%width``. In ``select type (shape)`` the variable
         keeps its binding.
 
-        Where a selector is not a scalar variable that can be followed, no
-        alias is bound. Inside the construct each then resolves to nothing, so
-        a statement that names it is not taken to name what the enclosing
-        scope calls so.
+        An alias of anything but a scalar variable that can be followed is not
+        bound. What it means is unknown in the construct (see
+        ``SourceEffects.find_variable``).
         """
         child = Scope(scope.module, scope.path, node, scope, kinds=scope.kinds)
         child.qualified = (
@@ -1274,25 +1273,20 @@ class _ConstructScopes:
         if kind_of(header) == "Select_Type_Stmt":
             ((name, selector),) = associations
             if name is selector:
-                binding = self.analysis._find_binding(scope, name)
-                if binding is not None:
+                binding = self.analysis.find_variable(scope, name)
+                if isinstance(binding, Binding):
                     child.bindings[binding.name] = binding
                 return child
 
-        try:
-            for name, selector in associations:
-                alias = str(name).lower()
-                binding = self.resolve_selector(scope, selector)
-                if alias in child.bindings:
-                    raise CompilationError(
-                        "duplicate source ASSOCIATE alias: " + alias
-                    )
+        for name, selector in associations:
+            alias = str(name).lower()
+            try:
+                projected = copy(self.resolve_selector(scope, selector))
+            except CompilationError:
+                continue
 
-                projected = copy(binding)
-                projected.name = alias
-                child.bindings[alias] = projected
-        except CompilationError:
-            child.bindings = {}
+            projected.name = alias
+            child.bindings[alias] = projected
         return child
 
     def resolve_selector(self, scope: Scope, selector: Base) -> Binding:
@@ -1302,7 +1296,7 @@ class _ConstructScopes:
         Raises ``CompilationError`` for any other selector.
         """
         if kind_of(selector) == "Name":
-            binding = self.analysis._find_binding(scope, selector)
+            binding = self.analysis.find_known_variable(scope, selector)
             if binding is None:
                 raise CompilationError(
                     "source ASSOCIATE selector is unresolved"
@@ -1347,8 +1341,8 @@ def find_references(
     A reference is yielded whole: ``a%b(i)`` yields the binding of the
     component ``a%b`` and then that of ``i``, since field names are never
     variable names. A name that means no variable yields nothing, and an absent
-    node has no references. A component reference that cannot be followed
-    raises ``CompilationError``.
+    node has no references. A component reference that cannot be followed, and a
+    name whose meaning the sources do not show, raise ``CompilationError``.
     """
     if node is None:
         return
@@ -1373,7 +1367,7 @@ def _list_references(
 
         if kind in {"Name", "Part_Ref"}:
             base = node.items[0] if kind == "Part_Ref" else node
-            binding = analysis._find_binding(scope, base)
+            binding = analysis.find_known_variable(scope, base)
             if binding is not None:
                 yield binding, node
             if kind == "Part_Ref":
@@ -1418,6 +1412,6 @@ def list_named_arrays(
         if id(name) in others:
             continue
 
-        binding = analysis._find_binding(routine.scope, name)
-        if binding is not None and binding.rank:
+        binding = analysis.find_variable(routine.scope, name)
+        if isinstance(binding, Binding) and binding.rank:
             yield NamedArray(name, binding)

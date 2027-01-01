@@ -47,6 +47,7 @@ from compiler.source_analysis.source_effects import (
     Routine,
     SourceEffects,
 )
+from compiler.source_analysis.source_scopes import Binding
 from compiler.source_analysis.statement_effects import (
     describe,
     is_impure,
@@ -218,11 +219,11 @@ def _is_its_own(analysis: SourceEffects, helper: Routine, target: Base) -> bool:
         target = target.items[0]
 
     binding = (
-        analysis._find_binding(helper.scope, target)
+        analysis.find_variable(helper.scope, target)
         if kind_of(target) == "Name"
         else None
     )
-    if binding is None:
+    if not isinstance(binding, Binding):
         return False
 
     if binding.root.startswith("argument::"):
