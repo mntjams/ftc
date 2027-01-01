@@ -66,6 +66,7 @@ from compiler.scopes.threaded_routines import (
 from compiler.source_analysis.editing import replace_openmp_sentinels
 from compiler.source_analysis.reach import compute_closure
 from compiler.source_analysis.source_effects import SourceEffects
+from compiler.source_analysis.source_scopes import INTERNAL_FUNCTION
 from compiler.source_analysis.syntax_queries import DO_CONSTRUCT
 
 __all__ = [
@@ -134,9 +135,10 @@ def _build_analysis(
     )
 
     # The body of a module function holds nests like any subroutine's.
+    # Those of an internal one stay on the host (see
+    # ``resident_calls.is_followable``).
     for name, routine in analysis.numerical_helpers.items():
-        if routine.source_kind == "function" and name not in analysis.routines:
-            analysis.routines[name] = routine
+        analysis.routines.setdefault(name, routine)
 
     # So does the body of a main program that was asked for.
     # Its variables live as long as the run, like a module's; the analysis keeps
@@ -323,9 +325,15 @@ def _resolve_routines(
 
     The routines come in the order of the selection, each once, and all of them
     without ``routines``. Raises ``CompilationError`` for a name that is no
-    accepted routine, and for a pattern that matches no routine at all.
+    accepted routine, and for a pattern that matches no routine at all. An
+    internal function is none of them.
     """
-    available = sorted(analysis.routines.keys() - analysis.refused.keys())
+    available = sorted(
+        name
+        for name, routine in analysis.routines.items()
+        if name not in analysis.refused
+        and routine.source_kind != INTERNAL_FUNCTION
+    )
     if routines is None:
         return available
 
@@ -345,7 +353,7 @@ def _resolve_routines(
                 f"Resident routine {spec} has {analysis.refused[pattern].form},"
                 " which is not accepted"
             )
-        elif pattern in analysis.routines:
+        elif pattern in available:
             matches = [pattern]
         else:
             raise CompilationError("Resident routine is unavailable: " + spec)

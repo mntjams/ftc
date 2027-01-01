@@ -75,6 +75,7 @@ from compiler.source_analysis.component_bindings import (
 from compiler.source_analysis.names import Modules, VisibleNames, read_scope
 from compiler.source_analysis.routines import map_modules
 from compiler.source_analysis.source_scopes import (
+    INTERNAL_FUNCTION,
     Binding,
     BindingRecord,
     ComponentSchema,
@@ -572,7 +573,7 @@ class SourceEffects:
         if function:
             self.functions.add(qualified)
             self._declare_result(child, stmt)
-            source_kind = "internal_function" if parent.parent else "function"
+            source_kind = INTERNAL_FUNCTION if parent.parent else "function"
 
         routine = Routine(
             child,

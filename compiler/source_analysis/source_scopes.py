@@ -221,6 +221,10 @@ class Scope:
         )
 
 
+# The ``Routine.source_kind`` of a function inside another routine.
+INTERNAL_FUNCTION = "internal_function"
+
+
 @dataclass
 class Routine:
     scope: Scope

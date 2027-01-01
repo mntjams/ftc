@@ -75,6 +75,7 @@ from compiler.source_analysis.source_effects import (
     Scope,
     SourceEffects,
 )
+from compiler.source_analysis.source_scopes import INTERNAL_FUNCTION
 from compiler.source_analysis.statement_effects import is_explicit_call
 from compiler.source_analysis.syntax_queries import (
     DERIVED_TYPE,
@@ -946,7 +947,7 @@ def is_followable(analysis: SourceEffects, name: str) -> bool:
     if (
         routine is None
         or routine.execution is None
-        or routine.source_kind == "external"
+        or routine.source_kind in {"external", INTERNAL_FUNCTION}
         or name.startswith("$")
         or name in analysis.refused
     ):
