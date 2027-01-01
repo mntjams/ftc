@@ -111,7 +111,7 @@ from fparser.two.utils import Base, NoMatchError, walk
 
 from compiler.frontend.changed_references import collect_changed_names
 from compiler.frontend.openmp import is_ordinary_comment
-from compiler.frontend.resolver import Resolver, Unknown
+from compiler.frontend.resolver import Resolver
 from compiler.frontend.syntax import (
     ASSOCIATION_HEADERS,
     find_header,
@@ -2323,18 +2323,7 @@ def _has_one_name_per_written_variable(nest: Base, names: Names) -> bool:
     named: dict[Entity, set[str]] = {}
     for name in set(list_names_in(nest)):
         entity = names.find_entity(name)
-        origins = (
-            names.find_origins(name) if isinstance(entity, Unknown) else None
-        )
-        entities = [
-            *([entity] if isinstance(entity, Entity) else ()),
-            # A module that no source holds may bring one variable by two names.
-            *(
-                Entity(brought.module, brought.original_name)
-                for brought in (origins.outside_names if origins else ())
-            ),
-        ]
-        for entity in entities:
+        if isinstance(entity, Entity):
             named.setdefault(entity, set()).add(name)
     return not any(
         len(group) > 1 and group & written for group in named.values()

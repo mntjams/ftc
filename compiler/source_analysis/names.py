@@ -883,6 +883,9 @@ class Modules:
         # nature of its USE statement and whether it is accessible, may give an
         # operator, assignment or finalization a routine.
         self._redefining: dict[int, Redefinitions] = {}
+        self._blocks_redefining = NodeCache(
+            lambda block: self._redefines(block, accessible=True)
+        )
         self._modules_redefining: dict[
             tuple[str, str, bool], Redefinitions
         ] = {}
@@ -1066,7 +1069,7 @@ class Modules:
         by what the construct itself declares and brings (see
         ``read_redefinitions``).
         """
-        return self._redefines(block, accessible=True)
+        return self._blocks_redefining.read(block)
 
     def _redefines(self, node: Base, accessible: bool) -> Redefinitions:
         """
@@ -1386,7 +1389,12 @@ class VisibleNames:
         has none or the sources do not show it.
         """
         try:
-            expression = parse_alone(Expr, text)
+            # The evaluator takes a name or digits, as most kinds are, as text.
+            expression = (
+                text
+                if text.isidentifier() or text.isdigit()
+                else parse_alone(Expr, text)
+            )
         except NoMatchError:
             return None
         return self.modules.constants.find_value(expression, self.list_scopes())

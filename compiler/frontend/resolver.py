@@ -33,6 +33,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping
 from copy import copy
 from enum import Enum
 from fnmatch import fnmatchcase
+from functools import lru_cache
 from string import ascii_lowercase
 from typing import NamedTuple, Protocol
 
@@ -128,14 +129,15 @@ _ATTRIBUTING = frozenset(
 )
 
 
-def _list_held_modules(text: str) -> list[str]:
+@lru_cache(maxsize=1024)
+def _list_held_modules(text: str) -> tuple[str, ...]:
     """
     List the lower-case names of the modules that a source opens, in order.
 
-    ``["kinds", "flow"]`` for a source that holds ``module kinds`` and then
-    ``module flow``.
+    ``("kinds", "flow")`` for a source that holds ``module kinds`` and then
+    ``module flow``. Each resolver of a preparation asks it for all sources.
     """
-    return [name.lower() for name in _MODULE_LINE.findall(text)]
+    return tuple(name.lower() for name in _MODULE_LINE.findall(text))
 
 
 def map_held_modules[Source](
@@ -923,6 +925,10 @@ def read_scope_names(node: Base) -> ScopeNames:
     return _SCOPE_NAMES.read(node)
 
 
+# What USE statements bring as each name, and as the name of a type.
+_Found = dict[tuple[str, bool], Origins | None]
+
+
 class _Module(NamedTuple):
     """What a module names, and what it lets the scopes that use it see."""
 
@@ -979,6 +985,10 @@ class Resolver:
         # name.
         self._modules: dict[str, _Module] = {}
 
+        # What the USE statements of the scopes asked about last bring as each
+        # name.
+        self._brought = NodeCache[_Found](lambda node: {})
+
         # What a USE statement of each module brings as each name, and whether
         # it may bring names that the sources do not show, once asked.
         self._offered: dict[tuple[str, str, bool], Origins | None] = {}
@@ -1010,6 +1020,7 @@ class Resolver:
         resolver._skips_unknown = skips_unknown
         if outside_patterns is not None:
             resolver._outside_patterns = _lower_patterns(outside_patterns)
+        resolver._brought = NodeCache(lambda node: {})
         resolver._offered = {}
         return resolver
 
@@ -1171,11 +1182,17 @@ class Resolver:
         which may give a derived type of another scope its constructor
         (Fortran 2018, 15.4.3.4.1).
         """
-        own = Declared(module=None, name=name, node=node)
-        return _resolve(
-            self._find_origins_in(
-                read_scope_names(node), own, type_name=type_name
-            )
+        return _resolve(self._find_origins_at(node, name, type_name))
+
+    def _find_origins_at(
+        self, node: Base, name: str, type_name: bool
+    ) -> Origins | None:
+        """Find the meanings in the scope of ``node``."""
+        return self._find_origins_in(
+            read_scope_names(node),
+            Declared(module=None, name=name, node=node),
+            type_name=type_name,
+            known=self._brought.read(node),
         )
 
     def find_origins(
@@ -1198,9 +1215,7 @@ class Resolver:
         origins = _EMPTY
         listing: Declared | None = None
         for node in chain:
-            names = read_scope_names(node)
-            own = Declared(module=None, name=name, node=node)
-            found = self._find_origins_in(names, own, type_name=type_name)
+            found = self._find_origins_at(node, name, type_name)
             if found is None:
                 return None
 
@@ -1209,8 +1224,8 @@ class Resolver:
                     found = found._replace(hidden=True)
                 return origins.join(found)
             origins = origins.join(found)
-            if listing is None and name in names.listed:
-                listing = own
+            if listing is None and name in read_scope_names(node).listed:
+                listing = Declared(module=None, name=name, node=node)
         if listing is not None:
             return origins.join(Origins((listing,)))
         return origins
@@ -1236,9 +1251,18 @@ class Resolver:
         return UNKNOWN
 
     def _find_origins_in(
-        self, names: ScopeNames, own: Declared, *, type_name: bool
+        self,
+        names: ScopeNames,
+        own: Declared,
+        *,
+        type_name: bool,
+        known: _Found | None = None,
     ) -> Origins | None:
-        """Find the meanings in one scope, where a local name means ``own``."""
+        """
+        Find the meanings in one scope, where a local name means ``own``.
+
+        ``known`` keeps what the scope's USE statements bring.
+        """
         name = own.name
         constructor = (
             type_name and name in names.generics and name not in names.types
@@ -1248,9 +1272,13 @@ class Resolver:
         if name in names.undecided:
             return None
 
-        found = self.find_brought_origins(
-            names.imports, name, type_name=type_name
-        )
+        known = {} if known is None else known
+        key = name, type_name
+        if key not in known:
+            known[key] = self.find_brought_origins(
+                names.imports, name, type_name=type_name
+            )
+        found = known[key]
         if names.includes and found is not None and found.is_empty():
             return None
         return found
