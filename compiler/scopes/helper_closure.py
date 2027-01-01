@@ -38,8 +38,12 @@ from compiler.frontend.syntax import (
     list_reference_parts,
 )
 from compiler.ir import CompilationError
-from compiler.scopes.numerical import DEFAULT_INTEGER, LASTING
-from compiler.source_analysis.syntax_queries import FUNCTION_NAMES
+from compiler.scopes.numerical import DEFAULT_INTEGER
+from compiler.source_analysis.syntax_queries import (
+    FUNCTION_NAMES,
+    IMPURE,
+    LASTING,
+)
 
 # The nodes that may call a Routine of the sources.
 # A structure constructor may be a reference with keyword arguments (see
@@ -96,32 +100,6 @@ def is_named_call(node: object) -> TypeGuard[Base]:
         and kind_of(node) in HELPER_CALLS
         and kind_of(get_designator(node)) in FUNCTION_NAMES
     )
-
-
-# Statements a PURE routine may not hold, or that act on storage beyond the
-# routine's own.
-_IMPURE = frozenset(
-    {
-        "Write_Stmt",
-        "Print_Stmt",
-        "Read_Stmt",
-        "Open_Stmt",
-        "Close_Stmt",
-        "Inquire_Stmt",
-        "Backspace_Stmt",
-        "Rewind_Stmt",
-        "Endfile_Stmt",
-        "Flush_Stmt",
-        "Wait_Stmt",
-        "Stop_Stmt",
-        "Error_Stop_Stmt",
-        "Pointer_Assignment_Stmt",
-        "Allocate_Stmt",
-        "Deallocate_Stmt",
-        "Nullify_Stmt",
-        "Data_Stmt",
-    }
-)
 
 
 def is_host_only(
@@ -209,7 +187,7 @@ def is_pure(
         ):
             return False
 
-    if any(kind_of(node) in _IMPURE for node in walk(helper.execution)):
+    if any(kind_of(node) in IMPURE for node in walk(helper.execution)):
         return False
 
     if not all(

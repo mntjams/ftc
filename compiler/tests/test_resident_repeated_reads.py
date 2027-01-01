@@ -182,6 +182,9 @@ class Case(NamedTuple):
     # It leaves whole and fixed sections there to the front end.
     considered: bool = True
 
+    # The reason `lower_array_statements` gives in a loop, if any.
+    in_loop: str | None = None
+
 
 IN_SUBSCRIPT = "it reads k in a subscript while assigning to it"
 POINTED = "is a pointer and may share storage with another array"
@@ -202,6 +205,7 @@ CASES = [
         IN_SUBSCRIPT,
         k=SECOND,
         considered=False,
+        in_loop="no loops replace a one-line WHERE or FORALL in a nest",
     ),
     # The call hands `u(1,1)` to `t` and `u` to `v`.
     Case(
@@ -245,8 +249,10 @@ def test_assignment_stays_that_changes_what_its_loops_read(
         tmp_path / "run", [lowered.text], main=write_main(["step"])
     )
     assert split_lines(printed)[:2] == [case.k, case.u]
-    reasons = [case.reason] if write is str or case.considered else []
-    assert [record.get("reason") for record in lowered.records] == reasons
+    expected = case.reason if write is str or case.considered else case.in_loop
+    assert [record.get("reason") for record in lowered.records] == (
+        [] if expected is None else [expected]
+    )
     assert lowered.text == write_source({"step": statement})
 
 

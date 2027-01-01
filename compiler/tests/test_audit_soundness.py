@@ -61,6 +61,7 @@ from compiler.source_analysis.named_constants import (
     NO_CONSTANTS,
     collect_integer_constants,
 )
+from compiler.source_analysis.names import Modules
 from compiler.source_analysis.routines import list_routines, read_declarations
 from compiler.tests.frontend_support import lower_source
 from compiler.tests.ir_support import narrow
@@ -791,7 +792,9 @@ def test_element_pointer_skips_nested_reuse_and_select_case_deduplicates_semicol
     lines = src.splitlines(keepends=True)
     scope = _read_first_scope(src)
     assert _replace_element_pointer(scope, lines) is None
-    case_lines = narrow(_rewrite_select_case(scope, lines), Edit).lines
+    case_lines = narrow(
+        _rewrite_select_case(scope, lines, Modules.read(src, [])), Edit
+    ).lines
     assert "".join(case_lines).count("res(1) = 1.0; res(2) = 2.0") == 1
 
 
@@ -996,6 +999,7 @@ def test_select_case_writes_continued_statement_once_and_leaves_case_that_shares
         _rewrite_select_case(
             _read_first_scope(src),
             src.splitlines(keepends=True),
+            Modules.read(src, []),
         ),
         Edit,
     ).lines
@@ -1007,6 +1011,7 @@ def test_select_case_writes_continued_statement_once_and_leaves_case_that_shares
         _rewrite_select_case(
             _read_first_scope(shared),
             shared.splitlines(keepends=True),
+            Modules.read(shared, []),
         )
         is None
     )

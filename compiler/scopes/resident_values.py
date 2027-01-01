@@ -42,6 +42,7 @@ from compiler.source_analysis.syntax_queries import (
     CONDITIONAL,
     GENERATED,
     PLAIN,
+    VARYING,
     collect_assigned_scalars,
     list_named_arrays,
     list_subscripts_of,
@@ -236,19 +237,6 @@ def replace_with_scalars(
     return values
 
 
-# What a condition that fixed scalars decide does not hold.
-_VARYING = frozenset(
-    {
-        "Part_Ref",
-        "Data_Ref",
-        "Function_Reference",
-        "Intrinsic_Function_Reference",
-        "Structure_Constructor",
-        "Array_Constructor",
-        "Procedure_Designator",
-    }
-)
-
 # The statements that may be ones only the host can run.
 _HOST_ONLY = frozenset(
     {"Call_Stmt", "Stop_Stmt", "Error_Stop_Stmt", "Write_Stmt", "Print_Stmt"}
@@ -309,7 +297,7 @@ class DecidedBranches:
         entry is given as a value is no such scalar: the caller has no variable
         of that name to ask.
         """
-        if any(kind_of(item) in _VARYING for item in walk(condition)):
+        if any(kind_of(item) in VARYING for item in walk(condition)):
             return False
         return all(
             str(name).lower() not in self.assigned

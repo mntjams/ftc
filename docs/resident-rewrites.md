@@ -81,8 +81,9 @@ A read of the same iteration's destination is allowed. A Nest that only reads th
 An OpenMP `PARALLEL DO` can supply independence for unresolved subscripts, including reads.
 Where this promise settles every conflict, the Entry tests no condition.
 It cannot override a proven conflict.
-`ORDERED`, `REDUCTION`, `ATOMIC` and `CRITICAL` can require ordering.
-With `num_threads(1)`, one thread runs the iterations in order, so there is no promise.
+`REDUCTION`, `ATOMIC` and `CRITICAL` can require ordering.
+`num_threads`, `if` and `ordered` can make iterations run in order,
+so FTC [refuses the Routine](../compiler/README.md#refused-forms).
 Called Routines and their callees must have source bodies free of OpenMP for this promise to apply.
 
 ## Reductions
@@ -204,14 +205,33 @@ If such a section has to stay, as in `d%u(2:n,i) = d%u(1:n-1,i)`, the `reason` n
 A section also stays if an interface of the program may define its assignment or one of its operators.
 FTC has to know that it assigns numbers to numbers or LOGICAL values to LOGICAL variables.
 
+Below a `CALL`, sections in inner loops become loops if only the run decides an extent, as in `u(1:n,i,j) = 0`,
+or if they stand in a reduction such as `COUNT`. If FTC can't tell, they stay without a record.
+A one-line `IF` stays with a `reason` if the Entry may have to leave out its condition, as in
+`if (debug) u(1:n,k) = 0` with a named constant `debug`.
+
+Statements directly beside a `CALL` are treated as outside loops if its routine surely can't be a Helper,
+since it changes a module variable or does I/O, for example. So the assignment below becomes a Nest.
+If the loop holds no inner loop, a REAL `SUM` or `DOT_PRODUCT` beside such a `CALL` stays with a `reason`
+unless the statement assigns an array.
+A `CALL` doesn't count under a test of scalars that the loop neither changes nor passes to a `CALL`, as in
+`if (n < 1) call fail()`.
+
+```fortran
+do k = 1, 2
+  call tick(k)
+  u(:,1,k) = 0
+end do
+```
+
 Supported operations include `SUM`, `MAXVAL` and `MINVAL` with optional `MASK`, `DOT_PRODUCT`, `COUNT`,
 `ANY`, `ALL` and `SPREAD` along a constant dimension.
-**FTC rewrites REAL `MAXVAL` and `MINVAL` only outside Nests.** Calls in the loop can prevent this rewrite.
+**FTC rewrites REAL `MAXVAL` and `MINVAL` only outside Nests.**
 Assignments in `WHERE` constructs and in both forms of `FORALL` stay as written, since Fortran allows
 no loop there. `array_statements` gives the `reason` for each assignment that it would consider if it stood
 outside the construct, unless `section_operations` already gives one.
 Outside those constructs, a one-line `where (b > 0) a = b` can still become a Nest,
-also as the action of a one-line `IF`.
+also as the action of a one-line `IF`. In a Nest it stays with a `reason`.
 
 ### Scratch storage
 
@@ -288,7 +308,7 @@ Look in `helpers` and `associations` for rewrites or refusals.
 | Source pattern | Eligible rewrite |
 | --- | --- |
 | `p => points(i)` at loop entry | Use the element directly when only its fields are used. |
-| `SELECT CASE` on a variable or current field | `IF` construct |
+| `SELECT CASE` on a variable or current field | `IF` construct. A LOGICAL selector and one of unknown type stay, and so does a named construct. |
 | `ASSOCIATE` with simple names, elements or components | Substitute the Stand-in if the body neither rebinds nor reallocates it. |
 | Omitted optional arguments | Make a Pruned copy, fold `PRESENT` and remove decided branches. |
 | Early `RETURN` | Guard later statements with a branch or flag. |

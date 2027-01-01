@@ -1090,9 +1090,9 @@ STEP_AFTER_DIRECTIVE = dedent("""\
 # A directive whose lines go on, with a comment between them.
 CONTINUED = indent(
     dedent("""\
-        !$omp parallel & ! threads
-        ! of the region
-        !$omp& num_threads(nt())"""),
+        !$omp task & ! deferred
+        ! or not
+        !$omp& if(nt() > 0)"""),
     "    ",
 )
 
@@ -1100,20 +1100,21 @@ CONTINUED = indent(
 @pytest.mark.parametrize(
     ("directive", "written"),
     [
-        # gfortran -fopenmp prints 2 for `v`, gfortran without it prints 1.
+        # With `end task` in place of `end parallel`, gfortran -fopenmp prints
+        # 2 for `v`, and gfortran without it prints 1.
         pytest.param(
-            "    !$omp parallel num_threads(nt())",
-            "parallel num_threads(nt())",
-            id="num_threads",
-        ),
-        # As for `num_threads`.
-        pytest.param(
-            "    !$omp parallel if(nt() > 0)",
-            "parallel if(nt() > 0)",
+            "    !$omp task if(nt() > 0)",
+            "task if(nt() > 0)",
             id="if",
         ),
-        # As for `num_threads`.
-        pytest.param(CONTINUED, "parallel num_threads(nt())", id="continued"),
+        # As for `if`.
+        pytest.param(
+            "    !$omp task priority(nt())",
+            "task priority(nt())",
+            id="priority",
+        ),
+        # As for `if`.
+        pytest.param(CONTINUED, "task if(nt() > 0)", id="continued"),
     ],
 )
 def test_openmp_directive_that_may_run_routine_gives_reason(directive, written):
@@ -1133,12 +1134,12 @@ def test_openmp_directive_that_may_run_routine_gives_reason(directive, written):
 @pytest.mark.parametrize(
     "directive",
     [
-        "    !$omp parallel num_threads(n) if(n > 1)",
+        "    !$omp task priority(n) if(n > 1)",
         "    !$omp parallel do schedule(dynamic, 1000) collapse(3)",
         "    !$omp parallel reduction(max: s) reduction(.or.: nan)",
         "    !$omp parallel reduction(task, +: s) proc_bind(close)",
         "    !$omp parallel default(shared) private(v) copyin(/shared/)",
-        "    !$omp parallel if(parallel: n >= 2 .and. .true.) num_threads(2_8)",
+        "    !$omp task if(task: n >= 2 .and. .true.) priority(2_8)",
         "    !$omp critical (update)",
         "    !$omp parallel do collapse(2) shared(n) firstprivate(mode)",
         "    !$omp end do nowait",
@@ -1205,7 +1206,7 @@ def test_openmp_clause_changes_its_list_items(directive):
     [
         pytest.param("    !$omp parallel reduction(.myop.: s)", id="operator"),
         pytest.param("    !$omp parallel reduction(join: s)", id="identifier"),
-        pytest.param("    !$omp parallel if(n .add. 1)", id="defined operator"),
+        pytest.param("    !$omp task if(n .add. 1)", id="defined operator"),
         pytest.param(
             "    !$omp declare reduction(join : integer : omp_out = omp_out)",
             id="declared",
@@ -1530,7 +1531,7 @@ def test_default_private_without_extent_gives_reason(body):
 
 def test_openmp_directive_that_does_not_end_gives_reason():
     directive = dedent("""\
-            !$omp parallel num_threads(2) &
+            !$omp parallel shared(n) &
             n = 1""")
     source = STEP_AFTER_DIRECTIVE.format(directive=indent(directive, "    "))
 
@@ -1541,7 +1542,7 @@ def test_openmp_directive_that_does_not_end_gives_reason():
             "config::step",
             ReasonKind.UNRECOGNIZED_STATEMENT,
             "has an OpenMP directive that does not end: "
-            "!$omp parallel num_threads(2) &",
+            "!$omp parallel shared(n) &",
         )
     }
 
@@ -3774,8 +3775,8 @@ def test_known_changes(sources, routine, expected, outside_code):
                       end function
                       subroutine step(on)
                         logical, intent(in) :: on
-                        !$omp parallel if(on == .true.)
-                        !$omp end parallel
+                        !$omp task if(on == .true.)
+                        !$omp end task
                       end subroutine
                     end module
                     """)
@@ -3785,7 +3786,7 @@ def test_known_changes(sources, routine, expected, outside_code):
                 Reason(
                     "config::step",
                     ReasonKind.UNRECOGNIZED_STATEMENT,
-                    "has an OpenMP directive that may run a routine: !$omp parallel if(on == .true.)",
+                    "has an OpenMP directive that may run a routine: !$omp task if(on == .true.)",
                 )
             },
             (),

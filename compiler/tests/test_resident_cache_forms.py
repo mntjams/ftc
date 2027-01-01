@@ -63,7 +63,7 @@ def test_private_names_follow_complete_do_statement(opening):
     ("directive", "statement"),
     [
         ("parallel do private(t)", "do = 1"),
-        ("parallel if(do) private(t)", "do i = 1, n"),
+        ("parallel shared(do) private(t)", "do i = 1, n"),
         ("parallel do reduction(+:s)", "!$omp barrier"),
     ],
 )

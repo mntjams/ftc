@@ -432,19 +432,19 @@ CALL_FORMS = {
     "in clause": CallForm(
         "q(1,j) = 0",
         {"count_large"},
-        clause="num_threads(count_large(q(:,1), n))",
+        clause="schedule(static, count_large(q(:,1), n))",
     ),
     "operator in clause": CallForm(
         "q(1,j) = 0",
         {"scale_field"},
         FIELD,
-        clause="num_threads(int(.scaled. fields(1)))",
+        clause="schedule(static, int(.scaled. fields(1)))",
     ),
     "redefined operator in clause": CallForm(
         "q(1,j) = 0",
         {"scale_field"},
         f"{NEGATING}\n{FIELD}",
-        clause="num_threads(int(-fields(1)))",
+        clause="schedule(static, int(-fields(1)))",
     ),
     # Threads make no call of a routine of the module.
     "intrinsic": CallForm("call random_number(q(:,j))", set()),
@@ -946,7 +946,7 @@ OPAQUE_CALLS = {
         "q(1,j) = 0",
         TESTS,
         "test%above => count_large",
-        "num_threads(test%above(q(:,1), n))",
+        "schedule(static, test%above(q(:,1), n))",
     ),
     "unknown": OpaqueCall("call elsewhere(q(:,j), n)", "external :: elsewhere"),
     "refused": OpaqueCall("call jump(q(:,j), n)"),
@@ -1684,9 +1684,9 @@ UNREAD = {
     ),
     "operator in clause": write_sweep(
         dedent("""\
-            !$omp parallel num_threads(1 .elsewhere. 2)
+            !$omp task if((1 .elsewhere. 2) > 0)
             print *, 1
-            !$omp end parallel""")
+            !$omp end task""")
     ),
 }
 

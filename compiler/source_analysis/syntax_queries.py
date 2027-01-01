@@ -96,6 +96,38 @@ CONSTRUCT_HEADERS = frozenset(
     }
 )
 
+# Statements a PURE routine may not hold, or that act on storage beyond the
+# routine's own.
+IMPURE = frozenset(
+    {
+        "Write_Stmt",
+        "Print_Stmt",
+        "Read_Stmt",
+        "Open_Stmt",
+        "Close_Stmt",
+        "Inquire_Stmt",
+        "Backspace_Stmt",
+        "Rewind_Stmt",
+        "Endfile_Stmt",
+        "Flush_Stmt",
+        "Wait_Stmt",
+        "Stop_Stmt",
+        "Error_Stop_Stmt",
+        "Pointer_Assignment_Stmt",
+        "Allocate_Stmt",
+        "Deallocate_Stmt",
+        "Nullify_Stmt",
+        "Data_Stmt",
+    }
+)
+
+# The attributes of storage that something else may reach or that an allocation
+# decides.
+REACHABLE = frozenset({"allocatable", "pointer", "target"})
+
+# Those, or the attribute of storage that a routine keeps from call to call.
+LASTING = REACHABLE | {"save"}
+
 # The inquiry that says whether an array with the attribute exists.
 EXISTS = {
     "allocatable": "allocated",
@@ -374,6 +406,20 @@ def find_do_variable(statement: Base) -> str | None:
     """Read the variable of a counted DO, or None for other loops."""
     counter = find_do_counter(statement)
     return counter.name if counter else None
+
+
+# What a condition that fixed scalars decide does not hold.
+VARYING = frozenset(
+    {
+        "Part_Ref",
+        "Data_Ref",
+        "Function_Reference",
+        "Intrinsic_Function_Reference",
+        "Structure_Constructor",
+        "Array_Constructor",
+        "Procedure_Designator",
+    }
+)
 
 
 def _find_scalar(target: Base) -> str | None:

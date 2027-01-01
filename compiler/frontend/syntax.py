@@ -26,6 +26,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from enum import Enum, auto
 from functools import cache
+from itertools import dropwhile
 from typing import IO, TYPE_CHECKING, Any, NamedTuple, cast, overload
 
 from fparser.common.readfortran import (
@@ -993,6 +994,39 @@ def get_conditional_statement(statement: Base) -> Base:
 def get_selector(statement: Base) -> Base:
     """Read what a SELECT CASE statement chooses by: ``k`` of ``(k)``."""
     return statement.items[0]
+
+
+def list_case_values(statement: Base) -> list[Base] | None:
+    """
+    List the values and ranges of a CASE statement: ``1`` and ``3:5`` of
+    ``case (1, 3:5)``; None for CASE DEFAULT.
+    """
+    values = statement.items[0].items[0]
+    return None if values is None else list(list_children(values))
+
+
+def get_case_range(value: Base) -> tuple[Base | None, Base | None]:
+    """
+    Read the bounds of a CASE value: ``1`` and ``3`` of ``1:3``, ``1`` and None
+    of ``1:``, and ``1`` twice of the single value ``1``.
+    """
+    if kind_of(value) != "Case_Value_Range":
+        return value, value
+    low, high = value.items
+    return low, high
+
+
+def list_parts_past_comments(construct: Base) -> list[Base]:
+    """
+    List the parts of a construct from its first statement on.
+
+    The parser puts the comments above some constructs into them.
+    """
+    return list(
+        dropwhile(
+            lambda part: kind_of(part) == "Comment", list_children(construct)
+        )
+    )
 
 
 def get_pointer_target(statement: Base) -> Base:

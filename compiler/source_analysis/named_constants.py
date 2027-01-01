@@ -167,6 +167,13 @@ class IntegerConstants:
         """
         return self._evaluator.find_value(bound, routine.chain)
 
+    def evaluate_kind(self, kind: Base, chain: Sequence[Base]) -> int | None:
+        """
+        Evaluate the kind of a type in the first scope of ``chain``, if the
+        front end knows it.
+        """
+        return self._evaluator.find_value(kind, chain)
+
     def may_be_constant(self, bound: Base, routine: Routine) -> bool:
         """
         Tell whether an array bound that a routine declares may be constant,

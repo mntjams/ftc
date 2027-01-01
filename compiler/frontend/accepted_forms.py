@@ -9,11 +9,16 @@ thought of. ``docs/adr/0001-supported-fortran.md`` gives the reasons.
 from __future__ import annotations
 
 import weakref
-from collections.abc import Iterator, Mapping
-from typing import NamedTuple
+from collections.abc import Iterator, Mapping, Sequence
+from typing import Any, NamedTuple
 
-from fparser.two.utils import Base, walk
+from fparser.two.utils import Base, BlockBase, walk
 
+from compiler.frontend.openmp import (
+    Directive,
+    read_parts,
+    scan_directives,
+)
 from compiler.frontend.resolver import (
     find_implicit_types,
     list_listed_names,
@@ -32,6 +37,7 @@ from compiler.frontend.syntax import (
     get_module_name,
     get_parent,
     get_reference_name,
+    get_source_line,
     get_specifier,
     kind_of,
     list_actual_arguments,
@@ -115,7 +121,7 @@ Write_Stmt
 """
 ACCEPTED = frozenset(_ACCEPTED_KINDS.split())
 
-# Directives have checks of their own.
+# Of OpenMP directives, only clauses are read (see ``_list_ordering_clauses``).
 # A line that only OpenMP compiles, such as ``!$ n = 1``, is no comment here
 # (see ``compiler.source_analysis.editing.replace_openmp_sentinels``).
 # A BLOCK DATA unit only gives variables of COMMON blocks their first values.
@@ -162,6 +168,11 @@ REFUSED = {
     "Submodule": "a submodule",
     "Volatile_Stmt": _VOLATILE,
 }
+
+# The clauses that can make a loop run in order.
+# Whether they do depends on their arguments, which are not evaluated.
+# Only these are refused: any other clause is accepted without a check.
+_ORDERING_CLAUSES = frozenset({"if", "num_threads", "ordered"})
 
 # These concern the whole source, also inside a **Routine**.
 # The file of an INCLUDE line may hold any of these forms, or read a variable
@@ -279,7 +290,12 @@ def _read_refusals(tree: Base) -> Refusals:
         if form is None and kind == "Equivalence_Stmt" and routine is None:
             form = "EQUIVALENCE outside a routine"
         if form is None:
-            pending.extend((item, routine) for item in list_children(node))
+            children = list_children(node)
+            pending.extend((item, routine) for item in children)
+            # Only a block holds comments beside statements.
+            if isinstance(node, BlockBase):
+                for refusal in _list_ordering_clauses(children):
+                    add(refusal, routine)
             continue
 
         add(Refusal(form, _read_first_line(node)), routine)
@@ -329,6 +345,54 @@ def _name_refused_form(node: Base, kind: str) -> str | None:
     if kind.removesuffix("_List") not in ACCEPTED:
         return f"an unknown form ({kind})"
     return None
+
+
+def _list_ordering_clauses(nodes: Sequence[Any]) -> Iterator[Refusal]:
+    """
+    List the first clause of each OpenMP directive among sibling nodes that can
+    make a loop run in order: ``num_threads`` of
+    ``!$omp parallel do num_threads(1)``.
+
+    A directive that cannot be read is left out: it stops the preparation (see
+    ``compiler.resident.refusals.list_refused_forms``).
+    """
+    # A comment after a statement is no directive, so its whole line is read.
+    lines = [
+        get_source_line(node) if kind_of(node) == "Comment" else None
+        for node in nodes
+    ]
+    for index, directive in scan_directives(lines):
+        clause = directive and _find_ordering_clause(directive)
+        if clause:
+            yield Refusal(
+                f"an OpenMP {clause.upper()} clause",
+                _read_first_line(nodes[index]),
+            )
+
+
+def _find_ordering_clause(directive: Directive) -> str | None:
+    """
+    Find the first clause of ``_ORDERING_CLAUSES`` on a PARALLEL directive,
+    combined or not, or on a DO or DO SIMD directive.
+
+    ``!$omp task if(n > 1)`` and ``!$omp cancel parallel if(n > 1)`` are
+    neither.
+    """
+    # Fortran also allows ``paralleldo`` and ``dosimd``.
+    words = directive.words
+    if words.startswith(("end", "cancel")) or not (
+        words.startswith("do") or "parallel" in words
+    ):
+        return None
+
+    return next(
+        (
+            part.word
+            for part in read_parts(directive.text) or ()
+            if part.word in _ORDERING_CLAUSES
+        ),
+        None,
+    )
 
 
 def _find_statement_function(routine: Base) -> Refusal | None:

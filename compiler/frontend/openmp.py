@@ -34,6 +34,9 @@ _TOKEN = re.compile(
     )"""
 )
 
+# A character constant that ends on its line.
+_STRING = re.compile("'[^']*'|\"[^\"]*\"")
+
 # A name: ``num_threads`` of ``num_threads(4)``.
 NAME = re.compile(r"(?i)[a-z_]\w*")
 
@@ -159,7 +162,12 @@ def is_ordinary_comment(line: str) -> bool:
 def join_directive(
     first: int, opening: str, following: Iterable[tuple[int, str | None]]
 ) -> Directive | None:
-    """Join continued lines, or return None for an unfinished directive."""
+    """
+    Join continued lines, or return None for an unfinished directive.
+
+    One whose character constant continues on the next line counts as
+    unfinished: a ``!`` in the rest of the constant starts no comment.
+    """
     if opening.lstrip().startswith("&"):
         return None
 
@@ -167,6 +175,9 @@ def join_directive(
     lines = [first]
     after = iter(following)
     while text.endswith("&"):
+        if re.search("['\"]", _STRING.sub("", text)):
+            return None
+
         for index, line in after:
             if line is None:
                 return None
@@ -189,13 +200,15 @@ def join_directive(
     return Directive(lines, text.strip())
 
 
-def list_directives(
+def scan_directives(
     lines: Sequence[str | None], first: int = 0, last: int | None = None
-) -> Iterator[Directive]:
+) -> Iterator[tuple[int, Directive | None]]:
     """
-    Read whole directives in a source range or a sequence of comment nodes.
+    Read the directives in a source range or a sequence of comment nodes, each
+    after its first line, or None in place of an unfinished one.
 
-    None stands for an intervening statement in a parsed sequence.
+    In ``lines``, None stands for an intervening statement in a parsed
+    sequence.
     """
     if last is None:
         last = len(lines)
@@ -203,10 +216,19 @@ def list_directives(
     remaining = ((i, lines[i]) for i in range(first, last))
     for index, line in remaining:
         opening = read_openmp_line(line) if line is not None else None
-        if opening is None:
-            continue
+        if opening is not None:
+            yield index, join_directive(index, opening, remaining)
 
-        directive = join_directive(index, opening, remaining)
+
+def list_directives(
+    lines: Sequence[str | None], first: int = 0, last: int | None = None
+) -> Iterator[Directive]:
+    """
+    Read whole directives as ``scan_directives`` does.
+
+    Raises ``ValueError`` for one that is unfinished or malformed.
+    """
+    for index, directive in scan_directives(lines, first, last):
         if directive is None:
             raise ValueError(f"invalid OpenMP continuation at line {index + 1}")
         parts = read_parts(directive.text)

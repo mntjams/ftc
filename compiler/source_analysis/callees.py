@@ -1837,6 +1837,21 @@ def assigns_plain_values(assignment: Base, scopes: Scopes) -> bool:
     }
 
 
+def compares_by_equality(values: Iterable[Base], scopes: Scopes) -> bool:
+    """
+    Tell whether ``==`` compares values that all have the same type.
+
+    It does for numbers and characters, while LOGICAL values need ``.eqv.``.
+    The first value of a known type decides. False where none is known.
+    """
+    types = ValueTypes(scopes)
+    categories = (
+        types.find_category(unwrap_parentheses(value)) for value in values
+    )
+    known = next((found for found in categories if found is not None), None)
+    return known in {Category.NUMERIC, Category.CHARACTER}
+
+
 def _find_operation_callees(
     operation: Base, scopes: Scopes, routines: SourceRoutines
 ) -> Callees | None:

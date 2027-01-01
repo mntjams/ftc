@@ -112,7 +112,7 @@ from collections.abc import (
     Mapping,
     Sequence,
 )
-from itertools import chain, count, dropwhile
+from itertools import chain, count
 from textwrap import dedent, indent
 from typing import Any, NamedTuple, NotRequired, TypedDict
 
@@ -140,6 +140,7 @@ from compiler.frontend.syntax import (
     is_inside,
     kind_of,
     list_children,
+    list_parts_past_comments,
     list_prefix_specs,
     parse_fortran,
 )
@@ -2457,12 +2458,7 @@ def _find_preparation_span(
         if kind_of(item) != "If_Construct":
             continue
 
-        # The parser may put the comment lines before the construct in it.
-        children = list(
-            dropwhile(
-                lambda child: kind_of(child) == "Comment", list_children(item)
-            )
-        )
+        children = list_parts_past_comments(item)
         if not children or normalize(children[0]) != expected_test:
             continue
 

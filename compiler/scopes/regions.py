@@ -69,10 +69,8 @@ from compiler.scopes.numerical import (
     DEFAULT_INTEGER,
     DEFAULT_LOGICAL,
     GUARD_KIND,
-    LASTING,
     LOGICAL_TYPES,
     NUMERIC_TYPES,
-    REACHABLE,
     UNCERTAIN,
     DummyArgument,
     evaluate_constant_bounds,
@@ -113,6 +111,7 @@ from compiler.source_analysis.segments import (
     read_statement_span,
     wrap_fortran_lines,
 )
+from compiler.source_analysis.syntax_queries import LASTING, REACHABLE
 
 __all__ = [
     "EntryNestsExtraction",

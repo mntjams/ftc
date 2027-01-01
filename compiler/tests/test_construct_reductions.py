@@ -68,7 +68,7 @@ def test_only_covered_loops_can_reorder_real_sums(tmp_path):
     source = source.replace(
         "!$omp do",
         """\
-!$omp parallel num_threads(1)
+!$omp parallel
 !$omp do
 do i = 1, n
   s = s + a(i)

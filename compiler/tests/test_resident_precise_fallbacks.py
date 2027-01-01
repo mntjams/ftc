@@ -123,7 +123,7 @@ def test_field_or_array_of_derived_type_that_changes_has_its_copies_forgotten(
     objects,
 ):
     _prepared, text = objects
-    for statement in ("    pts(2)%x = 0", "      pts = saved"):
+    for statement in ("    pts(2)%x = 0", "    pts = saved"):
         access = find_access_before(text, statement)
         assert (
             "if (size(pts,kind=c_size_t) > 0) call resident%host_objects(.true., c_loc(pts), &\n"
