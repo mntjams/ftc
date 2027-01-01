@@ -647,6 +647,16 @@ UNREAD = {
         y=3,
         launches=2,
     ),
+    # No scope gives the generic name another routine, which sets p.
+    "generic_name_of_one_routine": Example(
+        """\
+        PLAIN
+        call fetch(2, p)
+        y(1) = p
+        """,
+        y=0,
+        launches=1,
+    ),
     # FTC cannot match these arguments, but knows which routine runs.
     "routine_argument_left_out": Example(
         """\
