@@ -103,7 +103,10 @@ from compiler.source_analysis.array_assignments import (
     list_outside_nests,
 )
 from compiler.source_analysis.associations import Scopes
-from compiler.source_analysis.callees import assigns_plain_values
+from compiler.source_analysis.callees import (
+    SourceRoutines,
+    assigns_plain_values,
+)
 from compiler.source_analysis.change_summaries import (
     ChangeSummaries,
     summarize_changes,
@@ -118,6 +121,11 @@ from compiler.source_analysis.editing import (
     rename_in_lines,
     shares_lines,
     wrap_statement,
+)
+from compiler.source_analysis.evaluations import (
+    Between,
+    Evaluation,
+    decides_ahead,
 )
 from compiler.source_analysis.names import (
     ELEMENTAL,
@@ -135,15 +143,13 @@ from compiler.source_analysis.routines import (
     Rewrite,
     RoutinePatterns,
     collapse_blanks,
-    list_names_in,
     list_referenced_names,
     normalize,
     read_line_span,
 )
-from compiler.source_analysis.statement_effects import reads_only_names
+from compiler.source_analysis.statement_effects import may_call
 from compiler.source_analysis.syntax_queries import (
     MANY_ASSIGNING,
-    collect_assigned_scalars,
     collect_inquired_arguments,
     is_whole_axis,
 )
@@ -597,6 +603,12 @@ def write_nest(
             "only numbers assigned to numbers and LOGICAL values to LOGICAL variables become loops"
         )
 
+    # The condition of a branch reads the bounds of the sections again.
+    if (reshaping or apart) and may_call(
+        [target, value], Scopes(names.scope, names)
+    ):
+        raise Unchanged("its bounds may call a function")
+
     if reshaping and otherwise is not None:
         flag = f"{prefix}{number}_fit"
         extents = [
@@ -1027,11 +1039,13 @@ def _find_host_loops(
                 branches.append([get_condition(above)])
             elif kind_of(above) == "If_Construct":
                 branches.append(_list_branch_conditions(above, child))
-            elif kind_of(above) == LOOP and not any(
-                _leaves_alone(above, conditions, scopes)
-                for conditions in branches
-            ):
-                found.add(id(above))
+            elif kind_of(above) == LOOP:
+                nest = Between([above], scopes, helpers=summaries.routines)
+                if not any(
+                    all(decides_ahead(item, scopes, nest) for item in branch)
+                    for branch in branches
+                ):
+                    found.add(id(above))
     return frozenset(found)
 
 
@@ -1051,26 +1065,6 @@ def _list_branch_conditions(construct: Base, child: Base) -> list[Base]:
         elif kind_of(item) == "Else_Stmt":
             return conditions
     return conditions[-1:]
-
-
-def _leaves_alone(
-    loop: Base, conditions: Iterable[Base], scopes: Scopes
-) -> bool:
-    """
-    Check whether conditions name nothing but scalars that a loop neither
-    changes nor hands to a CALL (see ``DecidedBranches.is_fixed``).
-    """
-    changed = collect_assigned_scalars([loop], passed=True)
-    return all(
-        reads_only_names(condition, scopes)
-        and all(
-            name not in changed
-            and (found := scopes.names.find(name)) is not None
-            and found.bounds is None
-            for name in list_names_in(condition)
-        )
-        for condition in conditions
-    )
 
 
 def _list_masked_in_nests(
@@ -1871,7 +1865,9 @@ def _front_end_refuses(statement: Base, names: Names) -> bool:
     )
 
 
-def _may_need_its_if(condition: Base, node: Base, names: Names) -> bool:
+def _may_need_its_if(
+    condition: Base, node: Base, names: Names, routines: SourceRoutines
+) -> bool:
     """
     Check whether an entry may only exist without a one-line IF.
 
@@ -1886,7 +1882,9 @@ def _may_need_its_if(condition: Base, node: Base, names: Names) -> bool:
         above for above in walk_ancestors(node) if kind_of(above) == LOOP
     )
     scopes = Scopes(names.scope, names)
-    if not _leaves_alone(loop, [condition], scopes):
+    if not decides_ahead(
+        condition, scopes, Between([loop], scopes, helpers=routines)
+    ):
         return False
 
     values = ValueTypes(scopes)
@@ -2121,13 +2119,19 @@ def _write_section_statement(
         if reduced is None:
             continue
 
+        # The loops run before the statement and read their bounds again.
+        asked = Evaluation(call, Scopes(names.scope, names))
+        found = asked.find_effect() or asked.find_other_meaning(statement)
+        if found is not None:
+            raise Unchanged(f"its loops would run elsewhere: {found}")
+
         scalar = numbers.take_name()
         reductions[scalar] = collapse_blanks(call)
-        found = _find_in_code(text, [reductions[scalar]])
-        if not found:
+        places = _find_in_code(text, [reductions[scalar]])
+        if not places:
             raise Unchanged("the statement could not be taken apart")
 
-        first = found[0]
+        first, *_ = places
         text = text[: first.start()] + scalar + text[first.end() :]
         written = _Written(
             [*written.lines, *reduced.lines],
@@ -2436,7 +2440,9 @@ def lower_section_operations(
                     if (
                         below_call
                         and condition is not None
-                        and _may_need_its_if(condition, node, names)
+                        and _may_need_its_if(
+                            condition, node, names, summaries.routines
+                        )
                     ):
                         raise Unchanged(
                             "an entry may have to leave out its IF, and no loops can stand in a one-line IF"
