@@ -249,46 +249,6 @@ class SourceTypes:
             return True
         return None if found.extends_unknown() else False
 
-    def may_assign_parts(
-        self, definition: Base, assigning: Collection[int]
-    ) -> bool:
-        """
-        Tell whether intrinsic assignment of an object may call the defined
-        assignment of its parent or of a component, at any depth.
-
-        ``assigning`` are the identities of the definitions with a binding for
-        assignment.
-        """
-        if not assigning:
-            return False
-
-        whole = self.get_type(definition)
-        if whole is None:
-            return True
-
-        pending = whole.list_chain()
-        seen: set[SourceType] = set()
-        while pending:
-            current = pending.pop()
-            if current in seen:
-                continue
-            seen.add(current)
-            if current is not whole and (
-                id(current.derived.definition) in assigning
-            ):
-                return True
-            for declared in current.derived.components.values():
-                if (
-                    DERIVED_TYPE.fullmatch(normalize(declared.dtype)) is None
-                    or "pointer" in declared.attributes
-                ):
-                    continue
-                part = self.read_object_type(declared.dtype, current.lookup)
-                if not isinstance(part, ObjectType):
-                    return True
-                pending += part.type.list_chain()
-        return False
-
     def read_object_type(
         self, type_spec: str, lookup: VisibleNames
     ) -> ObjectType | Unknown | None:

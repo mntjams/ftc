@@ -42,7 +42,6 @@ from compiler.frontend.syntax import (
     AttributeStatements,
     find_header,
     find_lower_bound,
-    find_parent_past,
     find_part,
     find_result_type_spec,
     get_intrinsic_type_spec,
@@ -320,9 +319,6 @@ class SourceEffects:
         self.refused: dict[str, Refusal] = {}
         self._refusals: dict[int, Refusal] = {}
 
-        # Identities of derived type definitions with an assignment binding.
-        self.assignment_owners: set[int] = set()
-
         # What the modules of the sources declare, and which scope gives a name
         # its meaning.
         # A module that no source holds may bring any name here, and hide a
@@ -491,19 +487,6 @@ class SourceEffects:
 
             for node in walk(tree):
                 source_nodes += isinstance(node, Base)
-                if (
-                    kind_of(node) == "Generic_Spec"
-                    and str(node).lower() == "assignment(=)"
-                ):
-                    owner = find_parent_past(
-                        node, {"Generic_Binding", "Type_Bound_Procedure_Part"}
-                    )
-                    if (
-                        owner is not None
-                        and kind_of(owner) == "Derived_Type_Def"
-                    ):
-                        self.assignment_owners.add(id(owner))
-
                 if kind_of(node) == "Use_Stmt":
                     used.add(read_use_statement(node).module)
                 if kind_of(node) != "Module":
