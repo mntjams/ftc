@@ -3,9 +3,8 @@
 import pytest
 
 from compiler.tests.resident_application_support import (
-    build_programs,
     check_prepared_fortran,
-    check_queue_modes,
+    check_program,
     prepare_sources,
 )
 from compiler.tests.source_paths import RESIDENT
@@ -61,10 +60,8 @@ def test_block_inquiry_skips_host_access_until_nested_bound(tmp_path):
     assert nested.index("resident%held(w)") < nested.index("room(int(w(1)))")
 
 
-@pytest.mark.cuda
-def test_block_reads_see_device_writes(tmp_path, resident_builder):
-    _, binaries = build_programs(
-        tmp_path, resident_builder, (WORK,), {"main": MAIN}, ROUTINES
+def test_block_reads_see_device_writes(tmp_path, host_builder):
+    _, output = check_program(
+        tmp_path, host_builder, (WORK,), MAIN, ROUTINES, launches=4
     )
-    output = check_queue_modes(binaries, "main", tmp_path, launches=4)
     assert output.split() == ["5", "64", "3", "3"]

@@ -1,11 +1,8 @@
 """Host access to arrays declared across statements."""
 
-import pytest
-
 from compiler.tests.resident_application_support import (
-    build_programs,
     check_prepared_fortran,
-    check_queue_modes,
+    check_program,
     prepare_sources,
     read_routine_text,
 )
@@ -21,18 +18,17 @@ ROUTINES = (
 )
 
 
-@pytest.mark.cuda
 def test_host_reads_and_writes_separately_declared_arrays(
-    tmp_path, resident_builder
+    tmp_path, host_builder
 ):
-    _, binaries = build_programs(
+    _, output = check_program(
         tmp_path,
-        resident_builder,
+        host_builder,
         [SOURCE],
-        {"example": RESIDENT / "run_solver.f90"},
+        RESIDENT / "run_solver.f90",
         ROUTINES,
+        launches=11,
     )
-    output = check_queue_modes(binaries, "example", tmp_path, launches=11)
     assert list(map(int, output.split())) == [
         3,
         14,
