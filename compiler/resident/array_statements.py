@@ -49,7 +49,8 @@ elements it also assigns, so a statement is rewritten only when
   (see ``storage.keep_automatic_arrays``). Otherwise the assignment gives the
   array the shape of the right-hand side, allocating it anew where it has
   another or none: the nest runs where the array is allocated with that
-  shape already, and the statement as it stands where it is not.
+  shape already, and the statement as it stands where it is not. No bound may
+  call a function there, since the question reads the bounds again.
 
 Anything else stays as it is, with the reason in the record. So does an array
 assignment in a WHERE construct or in a FORALL, where Fortran allows no loop.
@@ -2290,6 +2291,9 @@ def lower_section_operations(
     SUM, MAXVAL and MINVAL (each also with MASK), DOT_PRODUCT, COUNT, ANY
     and ALL of expressions that combine sections element by element are
     written so, a SPREAD of a section along a constant dimension among them.
+    One in an implied DO stays if it names the index, and so does one that
+    calls a function with an effect: its loops run ahead of the statement and
+    read inner bounds more than once.
     MAXVAL and MINVAL start from what GNU Fortran gives for no element; one
     of reals is written so outside nests only, where the intrinsic answers
     the few cases its loops cannot (see ``_write_reduction``). An array
