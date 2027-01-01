@@ -28,6 +28,7 @@ from compiler.source_analysis.names import (
     DerivedType,
     VisibleNames,
     read_derived_type,
+    read_generic_specs,
 )
 from compiler.source_analysis.routines import normalize
 
@@ -79,7 +80,8 @@ class SourceType:
     # By their names, for this definition alone.
     specifics: dict[str, TypeBinding] = field(default_factory=dict)
 
-    # The specific bindings that each generic name lists here.
+    # The specific bindings that each generic name, operator or assignment
+    # lists here (see ``names.read_generic_specs``).
     generics: dict[str, list[str]] = field(default_factory=dict)
 
     # Generic bindings accessible only in the declaring scope.
@@ -373,7 +375,7 @@ def _read_source_type(definition: Base, lookup: VisibleNames) -> SourceType:
             )
         elif kind_of(item) == "Generic_Binding":
             generic = read_generic_binding(item)
-            name = generic.spec.lower()
+            (name,) = read_generic_specs(generic.spec) or {generic.spec.lower()}
             found.generics.setdefault(name, []).extend(generic.bindings)
             if is_private([generic.access] if generic.access else []):
                 found.private_generics.add(name)
