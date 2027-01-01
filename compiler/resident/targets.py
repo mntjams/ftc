@@ -1159,9 +1159,7 @@ class _Targets:
         for node in walk(execution):
             if kind_of(node) == "Pointer_Assignment_Stmt":
                 self.read_assignment(scopes, node)
-            if self.model.routines.operators and kind_of(node).endswith(
-                "_Stmt"
-            ):
+            if kind_of(node).endswith("_Stmt"):
                 for call in list_hidden_calls(
                     node,
                     [node],

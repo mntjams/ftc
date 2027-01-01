@@ -21,7 +21,6 @@ from compiler.frontend.arguments import (
 from compiler.frontend.resolver import list_listed_names
 from compiler.frontend.syntax import (
     find_part,
-    get_assignment_value,
     get_designator,
     get_parent,
     get_result_name,
@@ -31,7 +30,6 @@ from compiler.frontend.syntax import (
     list_attributes,
     list_children,
     list_declared_names,
-    list_operands,
     list_reference_parts,
     require_header,
     walk_nodes,
@@ -81,7 +79,6 @@ from compiler.source_analysis.syntax_queries import (
     DERIVED_TYPE,
     SPECIFICATION_EXPRESSIONS,
 )
-from compiler.source_analysis.value_types import ValueType, match_type
 
 
 def list_scope_nodes(scope: Scope) -> Iterator[Base]:
@@ -500,105 +497,6 @@ def list_sites_at(facts: ExportFacts, name: str, node: Base) -> list[CallSite]:
         for call in calls
         if call.callees.routines or call.callees.reason or call.callees.outside
     ]
-
-
-def _matches_assignment(
-    facts: ExportFacts, item: Callee, left: ValueType, right: ValueType
-) -> bool | None:
-    """
-    Tell whether a routine of a defined assignment takes both sides.
-
-    Returns None where the sources do not tell.
-    """
-    known = facts.get_call_model().routines
-    signature = known.signatures.get(item.routine)
-    if signature is None or len(signature.dummies) != 2:
-        return None
-
-    matches: list[bool | None] = []
-    for given, (name, dummy) in zip(
-        (left, right), signature.dummies.items(), strict=True
-    ):
-        matches.append(
-            match_type(given, dummy, known.types, elemental=signature.elemental)
-        )
-        if (
-            item.assignment is not None
-            and item.assignment.dummy == name
-            and given.derived is not None
-            and given.derived.definition is not None
-        ):
-            # A child can introduce an assignment generic for a Routine
-            # inherited from its parent.
-            # The parent's objects still lack that generic.
-            matches.append(
-                known.types.has_ancestor(
-                    given.derived.definition, item.assignment.owner
-                )
-            )
-    if False in matches:
-        return False
-    return None if None in matches else True
-
-
-def resolve_assignment(
-    facts: ExportFacts, routine: Routine, site: CallSite
-) -> CallSite | None:
-    """
-    Read the types of an assignment that may be a defined one.
-
-    Returns the call with both sides as its arguments where the assignment is
-    sure to be one, None for intrinsic assignment alone, and ``site`` where the
-    sources do not tell.
-    """
-    found = site.call.callees
-    operands = list_operands(site.node)
-    values = facts.make_value_types(routine)
-    left, right = map(values.read_type, operands)
-    applicable = {
-        item: _matches_assignment(facts, item, left, right)
-        for item in found.routines
-    }
-
-    defined = True in applicable.values()
-    uncertain = None in applicable.values()
-    if uncertain and not defined:
-        # Intrinsic assignment to a scalar object needs a scalar of the same
-        # type.
-        # If an overload takes that pair too, only defined assignment is
-        # possible even for an unknown result.
-        defined = values.excludes_scalar_object(
-            get_assignment_value(site.node)
-        ) or any(
-            _matches_assignment(facts, item, left, left)
-            for item in found.routines
-        )
-    if defined:
-        fitting = found._replace(
-            routines=tuple(
-                item for item, match in applicable.items() if match is not False
-            )
-        )
-        return CallSite(
-            site.node, site.call._replace(actuals=operands, callees=fitting)
-        )
-
-    # Intrinsic assignment of an enclosing object can still call a component's
-    # type-bound assignment.
-    types = facts.get_call_model().routines.types
-    possible = (
-        uncertain
-        or found.reason
-        or found.outside
-        or left.derived is not None
-        and (
-            left.derived.definition is None
-            or types.may_assign_parts(
-                left.derived.definition, facts.analysis.assignment_owners
-            )
-        )
-    )
-    return site if possible else None
 
 
 def list_direct_sites(facts: ExportFacts, name: str) -> list[CallSite]:

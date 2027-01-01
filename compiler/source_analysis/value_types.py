@@ -13,6 +13,7 @@ that it does not.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
 from enum import Enum
 from functools import lru_cache
 from typing import TYPE_CHECKING, NamedTuple
@@ -400,7 +401,7 @@ def _read_kind(
     return found if isinstance(found, Entity) else None
 
 
-def _read_type_spec(
+def read_type_spec(
     dtype: str, rank: int | None, lookup: VisibleNames | None
 ) -> ValueType:
     """Read a **Type spec** as the scope of ``lookup`` means it."""
@@ -678,12 +679,21 @@ def _skip_calls(value: Base) -> None:
     return None
 
 
-class ValueTypes(NamedTuple):
+class _Known(NamedTuple):
+    """The type of a value, with the nodes whose identities stand for it."""
+
+    nodes: tuple[Base, Base]
+    found: ValueType | None
+
+
+@dataclass(frozen=True)
+class ValueTypes:
     """
     Infers the type, kind and rank of values in a routine.
 
     The names of a value mean what the scopes around ``at`` make them, those
     around the value itself where ``at`` is not given.
+    The routine must not change while it is in use.
     """
 
     scopes: Scopes
@@ -691,6 +701,12 @@ class ValueTypes(NamedTuple):
     # Finds the type of a call's result, None where the value is no call or the
     # call may run more than one routine.
     find_result: Callable[[Base], ValueType | None] = _skip_calls
+
+    # An operand may be asked about once for each routine that an operation
+    # around it may run, which would double the work at each level.
+    _known: dict[tuple[int, int], _Known] = field(
+        default_factory=dict[tuple[int, int], _Known]
+    )
 
     def read_type(self, value: Base, at: Base | None = None) -> ValueType:
         """
@@ -788,6 +804,14 @@ class ValueTypes(NamedTuple):
 
         Its rank may still be unknown.
         """
+        key = id(value), id(at)
+        if key not in self._known:
+            found = self._infer_type(value, at)
+            self._known[key] = _Known((value, at), found)
+        return self._known[key].found
+
+    def _infer_type(self, value: Base, at: Base) -> ValueType | None:
+        """Infer the type that ``_find_type`` finds."""
         kind = kind_of(value)
         if kind in {"Array_Constructor", "Ac_Implied_Do"}:
             return self._find_constructor_type(value, at)
@@ -809,7 +833,7 @@ class ValueTypes(NamedTuple):
 
         reference = self._find_reference(value, at)
         if reference is not None:
-            return _read_type_spec(
+            return read_type_spec(
                 reference.dtype, reference.rank, reference.owner
             )
         if kind == "Name":
@@ -832,7 +856,7 @@ class ValueTypes(NamedTuple):
                 spec = find_part(item, "Intrinsic_Type_Spec")
                 if spec is None:
                     return None
-                return _read_type_spec(
+                return read_type_spec(
                     str(spec), 1, self.scopes.names.look_at(at)
                 )
             element = self.read_type(item, at)
@@ -952,7 +976,7 @@ class ValueTypes(NamedTuple):
         found = (
             self._find_implicit_type(value, at)
             if named is None
-            else _read_type_spec(named.dtype, 0, named.owner)
+            else read_type_spec(named.dtype, 0, named.owner)
         )
         if found is None or found.intrinsic is None:
             return ValueType(0, IntrinsicType("integer", None))
@@ -972,7 +996,7 @@ class ValueTypes(NamedTuple):
         implicit = find_implicit_types(lookup.innermost).get(name[0])
         if implicit is None:
             return None
-        return _read_type_spec(
+        return read_type_spec(
             implicit.dtype,
             0,
             lookup.enter(implicit.scope) if implicit.scope else None,
@@ -1442,6 +1466,16 @@ class RoutineTypes(NamedTuple):
             if dummy.passing.is_optional
         )
 
+    def leave_out(self, dummy: str | None) -> RoutineTypes:
+        """Leave out a dummy argument that no written argument is for."""
+        return self._replace(
+            dummies={
+                name: found
+                for name, found in self.dummies.items()
+                if name != dummy
+            }
+        )
+
 
 def read_routine_types(lookup: VisibleNames) -> RoutineTypes:
     """
@@ -1459,7 +1493,7 @@ def read_routine_types(lookup: VisibleNames) -> RoutineTypes:
         return (
             ValueType()
             if found is None
-            else _read_type_spec(found.dtype, _read_rank(found), lookup)
+            else read_type_spec(found.dtype, _read_rank(found), lookup)
         )
 
     result = None
@@ -1467,7 +1501,7 @@ def read_routine_types(lookup: VisibleNames) -> RoutineTypes:
         name = get_result_name(header)
         spec = find_result_type_spec(header)
         result = (
-            _read_type_spec(
+            read_type_spec(
                 str(spec),
                 None if name in declared.separate_bounds else 0,
                 lookup,
@@ -1491,6 +1525,17 @@ def read_routine_types(lookup: VisibleNames) -> RoutineTypes:
         if result is not None or kind_of(header) == "Subroutine_Stmt"
         else False,
     )
+
+
+def combine_matches(matches: Iterable[bool | None]) -> bool | None:
+    """
+    Combine what the arguments tell about a routine: False where one is not for
+    it, None where the sources do not tell about all.
+    """
+    matches = list(matches)
+    if False in matches:
+        return False
+    return None if None in matches else True
 
 
 def _match_kinds(
@@ -1518,7 +1563,7 @@ def _may_be_same_type(left: Base, right: Base) -> bool:
     )
 
 
-def _match_derived(
+def match_derived(
     given: DerivedUse, wanted: DerivedUse, types: SourceTypes
 ) -> bool | None:
     """Match the declared type of an object, or for CLASS one it extends."""
@@ -1557,7 +1602,7 @@ def match_type(
                 _match_kinds(given.intrinsic.kind, wanted.intrinsic.kind)
             )
         elif given.derived and wanted.derived:
-            matches.append(_match_derived(given.derived, wanted.derived, types))
+            matches.append(match_derived(given.derived, wanted.derived, types))
         elif (given.intrinsic or given.derived) and (
             wanted.intrinsic or wanted.derived
         ):
@@ -1565,9 +1610,7 @@ def match_type(
         else:
             matches.append(None)
 
-    if False in matches:
-        return False
-    return None if None in matches else True
+    return combine_matches(matches)
 
 
 def _match_storage(
@@ -1638,6 +1681,4 @@ def match_arguments_by_type(
                 elemental=routine.elemental,
             )
         )
-    if False in matches:
-        return False
-    return None if None in matches else True
+    return combine_matches(matches)

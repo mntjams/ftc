@@ -66,7 +66,6 @@ from compiler.scopes.resident_calls import (
     find_expression_call,
     find_routine,
     list_call_sites,
-    resolve_assignment,
 )
 from compiler.scopes.resident_export import make_host_statement_id
 from compiler.scopes.resident_facts import CallSite, ExportFacts
@@ -377,13 +376,10 @@ def _find_handing_calls(
             unseen = site.call.callees.reason is not None
 
             # The operands of an intrinsic assignment look the same as those
-            # of a defined one.
-            certain = True
-            if kind_of(site.node) == "Assignment_Stmt":
-                assignment = resolve_assignment(facts, routine, site)
-                if assignment is None:
-                    continue
-                site, certain = assignment, bool(assignment.call.actuals)
+            # of a defined one, which alone has them as arguments.
+            certain = kind_of(site.node) != "Assignment_Stmt" or bool(
+                site.call.actuals
+            )
 
             found = site.call.callees
             targets_reached = _list_reached_routines(analysis, site)

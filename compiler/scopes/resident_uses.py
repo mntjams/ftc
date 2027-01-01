@@ -52,7 +52,6 @@ from compiler.scopes.resident_calls import (
     find_routine,
     list_call_sites,
     may_change_actual,
-    resolve_assignment,
 )
 from compiler.scopes.resident_facts import CallSite, ExportFacts
 from compiler.scopes.resident_parts import is_one_index
@@ -584,15 +583,10 @@ class _ArrayUses:
 
     def _note_call(self, site: CallSite) -> None:
         """Note the effects of every possible target, including unknown ones."""
-        if kind_of(site.node) == "Assignment_Stmt":
-            assignment = resolve_assignment(self.facts, self.routine, site)
-            if assignment is None:
-                return
-            site = assignment
-            if site.call.actuals:
-                self.defined_assignment_targets.add(
-                    id(get_assignment_target(site.node))
-                )
+        if kind_of(site.node) == "Assignment_Stmt" and site.call.actuals:
+            self.defined_assignment_targets.add(
+                id(get_assignment_target(site.node))
+            )
         call = site.call
         found = call.callees
         if (

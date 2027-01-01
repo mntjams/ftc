@@ -17,16 +17,6 @@ from compiler.frontend.syntax import (
 )
 
 
-class AssignmentReceiver(NamedTuple):
-    """The type declaring an assignment generic and its receiver dummy."""
-
-    # Identity of the Derived_Type_Def, which may extend the type that
-    # declares the specific Routine.
-    owner: int
-
-    dummy: str
-
-
 class Misplaced(Enum):
     """How an actual argument fails to be for one dummy argument."""
 
