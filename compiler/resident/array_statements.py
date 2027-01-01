@@ -77,6 +77,7 @@ from fparser.two.utils import Base, walk
 
 from compiler.frontend.arguments import pair_arguments
 from compiler.frontend.control_flow import MANY_ASSIGNING
+from compiler.frontend.resolver import Unknown
 from compiler.frontend.syntax import (
     collect_other_names,
     find_statement_of,
@@ -1759,12 +1760,10 @@ def _check_names(statement: Base, names: Names) -> None:
             names.read_rank(str(node))
 
         kind = get_literal_kind(node)
-        if (
-            kind is not None
-            and not kind.isdigit()
-            and names.modules.constants.find_meaning(kind.lower(), names.chain)
-            is None
-        ):
+        if kind is None or kind.isdigit():
+            continue
+        meant = names.modules.constants.find_meaning(kind.lower(), names.chain)
+        if meant is None or isinstance(meant, Unknown):
             names.read_rank(kind)
 
 
