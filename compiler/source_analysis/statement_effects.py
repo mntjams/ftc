@@ -166,18 +166,6 @@ _DIRECTIVE = re.compile(r"(?i)\s*!\$(?!fort\b)")
 # The nodes that may call a Routine by a plain name.
 _CALLING_BY_NAME = CALL_REFERENCES | {"Call_Stmt", "Part_Ref"}
 
-# The parts of an expression that take more than the value of a name, besides a
-# call.
-_SELECTING = frozenset(
-    {
-        "Part_Ref",
-        "Data_Ref",
-        "Intrinsic_Function_Reference",
-        "Structure_Constructor",
-        "Array_Constructor",
-    }
-)
-
 # What a designator may be the first part of and still name one variable.
 _DESIGNATORS = frozenset(
     {
@@ -554,16 +542,6 @@ def may_call(nodes: NodeOrSequence, scopes: Scopes) -> bool:
     They may where they are not known.
     """
     return bool(describe(nodes, scopes).calls)
-
-
-def reads_only_names(condition: Base, scopes: Scopes) -> bool:
-    """
-    Tell whether a condition asks only for the values of names: ``n > 1`` does,
-    and ``a(i) > 1``, ``size(a) > 1`` and ``ask(n)`` do not.
-    """
-    return not any(
-        kind_of(item) in _SELECTING for item in walk_nodes(condition)
-    ) and not may_call(condition, scopes)
 
 
 def _read_name(reference: Base) -> str:

@@ -34,7 +34,7 @@ Call these in order.
 | --- | --- |
 | May this run a Routine? | `statement_effects.may_call`, or `read_call_kind` for a single node, such as an assignment |
 | Which nodes name what they run? | `statement_effects.list_explicit_calls`. `callees.list_calls` resolves them, `callees.list_hidden_calls` the rest. |
-| Does a condition ask only for the values of names, as `n > 1` does? | `statement_effects.reads_only_names` |
+| Does a condition ask only for the values of names, as `n > 1` does? | `evaluations.Evaluation.reads_only_names` |
 | Where may control go? | `frontend.control_flow.list_leaving_jumps`, or `list_jumps` for those that stay inside too. Syntax only. |
 
 Don't list jumps, call-like nodes or changing statements in a pass. A pass may still list the statements that

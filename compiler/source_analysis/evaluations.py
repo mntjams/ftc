@@ -107,7 +107,6 @@ from compiler.source_analysis.statement_effects import (
     VariableRead,
     describe,
     may_call,
-    reads_only_names,
 )
 from compiler.source_analysis.syntax_queries import (
     ABSENT,
@@ -173,6 +172,17 @@ class Evaluation:
                 _is_constant(Change(read.name, read.at), self.scopes)
                 for read in effects.reads
             )
+        )
+
+    def reads_only_names(self) -> bool:
+        """
+        Tell whether the expression asks for the values of names alone: ``n >
+        1`` does, and ``a(1) > 1``, ``c%n > 1`` and ``size(a) > 1`` do not.
+        """
+        reads = self._effects.reads
+        return not isinstance(reads, UnknownPart) and all(
+            read.kind is ReadKind.VALUE and kind_of(read.at) == "Name"
+            for read in reads
         )
 
     def find_effect(self) -> Obstacle | None:
@@ -779,11 +789,12 @@ def decides_ahead(condition: Base, scopes: Scopes, nests: Between) -> bool:
     Tell whether the host can ask a condition once, before ``nests`` run.
 
     An **Entry** of them can then leave out the branch that it decides. The
-    condition reads scalars alone: the host's copy of an array may be old.
+    condition reads the values of names alone: the host's copy of an array may
+    be old.
     """
+    asked = Evaluation(condition, scopes)
     return (
-        reads_only_names(condition, scopes)
-        and Evaluation(condition, scopes).find_obstacle_before(nests) is None
+        asked.find_obstacle_before(nests) is None and asked.reads_only_names()
     )
 
 

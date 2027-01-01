@@ -8,8 +8,10 @@ from fparser.two.Fortran2003 import Assignment_Stmt, Call_Stmt
 from fparser.two.utils import Base
 
 from compiler.frontend.syntax import (
+    get_actual_value,
     get_assignment_target,
     get_assignment_value,
+    list_actual_arguments,
     list_children,
     parse_fortran,
     require_part,
@@ -17,7 +19,11 @@ from compiler.frontend.syntax import (
 )
 from compiler.source_analysis.associations import Scopes
 from compiler.source_analysis.change_summaries import summarize_changes
-from compiler.source_analysis.evaluations import Between, Evaluation
+from compiler.source_analysis.evaluations import (
+    Between,
+    Evaluation,
+    decides_ahead,
+)
 from compiler.source_analysis.names import Names
 from compiler.source_analysis.routines import list_routines
 
@@ -166,6 +172,30 @@ def test_function_without_summaries_must_be_declared_pure():
     ):
         asked = _ask("double(n)", between, follow=False)
         assert bool(asked.evaluation.find_change(asked.between)) == seen
+
+
+@pytest.mark.parametrize(
+    ("condition", "decides"),
+    [
+        ("n > two", True),
+        ("flag .and. abs(n) > 1", True),
+        # The values of arrays may be on the device.
+        ("fixed(1) > 1", False),
+        ("size(x) > 1", False),
+        ("b%n > 1", False),
+        ("n / m > 1", False),
+        ("double(n) > 1", False),
+        ("j > 1", False),
+    ],
+)
+def test_condition_that_host_asks_ahead(condition, decides):
+    asked = _ask(f"merge(1, 0, {condition})", "do j = 1, 3\nend do")
+    (mask,) = (
+        get_actual_value(item)
+        for item in list_actual_arguments(asked.evaluation.expression)[2:]
+    )
+    scopes = asked.evaluation.scopes
+    assert decides_ahead(mask, scopes, asked.between) == decides
 
 
 @pytest.mark.parametrize(
