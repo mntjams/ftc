@@ -14,6 +14,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from fnmatch import fnmatchcase
+from itertools import compress
 from typing import NamedTuple
 
 from fparser.two.Fortran2003 import Data_Ref
@@ -1430,26 +1431,20 @@ def _choose_specifics(
     generic interface does a routine that surely takes them rule out the
     others: Fortran requires those to differ for every call (Fortran 2018,
     15.4.3.4.5).
+    A binding stays with all its overrides: one that an extension declares
+    takes what the overridden one does.
     """
     kept: list[Callees] = []
     taking: list[Callees] = []
     for specific in offered.specifics:
-        targets = _list_known_targets(specific)
         answers = [
             _takes_call(target, offered.call, at, values, routines)
-            for target in targets
+            for target in _list_known_targets(specific)
         ]
-        if targets and all(answer is False for answer in answers):
-            continue
-        fitting = _select_targets(
-            specific,
-            (
-                target
-                for target, answer in zip(targets, answers, strict=True)
-                if answer is not False
-            ),
-        )
-        (taking if True in answers else kept).append(fitting)
+        if True in answers:
+            taking.append(specific)
+        elif not answers or None in answers:
+            kept.append(specific)
     return _Choice(taking or kept, bool(taking))
 
 
@@ -1677,10 +1672,15 @@ def _list_bound_alternatives(
     """
     List the generic bindings that an operation or an assignment may run.
 
-    Either operand can be the **Receiver**. Where the sources do not show its
-    type, it may be of any type of the sources.
+    Each operand can be the **Receiver**. GNU Fortran asks the types of the
+    operands in turn, and takes a binding of one that passes the other one.
+    Where the sources do not show the type of an operand, it may be any type of
+    the sources.
     """
     around = values.scopes.names.look_at(at).list_scopes()
+
+    # Whether an operand before gives the operation bindings of its own.
+    asked = False
     for place, operand in enumerate(operands):
         given = values.read_type(operand, at)
         if given.intrinsic is not None or (
@@ -1699,24 +1699,33 @@ def _list_bound_alternatives(
         )
         others = [*operands[:place], *operands[place + 1 :]]
         for object_type in possible:
-            specifics = tuple(
-                _select_targets(
-                    specific,
-                    (
-                        target
-                        for target in _list_known_targets(specific)
-                        if _may_receive(target, place, routines)
-                    ),
-                )
-                for specific in _list_bound_specifics(
-                    object_type, spec, routines, around
-                )
+            specifics = _list_bound_specifics(
+                object_type, spec, routines, around
             )
+            passing = [
+                all(
+                    _may_receive(target, place, routines)
+                    for target in _list_known_targets(specific)
+                )
+                for specific in specifics
+            ]
             yield _Alternative(
                 Call(Callees(), others, operand),
-                tuple(each for each in specifics if each != Callees()),
+                tuple(compress(specifics, passing)),
                 certain=known is not None,
             )
+            yield _Alternative(
+                Call(Callees(), operands),
+                tuple(
+                    _pass_operands(specific)
+                    for specific, passes in zip(specifics, passing, strict=True)
+                    if not (passes or asked)
+                ),
+                certain=known is not None,
+            )
+        asked = known is not None and any(
+            spec in each.generics for each in known.type.list_chain()
+        )
 
 
 def _find_object_type(
@@ -2253,7 +2262,8 @@ def _resolve_assignment(
         # An object whose type may vary gets that of the value.
         fixed = left.derived is not None and not left.derived.polymorphic
         whole = left if fixed or right.derived is None else right
-        kept += _list_part_assignments(whole, routines)
+        lookup = values.scopes.names.look_at(statement)
+        kept += _list_part_assignments(whole, lookup, routines)
 
     undecided = may_be_intrinsic or (outside and not taken)
     found = join_callees(kept)
@@ -2293,6 +2303,9 @@ def _may_be_intrinsic_assignment(
             None in categories
             or len(categories) == 1
             or categories == {Category.NUMERIC, Category.COMPLEX}
+            # GNU Fortran converts between these two.
+            or {left.intrinsic.base, right.intrinsic.base}
+            == {"integer", "logical"}
         )
     if left.derived is not None and right.derived is not None:
         return (
@@ -2305,20 +2318,26 @@ def _may_be_intrinsic_assignment(
 
 
 def _list_part_assignments(
-    whole: ValueType, routines: SourceRoutines
+    whole: ValueType, lookup: VisibleNames, routines: SourceRoutines
 ) -> Iterator[Callees]:
     """
     List the defined assignments that an intrinsic one of ``whole`` may run.
 
     Intrinsic assignment gives each component its value by the assignment that
-    the type of the component binds, at any depth (Fortran 2018, 10.2.1.3). An
-    interface for the type of a component doesn't count.
+    the type of the component binds, at any depth (Fortran 2018, 10.2.1.3).
+    Where the type binds any, GNU Fortran also runs a routine of an interface
+    that ``lookup`` sees.
     """
     if ASSIGNMENT not in routines.generic_types or (
         whole.derived is not None and whole.derived.of_standard
     ):
         return
 
+    in_sight = [
+        specific
+        for interface in _list_visible_interfaces(ASSIGNMENT, lookup, routines)
+        for specific in interface.specifics
+    ]
     first = _find_object_type(whole, routines)
     pending = [ValueType()] if first is None else _list_parts(first)
     seen: set[tuple[int, int | None, bool]] = set()
@@ -2330,6 +2349,7 @@ def _list_part_assignments(
                 yield from _list_bound_specifics(
                     ObjectType(each, polymorphic=True), ASSIGNMENT, routines
                 )
+            yield from in_sight
             return
 
         key = id(part.derived.definition), part.rank, object_type.polymorphic
@@ -2337,19 +2357,15 @@ def _list_part_assignments(
             continue
         seen.add(key)
 
-        taken = False
-        for specific in _list_bound_specifics(
-            object_type, ASSIGNMENT, routines
-        ):
+        bound = _list_bound_specifics(object_type, ASSIGNMENT, routines)
+        for specific in (*bound, *(in_sight if bound else ())):
             answers = [
                 _takes_part(target, part, routines)
                 for target in _list_known_targets(specific)
             ]
-            taken = taken or True in answers
-            if any(answer is not False for answer in answers):
+            if not answers or any(answer is not False for answer in answers):
                 yield specific
-        if not taken:
-            pending += _list_parts(object_type)
+        pending += _list_parts(object_type)
 
 
 def _list_parts(whole: ObjectType) -> list[ValueType]:
@@ -2379,22 +2395,17 @@ def _list_parts(whole: ObjectType) -> list[ValueType]:
 def _takes_part(
     target: Target, part: ValueType, routines: SourceRoutines
 ) -> bool | None:
-    """Tell whether a binding for assignment takes two values of a component."""
+    """Tell whether a routine for assignment takes two values of a component."""
     types = _find_target_types(target, routines)
     if types is None:
         return None
-    written = types.leave_out({target.passed})
-    return combine_matches(
-        [
-            _takes_receiver(part.rank, types),
-            *(
-                match_type(
-                    part, dummy, routines.types, elemental=types.elemental
-                )
-                for dummy in written.dummies.values()
-            ),
-        ]
-    )
+    matches = [
+        match_type(part, dummy, routines.types, elemental=types.elemental)
+        for dummy in types.leave_out({target.passed}).dummies.values()
+    ]
+    if target.passed is not None:
+        matches.append(_takes_receiver(part.rank, types))
+    return combine_matches(matches)
 
 
 def list_hidden_calls(

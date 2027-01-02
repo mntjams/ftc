@@ -27,6 +27,16 @@ module shapes
   type holder
     type(inner_holder) :: inner
   end type
+  ! GNU Fortran assigns a component of this type by `set_by_name`.
+  type named
+    integer :: n = 0
+  contains
+    procedure :: from_number
+    generic :: assignment(=) => from_number
+  end type
+  type named_holder
+    type(named) :: held
+  end type
   type root
     integer :: n = 0
   contains
@@ -39,7 +49,7 @@ module shapes
     integer :: n = 0
   end type
   interface assignment(=)
-    module procedure each_flag, all_flags, pointed
+    module procedure each_flag, all_flags, pointed, set_by_name
   end interface
 contains
   subroutine set_base(l, r)
@@ -61,6 +71,16 @@ contains
     class(root), intent(inout) :: l
     type(root), intent(in) :: r
     l%n = r%n + 1000 * g(2)
+  end subroutine
+  subroutine from_number(l, r)
+    class(named), intent(inout) :: l
+    integer, intent(in) :: r
+    l%n = r
+  end subroutine
+  subroutine set_by_name(l, r)
+    type(named), intent(inout) :: l
+    type(named), intent(in) :: r
+    l%n = r%n + 10 * g(1)
   end subroutine
   subroutine give_base(l, r)
     integer, intent(out) :: l
@@ -116,6 +136,15 @@ contains
       g(i) = g(i) + i
     end do
     a = b
+  end subroutine
+  subroutine gpu_named(x, y)
+    type(named_holder), intent(inout) :: x
+    type(named_holder), intent(in) :: y
+    integer :: i
+    do i = 1, 4
+      g(i) = g(i) + i
+    end do
+    x = y
   end subroutine
   subroutine gpu_ranks(one, many, where)
     type(flag), intent(inout) :: one, many(:)

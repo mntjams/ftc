@@ -12,6 +12,9 @@ program main
   print '(*(i8))', seen
   call gpu_bindings(leaf, one, seen)
   print '(*(i8))', seen
+  call gpu_both(one, leaf, n)
+  print '(*(i8))', n
+  n = 0
   call gpu_kinds(seen)
   print '(*(i8))', seen
   call gpu_ranks(n, list, owned, view, sizes)

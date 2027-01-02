@@ -265,12 +265,20 @@ Each answer of `_takes_call` is yes, no, or None where the sources don't tell.
 - **Overrides** — The declared type of an operand or Receiver chooses the binding. All overrides in its extensions stay,
   although their own Dummy argument is narrower.
 - **Intrinsic assignment** runs the type-bound assignments of the components and of the parent, at any depth. An interface
-  for a component's type doesn't count. A call for an assignment has both sides as `actuals` only if one of its
+  for a component's type alone doesn't count. A call for an assignment has both sides as `actuals` only if one of its
   Routines surely runs.
-- **`PRIVATE` generic bindings** count only in their module. GNU Fortran also runs them outside if an extension
-  has an accessible generic binding of the same name, so they stay then.
+- **`PRIVATE` generic bindings** count only in their module.
 - **A module without a source** may pass on each interface for an operator or assignment that the sources have. Such
   Routines stay, unless one in sight surely takes the operands.
+
+**GNU Fortran differs from the standard** in some cases. FTC keeps the Routines of both.
+
+| Case | What GNU Fortran runs |
+| --- | --- |
+| A `PRIVATE` generic binding outside its module, where an extension has an accessible one of the same name | That binding too |
+| `a .op. b`, where the binding passes `b` and the type of `a` has the generic binding too | What the type of `a` binds, although `b` may override it |
+| A component whose type binds any assignment, and an interface in sight that takes the component | The Routine of the interface |
+| An associate name of a `LOGICAL` operation | The Routine for the default kind |
 
 ### Which bindings can a Receiver run?
 

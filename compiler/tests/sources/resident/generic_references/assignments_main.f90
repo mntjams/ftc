@@ -5,6 +5,7 @@ program main
   type(wide) :: spread
   type(leaf) :: a, b
   type(holder) :: x, y
+  type(named_holder) :: u, v
   type(flag) :: one, many(2)
   integer, pointer :: where
   integer :: n
@@ -19,6 +20,8 @@ program main
   print *, spread%n, n
   call gpu_parts(x, y, a, b)
   print *, x%inner%held%n, a%n
+  call gpu_named(u, v)
+  print *, u%held%n
   call gpu_ranks(one, many, where)
   print *, one%n, many%n, where
   !$fort end stay

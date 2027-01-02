@@ -142,7 +142,8 @@ ASSIGNMENTS = dedent("""\
         ("p = real(s)", {"from_single"}),
         ("raw = .true.", {"each_from_flag"}),
         ("raws = flags", {"each_from_flag"}),
-        # Fortran gives these their meaning.
+        # Fortran gives these their meaning, and GNU Fortran the last one.
+        ("flags(1) = 1", set()),
         ("p = q", set()),
         ("raws(1) = raw", set()),
         ("raws = raw", set()),
@@ -404,6 +405,29 @@ def test_bound_assignment_runs_overrides_of_declared_type(
 def test_intrinsic_assignment_runs_those_of_components(type_name, targets):
     source = write_bound(f"type({type_name}) :: x, y", "x = y")
     assert list_targets(source, "work::step") == targets
+
+
+def test_components_use_interface_in_sight_if_their_type_binds_any():
+    # GNU Fortran then runs `set_other_by_name` for `held`, but never
+    # `set_plain` for a component of `plain`.
+    source = write_bound("type(deep) :: x, y", "x = y")
+    interface = dedent("""\
+        interface assignment(=)
+          module procedure set_other_by_name
+        end interface
+      contains
+        subroutine set_other_by_name(l, r)
+          type(other), intent(inout) :: l
+          type(other), intent(in) :: r
+          l%n = r%n + 2
+        end subroutine
+        """)
+    head, work = source.split("module work\n")
+    work = work.replace("contains\n", interface, 1)
+    assert list_targets(f"{head}module work\n{work}", "work::step") == {
+        "set_other",
+        "set_other_by_name",
+    }
 
 
 def test_sequence_types_of_two_scopes_keep_defined_assignment():
@@ -789,11 +813,14 @@ BINDINGS = dedent("""\
         generic :: put => put_integer, put_real, put_flag
         generic :: operator(+) => add, add_left
         generic :: operator(.less.) => add
+        procedure, pass(r) :: both => both_base
+        generic :: operator(.both.) => both
       end type
       type, extends(base) :: wide
       contains
         procedure :: put_integer => put_wide
         procedure :: add => add_wide
+        procedure, pass(r) :: both => both_wide
       end type
       type mat
         integer :: n = 0
@@ -829,6 +856,15 @@ BINDINGS = dedent("""\
         class(wide), intent(in) :: l
         integer, intent(in) :: r
         add_wide = l%n + r
+      end function
+      integer function both_base(l, r)
+        class(base), intent(in) :: l, r
+        both_base = l%n + r%n
+      end function
+      integer function both_wide(l, r)
+        class(base), intent(in) :: l
+        class(wide), intent(in) :: r
+        both_wide = l%n - r%n
       end function
       integer function add_left(l, r)
         integer, intent(in) :: l
@@ -878,6 +914,10 @@ BINDINGS = dedent("""\
         ("i = any + 1", {"add_base", "add_wide"}),
         ("i = leaf + 1", {"add_wide"}),
         ("i = 1 + one", {"add_left"}),
+        # GNU Fortran runs the binding of the left operand, which passes the
+        # right one, and the standard that of the right operand.
+        ("i = one .both. leaf", {"both_base", "both_wide"}),
+        ("i = leaf .both. one", {"both_base"}),
         ("i = any .less. 1", {"add_base", "add_wide"}),
         ("i = a + a", {"add_mat"}),
         ("i = (a + a) + one", {"add_mat", "add_left"}),

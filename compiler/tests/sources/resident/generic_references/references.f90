@@ -10,6 +10,8 @@ module lists
     procedure :: put_integer
     procedure, pass(self) :: put_real
     procedure :: add => add_base
+    procedure, pass(r) :: both => both_base
+    generic :: operator(.both.) => both
     generic :: put => put_integer, put_real
     generic :: operator(+) => add
   end type
@@ -17,6 +19,7 @@ module lists
   contains
     procedure :: put_integer => put_wide
     procedure :: add => add_wide
+    procedure, pass(r) :: both => both_wide
   end type
   interface take
     module procedure take_single, take_double, take_long
@@ -64,6 +67,15 @@ contains
     class(wide), intent(in) :: l
     integer, intent(in) :: r
     add_wide = l%n + r + 10 * g(2)
+  end function
+  integer function both_base(l, r)
+    class(base), intent(in) :: l, r
+    both_base = l%n + r%n + g(1)
+  end function
+  integer function both_wide(l, r)
+    class(base), intent(in) :: l
+    class(wide), intent(in) :: r
+    both_wide = l%n + r%n + g(1)
   end function
   integer function add_bases(l, r)
     type(base), intent(in) :: l, r
@@ -158,6 +170,17 @@ contains
       g(i) = g(i) + i
     end do
     seen(5) = one + 1
+  end subroutine
+  subroutine gpu_both(one, leaf, seen)
+    type(base), intent(in) :: one
+    type(wide), intent(in) :: leaf
+    integer, intent(out) :: seen
+    integer :: i
+    do i = 1, 4
+      g(i) = g(i) + i
+    end do
+    ! GNU Fortran runs `both_base`, the standard `both_wide`.
+    seen = one .both. leaf
   end subroutine
   subroutine gpu_kinds(seen)
     integer, intent(out) :: seen(5)
