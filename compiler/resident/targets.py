@@ -1,4 +1,4 @@
-"""Find dummy arrays that a residency domain may bind across project sources."""
+"""Find arrays that need TARGET for a residency domain across sources."""
 
 from collections import defaultdict, deque
 from collections.abc import Callable, Mapping, Sequence
@@ -6,9 +6,11 @@ from typing import NamedTuple
 
 from fparser.two.utils import Base, walk
 
-from compiler.frontend.arguments import find_sole_actual, pair_actuals
+from compiler.frontend.arguments import find_sole_actual, pair_arguments
 from compiler.frontend.resolver import (
+    Declared,
     Resolver,
+    Unknown,
     list_scope_statements,
     list_specification_statements,
 )
@@ -44,32 +46,36 @@ from compiler.frontend.syntax import (
     read_base_name,
     walk_ancestors,
 )
-from compiler.resident.associations import Change, ReceiverExpression, Scopes
-from compiler.resident.callees import (
+from compiler.resident.storage import (
+    collect_dummy_names,
+    collect_dummy_targets,
+    read_scope_span,
+)
+from compiler.scopes.resident_splice import ARRAY_BINDINGS
+from compiler.source_analysis.associations import (
+    Change,
+    ReceiverExpression,
+    Scopes,
+)
+from compiler.source_analysis.call_model import CallModel, read_call_model
+from compiler.source_analysis.callees import (
     INTRINSIC,
     Call,
     Callee,
-    MatchedCall,
     MissingBody,
     find_declared_interface,
     find_passed_dummy,
-    has_type_mismatch,
     list_calls,
     list_hidden_calls,
+    make_value_types,
     match_arguments,
     match_calls,
-    means_intrinsic,
     qualify_external,
     read_receiver_type_name,
     resolve_c_binding,
-    takes_arguments,
 )
-from compiler.resident.change_summaries import (
-    CallModel,
-    list_explicit_calls,
-    read_call_model,
-)
-from compiler.resident.names import (
+from compiler.source_analysis.change_summaries import list_explicit_calls
+from compiler.source_analysis.names import (
     DEFINED_OPERATIONS,
     DerivedType,
     Names,
@@ -79,20 +85,19 @@ from compiler.resident.names import (
     list_path_parts,
     read_derived_type_name,
 )
-from compiler.resident.routines import (
+from compiler.source_analysis.routines import (
     Routine,
     list_dummy_names,
     list_interface_bodies,
     normalize,
     read_header,
 )
-from compiler.resident.source_types import ObjectType, SourceType
-from compiler.resident.storage import (
-    collect_dummy_names,
-    collect_dummy_targets,
-    read_scope_span,
+from compiler.source_analysis.source_types import ObjectType, SourceType
+from compiler.source_analysis.value_types import (
+    match_arguments_by_type,
+    means_intrinsic,
+    read_routine_types,
 )
-from compiler.scopes.resident_splice import ARRAY_BINDINGS
 
 
 class TargetSource(NamedTuple):
@@ -165,11 +170,6 @@ class _Initializer(NamedTuple):
     interface: Base | None
 
 
-class _Candidates(NamedTuple):
-    matches: list[MatchedCall]
-    overloaded: bool
-
-
 class _Targets:
     """
     Propagate TARGET from each binding to declarations that must agree.
@@ -186,6 +186,10 @@ class _Targets:
         # They do not prove that a missing module lacks an interface.
         self.imports = Resolver(model.modules.find_module)
         self.required: dict[ScopedName, _Binding] = {}
+
+        # Own arrays whose address generated code takes, and whether the
+        # domain forgets all that it knows by these addresses in time.
+        self.addressed: set[ScopedName] = set()
         self.dummies: dict[int, set[str]] = {}
         self.eligible: dict[int, set[str]] = {}
         self.external_interfaces: dict[str, Base] = {}
@@ -498,7 +502,9 @@ class _Targets:
 
     def resolve(self, lookup: VisibleNames, name: str) -> ScopedName | None:
         resolver = self.model.modules.resolver
-        found = resolver.find_declared(lookup.list_scopes(), name)
+        found = lookup.find_meaning(name)
+        if isinstance(found, Unknown):
+            return None
         if found is None:
             # An external routine has an explicit interface in its own
             # body and in scopes that inherit its name.
@@ -524,7 +530,7 @@ class _Targets:
         start = scopes.locate_receiver(
             [read_base_name(part) for part in parts], node
         )
-        if start is None:
+        if start is None or isinstance(start, Unknown):
             return None
         if isinstance(start, ReceiverExpression):
             key = self.find_expression_type(start, scopes)
@@ -534,7 +540,7 @@ class _Targets:
                 start.type_spec, start.lookup
             )
         receiver = self.types.follow_components(receiver, start.components)
-        return receiver.type if receiver else None
+        return receiver.type if isinstance(receiver, ObjectType) else None
 
     def find_expression_type(
         self, start: ReceiverExpression, scopes: Scopes
@@ -549,14 +555,13 @@ class _Targets:
         results = {
             self.find_result_type(callee.routine.node)
             for call in list_calls(selector, scopes, self.model.routines)
-            for target, _ in self.match_implementations(
-                scopes, selector, call
-            ).matches
+            for target, _ in match_calls(call, self.model.routines)
             if (callee := self.model.scopes.get(target.routine)) is not None
         }
         if results:
             return results.pop() if len(results) == 1 else None
-        return self.types.find_type(name, start.lookup)
+        found = self.types.find_type(name, start.lookup)
+        return found if isinstance(found, SourceType) else None
 
     def find_result_type(self, body: Base) -> SourceType | None:
         """Read a function result from its explicit interface or definition."""
@@ -569,7 +574,8 @@ class _Targets:
         if dtype is None:
             dtype = str(find_result_type_spec(read_header(lookup.innermost)))
         name = read_derived_type_name(dtype)
-        return self.types.find_type(name, lookup) if name else None
+        found = self.types.find_type(name, lookup) if name else None
+        return found if isinstance(found, SourceType) else None
 
     def find_result_name(self, body: Base) -> ScopedName | None:
         """Find the result variable of a function."""
@@ -664,8 +670,7 @@ class _Targets:
             # A generic can return a procedure pointer through a specific.
             result = None
             for call in list_calls(value, scopes, self.model.routines):
-                candidates = self.match_implementations(scopes, node, call)
-                for target, _ in candidates.matches:
+                for target, _ in match_calls(call, self.model.routines):
                     callee = self.model.scopes.get(target.routine)
                     if callee is None:
                         continue
@@ -718,7 +723,7 @@ class _Targets:
         if not actuals:
             return
         key = self.types.find_type(get_reference_name(node), lookup)
-        if key is None or key not in self.constructors:
+        if not isinstance(key, SourceType) or key not in self.constructors:
             return
 
         # An extension can take a whole parent, including a function
@@ -734,7 +739,10 @@ class _Targets:
         }:
             parent = get_reference_name(first)
         supplied = self.types.find_type(parent, lookup) if parent else None
-        if supplied is not None and supplied not in self.constructors:
+        if (
+            not isinstance(supplied, SourceType)
+            or supplied not in self.constructors
+        ):
             supplied = None
         fields: list[str] = []
         for owner in key.list_chain():
@@ -744,7 +752,7 @@ class _Targets:
                 continue
             component = owner.derived.parent
             names = [component, *fields] if ancestor and component else fields
-            pairs = list(pair_actuals(names, actuals))
+            pairs = list(pair_arguments(names, actuals).actuals)
             if all(pair.dummy is not None for pair in pairs):
                 for value, name in pairs:
                     if name and (method := self.find_binding(key, name)):
@@ -774,8 +782,8 @@ class _Targets:
         # its result type.
         # An unseen USE may supply an explicit interface.
         chain = lookup.list_scopes()
-        origin = self.imports.find_declared(chain, name)
-        if origin is not None:
+        origin = self.imports.find_meaning(chain, name)
+        if isinstance(origin, Declared):
             return (
                 origin.name
                 in self.model.modules.read_declaring(origin).declarations
@@ -844,6 +852,19 @@ class _Targets:
         self, scopes: Scopes, value: Base, at: Base
     ) -> ScopedName | None:
         """Follow a section or an associate name to its dummy argument."""
+        found = self.find_variable(scopes, value, at)
+        if found is None or found.name not in self.dummies.get(
+            id(found.node), ()
+        ):
+            return None
+        return ScopedName(id(found.node), found.name)
+
+    def find_variable(
+        self, scopes: Scopes, value: Base, at: Base
+    ) -> Declared | None:
+        """
+        Follow a section or an associate name to a variable that is no module's.
+        """
         if kind_of(value) not in {"Name", "Part_Ref", "Data_Ref"}:
             return None
         if scopes.goes_through_pointer_component(value, at):
@@ -853,11 +874,11 @@ class _Targets:
             return None
 
         found = scopes.find_declaration(reference.name, reference.at)
-        if found is None or found.node is None:
-            return None
-        if found.name in self.dummies.get(id(found.node), ()):
-            return ScopedName(id(found.node), found.name)
-        return None
+        return (
+            found
+            if isinstance(found, Declared) and found.node is not None
+            else None
+        )
 
     def forward(
         self,
@@ -885,6 +906,16 @@ class _Targets:
                 read_header(owner.innermost),
             )
 
+    def require_address(self, scopes: Scopes, value: Base, node: Base) -> None:
+        """Require TARGET for the array that generated code gives C_LOC."""
+        if self.find_dummy(scopes, value, node):
+            self.require(scopes, value, node)
+            return
+
+        found = self.find_variable(scopes, value, node)
+        if found is not None and found.node is not None:
+            self.addressed.add(ScopedName(id(found.node), found.name))
+
     def forward_interface(
         self,
         scopes: Scopes,
@@ -902,14 +933,14 @@ class _Targets:
         arguments = match_arguments(call, signature.dummies, callee)
         if arguments is None or (
             overloaded
-            and has_type_mismatch(
+            and match_arguments_by_type(
                 arguments,
                 node,
-                scopes,
-                self.scopes[id(signature.scope)],
-                signature.dummies,
+                read_routine_types(self.scopes[id(signature.scope)]),
+                make_value_types(scopes, self.model.routines),
                 self.model.routines.types,
             )
+            is False
         ):
             return False
         self.forward(scopes, node, signature.scope, arguments)
@@ -951,47 +982,6 @@ class _Targets:
             )
         return known
 
-    def match_implementations(
-        self, scopes: Scopes, node: Base, call: Call
-    ) -> _Candidates:
-        """Filter generic calls by argument names, positions and types."""
-        matches = list(match_calls(call, self.model.routines))
-        overloaded = (
-            len(matches) + len(call.callees.outside) + len(call.callees.missing)
-            > 1
-        )
-        if overloaded:
-            matches = [
-                match
-                for match in matches
-                if (candidate := self.model.scopes.get(match.callee.routine))
-                is None
-                or not has_type_mismatch(
-                    match.arguments,
-                    node,
-                    scopes,
-                    candidate.names,
-                    self.model.routines.dummy_names[match.callee.routine],
-                    self.model.routines.types,
-                )
-            ]
-
-            # One specific routine of a generic interface can accept the
-            # argument types.
-            # Keep the remaining candidates if an exact match is unknown.
-            matches = [
-                match
-                for match in matches
-                if takes_arguments(
-                    match.callee.routine,
-                    match.arguments,
-                    node,
-                    scopes,
-                    self.model.routines,
-                )
-            ] or matches
-        return _Candidates(matches, overloaded)
-
     def read_call(self, scopes: Scopes, node: Base, call: Call) -> None:
         if not call.actuals:
             return
@@ -1025,7 +1015,7 @@ class _Targets:
                 ):
                     value = find_sole_actual(get_argument_list(address), "x")
                     if value is not None:
-                        self.require(scopes, value, node)
+                        self.require_address(scopes, value, node)
         elif _requires_array_address(call, node, scopes):
             values = next(
                 (
@@ -1046,8 +1036,7 @@ class _Targets:
             for actual in call.actuals:
                 self.require(scopes, actual, node)
 
-        matches, overloaded = self.match_implementations(scopes, node, call)
-        for target, arguments in matches:
+        for target, arguments in match_calls(call, self.model.routines):
             callee = self.model.scopes.get(target.routine)
             if callee:
                 if target.unknown_interface and method is None:
@@ -1068,7 +1057,6 @@ class _Targets:
                 call,
                 candidate.interface,
                 candidate.passed,
-                overloaded=overloaded,
             )
             if accepted and isinstance(candidate, MissingBody):
                 matched_missing_body = True
@@ -1128,9 +1116,7 @@ class _Targets:
         for node in walk(execution):
             if kind_of(node) == "Pointer_Assignment_Stmt":
                 self.read_assignment(scopes, node)
-            if self.model.routines.operators and kind_of(node).endswith(
-                "_Stmt"
-            ):
+            if kind_of(node).endswith("_Stmt"):
                 for call in list_hidden_calls(
                     node,
                     [node],
@@ -1160,6 +1146,7 @@ class _Targets:
     ) -> None:
         """Keep both sets of edges when OpenMP changes name resolution."""
         self.required.update(other.required)
+        self.addressed.update(other.addressed)
         self.conflicts.update(other.conflicts)
         for key, edges in other.edges.items():
             self.edges[key].update(edges)
@@ -1213,7 +1200,9 @@ class _Targets:
 
     def collect(self, locate: Callable[[Base], str]) -> dict[int, set[str]]:
         pending = deque(self.required)
-        required: dict[int, set[str]] = {}
+        required: dict[int, set[str]] = defaultdict(set)
+        for variable in self.addressed:
+            required[variable.scope].add(variable.name)
         while pending:
             dummy = pending.popleft()
             if conflict := self.conflicts.get(dummy):
@@ -1222,7 +1211,7 @@ class _Targets:
                     f"Binding {binding.description} at {locate(binding.header)} requires TARGET, "
                     f"but {conflict.reason} at {locate(conflict.statement)}"
                 )
-            required.setdefault(dummy.scope, set()).add(dummy.name)
+            required[dummy.scope].add(dummy.name)
             for other in self.edges.get(dummy, ()):
                 if other not in self.required:
                     self.required[other] = self.required[dummy]
@@ -1266,7 +1255,9 @@ def find_required_targets(
     outside_code: Sequence[str],
 ) -> dict[int, set[str]]:
     """
-    Find required dummy arguments by scope identity in the expanded sources.
+    Find arrays that need TARGET by scope identity in the expanded sources.
+
+    They are dummy arguments, and own arrays whose address generated code takes.
 
     Keep the trees alive through writing. Equal nodes in different scopes
     can describe different dummy arguments.

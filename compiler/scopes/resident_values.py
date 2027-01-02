@@ -16,7 +16,7 @@ from typing import NamedTuple
 from fparser.two.Fortran2003 import Name, Part_Ref
 from fparser.two.utils import Base, walk
 
-from compiler.frontend.source_effects import Binding, Routine, SourceEffects
+from compiler.frontend.control_flow import CONDITIONAL
 from compiler.frontend.syntax import (
     find_index_of,
     get_parent,
@@ -32,23 +32,27 @@ from compiler.scopes.numerical import (
 )
 from compiler.scopes.regions import is_host_only
 from compiler.scopes.resident_calls import (
+    follow_nests,
     list_callees,
 )
 from compiler.scopes.resident_facts import ExportFacts
-from compiler.scopes.resident_syntax import (
+from compiler.scopes.resident_parts import is_plain_integer
+from compiler.scopes.resident_tree_edits import TreeEdits
+from compiler.scopes.resident_uses import ArrayUses
+from compiler.source_analysis.component_bindings import list_named_arrays
+from compiler.source_analysis.evaluations import Evaluation, decides_ahead
+from compiler.source_analysis.source_effects import (
+    Binding,
+    Routine,
+    SourceEffects,
+)
+from compiler.source_analysis.syntax_queries import (
     ABSENT,
-    CONDITIONAL,
     GENERATED,
-    PLAIN,
-    VARYING,
-    collect_assigned_scalars,
-    list_named_arrays,
     list_subscripts_of,
     normalize_text_of,
     write_text_of,
 )
-from compiler.scopes.resident_tree_edits import TreeEdits
-from compiler.scopes.resident_uses import ArrayUses
 
 # The name of a scalar that stands for an element while nests are exported,
 # before its number.
@@ -56,7 +60,7 @@ FIXED_NAME = GENERATED + "fixed_"
 
 
 def find_fixed_elements(
-    analysis: SourceEffects,
+    facts: ExportFacts,
     routine: Routine,
     nodes: Sequence[Base],
     uses: ArrayUses,
@@ -79,8 +83,10 @@ def find_fixed_elements(
     For nests that read ``v(2)`` of a dummy argument ``v``, and nothing else of
     it: the reference ``v(2)`` under ``argument::v``.
     """
+    analysis = facts.analysis
+    scopes = facts.get_routine_scopes(routine)
     arrays, written, released = uses.arrays, uses.written, uses.released
-    assigned = collect_assigned_scalars(nodes)
+    between = follow_nests(facts, routine, nodes)
     found: dict[str, list[Base]] = {}
     refused: set[str] = set()
 
@@ -95,36 +101,22 @@ def find_fixed_elements(
     for node in nodes:
         for reference in walk(node, Part_Ref):
             binding = (
-                analysis._find_binding(routine.scope, reference.items[0])
+                analysis.find_variable(routine.scope, reference.items[0])
                 if kind_of(reference.items[0]) == "Name"
                 else None
             )
-            if binding is None or not binding.rank:
+            if not isinstance(binding, Binding) or not binding.rank:
                 continue
 
             root = binding.root
 
             # Whether the subscripts are made of integer constants and of
-            # integer scalars that the nests do not assign.
+            # integer scalars that the nests do not change.
             parts = list_subscripts_of(reference)
             fixed = len(parts) == binding.rank and all(
-                kind_of(item) in PLAIN
-                and (
-                    kind_of(item) != "Name"
-                    or (
-                        str(item).lower() not in assigned
-                        and (
-                            scalar := analysis._find_binding(
-                                routine.scope, item
-                            )
-                        )
-                        is not None
-                        and not scalar.rank
-                        and scalar.dtype == "integer"
-                    )
-                )
+                is_plain_integer(analysis, routine, part)
+                and Evaluation(part, scopes).find_change(between) is None
                 for part in parts
-                for item in walk(part)
             )
 
             # Whether the reference stands under a condition inside its nest.
@@ -169,8 +161,9 @@ def find_fixed_elements(
                 seen.root
                 for node in nodes
                 for name in walk(node, Name)
-                if (seen := analysis._find_binding(routine.scope, name))
-                is not None
+                if isinstance(
+                    seen := analysis.find_variable(routine.scope, name), Binding
+                )
             )
         return counted[root]
 
@@ -213,12 +206,12 @@ def replace_with_scalars(
             name = texts.setdefault(
                 normalize_text_of(reference), f"{FIXED_NAME}{len(texts) + 1}"
             )
-            binding = analysis._find_binding(routine.scope, reference.items[0])
+            binding = analysis.find_variable(routine.scope, reference.items[0])
             parent = get_parent(reference)
 
             # ``find_fixed_elements`` finds elements of known arrays, inside
             # the nests.
-            assert binding is not None
+            assert isinstance(binding, Binding)
             edits.bind(
                 Binding(
                     name,
@@ -236,11 +229,6 @@ def replace_with_scalars(
             edits.put(parent, reference, new)
     return values
 
-
-# The statements that may be ones only the host can run.
-_HOST_ONLY = frozenset(
-    {"Call_Stmt", "Stop_Stmt", "Error_Stop_Stmt", "Write_Stmt", "Print_Stmt"}
-)
 
 # How many branches of nests are tried one by one for being what keeps the nests
 # from the device.
@@ -287,28 +275,21 @@ class DecidedBranches:
             nodes,
         )
         self.launching = launching
-        self.assigned = collect_assigned_scalars(nodes, passed=True)
+        self.scopes = facts.get_routine_scopes(routine)
+        self.between = follow_nests(facts, routine, nodes)
 
     def is_fixed(self, condition: Base) -> bool:
         """
-        Tell whether a condition reads only scalars that the nests leave alone.
+        Tell whether a condition can be asked before the nests (see
+        ``evaluations.decides_ahead``).
 
-        They are scalars of the routine. The stand-in of an element that the
-        entry is given as a value is no such scalar: the caller has no variable
-        of that name to ask.
+        It reads no stand-in of an element that the entry is given as a value:
+        the caller has no variable of that name to ask.
         """
-        if any(kind_of(item) in VARYING for item in walk(condition)):
-            return False
-        return all(
-            str(name).lower() not in self.assigned
-            and not str(name).lower().startswith(FIXED_NAME)
-            and (
-                binding := self.analysis._find_binding(self.routine.scope, name)
-            )
-            is not None
-            and not binding.rank
+        return not any(
+            str(name).lower().startswith(FIXED_NAME)
             for name in walk(condition, Name)
-        )
+        ) and decides_ahead(condition, self.scopes, self.between)
 
     def read_branch(self, header: Base) -> _Branch | None:
         """
@@ -409,8 +390,11 @@ class DecidedBranches:
         headers: list[Base] = []
         for node in self.nodes:
             for statement in walk(node):
-                if kind_of(statement) in _HOST_ONLY and is_host_only(
-                    self.analysis, self.routine, statement
+                if is_host_only(
+                    self.analysis,
+                    self.routine,
+                    statement,
+                    self.scopes,
                 ):
                     header = self.find_header_around(statement, node)
                     if header is None:
@@ -533,8 +517,8 @@ def is_readable_scalar(
         return True
 
     name = argument.resource.rsplit("::", 1)[-1]
-    binding = analysis._find_binding(routine.scope, name)
-    if binding is None or binding.root != argument.resource:
+    binding = analysis.find_variable(routine.scope, name)
+    if not isinstance(binding, Binding) or binding.root != argument.resource:
         try:
             binding = resolve_resource_binding(
                 analysis, routine, argument.resource
@@ -546,7 +530,10 @@ def is_readable_scalar(
                 if module in analysis.modules
                 else None
             )
-            if binding is None or binding.root != argument.resource:
+            if (
+                not isinstance(binding, Binding)
+                or binding.root != argument.resource
+            ):
                 return False
 
     return not binding.attributes & ABSENT

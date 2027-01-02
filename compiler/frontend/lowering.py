@@ -18,20 +18,20 @@ from typing import Any, ClassVar, NamedTuple, TypeGuard
 from fparser.two.Fortran2003 import Program
 from fparser.two.utils import Base, FortranSyntaxError
 
+from compiler.analysis.semantics import validate_block
 from compiler.frontend.arguments import (
     MisplacedArgument,
     find_sole_actual,
-    match_actuals_to_dummies,
+    pair_arguments,
 )
 from compiler.frontend.kinds import (
-    INTRINSIC_KINDS,
-    DirectKinds,
+    INTRINSIC_CONSTANTS,
+    ConstantEvaluator,
     KindScope,
     convert_intrinsic_type_spec,
     is_double_literal,
-    make_kind_resolver,
 )
-from compiler.frontend.resolver import Resolver
+from compiler.frontend.resolver import Declared, Resolver
 from compiler.frontend.syntax import (
     find_entity_shape,
     find_part,
@@ -51,6 +51,7 @@ from compiler.frontend.syntax import (
     open_file_reader,
     read_attribute_entities,
     read_implicit_types,
+    read_intent,
     require_header,
     run_parser,
     walk_ancestors,
@@ -768,7 +769,12 @@ class _Lowerer:
         # as the source writes it, and its syntax node.
         self.routine_nodes: dict[tuple[str, str], tuple[str, Base]] = {}
 
-        # The INTEGER constants of each module, by its name in lower case.
+        # What the names of the file's modules mean in their scopes.
+        self.resolver = Resolver(lambda module: None)
+
+        # The syntax node of each module, and the INTEGER constants of each, by
+        # its name in lower case.
+        self.module_nodes: dict[str, Base] = {}
         self.module_kinds: dict[str, KindScope] = {}
 
         # The INTEGER constants of the routine being lowered.
@@ -863,14 +869,13 @@ class _Lowerer:
         modules = [
             node for node in list_children(tree) if kind_of(node) == "Module"
         ]
-        resolver = make_kind_resolver(
-            Resolver({get_module_name(node): node for node in modules}.get)
-        )
+        self.module_nodes = {get_module_name(node): node for node in modules}
+        self.resolver = Resolver(self.module_nodes.get)
+        constants = ConstantEvaluator(self.resolver)
         for module in modules:
             module_name = get_module_name(module, lower=False)
             self.module_kinds[module_name.lower()] = KindScope(
-                find_part(module, "Specification_Part"),
-                direct=DirectKinds(module, resolver, self.module_kinds),
+                constants, (module,)
             )
             for subprogram in list_written_in(module):
                 self.register_routine(subprogram, module_name, None)
@@ -953,7 +958,7 @@ class _Lowerer:
             if parent
             else self.module_kinds[module.lower()]
         )
-        kinds = parent_kinds.read_routine_kinds(node)
+        kinds = parent_kinds.enter(node)
 
         declarations: list[_Declaration] = []
         execution: tuple[Base, ...] = ()
@@ -1147,7 +1152,7 @@ class _Lowerer:
                 contiguous.update(read_attribute_entities(child))
             elif kind == "Use_Stmt" and (
                 use := read_use_statement(child)
-            ).module in {*INTRINSIC_KINDS, *IEEE_MODULES}:
+            ).module in {*INTRINSIC_CONSTANTS, *IEEE_MODULES}:
                 if use.nature == "non_intrinsic":
                     raise self.make_error(
                         "non-intrinsic module imports are unsupported", child
@@ -1248,7 +1253,7 @@ class _Lowerer:
                             "duplicate INTENT attributes", node
                         )
 
-                    intent = str(attribute.items[1]).lower()
+                    intent = read_intent(attribute)
                 case "Dimension_Attr_Spec", _:
                     dimension = attribute
                 case "Attr_Spec", "CONTIGUOUS":
@@ -1327,6 +1332,9 @@ class _Lowerer:
             # A dummy argument declared without INTENT, such as `a` in
             # `real(8) :: a(:)`, is read and written if it is an array.
             # A scalar one is only read, and a write to it is an error.
+            # This is the policy of direct compilation.
+            # Any other pass takes such a scalar for one that a call may
+            # change (see `dummies.Passing`).
             if intent is None:
                 intent = "inout" if rank else "in"
         elif attributes.intent is not None:
@@ -2549,16 +2557,40 @@ class _Lowerer:
         `(flow, outer::scale)` if `scale` is written inside `outer`, and
         `(flow, scale)` if it is written directly in the module.
 
-        It is `None` if `routine` can call no routine of the module by that
-        name.
+        It is `None` if `name` means no routine of the module there, or may
+        mean another one, as a generic name may.
         """
+        module, name = routine.module.lower(), name.lower()
+
+        # The routine and the routines around it, by their syntax nodes.
+        keys: dict[int, tuple[str, str]] = {}
+        chain: list[Base] = []
         scope: tuple[str, str] | None = routine.key
         while scope is not None:
-            key = (routine.module.lower(), scope[1] + "::" + name.lower())
-            if key in self.routine_nodes:
-                return key
+            _, node = self.routine_nodes[scope]
+            keys[id(node)] = scope
+            chain.append(node)
             scope = self.parents[scope]
-        key = (routine.module.lower(), name.lower())
+        chain.append(self.module_nodes[module])
+
+        found = self.resolver.find_meaning(chain, name)
+        if (
+            not isinstance(found, Declared)
+            or found.module is not None
+            or self.resolver.is_generic(found)
+        ):
+            return None
+
+        # A function names its own result.
+        holder = keys.get(id(found.node))
+        if (
+            holder is not None
+            and get_routine_name(require_header(self.routine_nodes[holder][1]))
+            == found.name
+        ):
+            return holder
+
+        key = (module, f"{holder[1]}::{found.name}" if holder else found.name)
         return key if key in self.routine_nodes else None
 
     def find_callee(
@@ -2729,7 +2761,9 @@ class _Lowerer:
         actual_nodes = list_children(argument_list)
 
         try:
-            ordered = match_actuals_to_dummies(callee.arguments, actual_nodes)
+            ordered = pair_arguments(
+                callee.arguments, actual_nodes
+            ).require_matched()
         except MisplacedArgument as error:
             raise CompilationError(
                 error.describe(callee.name), location
@@ -3185,8 +3219,6 @@ class _Lowerer:
                     else ()
                 )
         if output_symbols:
-            from compiler.analysis.semantics import validate_block
-
             defined = validate_block(
                 body,
                 set(self.symbols) - output_symbols,
@@ -3793,7 +3825,7 @@ class _Lowerer:
             dummies = tuple(f"a{index + 1}" for index in range(len(source)))
 
         try:
-            given = match_actuals_to_dummies(dummies, source)
+            given = pair_arguments(dummies, source).require_matched()
         except MisplacedArgument as error:
             raise CompilationError(
                 error.describe(name, intrinsic=True), location
@@ -4350,8 +4382,9 @@ class _Lowerer:
           iteration: its value in this iteration, such as `2`
         - any other variable: a reference to it
         """
-        if str(node).lower() not in bindings and self.active_kinds.has_constant(
-            str(node).lower()
+        name = str(node).lower()
+        if name not in bindings and self.active_kinds.names_default_integer(
+            name
         ):
             return make_integer(
                 self.active_kinds.evaluate_constant(node, location)

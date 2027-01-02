@@ -24,13 +24,11 @@ from pathlib import Path
 from textwrap import dedent, indent
 from typing import Any, NamedTuple
 
-from compiler.scopes.resident_records import list_field_names
-from compiler.scopes.resident_syntax import (
+from compiler.source_analysis.syntax_queries import (
     CONSTRUCT_HEADERS,
     GENERATED,
     HOST_C_IMPORTS,
     HOST_RUNTIME_IMPORT,
-    JUMPING,
 )
 
 # What stands in a generated block for the statements it replaces.
@@ -113,9 +111,6 @@ _BYTE = 8
 
 # The ways host statements use an array, each of which includes those before it.
 _ACCESSES = ("read", "write", "release")
-
-# The kinds of statements that surely replace or end what a release discards.
-_RELEASING = JUMPING | {"Assignment_Stmt", "Call_Stmt", "Deallocate_Stmt"}
 
 # The kinds of statements that end a routine or a BLOCK construct.
 # CONTAINS ends the statements of a routine.
@@ -1389,27 +1384,18 @@ def _write_fallback(
     not run them.
 
     That is what they would need as host code that stays on the host
-    (``code``, as the audit judges it; see ``write_host_access_block``).
-
-    The arrays come before the statements: those they read up to date,
-    those they change taken by the host. Where entries run in their calls,
-    the stay on the device ends; where what they reach is not all known, or
-    is not known at all, every value comes back.
+    (``code``, as the audit decides it; see ``write_host_access_block``).
     """
     margin = "        "
-    if code is None or "arrays" not in code or code.get("publish"):
+    if code is None or code.get("publish"):
         return [f"{margin}if ({active}) call resident%publish()"]
 
     if code.get("leave"):
         return [f"{margin}if ({active}) call resident%end_epoch()"]
 
-    arrays = [item for item in code["arrays"] if may_hold_kept(item, bound)]
-    through = code.get("through", ())
+    arrays, through = code["arrays"], code.get("through", ())
     if not arrays and not through:
         return []
-
-    if not _is_precise(code, arrays, bound):
-        return [f"{margin}if ({active}) call resident%publish()"]
 
     return _write_precise_block(
         arrays, _group_touched(arrays), through, margin, active, True, bound
@@ -1468,19 +1454,6 @@ def _write_domain_block(
     return lines
 
 
-def write_published_native_block() -> str:
-    """
-    Write the block of a rejected span: publish the domain's device values,
-    then run the original statements.
-    """
-    return (
-        "\n".join(
-            _write_domain_block("    ", "resident%active", "publish", True)
-        )
-        + "\n"
-    )
-
-
 def collect_bound_resources(packages: Iterable[Mapping[str, Any]]) -> set[str]:
     """
     Collect the resources of the arrays that entries bind, and of those that
@@ -1503,26 +1476,6 @@ def collect_bound_resources(packages: Iterable[Mapping[str, Any]]) -> set[str]:
     return found
 
 
-def collect_bound_fields(
-    packages: Iterable[Mapping[str, Any]], *, elements: bool = False
-) -> set[str]:
-    """
-    Collect the fields of elements of arrays of derived type that entries bind,
-    including the defining type after a USE rename.
-
-    Arrays that one object holds count too, unless ``elements`` leaves them
-    out.
-    """
-    return {
-        field_name
-        for package in packages
-        for item in package["entries"]
-        for resource in item["entry_nests"]["resources"]
-        if not elements or "element_field" in resource["attributes"]
-        for field_name in list_field_names(resource)
-    }
-
-
 def may_be_kept(resource: str, bound: Collection[str]) -> bool:
     """
     Tell whether an array that host code names may be one that entries keep on
@@ -1540,31 +1493,6 @@ def may_be_kept(resource: str, bound: Collection[str]) -> bool:
         or resource.startswith("argument::")
         or _holds_fields(resource, bound)
         or resource.split("%", 1)[0] in bound
-    )
-
-
-def may_hold_kept(item: Mapping[str, Any], bound: Collection[str]) -> bool:
-    """
-    Tell whether an array that host code touches may hold values that entries
-    keep on the device.
-
-    It may where its resource may be kept (``may_be_kept``). A pointer that
-    can be asked where it points (``ArrayItem.pointer``) is known by its name
-    only as well: it may point at an array, or at a field, that entries bind
-    under its own name, and whether the domain holds what it points at is
-    asked when the statement runs. A variable index or a change of owner
-    can name the same allocation through different resources. Ask for the
-    allocation of that component whenever Entries can keep arrays. The same
-    holds for the arrays of an object that a call hands over by its address.
-    """
-    return (
-        may_be_kept(item["resource"], bound)
-        or item.get("pointer", False)
-        # A CLASS(*) pointer can alias a kept numeric array even where
-        # we cannot ask for its address.
-        or (item.get("type") == "class(*)" and bool(bound))
-        or ("owner_checks" in item and bool(bound))
-        or (item.get("addressed", False) and bool(bound))
     )
 
 
@@ -1594,39 +1522,6 @@ class _Touched(NamedTuple):
 
     # The other arrays that are deallocated.
     release: list[Mapping[str, Any]]
-
-
-def _holds_lists(resource: str, bound: Iterable[str]) -> bool:
-    """
-    Tell whether entries may keep arrays that the elements of the array of
-    derived type ``resource`` hold.
-
-    A list of an element (``table(i)%points``) stands apart from the elements,
-    where no span of them covers it.
-    """
-    return any(
-        item.startswith(resource + "%") and "%" in item[len(resource) + 1 :]
-        for item in bound
-    )
-
-
-def _is_precise(
-    code: Mapping[str, Any],
-    arrays: Sequence[Mapping[str, Any]],
-    bound: Collection[str],
-) -> bool:
-    """
-    Tell whether each array can be given its **Host access** by itself.
-
-    So can every array but where what the statements reach is not all known
-    (``publish``), and an array of derived type whose elements hold arrays
-    that entries may keep: those stand apart from the elements.
-    """
-    return not code.get("publish") and not any(
-        _holds_lists(item["resource"], bound)
-        for item in arrays
-        if not item["field"]
-    )
 
 
 def _is_derived(item: Mapping[str, Any]) -> bool:
@@ -1665,38 +1560,6 @@ def _write_objects_taken(
     ).split("\n")
 
 
-def _is_polymorphic(item: Mapping[str, Any]) -> bool:
-    """Tell whether an array or a scalar is polymorphic: ``class(...)``."""
-    return re.match(r"(?i)\s*class\s*\(", str(item["type"])) is not None
-
-
-def _write_scalar_taken(
-    margin: str, condition: str, scalar: Mapping[str, Any]
-) -> list[str]:
-    """
-    Write the statement that brings back what the domain keeps of the fields
-    that stand in the bytes of a scalar, where ``condition`` holds.
-
-    With a change the domain forgets it. The bytes of a polymorphic scalar
-    cannot be asked for: every copy comes back. For ``integer, pointer :: ip``
-    that a statement assigns:
-
-        if (fort_host1) call resident%host_objects(.true., c_loc(ip), &
-          int(storage_size(ip)/8,c_size_t))
-    """
-    writing = scalar["access"] != "read"
-    name = scalar["name"]
-    if _is_polymorphic(scalar):
-        return _write_objects_taken(margin, condition, name, writing, False)
-
-    return indent(
-        dedent(f"""\
-            if ({condition}) call resident%host_objects({".true." if writing else ".false."}, c_loc({name}), &
-              int(storage_size({name})/{_BYTE},c_size_t))"""),
-        margin,
-    ).split("\n")
-
-
 def _write_precise_block(
     arrays: Sequence[Mapping[str, Any]],
     touched: _Touched,
@@ -1730,11 +1593,7 @@ def _write_precise_block(
     read through the lists of a table. With ``opening`` the block ends before
     the statements; otherwise ``@ORIGINAL@`` marks them in it.
     """
-    maybe = [
-        item
-        for item in arrays
-        if item.get("exists") or item.get("owner_checks")
-    ]
+    maybe = [item for item in arrays if item["exists"]]
     flags = {
         id(item): f"{_HOST}{number}" for number, item in enumerate(maybe, 1)
     }
@@ -1782,13 +1641,10 @@ def _write_precise_block(
         """
         owner = item.get("object", item["name"])
         first, *rest = [
-            *item.get("owner_checks", ()),
-            *(
-                f"{inquiry}({owner})"
-                for inquiry in sorted(
-                    item["exists"], key=lambda inquiry: inquiry != "present"
-                )
-            ),
+            f"{inquiry}({owner})"
+            for inquiry in sorted(
+                item["exists"], key=lambda inquiry: inquiry != "present"
+            )
         ]
         return [
             f"{margin}  {find_flag(item)} = {first}",
@@ -1808,23 +1664,11 @@ def _write_precise_block(
         if item["access"] == "read" and item["rank"] == 1
     ]
 
-    # The arrays and scalars that are not fields.
+    # The arrays that are not fields.
     plain = (*touched.read, *touched.write, *touched.release)
     objects = [item for item in fields if item not in observed] + [
-        item for item in plain if _is_derived(item) and item["rank"]
+        item for item in plain if _is_derived(item)
     ]
-
-    # A pointer may point at a field of the elements of an array of derived
-    # type: an array pointer at the field or a part of it, a scalar one at one
-    # value of it, or at an element.
-    pointing = [
-        item
-        for item in plain
-        if item.get("pointer") and item["rank"] and not _is_derived(item)
-    ]
-
-    # A scalar comes back by its bytes.
-    scalars = [item for item in plain if not item["rank"]]
 
     read, write, release = (
         [item for item in items if not _is_derived(item)]
@@ -1836,7 +1680,7 @@ def _write_precise_block(
             [
                 f"{margin}  use, intrinsic :: iso_c_binding, only: {', '.join(HOST_C_IMPORTS)}"
             ]
-            if through or fields or objects or pointing or scalars
+            if through or fields or objects
             else []
         ),
         f"{margin}  use fort_resident_application, only: {HOST_RUNTIME_IMPORT}",
@@ -1891,7 +1735,9 @@ def _write_precise_block(
             find_flag(item),
             item.get("object", item["name"]),
             item["access"] != "read",
-            item["field"] or _holds_fields(item["resource"], bound),
+            item["field"]
+            or item["resource"] in bound
+            or _holds_fields(item["resource"], bound),
         )
 
     # A changed array of derived type that is not there yet may be given
@@ -1901,18 +1747,6 @@ def _write_precise_block(
         for item in objects
         if item.get("exists") and not item["field"] and item["access"] != "read"
     ]
-
-    for item in pointing:
-        body += _write_objects_taken(
-            margin + "  ",
-            find_flag(item),
-            item["name"],
-            item["access"] != "read",
-            True,
-        )
-
-    for item in scalars:
-        body += _write_scalar_taken(margin + "  ", find_flag(item), item)
 
     body += _write_lists_observed(through, margin + "  ")
     body += [] if opening else [ORIGINAL]
@@ -1936,10 +1770,9 @@ def _group_touched(arrays: Iterable[Mapping[str, Any]]) -> _Touched:
     )
 
 
-def _wrap_in_condition(condition: str, body: Iterable[str]) -> list[str]:
+def _wrap_in_condition(condition: str, body: str) -> str:
     """
-    Wrap a block in the condition of a one-line IF, around the action of the
-    IF in place of the statement.
+    Write a one-line IF as a block IF, with the block for its action.
 
     In the block, ``@ACTION@`` takes the place of ``@ORIGINAL@``. For the
     condition ``dt < 0`` and a block that releases ``flux``:
@@ -1956,11 +1789,17 @@ def _wrap_in_condition(condition: str, body: Iterable[str]) -> list[str]:
               end block
             end if
     """
-    return [
-        f"    if ({condition}) then",
-        *[line.replace(ORIGINAL, ACTION) for line in body],
-        "    end if",
-    ]
+    lines = indent(body, "  ").splitlines()
+    if not _has_statements(body):
+        lines.append(ORIGINAL)
+    return "\n".join(
+        [
+            f"    if ({condition}) then",
+            *[ACTION if line.strip() == ORIGINAL else line for line in lines],
+            "    end if",
+            "",
+        ]
+    )
 
 
 def write_host_access_block(
@@ -1970,23 +1809,20 @@ def write_host_access_block(
     Write the block around host statements that announces **Host access** for
     arrays entries keep on the device.
 
-    ``code`` describes the statements as the export does: their ``arrays``
-    with how each is used, their ``kind``, whether control ``leaves`` from
-    inside, a ``runs`` condition of a loop, and for a one-line IF its
-    ``condition`` and ``action``. ``bound`` holds the resources entries bind;
-    other arrays need nothing.
+    ``code`` has what the audit decided (``host_access.HostAudit``): whether to
+    ``publish`` all values or to ``leave`` the epoch, and otherwise the
+    ``arrays`` with how each is used, and the fields that statements read
+    ``through`` the lists of a table. The export gives the ``kind`` of the
+    statements, a ``runs`` condition of a loop, and for a one-line IF its
+    ``condition`` and ``action``. ``bound`` holds the resources entries bind.
 
     Arrays that are only read are brought up to date and stay on the device;
-    arrays that may change are taken by the host before the statements; a
-    guaranteed replacement can release the old allocation first. The
+    arrays that may change are taken by the host before the statements. The
     block asks the domain which of the arrays it holds when the statements
     run, so an array that is empty, or that no entry has used yet, costs
     nothing. ``@ORIGINAL@`` marks the statements.
 
-    Returns None when no array is bound, and a block that publishes
-    everything where what the statements reach is not all known, or where an
-    array of derived type holds lists that entries may keep (see
-    ``_is_precise``).
+    Returns None when the statements need nothing.
 
     For the statement ``b(1) = a(n)``, where ``a`` and ``b`` may be kept:
 
@@ -2001,80 +1837,36 @@ def write_host_access_block(
         @ORIGINAL@
             end block
     """
-    arrays = [
-        item
-        for item in code.get("arrays", ())
-        if may_hold_kept(item, bound)
-        or (item["access"] != "read" and item.get("gathered"))
-    ]
-    if "arrays" not in code:
-        return write_published_native_block()
-
-    through = code.get("through", ())
-    if (
-        not arrays
-        and not through
-        and not code.get("leave")
-        and not code.get("publish")
-    ):
-        return None
-
-    condition = code.get("condition")
-
-    if "inside_branch" in code and (condition or not code.get("leave")):
-        if condition is None:
-            # Shared lines cannot be rewritten as a block IF.
-            return write_published_native_block()
-
-        # The condition can change an index, or the index can be invalid
-        # on the path that skips the action.
-        before, action = (
-            write_host_access_block(part, bound) for part in _split_if(code)
+    if "inside_branch" in code:
+        # A condition opens a construct: its access goes before it.
+        before = write_host_access_block(
+            {**code["before_condition"], "kind": "If_Then_Stmt"}, bound
         )
-        if not action:
+        inside = write_host_access_block(code["inside_branch"], bound)
+        if inside is None:
             return before
-        body = indent(action, "  ").splitlines()
-        if not _has_statements(action):
-            body.append(ORIGINAL)
-        return (
-            (before or "")
-            + "\n".join(_wrap_in_condition(condition, body))
-            + "\n"
-        )
-
-    inner, arrays = _place_access(code, arrays)
-    margin = "      " if inner is not None else "    "
-
-    # A loop that has no iteration needs nothing.
-    active = "resident%active" + (
-        f" .and. ({code['runs']})" if code.get("runs") else ""
-    )
-
-    if code.get("leave"):
-        # Entries run somewhere inside these statements, beside host code that
-        # uses the same arrays: no hand-over of arrays covers that.
-        # The values come back and stay until the application enters again.
-        body = (
-            _write_callback_guard(
-                margin, code["callback"]["name"], code["targets"]
-            )
-            if code.get("targets")
-            else _write_domain_block(margin, active, "end_epoch", False)
-        )
-        return (
-            "\n".join(
-                _wrap_in_condition(inner, [*body, ORIGINAL])
-                if inner is not None
-                else body
-            )
-            + "\n"
-        )
+        return (before or "") + _wrap_in_condition(code["condition"], inside)
 
     # The opening statements of a construct announce their **Host access**
     # before the construct, and no block can hold an END statement.
     kind = str(code.get("kind"))
     opening = kind in _OPENING or _CLOSING.fullmatch(kind) is not None
-    if _is_precise(code, arrays, bound):
+
+    # A loop that has no iteration needs nothing.
+    active = "resident%active" + (
+        f" .and. ({code['runs']})" if code.get("runs") else ""
+    )
+    margin = "    "
+    arrays, through = code["arrays"], code.get("through", ())
+    if code.get("targets"):
+        body = _write_callback_guard(
+            margin, code["callback"]["name"], code["targets"]
+        )
+    elif code.get("leave"):
+        body = _write_domain_block(margin, active, "end_epoch", False)
+    elif code.get("publish"):
+        body = _write_domain_block(margin, active, "publish", not opening)
+    elif arrays or through:
         body = _write_precise_block(
             arrays,
             _group_touched(arrays),
@@ -2086,80 +1878,8 @@ def write_host_access_block(
             gathering=code.get("gathering", False),
         )
     else:
-        body = _write_domain_block(margin, active, "publish", not opening)
-    return (
-        "\n".join(
-            _wrap_in_condition(inner, body) if inner is not None else body
-        )
-        + "\n"
-    )
-
-
-def only_releases(code: Mapping[str, Any], bound: Collection[str]) -> bool:
-    """
-    Tell whether the block before host statements only forgets arrays.
-
-    Nothing moves then, as before the ``return`` that ends a local array.
-    ``code`` and ``bound`` are as in ``write_host_access_block``.
-    """
-    parts = _split_if(code) if "inside_branch" in code else (code,)
-    placed = [(part, _place_access(part, part["arrays"])[1]) for part in parts]
-    return any(arrays for _part, arrays in placed) and all(
-        all(item["access"] == "release" for item in arrays)
-        and not part.get("through")
-        and _is_precise(part, arrays, bound)
-        for part, arrays in placed
-    )
-
-
-def _split_if(code: Mapping[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Split a one-line IF into its condition and its action."""
-    return (
-        {**code["before_condition"], "kind": "If_Then_Stmt"},
-        code["inside_branch"],
-    )
-
-
-def _place_access(
-    code: Mapping[str, Any], arrays: Sequence[Mapping[str, Any]]
-) -> tuple[str | None, Sequence[Mapping[str, Any]]]:
-    """
-    Find where the access to ``arrays`` goes, and which of them it releases.
-
-    Returns the condition of a one-line IF where the access goes under it, and
-    None where it goes before the statements. The host takes an array that the
-    statements may keep.
-    """
-    # Inquiries such as ALLOCATED(a) need no array values.
-    # Keep their replacement checks even when the audit found no other need.
-    condition = code.get("condition")
-    if (
-        condition is not None
-        and code.get("action_only")
-        and not code.get("reentrant")
-    ):
-        replacements = {
-            item["name"].split("%", 1)[0].lower()
-            for item in arrays
-            if item["access"] == "release"
-        }
-        if replacements.isdisjoint(code["condition_names"]):
-            return condition, arrays
-
-    # A release before a loop or a condition can discard values the host
-    # still needs.
-    # ALLOCATED(a) guarantees replacement for a alone in DEALLOCATE(a,b).
-    kind = str(code.get("kind"))
-    if kind in _RELEASING or _CLOSING.fullmatch(kind):
-        return None, arrays
-
-    tested = code.get("allocation_test") if kind == "If_Stmt" else None
-    return None, [
-        {**item, "access": "write"}
-        if item["access"] == "release" and item["resource"] != tested
-        else item
-        for item in arrays
-    ]
+        return None
+    return "\n".join(body) + "\n"
 
 
 def _write_field_observed(
@@ -2258,15 +1978,10 @@ def _merge_on_shared_lines(
                 ),
                 "statements",
             ),
-            "leaves": bool(last.get("leaves") or statement.get("leaves")),
             "leave": bool(last.get("leave") or statement.get("leave")),
             "publish": bool(last.get("publish") or statement.get("publish")),
         }
         for key in (
-            "condition",
-            "action",
-            "condition_names",
-            "allocation_test",
             "targets",
             "runs",
             "arrays",
@@ -2347,24 +2062,7 @@ def _collect_edits(
     """
     edits: dict[str, list[_Edit]] = {}
     bound = collect_bound_resources(packages) | set(kept)
-    texts: dict[str, list[str]] = {}
     for statement in _merge_on_shared_lines(host):
-        if "action" in statement:
-            lines = texts.setdefault(
-                statement["source"],
-                Path(statement["source"]).read_text().splitlines(),
-            )
-            if not _is_alone(
-                lines[statement["first_line"] - 1 : statement["last_line"]]
-            ):
-                # The access cannot go inside the condition: the lines that
-                # would be written anew hold more.
-                statement = {
-                    key: value
-                    for key, value in statement.items()
-                    if key not in {"condition", "action", "condition_names"}
-                }
-
         block = write_host_access_block(statement, bound)
         if block is not None:
             last = (
@@ -2412,20 +2110,6 @@ def _collect_edits(
                 )
 
     return edits
-
-
-# A character literal.
-_LITERAL = re.compile(r"'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"")
-
-# A label at the start of a statement.
-_LABEL = re.compile(r"\s*\d+")
-
-
-def _is_alone(lines: Sequence[str]) -> bool:
-    """Check that rewriting the IF loses no other statement or label."""
-    # The code of each line before its comment, with its literals emptied.
-    code = " ".join(_LITERAL.sub("''", line).split("!", 1)[0] for line in lines)
-    return ";" not in code and not _LABEL.match(code)
 
 
 def splice_resident_entries(

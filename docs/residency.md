@@ -88,9 +88,9 @@ statement, arrays and access. Look for an access repeated inside a time loop.
 
 | Access | What moves | Common cause |
 | --- | --- | --- |
-| `arrays` | Only affected arrays or fields | Host reads, writes or a fallback Nest |
-| `publish` | All current device values return to the host | Unresolved effects or storage the caller cannot name |
-| `leave` | All values return and the epoch ends | Host code can re-enter Entries or deallocate kept storage, as in a call to a Routine with a [refused form](../compiler/README.md#refused-forms) |
+| `arrays` | Only affected arrays or fields | A [plain statement](#plain-statements) or a fallback Nest |
+| `publish` | All current device values return to the host | Any other code that may use a kept array |
+| `leave` | All values return and the epoch ends | Host code can run an Entry and then use, change or free what it keeps, as in a call to a Routine with a [refused form](../compiler/README.md#refused-forms) |
 | `release` | Nothing | [Storage ends](#deallocation), as at `DEALLOCATE` or where a Routine with a local array returns |
 
 Host access finishes before the statement, so an early return needs no cleanup.
@@ -103,26 +103,56 @@ and invalidate the corresponding device values.
 - **Scope.** Selected and Followed routines get per-statement access. Other host code running during an
   epoch may need explicit directives. A directive immediately before a statement takes responsibility for it.
   Bounds and allocation inquiries do not read array values.
+- **Characters.** Entries keep none. But `c_f_pointer` can make a `CHARACTER` pointer view the bytes of a kept
+  array. A statement that uses such a pointer publishes. The epoch ends before a call that gets it and runs an Entry.
 - **Loops.** A loop around Entries can acquire arrays on each iteration. A host write followed by a device
   use can cost two transfers per iteration. Point loops and other wholly host loops acquire once for the loop.
   Indexing a fixed stage table or selecting a whole field need not make a loop a point loop.
 
+### Plain statements
+
+FTC asks for single arrays only where it understands all that a statement does
+([ADR 0003](adr/0003-host-access-policy.md)). That holds if both of these do:
+
+- **Form** — The statement is an assignment, also in `WHERE` or `FORALL`, a condition, a loop, `WRITE`, `PRINT`,
+  `ALLOCATE`, `DEALLOCATE`, `MOVE_ALLOC`, or a call whose Routines the sources show.
+- **Names** — Each kept array that it uses is a variable such as `u`, a component of one object such as `d%u`, or a
+  component of all elements such as `points%flux`.
+
+Everything else publishes, which costs time but no values. To keep other arrays on the device, give the array a
+name that Host access can use, or move the statement out of the time loop.
+
+- **Names that the sources do not show.** `use lapack` without `ONLY` may bring any name if no source holds the module.
+  FTC then does not know what the Routine means by a name of its host or of another module, so a statement or a call
+  that uses one publishes. Write `use lapack, only: dgesv`.
+- **Routines that the sources do not show.** A call through a procedure pointer may run an Entry. The epoch ends
+  before it if it may hand over a copy, such as `2 * u`, `u(1:n:2)` or a Dummy argument `u(:)` without `CONTIGUOUS`,
+  and before a loop that also uses a kept array itself.
+
+| Code | What to write instead |
+| --- | --- |
+| `read (unit) u` and any other input, `OPEN` or `INQUIRE` | `read (unit) buffer`, then `u = buffer` |
+| `p(1)` with a pointer `p` at `u` | `u(1)` |
+| `a(1)` in `associate (a => u)` | `u(1)` |
+| `cells(k)%u(1)` with an array `u` in each cell | One array with `k` as its last subscript |
+
+A call with the epoch still open needs no access of its own if the Routine is selected or followed: that Routine
+asks for what it uses. FTC publishes once before a call to a Routine that runs no Entry and is sure to publish.
+
 ### Deallocation
 
-FTC releases an array before deallocation only when the host cannot read the old values first
-or keep using the allocation. If one object in a multi-object `DEALLOCATE` with `STAT=` fails,
-another can stay allocated. `MOVE_ALLOC(from,to)` retires the old target and keeps the
-source allocation's registration under the new name.
+FTC releases an array before `DEALLOCATE` without `STAT=`, which reads no old value. With `STAT=`, another object
+of the statement can fail first and leave the array in use, so the host takes it. `MOVE_ALLOC(from,to)` retires the
+old target and keeps the source allocation's registration under the new name. In
+`if (u(1) > 3) deallocate(u)`, the access for the condition comes first, and the release stands inside the IF.
 
 - **Local arrays.** Entries may bind an array that a Selected or Followed routine declares for itself, also in a
-  local object, as `box%w`. FTC then releases it where control leaves the Routine or `BLOCK`, for example before
-  `END SUBROUTINE` or `RETURN`. The epoch ends there instead if the name means something else, as inside
-  `associate (v => grid(:,1))`. For any other Routine that hands such an array to Entries, it ends before the
-  Routine is called. An array with `SAVE` lasts and stays registered.
-- **Local arrays that FTC leaves out.** Some get neither a release nor an end of the epoch, so a later array at the
-  same address can get their values. They are the result of a function, an array with an attribute in a statement
-  of its own such as `allocatable :: v`, an array without a type declaration, and arrays in an allocatable object or
-  in an element such as `boxes(1)%w`.
+  local object, as `box%w`, and the result of a function. FTC then releases it where control leaves the Routine or
+  `BLOCK`, for example before `END SUBROUTINE` or `RETURN`. It publishes there instead if the name means something
+  else, as inside `associate (v => grid(:,1))`, or if the array stands in an allocatable object or an element such as
+  `boxes(1)%w`. An array with `SAVE` lasts and stays registered.
+- **Objects.** Intrinsic assignment of a whole object, as in `current = other`, can give its arrays new storage. The
+  host takes them first. A `DEALLOCATE` of an object publishes if an Entry may keep an array in it.
 
 ### Callbacks
 
@@ -169,17 +199,10 @@ normally gets one access around it.
 - The runtime finds overlapping registered parts by storage, even under a different name. A read of
   `faces(i,j)%points(k)%flux` may refresh only the Element field, checking each List.
   A field write, vector read or whole-array use can bring back all kept fields via `host_objects`.
-  Writes invalidate them. Unknown pointer paths or separately stored Lists can require full publication.
-- Using a whole object such as `current` or `out%in` covers its array components, including arrays of
-  constant size. Defined assignment gets the same Host access as a call to its Routine.
-  An indirect path such as `runs(i)%profiles%energy` may require full publication.
-- Before intrinsic whole-object assignment, `DEALLOCATE` or `MOVE_ALLOC`, FTC can release an array
-  when the statement will discard its old values before the host can read them. For example,
-  `current = other` can release `current%energy`. For `current = scaled(current)`, the host takes
-  the array first so that `scaled` sees the latest values.
-- In `if (n > 3) deallocate(a)`, FTC can release `a` inside the IF. When Host access must precede
-  a condition or loop, the host takes any array that might survive. For example, before
-  `if (allocated(a)) deallocate(a, b)`, FTC releases `a` and the host takes `b`.
+  Writes invalidate them. Changes to separately stored Lists publish.
+- Using a whole object such as `current` or `out%in` covers the arrays that it holds under a name, including arrays
+  of constant size. Defined assignment gets the same Host access as a call to its Routine.
+  An indirect path such as `runs(i)%profiles%energy` publishes if an Entry may keep that component under any name.
 
 ### Threads
 
@@ -216,10 +239,11 @@ If `column` is selected and the Routine around this loop is not, `column` stays 
   assignment, or a value in a structure constructor. So does every Routine with `BIND(C)` or a refused
   form, unless `outside_code` names the code that threads call. The OpenMP library calls nothing back.
   If such code can get a Dummy argument or a procedure pointer variable, its calls also count as Opaque calls.
-- **Shared names.** A call by a generic name, an operator or assignment counts for every specific routine
-  that it may stand for. A Selected routine can lose its Entries because threads call another Routine of
-  the same generic name. To avoid this, let the threads call that one by its specific name. An assignment
-  or operation that FTC sees to take numbers alone counts for none.
+- **Shared names.** A call by a generic name, an operator or assignment counts for the specific Routines
+  that [may take its arguments](change-analyses.md#which-routine-does-a-generic-reference-run). If FTC can't tell the
+  types of the arguments, a Selected routine can lose its Entries because threads call another Routine of
+  the same generic name. To avoid this, let the threads call that one by its specific name. In a clause, such a
+  name or operator counts for all its Routines.
 - **Opaque calls** include those of a Routine with a refused form. Selected routines that its statements
   call stay on the host as usual. FTC also takes a construct to make an Opaque call if it stands in such a
   Routine, or if a source declares defined input or output or an OpenMP reduction. The same goes for a
@@ -264,9 +288,9 @@ during calls of that library, the first or a later one.
 
 ### Objects passed by C address
 
-`call save(c_loc(d))` counts as passing `d` itself, and so does handing C a routine with its object,
-as in `call start_thread(c_funloc(save), c_loc(d))`. Before the call, FTC refreshes the arrays of `d`
-on the host and marks their device copies outdated. No other array comes back.
+A call that hands over an address, as in `call save(c_loc(d))`, publishes if an Entry may keep an array of `d`. So
+does handing C a routine with its object, as in `call start_thread(c_funloc(save), c_loc(d))`. C may run `save` on a
+thread, beside later Nests. So FTC also has to prove which object the thread gets.
 
 ```fortran
 subroutine save(p) bind(c)
@@ -288,8 +312,8 @@ end subroutine
 | Object | One scalar object of the pointer's type. A parent component such as `d%frame` has the parent's type. |
 
 An array element, a `CLASS` object outside `type is` and an address kept in a variable do not count.
-Nests that fill such an object's arrays then stay on the host. The reason in `rejected` starts with
-`host code that the selection calls reaches fields`.
+If C may get the routine, Nests that fill such an object's arrays then stay on the host. The reason in `rejected`
+starts with `a callback that C may run on a thread reaches components`.
 
 **For a routine handed to C, FTC trusts the program in two ways.**
 
@@ -304,10 +328,6 @@ to the device there, and later Nests would then miss what the thread changes. A 
 under a condition, as in `if (a(i) > 0) a(i) = d%u(i)`, stays on the host. So does one over a component of an
 array of objects, as in `objs(k)%w(i) = 0`, if the thread's object may be or hold such an element: the device copy
 holds that component for all elements. The reason starts with `a thread may still use`.
-
-FTC publishes all values at a call where it cannot name every array of the object, such as a `PRIVATE`
-component of another module. It also does so before a call of a routine without its own Host access
-that passes such an address on.
 
 ### Dummy arrays and `TARGET`
 
@@ -328,28 +348,32 @@ conflict if the interface needs a new `TARGET`. A literal label makes the match 
 
 A noncontiguous actual passed to a `CONTIGUOUS`, explicit-shape or assumed-size dummy may be packed.
 An implicit temporary can hide current device values and leave a registration after its storage is freed.
-Check `copies` for `tested` or `untested` calls. An audit finding with `unless` applies when its test fails.
+Check `copies` for calls with `leave`, before which the epoch ends. It lasts if there is a `tested` condition
+and it holds, as the audit finding's `unless` says.
 
 1. For a whole array, FTC tests `is_contiguous` where needed. A contiguous pointer or target passes
-   through a `CONTIGUOUS` pointer.
-2. Otherwise FTC can refresh the array, pack into an allocatable temporary, call the Routine,
-   refresh and copy back the result, then unregister the temporary before deallocation.
-   A pointer's original target remains available for Copy-back.
-3. For sections, a simply contiguous slice of a contiguous array needs no copy. Read-only sections may
-   use a managed temporary. A section that an Entry-bearing callee may change can end the epoch.
-   So can an Element field such as `points%x`, which any dummy array takes through a copy.
-4. Where no temporary is possible, the epoch ends on test failure or before an untestable call.
-   Examples include function references, optional dummies, components and types outside REAL,
-   INTEGER, LOGICAL and COMPLEX.
-5. A value such as `[first, w(1:n)]`, `2 * w` or `(w)` ends with the call. If the callee may run an Entry,
-   FTC keeps the value in a managed temporary. If FTC cannot tell its rank, or if it is the result of a function
-   as in `call divide(p, add(v, w))`, the epoch ends before the call. The target of a pointer that a function
-   returns lasts, so it goes to the callee as it stands.
-6. Some arguments get neither a temporary nor an end of the epoch, so a later copy at the same address can get
-   their values. Assign such a value to a local array or object first.
+   through a `CONTIGUOUS` pointer. Otherwise the epoch ends before the call.
+2. Before a call with a whole array that FTC cannot test, the epoch always ends. Examples include optional
+   dummies, arrays without `TARGET` or `POINTER` and types outside REAL, INTEGER, LOGICAL and COMPLEX.
+3. A simply contiguous slice of a contiguous array needs no copy. With any other section, the epoch ends
+   if the callee may run an Entry.
+4. A value such as `[first, w(1:n)]`, `2 * w` or `(w)` ends with the call. So does the copy that any dummy
+   array takes of an Element field such as `points%x`. If the callee may run an Entry, FTC keeps the value in
+   a managed temporary and unregisters it before deallocation.
+   The epoch ends instead if
+   - the callee may change the Element field;
+   - FTC cannot tell the rank of the value;
+   - a function reference takes the value, as in `s = total(2 * w)`;
+   - the value is the result of a function, as in `call divide(p, add(v, w))`. The target of a pointer that a
+     function returns lasts, so it goes to the callee as it stands.
+5. Before any other argument that ends with the call, the epoch ends if the callee may run an Entry.
    - `z%re`, and `w(k)` with an index array `k` for a dummy such as `v(:)`
-   - an associate name of a value, a section or an Element field, as in `associate (v => 2 * w)`
+   - an associate name of a value, as in `associate (v => 2 * w)`
    - an object such as `box(2 * w)`, and a value that a defined operation or assignment takes
+6. For a variable on the right side of a defined assignment, FTC relies on the compiler to hand it over as it stands.
+   The standard reads `b = u(1:n)` as `call assign(b, (u(1:n)))`, which allows a copy of old host values. GNU Fortran
+   11 to 17 makes none, at `-O0` and `-O3`. Reading `u` at the statement instead would bring all of it back whenever
+   ELMM saves a staggered frame, where an Entry in `assign3to1` copies just the section on the device.
 
 ### Temporary storage
 

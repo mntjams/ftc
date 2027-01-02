@@ -21,12 +21,6 @@ from typing import Any, NamedTuple, overload
 from fparser.two import Fortran2003 as F
 from fparser.two.utils import Base
 
-from compiler.frontend.source_effects import (
-    Binding,
-    Routine,
-    Scope,
-    SourceEffects,
-)
 from compiler.frontend.syntax import (
     find_dimension,
     find_entity_shape,
@@ -43,6 +37,12 @@ from compiler.scopes.numerical import (
     NUMERIC_TYPES,
     resolve_resource_binding,
     write_constant_shape,
+)
+from compiler.source_analysis.source_effects import (
+    Binding,
+    Routine,
+    Scope,
+    SourceEffects,
 )
 
 # How deep the declarations of constants may refer to others.
@@ -148,8 +148,7 @@ def _is_surely_intrinsic(
     Nothing else is called so there.
     """
     return not (
-        analysis._find_binding(scope, name)
-        or analysis._list_candidates(scope, name)
+        analysis.has_meaning(scope, name)
         or analysis._has_unknown_exports(scope)
     )
 
@@ -381,7 +380,7 @@ class _Outline:
                     )
 
         def replace_name(value: Base) -> object:
-            other = self.analysis._find_binding(scope, value)
+            other = self.analysis.find_known_variable(scope, value)
             if other is None or "parameter" not in other.attributes:
                 raise CompilationError(_OPERANDS)
 
@@ -454,7 +453,7 @@ class _Outline:
                 raise CompilationError(_BOUNDED)
 
         def replace_name(value: Base) -> object:
-            other = self.analysis._find_binding(scope, value)
+            other = self.analysis.find_known_variable(scope, value)
             if (
                 other is None
                 or "parameter" not in other.attributes

@@ -91,7 +91,7 @@ FIELD_WRITES = {
 
 # Host statements that set ``points(5)%left``, natively 11, by a specifier: a
 # status to 0, and a unit number to one that is not 11.
-SPECIFIERS = {
+STATUSES = {
     "stat= of allocate": HostStatement(
         "allocate(c(n), stat=points(5)%left)",
         "allocate(c(n), stat=points(5)%left)",
@@ -104,6 +104,9 @@ SPECIFIERS = {
         "deallocate(c, stat=points(5)%left)",
         declarations="real(8), allocatable :: c(:)",
     ),
+}
+SPECIFIERS = {
+    **STATUSES,
     "newunit=": write_single("open(newunit=points(5)%left, status='scratch')"),
     "iostat= of close": write_single("close(10, iostat=points(5)%left)"),
     "iostat= of write": write_single("write(*, *, iostat=points(5)%left) n"),
@@ -145,18 +148,19 @@ HIDDEN_VARIABLE = HostStatement(
     NAMELIST_READS["index array"].declarations,
 )
 
-# Groups of an object that holds an array which the access for a namelist group
-# does not list.
-UNLISTED_ARRAYS = {
-    "array of points": dedent("""\
-        type path
-          type(point) :: ends(2)
-        end type
-        type, extends(path) :: road
-          integer :: lanes
-        end type
-        type(road) :: main
-        namelist /grp/ main"""),
+# A group of an object with points, of which the entries read a field.
+ROAD = dedent("""\
+    type path
+      type(point) :: ends(2)
+    end type
+    type, extends(path) :: road
+      integer :: lanes
+    end type
+    type(road) :: main
+    namelist /grp/ main""")
+
+# Groups of an object with arrays that no entry keeps.
+OTHER_ARRAYS = {
     **{
         name: dedent(f"""\
             type path
@@ -198,9 +202,30 @@ UNLISTED_ARRAYS = {
 }
 
 # Transfers of namelist groups with variables that the program cannot name or
-# that the sources do not show, and of ``UNLISTED_ARRAYS``.
+# that the sources do not show, and of ``ROAD``.
 PUBLISHED_GROUPS = {
     "hidden by BLOCK": HIDDEN_VARIABLE,
+    "of module without source": HostStatement(
+        dedent("""\
+            block
+            use unseen, only: grp
+            read(10, nml=grp)
+            end block"""),
+        "read(10, nml=grp)",
+        "add_a",
+    ),
+    **{
+        f"array of points, {transfer}": HostStatement(
+            f"{transfer}(10, nml=grp)",
+            f"{transfer}(10, nml=grp)",
+            declarations=ROAD,
+        )
+        for transfer in ("read", "write")
+    },
+}
+
+# Transfers of groups with no array that an entry keeps.
+OTHER_GROUPS = {
     "private to module": HostStatement(
         dedent("""\
             block
@@ -217,22 +242,13 @@ PUBLISHED_GROUPS = {
             end module
             """),
     ),
-    "of module without source": HostStatement(
-        dedent("""\
-            block
-            use unseen, only: grp
-            read(10, nml=grp)
-            end block"""),
-        "read(10, nml=grp)",
-        "add_a",
-    ),
     **{
         f"{name}, {transfer}": HostStatement(
             f"{transfer}(10, nml=grp)",
             f"{transfer}(10, nml=grp)",
             declarations=declarations,
         )
-        for name, declarations in UNLISTED_ARRAYS.items()
+        for name, declarations in OTHER_ARRAYS.items()
         for transfer in ("read", "write")
     },
 }
@@ -597,10 +613,21 @@ PRINTED_READS = {
     ),
 }
 
-# All host statements that only read ``va``.
-# An unnecessary ``host_takes`` for the added ones leaves the output right.
-READS = {
-    **PRINTED_READS,
+VALUE_READ = HostStatement(
+    "call look(va(2))", "call look(va(2))", "add_a", module=POINTING
+)
+
+# Statements other than WRITE and PRINT that read or change what the entries
+# keep, if only by a specifier.
+TRANSFERS = {
+    **{
+        name: host
+        for name, host in SPECIFIERS.items()
+        if name not in STATUSES and name != "iostat= of write"
+    },
+    **{
+        f"namelist group: {name}": host for name, host in NAMELIST_READS.items()
+    },
     "subscript of input item": HostStatement(
         "read(text, *) c(nint(va(2)))",
         "read(text, *) c(nint(va(2)))",
@@ -609,14 +636,6 @@ READS = {
             character :: text = '8'
             real(8) :: c(3)"""),
     ),
-    "argument passed by value": HostStatement(
-        "call look(va(2))", "call look(va(2))", "add_a", module=POINTING
-    ),
-}
-
-# Host statements that read ``xis`` and do not change it.
-INDEX_READS = {
-    "unit number": write_single("write(xis(3), *) n", "add_a"),
     "unit of skipped record": HostStatement(
         dedent("""\
             open(10, status='scratch', form='unformatted')
@@ -811,10 +830,10 @@ def prepare_host_writes(tmp_path, host: HostStatement) -> str:
     [
         *REACHING.values(),
         *FIELD_WRITES.values(),
-        *SPECIFIERS.values(),
-        NAMELIST_READS["field"],
+        *STATUSES.values(),
+        SPECIFIERS["iostat= of write"],
     ],
-    ids=[*REACHING, *FIELD_WRITES, *SPECIFIERS, "namelist group"],
+    ids=[*REACHING, *FIELD_WRITES, *STATUSES, "iostat= of write"],
 )
 def test_change_of_field_takes_its_elements(tmp_path, host):
     access = prepare_host_writes(tmp_path, host)
@@ -823,18 +842,17 @@ def test_change_of_field_takes_its_elements(tmp_path, host):
     assert "call resident%host_objects(.true., c_loc(points)" in access
 
 
-def test_namelist_read_takes_index_array_of_group(tmp_path):
-    access = prepare_host_writes(tmp_path, NAMELIST_READS["index array"])
-    assert "resident%host_takes([" in access
-    assert "resident%held(xis)" in access
-
-
 @pytest.mark.parametrize(
     "host", PUBLISHED_GROUPS.values(), ids=list(PUBLISHED_GROUPS)
 )
-def test_namelist_group_with_unlisted_array_publishes(tmp_path, host):
+def test_namelist_group_that_may_hold_kept_array_publishes(tmp_path, host):
     access = prepare_host_writes(tmp_path, host)
     assert "call resident%publish()" in access
+
+
+@pytest.mark.parametrize("host", OTHER_GROUPS.values(), ids=list(OTHER_GROUPS))
+def test_namelist_group_without_kept_array_gets_no_access(tmp_path, host):
+    assert "resident" not in prepare_host_writes(tmp_path, host)
 
 
 def test_namelist_group_of_object_with_only_character_array_gets_no_access(
@@ -866,44 +884,18 @@ def test_format_in_place_of_namelist_group_gets_no_access(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "host", ASSOCIATED_FIELDS.values(), ids=list(ASSOCIATED_FIELDS)
+    "host",
+    [
+        *ASSOCIATED_FIELDS.values(),
+        *ASSOCIATED_INDICES.values(),
+        NAMESAKE,
+        HIDING,
+    ],
+    ids=[*ASSOCIATED_FIELDS, *ASSOCIATED_INDICES, "namesake", "hiding"],
 )
-def test_change_through_associate_name_of_field_takes_its_elements(
-    tmp_path, host
-):
+def test_change_through_associate_name_publishes(tmp_path, host):
     access = prepare_host_writes(tmp_path, host)
-
-    # The access stands in the construct, and names the array as the selector
-    # does.
-    assert "fort_host1 = allocated(points)" in access
-    assert "call resident%host_objects(.true., c_loc(points)" in access
-
-
-def test_associate_name_of_array_asks_whether_array_exists(tmp_path):
-    access = prepare_host_writes(tmp_path, ASSOCIATED_INDICES["array"])
-
-    # An associate name is not allocatable: whether the array that it stands
-    # for is there is asked.
-    assert "fort_host1 = allocated(xis)" in access
-    assert write_taken("q") in access
-
-
-def test_associate_name_of_section_takes_array(tmp_path):
-    access = prepare_host_writes(tmp_path, ASSOCIATED_INDICES["section"])
-    assert "fort_host1 = allocated(xis)" in access
-    assert write_taken("xis") in access
-
-
-def test_associate_name_stands_for_selector_over_namesake(tmp_path):
-    access = prepare_host_writes(tmp_path, NAMESAKE)
-    assert "fort_host1 = allocated(va)" in access
-    assert "allocated(xis)" not in access
-
-
-def test_associate_name_of_hidden_array_publishes(tmp_path):
-    access = prepare_host_writes(tmp_path, HIDING)
     assert "call resident%publish()" in access
-    assert "xis" not in access
 
 
 def test_call_through_pointer_at_routine_publishes(tmp_path):
@@ -931,25 +923,20 @@ def test_assignment_of_other_type_runs_no_routine(tmp_path):
     assert "xis" not in access
 
 
-@pytest.mark.parametrize("host", POINTERS.values(), ids=list(POINTERS))
-def test_change_through_pointer_takes_what_it_points_at(tmp_path, host):
-    access = prepare_host_writes(tmp_path, host)
-
-    # Whether the domain keeps what the pointer points at is asked where the
-    # statement writes through it: an array, or the copy of a field.
-    assert "fort_host1 = associated(" in access
-    assert "call resident%host_objects(.true." in access
-
-
 @pytest.mark.parametrize(
     "host",
-    [*UNASKED_POINTERS.values(), *UNASKED_READS.values()],
-    ids=[*UNASKED_POINTERS, *UNASKED_READS],
+    [
+        *POINTERS.values(),
+        *UNASKED_POINTERS.values(),
+        *UNASKED_READS.values(),
+        POINTER_DUMMY,
+    ],
+    ids=[*POINTERS, *UNASKED_POINTERS, *UNASKED_READS, "dummy argument"],
 )
-def test_use_of_pointer_that_cannot_be_asked_publishes(tmp_path, host):
+def test_use_of_pointer_publishes(tmp_path, host):
     access = prepare_host_writes(tmp_path, host)
-    assert "call resident%publish()" in access
-    assert "associated(" not in access
+    assert "resident%publish()" in access
+    assert "resident%held" not in access
 
 
 # No access to one array covers the lists of a table.
@@ -959,17 +946,14 @@ def test_change_of_list_publishes(tmp_path, host):
     assert "call resident%publish()" in access
 
 
-def test_host_loop_changing_target_of_dummy_argument_takes_it(tmp_path):
-    assert write_taken("xis") in prepare_host_writes(tmp_path, POINTER_DUMMY)
-
-
 @pytest.mark.parametrize(
     ("array", "host"),
     [
-        *(("va", host) for host in READS.values()),
-        *(("xis", host) for host in INDEX_READS.values()),
+        ("va", VALUE_READ),
+        ("va", PRINTED_READS["namelist group written"]),
+        ("xis", write_single("write(xis(3), *) n", "add_a")),
     ],
-    ids=[*READS, *INDEX_READS],
+    ids=["argument passed by value", "namelist group written", "unit number"],
 )
 def test_array_that_host_statement_only_reads_is_observed(
     tmp_path, array, host
@@ -980,10 +964,18 @@ def test_array_that_host_statement_only_reads_is_observed(
     assert "release" not in access
 
 
+@pytest.mark.parametrize("host", TRANSFERS.values(), ids=list(TRANSFERS))
+def test_transfer_that_names_kept_array_publishes(tmp_path, host):
+    access = prepare_host_writes(tmp_path, host)
+    assert "call resident%publish()" in access
+    assert "resident%held" not in access
+
+
 # The condition reads the values on the device, and where it does not hold, the
 # component keeps them.
-@pytest.mark.parametrize("condition", ["", "if (flow%u(1) > 3) "])
-def test_host_takes_component_that_it_deallocates(tmp_path, condition):
+@pytest.mark.parametrize("conditional", [False, True])
+def test_host_takes_component_that_it_deallocates(tmp_path, conditional):
+    condition = "if (flow%u(1) > 3) " if conditional else ""
     module = dedent(f"""\
         module flows
         type flow_t
@@ -1004,10 +996,13 @@ def test_host_takes_component_that_it_deallocates(tmp_path, condition):
         tmp_path, {"flows.f90": module}, ("flows::step",)
     )
 
-    before, _, _ = texts["flows.f90"].partition(
-        f"\n  {condition}deallocate(flow%u)"
-    )
-    assert before.endswith(write_taken("flow%u"))
+    before = texts["flows.f90"].partition("deallocate(flow % u)")[0]
+    before = before.partition("deallocate(flow%u)")[0]
+    before, _, inside = before.rpartition("end do")[2].rpartition(") then\n")
+    assert "resident%held(flow%u)" in inside
+    assert "call resident%host_takes" in inside
+    if conditional:
+        assert write_observed("flow%u") in before
 
 
 # An entry keeps the coefficients of ``pts(k)%ip``, whose memory ``drop`` frees.
@@ -1015,13 +1010,13 @@ def test_host_takes_component_that_it_deallocates(tmp_path, condition):
 LISTS = RESIDENT / "host_writes/lists.f90"
 
 
-def test_loop_deallocating_components_of_elements_ends_stay(tmp_path):
+def test_values_come_back_before_loop_that_frees_components(tmp_path):
     _, texts = prepare_sources(
         tmp_path, {LISTS.name: LISTS}, ("lists::scale", "lists::step")
     )
     text = texts[LISTS.name]
     before = text[text.index("call scale(2)") : text.index("do k = 1, 2")]
-    assert "call resident%end_epoch()" in before
+    assert "call resident%publish()" in before
 
 
 def test_subscript_of_associated_pointer_is_read(tmp_path):
@@ -1053,16 +1048,12 @@ def test_pointer_at_characters_gets_no_access(tmp_path):
     assert "resident" not in prepare_host_writes(tmp_path, CHARACTERS)
 
 
-def test_host_loop_writing_through_pointer_takes_target(tmp_path):
+def test_host_loop_writing_through_pointer_publishes(tmp_path):
     prepare_program(tmp_path, POINTED, SHIFTING, SHIFTING_ENTRIES)
     text = (tmp_path / "prepared/sources" / POINTED.name).read_text()
     shift = text[text.index("subroutine shift") : text.index("subroutine fill")]
-
-    # Whether the domain keeps what the pointer points at is asked where the
-    # loop runs.
     before = shift[: shift.index("do i = 1, size(lp)")]
-    assert "fort_host1 = associated(lp)" in before
-    assert write_taken("lp") in before
+    assert "call resident%publish()" in before
 
 
 def test_host_loop_reading_field_of_handed_array_observes_it(tmp_path):

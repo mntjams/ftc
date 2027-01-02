@@ -8,17 +8,17 @@ from typing import NamedTuple
 
 import pytest
 
-from compiler.frontend.source_effects import SourceEffects
 from compiler.frontend.syntax import list_children, parse_fortran
 from compiler.ir import CompilationError
-from compiler.resident.named_constants import collect_integer_constants
-from compiler.resident.routines import (
+from compiler.scopes.numerical import evaluate_constant_bounds
+from compiler.source_analysis.named_constants import collect_integer_constants
+from compiler.source_analysis.routines import (
     find_entity_bounds,
     list_routines,
     list_type_declarations,
     read_entity_name,
 )
-from compiler.scopes.numerical import evaluate_constant_bounds
+from compiler.source_analysis.source_effects import SourceEffects
 
 
 class Bounds(NamedTuple):
@@ -44,9 +44,9 @@ BOUNDS = {
     "kind(1.0d0)": Bounds(outer=(1, 8), inner=(1, 8)),
     "kind(1.0_dp)": Bounds(outer=(1, 8), inner=(1, 8)),
     "kind(1_long)": Bounds(outer=(1, 8), inner=(1, 8)),
-    "4_long": None,
+    "4_long": Bounds(outer=(1, 4), inner=(1, 4)),
+    "half**2": Bounds(outer=(1, 4), inner=(1, 9)),
     "max(half, 4)": None,
-    "half**2": None,
     "size(table)": None,
     "n": None,
     "half:n": None,

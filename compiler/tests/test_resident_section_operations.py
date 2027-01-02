@@ -17,8 +17,8 @@ from compiler.resident.array_statements import (
     lower_array_statements,
     lower_section_operations,
 )
-from compiler.resident.names import Modules, Names
-from compiler.resident.routines import list_routines
+from compiler.source_analysis.names import Modules, Names
+from compiler.source_analysis.routines import list_routines
 from compiler.tests.resident_application_support import (
     build_programs,
     check_queue_modes,
@@ -173,11 +173,11 @@ def test_masked_sums_products_and_logical_reductions_are_loops_too(
             "sum(sum(a, dim=1))",
             "the intrinsic sum is not applied element by element",
         ),
-        # The elements combine reals of two kinds.
+        # The elements are REAL, but no variable that they name is.
         (
             "sum(a(:,k))",
-            "sum(a(:,k) * real(k, 4))",
-            "the type of what the intrinsic real gives is not followed",
+            "sum(kinds(1:nx,1,k) * 0.5)",
+            "the elements have the type of no variable that they name",
         ),
         # A function of the elements that is not one element by element.
         (
@@ -710,6 +710,9 @@ OPEN_BELOW_CALL = [
     "d%u(1:m,k) = real(k, kind(1d0))",
     "if (mode == 1) u(1:m,k) = 0",
     "if (s > 1.0_wp) u(1:m,k) = 0",
+    # The front end knows these kinds too.
+    "if (nth == 1) u(1:m,k) = 0",
+    "if (rate > 1.0_r15) u(1:m,k) = 0",
     # The module of `level` alone knows the name of its kind.
     "if (level == 1) u(1:m,k) = 0",
 ]
@@ -751,6 +754,15 @@ def test_one_line_if_that_entry_must_leave_out_stays(tmp_path, condition):
     assert prepared["selection"]["entries"] == 1
 
 
+@pytest.mark.parametrize("mask", ["d%on(1:3,k)", "mask=d%on(1:3,k)"])
+def test_mask_of_component_below_call_is_recorded(tmp_path, mask):
+    prepared = prepare_below_call(tmp_path, f"v(k) = sum(u(1:3,k), {mask})")
+    (record,) = prepared["section_operations"]
+    assert record.get("reason") == (
+        "a part of the statement is neither a scalar nor an array of this file: d % on(1 : 3, k)"
+    )
+
+
 def prepare_below_call(directory, statements):
     """Prepare a nest that stands in a loop with a CALL."""
     source = dedent("""\
@@ -766,14 +778,17 @@ def prepare_below_call(directory, statements):
           integer, parameter :: nb = 3, dim = 3, ip = 4, wp = 8
           integer(4), parameter :: np = 3
           integer, parameter :: widest = max(2, 3)
-          integer, parameter :: ik = selected_int_kind(9)
-          integer, parameter :: rk = selected_real_kind(15)
+          integer, parameter :: ik = max(1, 4)
+          integer, parameter :: rk = max(4, 8)
+          integer, parameter :: i9 = selected_int_kind(9)
+          integer, parameter :: r15 = selected_real_kind(15)
           real(8), parameter :: half = 0.5d0
           logical, parameter :: debug = .false.
           real(8) :: g(nb) = 1
           integer :: ticks = 0
           type field
             real(8), allocatable :: u(:,:), v(:)
+            logical, allocatable :: on(:,:)
             integer :: w = 1
           end type
         contains
@@ -784,7 +799,7 @@ def prepare_below_call(directory, statements):
         integer function count_ticks()
           count_ticks = ticks
         end function
-        subroutine step(d, u, w, v, first, m, mode, wide, far, s)
+        subroutine step(d, u, w, v, first, m, mode, wide, far, s, nth, rate)
           type(field), intent(inout) :: d
           real(8), intent(inout) :: u(:,:), w(:,:), v(:)
           integer, intent(in) :: first(:), m
@@ -792,6 +807,8 @@ def prepare_below_call(directory, statements):
           integer(ik), intent(in) :: wide
           real(rk), intent(in) :: far
           real(8), intent(in) :: s
+          integer(i9), intent(in) :: nth
+          real(r15), intent(in) :: rate
           integer :: i, k
           do i = 1, 2
             call tick(i)

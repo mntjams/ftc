@@ -8,9 +8,10 @@ decides what the names mean and what a change of them entails.
 The references leave out what a statement changes in two other ways:
 
 - by a call, as a CALL statement or a function reference, which changes what
-  its routine does (see ``compiler.resident.callees.list_changed_dummies``);
+  its routine does
+  (see ``compiler.source_analysis.callees.list_changed_dummies``);
 - by a READ of a namelist group, which changes the group's objects
-  (see ``compiler.resident.names.Names.list_namelist_objects``).
+  (see ``compiler.source_analysis.names.Names.list_namelist_objects``).
 """
 
 from __future__ import annotations
@@ -53,6 +54,7 @@ from compiler.frontend.syntax import (
     get_specifier,
     kind_of,
     list_children,
+    read_base_name,
     require_part,
 )
 
@@ -72,6 +74,12 @@ class ChangeKind(Enum):
     # It gives a pointer another target or none: ``p`` of ``p => a`` and of
     # ``nullify (p)``.
     ASSOCIATE = "associate"
+
+    # It hands the variable to a **Routine** that may change it: ``k`` of
+    # ``call set(k)``, and ``b`` of ``b = k`` where an interface defines the
+    # assignment.
+    # ``list_changed_references`` lists none, as syntax alone does not tell.
+    HAND = "hand"
 
 
 class ChangedReference(NamedTuple):
@@ -176,6 +184,24 @@ def list_reassociated_objects(
     ]
 
 
+def collect_changed_names(
+    statements: Base | Sequence[Base], *, whole: bool = False
+) -> set[str]:
+    """
+    Collect the names of the variables that statements change by themselves (see
+    ``list_changed_references``): ``a`` and ``k`` for ``a(i) = 1`` and ``k =
+    2``, and ``i`` for ``do i = 1, n``.
+
+    With ``whole``, only those that a statement changes by their names alone:
+    ``k`` and ``i``.
+    """
+    return {
+        read_base_name(change.node)
+        for change in list_changed_references(statements)
+        if not whole or kind_of(change.node) == "Name"
+    }
+
+
 def _list_changed_by(part: Base) -> Sequence[Base]:
     """
     List the references that a statement, or a part of one, changes by
@@ -208,11 +234,7 @@ def _list_changed_by(part: Base) -> Sequence[Base]:
             for item in list_children(require_part(part, _OBJECTS[kind]))
         ]
     if kind == "Read_Stmt":
-        # The parser reads the items of ``read *, k`` as an output list.
-        items = find_part(part, "Input_Item_List") or find_part(
-            part, "Output_Item_List"
-        )
-        return _list_read_items(items) if items is not None else []
+        return list_transferred_items(part)
     if kind in {"Write_Stmt", "Inquire_Stmt"}:
         assigned = _find_assigned_unit(part)
         return [assigned] if assigned is not None else []
@@ -238,13 +260,20 @@ def _list_assigned_by_specifier(specifier: Base) -> list[Base]:
     return [value] if assigns else []
 
 
-def _list_read_items(items: Base) -> list[Base]:
+def list_transferred_items(statement: Base) -> list[Base]:
     """
-    List the item nodes that an input statement reads into.
+    List the items that a READ, WRITE or PRINT statement transfers.
 
     Those in an implied DO count too: ``w(k)`` and ``n`` for ``(w(k), k = 1,
     m), n``.
     """
+    # The parser reads the items of ``read *, k`` as an output list.
+    items = find_part(statement, "Input_Item_List") or find_part(
+        statement, "Output_Item_List"
+    )
+    if items is None:
+        return []
+
     item_lists = [items] + [
         node
         for node in walk(items)
@@ -269,7 +298,13 @@ def _find_assigned_unit(statement: Base) -> Base | None:
     if kind_of(statement) == "Inquire_Stmt":
         return get_length_variable(statement)
 
-    unit = next(
+    unit = get_unit(statement)
+    return unit if kind_of(unit) in {"Name", "Part_Ref", "Data_Ref"} else None
+
+
+def get_unit(statement: Base) -> Base:
+    """Read the unit of a READ or WRITE: ``u`` of ``read (u, *) k``."""
+    return next(
         value
         for keyword, value in map(
             get_specifier,
@@ -277,4 +312,3 @@ def _find_assigned_unit(statement: Base) -> Base | None:
         )
         if keyword in {None, "UNIT"}
     )
-    return unit if kind_of(unit) in {"Name", "Part_Ref", "Data_Ref"} else None

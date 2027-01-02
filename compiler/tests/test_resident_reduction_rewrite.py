@@ -14,9 +14,9 @@ import pytest
 
 from compiler.resident.configure import configure_sources
 from compiler.resident.directives import expand_directives
-from compiler.resident.editing import rename_in_lines
 from compiler.resident.reductions import DIRECT, FINAL, SLOTS, lower_reductions
-from compiler.scopes.segments import parse_license, write_license_line
+from compiler.source_analysis.editing import rename_in_lines
+from compiler.source_analysis.segments import parse_license, write_license_line
 from compiler.tests.resident_application_support import (
     find_fortran_compiler,
     prepare_sources,
@@ -1656,7 +1656,7 @@ def test_function_that_only_computes_its_result_may_be_called_where_nest_is_spli
     ) == ["bnorm"]
 
     # A function that changes a variable, or one that sees r, keeps the nest
-    # whole; so does r as a module array, which any function may read.
+    # whole, also with r as a module array.
     for changed in (
         INNER.replace(
             "      half = x / 2\n",
@@ -1679,7 +1679,7 @@ def test_function_that_only_computes_its_result_may_be_called_where_nest_is_spli
                     contains
                       real(8) function half(x)
                         real(8), intent(in) :: x
-                        half = x / 2
+                        half = x / 2 + r(1,1,1)
                       end function
                     """),
                 "  ",

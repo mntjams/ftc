@@ -202,6 +202,27 @@ ROUTINE_FORMS = {
         declaration="integer :: twice, z",
         statement="!$ twice(z) = 2 * z\nx(1) = 2",
     ),
+    "data after statement": Form(
+        "DATA after an executable statement",
+        "data",
+        declaration="real(8) :: t(4)",
+        statement="x(1) = 1\ndata t /4*3/\nx(2) = t(1)",
+    ),
+    "data in loop": Form(
+        "DATA after an executable statement",
+        "data",
+        declaration="integer :: i\nreal(8) :: t(4)",
+        statement="do i = 1, 4\ndata t /4*3/\nx(i) = t(i)\nend do",
+    ),
+    # fparser takes the comment and DATA for another specification part.
+    "data in block": Form(
+        "DATA after an executable statement",
+        "data",
+        statement=(
+            "block\nreal(8) :: t(4)\nt = t + 1\n! Now 4.\n"
+            "data t /4*3/\nx(1) = t(1)\nend block"
+        ),
+    ),
     "unknown form": Form(
         "an unknown form (Type_Param_Name_List)",
         "type :: t(k)",
@@ -414,6 +435,31 @@ def test_refused_program_units_stop_preparation(tmp_path):
             )
 
 
+def test_modules_in_file_of_main_program_stop_preparation(tmp_path):
+    source = dedent("""\
+        module steps
+          use flow
+        end module
+        module other
+        end module
+        program main
+          use steps
+        end program
+        """)
+    accepted = FLOW.format(module="", declaration="", statement="")
+    with pytest.raises(ValueError, match="FTC does not accept") as error:
+        prepare_sources(
+            tmp_path,
+            {"flow.f90": accepted, "main.f90": source},
+            ("flow::advance",),
+        )
+    assert str(error.value).splitlines() == [
+        f"{tmp_path}/main.f90:{line}: FTC does not accept module {module} in"
+        " the file of the main program (give it a file of its own)"
+        for module, line in (("steps", 1), ("other", 4))
+    ]
+
+
 def test_separate_module_procedure_stops_preparation(tmp_path):
     source = dedent("""\
         module flow
@@ -447,11 +493,12 @@ def test_forms_that_resemble_refused_ones_are_accepted(tmp_path):
                     "integer :: volatile, common"
                 ),
                 declaration=(
-                    "integer :: i, goto\nreal(8) :: r\ninteger(8) :: b\n"
-                    "equivalence (r, b)"
+                    "integer :: i, goto\nreal(8) :: r, t\ninteger(8) :: b\n"
+                    "equivalence (r, b)\ndata t /3/"
                 ),
                 statement=(
                     "goto = 1\ndo 10 i = 1, n\nx(i) = goto\n10 continue\n"
+                    "block\ninteger :: k\ndata k /3/\nx(1) = k + t\nend block\n"
                     "write (6, 20) x(1)\n20 format (f8.3)\n"
                     "!$ goto = 2\n!$ call common(goto)\n!$ if (n > 2) volatile = 1"
                 ),

@@ -5,7 +5,7 @@ pairs, in every call.
 
 from __future__ import annotations
 
-from collections.abc import Collection, Iterable, Sequence
+from collections.abc import Collection, Sequence
 from itertools import takewhile
 
 from fparser.two.Fortran2003 import (
@@ -20,8 +20,11 @@ from fparser.two.Fortran2003 import (
 )
 from fparser.two.utils import Base, walk
 
-from compiler.frontend.call_bindings import resolve_original_call
-from compiler.frontend.source_effects import Routine, SourceEffects
+from compiler.frontend.control_flow import (
+    JumpKind,
+    UnknownPart,
+    list_leaving_jumps,
+)
 from compiler.frontend.syntax import (
     find_index_of,
     get_keyword,
@@ -30,12 +33,12 @@ from compiler.frontend.syntax import (
     list_actual_arguments,
     list_children,
 )
-from compiler.ir import CompilationError
-from compiler.scopes.reach import compute_closure
-from compiler.scopes.resident_calls import bind_actuals
+from compiler.scopes.resident_calls import bind_actuals, find_called_routine
+from compiler.scopes.resident_facts import ExportFacts
 from compiler.scopes.resident_records import Temporary
-from compiler.scopes.resident_syntax import DO_CONSTRUCT
-from compiler.scopes.segments import read_statement_span
+from compiler.source_analysis.reach import compute_closure
+from compiler.source_analysis.segments import read_statement_span
+from compiler.source_analysis.source_effects import Routine
 
 # What the domain lends storage for: arrays of this rank.
 _LENT_RANK = 3
@@ -60,26 +63,15 @@ _BRANCHES = frozenset(
 )
 
 
-def _leaves(nodes: Iterable[Base]) -> bool:
+def _may_go_on_outside(nodes: Sequence[Base]) -> bool:
     """
-    Tell whether an EXIT or CYCLE in the statements may go on outside them.
-
-    One does that is in no loop of the statements, or that names a construct.
+    Tell whether control may go on outside the statements, past those after
+    them. After a STOP, it goes on nowhere.
     """
-
-    def may_leave(node: Base, loops: int) -> bool:
-        kind = kind_of(node)
-        if kind in {"Exit_Stmt", "Cycle_Stmt"}:
-            return not loops or list_children(node)[1] is not None
-
-        loops += kind == DO_CONSTRUCT or kind == "Block_Label_Do_Construct"
-        return any(
-            may_leave(item, loops)
-            for item in list_children(node)
-            if isinstance(item, Base)
-        )
-
-    return any(may_leave(node, 0) for node in nodes)
+    jumps = list_leaving_jumps(nodes)
+    return isinstance(jumps, UnknownPart) or any(
+        jump.kind is not JumpKind.STOP for jump in jumps
+    )
 
 
 def _are_paired(
@@ -96,6 +88,13 @@ def _are_paired(
     or ends the epoch. A pair is through before the next one begins.
     """
     if not allocations or len(allocations) != len(deallocations):
+        return False
+
+    # The action of a one-line IF stands alone and has no source lines.
+    if any(
+        kind_of(get_parent(item)) == "If_Stmt"
+        for item in (*allocations, *deallocations)
+    ):
         return False
 
     ordered = sorted(
@@ -120,15 +119,15 @@ def _are_paired(
         between = siblings[
             find_index_of(siblings, first) + 1 : find_index_of(siblings, second)
         ]
-        if any(kind_of(item) in _BRANCHES for item in between) or _leaves(
-            between
-        ):
+        if any(
+            kind_of(item) in _BRANCHES for item in between
+        ) or _may_go_on_outside(between):
             return False
     return True
 
 
 def _list_temporaries(
-    analysis: SourceEffects,
+    facts: ExportFacts,
     routine: Routine,
     exits: Collection[int] = (),
 ) -> list[Temporary]:
@@ -150,7 +149,7 @@ def _list_temporaries(
     """
     node = routine.scope.node
     execution = routine.execution
-    if any(kind_of(item) == "Return_Stmt" for item in walk(execution)):
+    if _may_go_on_outside(list_children(execution)):
         return []
 
     # What the internal routines name of this one's: not what they declare
@@ -184,12 +183,14 @@ def _list_temporaries(
     if not candidates:
         return []
 
+    # Own statement list: the pairs that lend storage.
     statements: dict[str, dict[str, list[Base]]] = {
         "Allocate_Stmt": {},
         "Deallocate_Stmt": {},
     }
     allowed: set[int] = set()
     refused: set[str] = set()
+    # Own statement list: the same pairs.
     for statement in walk(execution, (Allocate_Stmt, Deallocate_Stmt)):
         kind = kind_of(statement)
         if kind == "Allocate_Stmt":
@@ -240,9 +241,8 @@ def _list_temporaries(
                 id(item) for item in list_children(reference.items[1])[:1]
             )
     for call in walk(execution, Call_Stmt):
-        try:
-            callee = resolve_original_call(analysis, routine.scope, call)
-        except CompilationError:
+        callee = find_called_routine(facts, routine, call)
+        if callee is None:
             continue
 
         # Only an ordinary positional argument permits lent storage.

@@ -11,6 +11,7 @@ import pytest
 
 from compiler.resident.yields import collect_statements
 from compiler.tests.resident_application_support import (
+    check_prepared_fortran,
     prepare_sources,
     read_routine_text,
 )
@@ -45,13 +46,26 @@ ENDINGS = [
     Ending("return_in_branch", "return"),
     #
     # The condition reads the array first.
-    Ending("return_after_read", "end subroutine"),
+    Ending("return_after_read", "return"),
     #
     Ending("free_array", "deallocate"),
+    Ending("free_in_one_line", "deallocate", launches=2),
+    Ending("hand_on", "end subroutine", launches=2),
     #
     # Storage that outlasts the call, or that the domain lends.
     Ending("keep_saved", None, launches=2),
     Ending("free_paired", None, launches=2),
+]
+
+
+# Routines whose own array `v` holds objects.
+# The domain forgets its copies of their components.
+OBJECTS = [
+    Ending("end_objects", "end subroutine", launches=2),
+    Ending("end_objects_after_call", "end subroutine"),
+    Ending("end_objects_in_block", "end block"),
+    Ending("end_objects_of_host", "contains"),
+    Ending("end_component_of_element", "end subroutine", launches=2),
 ]
 
 
@@ -76,11 +90,11 @@ HIDINGS = [
 ]
 
 
-# All but `hand_on`.
+# All but `hand_on`, which the preparation follows.
 ROUTINES = (
     *("arrays::divide", "arrays::double", "arrays::copy", "arrays::end_*"),
     *("arrays::return_*", "arrays::keep_*", "arrays::free_*"),
-    "arrays::hide_*",
+    *("arrays::hide_*", "arrays::double_points"),
 )
 
 
@@ -114,6 +128,10 @@ def test_domain_forgets_array_before_its_storage_ends(resident_text, row):
     )
 
 
+def test_domain_can_take_address_of_objects(tmp_path, prepared):
+    check_prepared_fortran(tmp_path, prepared.project)
+
+
 def test_release_takes_no_arrays_from_device(prepared):
     releases = [
         finding
@@ -123,26 +141,19 @@ def test_release_takes_no_arrays_from_device(prepared):
     assert {finding["text"] for finding in releases} == {
         *("CONTAINS", "DEALLOCATE(other)", "DEALLOCATE(v)", "END BLOCK"),
         *("END BLOCK part", "END SUBROUTINE", "EXIT", "IF (early) RETURN"),
-        "RETURN",
+        *("IF (early) DEALLOCATE(v)", "RETURN"),
     }
     assert collect_statements(releases) == {}
 
 
-def test_epoch_ends_before_host_routine_hands_on_its_own_array(prepared):
-    assert {
-        (finding["access"], finding["text"])
-        for finding in prepared.project["audit"]
-        if finding["access"] == "leave"
-        and finding["routine"] == "$program::main"
-    } == {("leave", "CALL hand_on(p, w)")}
-
-
 @pytest.mark.parametrize("row", HIDINGS, ids=lambda row: row.routine)
-def test_epoch_ends_where_name_of_array_means_something_else(prepared, row):
+def test_all_values_come_back_where_name_of_array_means_something_else(
+    prepared, row
+):
     (finding,) = (
         finding
         for finding in prepared.project["audit"]
         if finding["routine"] == f"arrays::{row.routine}"
         and finding["text"] == row.text
     )
-    assert finding["access"] == "leave"
+    assert finding["access"] == "publish"

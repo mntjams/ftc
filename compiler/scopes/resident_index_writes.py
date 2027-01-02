@@ -14,19 +14,21 @@ from typing import NamedTuple, TypedDict
 
 from fparser.two.Fortran2003 import (
     Assignment_Stmt,
-    Call_Stmt,
     Data_Ref,
     Intrinsic_Function_Reference,
     Intrinsic_Name,
     Name,
     Part_Ref,
-    Return_Stmt,
 )
 from fparser.two.utils import Base, walk
 
-from compiler.frontend.call_bindings import resolve_original_call
-from compiler.frontend.component_bindings import find_source_scope
-from compiler.frontend.source_effects import Binding, Routine, SourceEffects
+from compiler.frontend.changed_references import ChangeKind
+from compiler.frontend.control_flow import (
+    CONDITIONAL,
+    UnknownPart,
+    list_leaving_jumps,
+)
+from compiler.frontend.resolver import Unknown
 from compiler.frontend.syntax import (
     collect_other_names,
     find_do_counter,
@@ -52,39 +54,51 @@ from compiler.frontend.syntax import (
 )
 from compiler.ir import CompilationError
 from compiler.scopes.helper_closure import (
-    HELPER_CALLS,
-    find_component_selectors,
     find_helper_of,
-    is_named_call,
     is_pure,
     read_helper_lower,
     resolve_helper_actuals,
 )
 from compiler.scopes.numerical import ARRAY_INQUIRIES, find_known_access
 from compiler.scopes.regions import read_promise
-from compiler.scopes.resident_calls import list_writable_actuals
+from compiler.scopes.resident_calls import follow_nests
 from compiler.scopes.resident_facts import ExportFacts
 from compiler.scopes.resident_records import (
     CheckedTuple,
     EntryNestsRecord,
     ResourceRecord,
 )
-from compiler.scopes.resident_syntax import (
+from compiler.scopes.resident_uses import collect_structure_fields
+from compiler.source_analysis.component_bindings import (
+    ComponentAccess,
+    find_source_scope,
+)
+from compiler.source_analysis.evaluations import Between
+from compiler.source_analysis.names import list_path_parts
+from compiler.source_analysis.segments import list_loop_body
+from compiler.source_analysis.source_effects import (
+    Binding,
+    Routine,
+    SourceEffects,
+)
+from compiler.source_analysis.statement_effects import (
+    VariableChange,
+    describe,
+    read_call_kind,
+    read_called_name,
+)
+from compiler.source_analysis.syntax_queries import (
     ABSENT,
     DO_CONSTRUCT,
     EXISTS,
     FUNCTION_NAMES,
     GENERATED,
-    collect_assigned_names,
     collect_inquired_arguments,
     find_do_variable,
-    list_assigned_names,
     list_subscripts_of,
     read_do_statement,
     write_text_of,
 )
-from compiler.scopes.resident_uses import collect_structure_fields
-from compiler.scopes.segments import list_loop_body
 
 
 class _Accesses(TypedDict):
@@ -435,14 +449,38 @@ def list_indirect_writes(
     return kept
 
 
-def _read_written_name(target: Base) -> str | None:
-    """Count a write to cfg%limit against cfg, as condition keys do."""
-    if kind_of(target) == "Data_Ref":
-        parts = list_reference_parts(target)
-        if any(kind_of(part) != "Name" for part in parts):
-            return None
-        target = parts[0]
-    return str(target).lower() if kind_of(target) == "Name" else None
+class _ChangedNames(NamedTuple):
+    """The names that the statements of a nest or a **Helper** change."""
+
+    # Those that assignments give a value, whole or by a component: ``cfg`` for
+    # ``cfg%limit = 1``, as the keys of conditions count it.
+    assigned: set[str]
+
+    # Those that a DO loop counts, or that a call is handed and may change.
+    otherwise: set[str]
+
+    # The arrays of which an element or a section may change.
+    arrays: set[str]
+
+
+def _read_changed_names(changes: Iterable[VariableChange]) -> _ChangedNames:
+    """Sort the names of what changes by how it changes."""
+    found = _ChangedNames(set(), set(), set())
+    for name, reference, kind in changes:
+        if kind_of(reference) == "Part_Ref":
+            found.arrays.add(name)
+        elif any(
+            kind_of(part) != "Name" for part in list_path_parts(reference)
+        ):
+            continue
+        elif (
+            kind is ChangeKind.HAND
+            or find_parent_of_kind(reference, "Loop_Control") is not None
+        ):
+            found.otherwise.add(name)
+        else:
+            found.assigned.add(name)
+    return found
 
 
 def _read_nest(
@@ -451,23 +489,22 @@ def _read_nest(
     """Collect scalar assignments and direct array accesses of a nest."""
     analysis = facts.analysis
     promised = read_promise(loop) is not None
-    computed = collect_assigned_names([loop], target=_read_written_name)
-    forwarded = _find_forwarded_scalars(analysis, routine, loop, computed)
-    set_otherwise = _list_names_set_otherwise(facts, routine, loop)
-    arrays_set = _list_arrays_set(loop)
+    between = follow_nests(facts, routine, [loop])
+    changed = _read_changed_names(between.list_changes())
+    forwarded = _find_forwarded_scalars(facts, routine, loop, between)
 
     # The forwarded scalars that a condition may stand for: those that no
     # CALL statement may change after their assignment.
     unchanged = {
         name: assignment
         for name, assignment in forwarded.items()
-        if name not in set_otherwise
+        if name not in changed.otherwise
     }
 
     accesses: dict[str, _Accesses] = {}
     for reference in walk(loop, Part_Ref):
         binding = _find_numeric_array(analysis, routine, reference)
-        if binding is None:
+        if not isinstance(binding, Binding):
             continue
 
         item = accesses.setdefault(
@@ -489,11 +526,11 @@ def _read_nest(
     for statement in walk(loop, Assignment_Stmt):
         target = get_assignment_target(statement)
         binding = (
-            analysis._find_binding(routine.scope, get_designator(target))
+            analysis.find_variable(routine.scope, get_designator(target))
             if kind_of(target) == "Part_Ref"
             else None
         )
-        if binding is not None and binding.root in accesses:
+        if isinstance(binding, Binding) and binding.root in accesses:
             accesses[binding.root]["written"].add(_write_tuple_text(target))
 
     return _Nest(
@@ -502,11 +539,11 @@ def _read_nest(
         checks=checks,
         loop=loop,
         promised=promised,
-        computed=computed,
+        computed=changed.assigned,
         forwarded=forwarded,
         unchanged=unchanged,
-        set_otherwise=set_otherwise,
-        arrays_set=arrays_set,
+        set_otherwise=changed.otherwise,
+        arrays_set=changed.arrays,
         accesses=accesses,
     )
 
@@ -1188,10 +1225,10 @@ def _list_forwarded_before(
     }
     found: dict[str, Base] = {}
     for name, assignment in forwarded.items():
-        binding = analysis._find_binding(routine.scope, name)
+        binding = analysis.find_variable(routine.scope, name)
         if (
             name in names
-            and binding is not None
+            and isinstance(binding, Binding)
             and binding.dtype == "integer"
             and _is_after(assignment, condition)
         ):
@@ -1228,11 +1265,11 @@ def _find_numeric_array(
     Returns None for an array of derived type, for the element before a ``%``,
     as ``points(i)`` in ``points(i)%left``, and for a name of no array.
     """
-    binding = analysis._find_binding(
+    binding = analysis.find_variable(
         routine.scope, require_part(reference, "Name")
     )
     if (
-        binding is None
+        not isinstance(binding, Binding)
         or not binding.rank
         or str(binding.dtype).lower().startswith("type")
         or find_parent_begun_by(reference, "Data_Ref") is not None
@@ -1280,8 +1317,8 @@ def _reads_only_keyed_values(
             if id(name) in others or id(name) in indexed_names:
                 continue
 
-            binding = analysis._find_binding(routine.scope, name)
-            if binding is None:
+            binding = analysis.find_variable(routine.scope, name)
+            if not isinstance(binding, Binding):
                 return False
 
             if id(name) in keyed:
@@ -1367,10 +1404,10 @@ def _write_condition_keys(
     for condition in conditions:
         others = collect_other_names(condition)
         for name in walk(condition, Name):
-            binding = analysis._find_binding(routine.scope, name)
+            binding = analysis.find_variable(routine.scope, name)
             if (
                 id(name) in others
-                or binding is None
+                or not isinstance(binding, Binding)
                 or binding.rank
                 or "parameter" in binding.attributes
             ):
@@ -1418,13 +1455,13 @@ def _find_integer_component(
     if any(kind_of(part) != "Name" for part in parts):
         return None
 
-    structure = analysis._find_binding(routine.scope, parts[0])
+    structure = analysis.find_variable(routine.scope, parts[0])
     access = find_known_access(analysis, routine.scope, reference)
     if (
-        structure is None
+        not isinstance(structure, Binding)
         or structure.rank
         or structure.attributes & (ABSENT | {"parameter"})
-        or access is None
+        or not isinstance(access, ComponentAccess)
         or access.binding.rank
         or access.binding.dtype != "integer"
         or access.binding.attributes & ABSENT
@@ -1464,8 +1501,8 @@ def _find_inquired_array(
     ):
         return None
 
-    array = analysis._find_binding(routine.scope, arguments[0])
-    if array is None or not array.rank:
+    array = analysis.find_variable(routine.scope, arguments[0])
+    if not isinstance(array, Binding) or not array.rank:
         return None
     return array
 
@@ -1543,11 +1580,11 @@ def _collect_inquired_arrays(
         inquired_names = collect_inquired_arguments(node, ARRAY_INQUIRIES)
         for name in walk(node, Name):
             binding = (
-                analysis._find_binding(routine.scope, name)
+                analysis.find_variable(routine.scope, name)
                 if id(name) in inquired_names and id(name) not in keyed
                 else None
             )
-            if binding is not None and binding.rank:
+            if isinstance(binding, Binding) and binding.rank:
                 found.add(binding.root)
     return found
 
@@ -1561,16 +1598,17 @@ def _is_declared_by_construct(
 
     A name whose scope is not known counts as one that a construct declares.
     """
-    scope = find_source_scope(analysis, name)
-    return scope is None or analysis._find_binding(
-        scope, name
-    ) is not analysis._find_binding(routine.scope, name)
+    return (
+        find_source_scope(analysis, name) is None
+        or analysis.resolver.find_construct_naming(str(name).lower(), name)
+        is not None
+    )
 
 
 def _is_constant(analysis: SourceEffects, routine: Routine, name: str) -> bool:
     """Tell whether a name of the routine's scope is a named constant."""
-    binding = analysis._find_binding(routine.scope, name)
-    return binding is not None and "parameter" in binding.attributes
+    binding = analysis.find_variable(routine.scope, name)
+    return isinstance(binding, Binding) and "parameter" in binding.attributes
 
 
 def _has_non_constant_value(
@@ -1649,77 +1687,6 @@ def _is_passed_to_call(reference: Base) -> bool:
     )
 
 
-def _list_names_set_otherwise(
-    facts: ExportFacts, routine: Routine, loop: Base
-) -> set[str]:
-    """
-    List the names, in lower case, that a nest may set other than by an
-    assignment: the variables of its DO loops, and the variables that its CALL
-    statements pass to a dummy argument that may change them.
-
-    For ``call shift(k, idx(i) + 1)`` in ``do i = 1, n``, they are ``i`` and
-    ``k``. A dummy argument with INTENT(IN) that is no pointer, or with VALUE,
-    changes no variable of the caller (see ``may_change_actual``):
-    ``call weigh(k, x)`` with such a dummy for ``k`` sets ``x`` alone. Where the
-    routine of a call is not known, nor is which dummy argument a variable is
-    for, the variable counts as set.
-    """
-
-    def list_changed(call: Base) -> Iterator[str]:
-        callee = _find_callee(facts.analysis, routine, call)
-        for value in list_writable_actuals(
-            facts, callee, list_actual_arguments(call)
-        ):
-            if (name := _read_written_name(value)) is not None:
-                yield name
-
-    return collect_assigned_names(
-        [loop], target=None, loops=DO_CONSTRUCT, passed=list_changed
-    )
-
-
-def _find_callee(
-    analysis: SourceEffects, routine: Routine, call: Base
-) -> Routine | None:
-    """
-    Find the routine that a CALL statement of ``routine`` calls by its name.
-
-    None where the statement calls through a component, or where its arguments
-    do not decide one routine.
-    """
-    if kind_of(get_designator(call)) != "Name":
-        return None
-
-    try:
-        return resolve_original_call(
-            analysis, find_source_scope(analysis, call, routine.scope), call
-        )
-    except CompilationError:
-        return None
-
-
-def _list_arrays_set(loop: Base) -> set[str]:
-    """
-    List the names, in lower case, of the arrays whose elements a nest may set.
-
-    They are those that it assigns an element of, and those that its CALL
-    statements pass an element or a section of. For ``idx(1) = k`` and
-    ``call shift(jdx(i))``, they are ``idx`` and ``jdx``.
-    """
-    targets = map(get_assignment_target, walk(loop, Assignment_Stmt))
-    found = {
-        get_reference_name(target)
-        for target in targets
-        if kind_of(target) == "Part_Ref"
-    }
-    for call in walk(loop, Call_Stmt):
-        for argument in list_actual_arguments(call):
-            value = get_actual_value(argument)
-            if kind_of(value) == "Part_Ref":
-                found.add(get_reference_name(value))
-    return found
-
-
 def _is_inside(node: Base, loop: Base) -> bool:
     """Tell whether ``node`` is ``loop`` or stands inside it."""
     return node is loop or any(above is loop for above in walk_ancestors(node))
@@ -1741,9 +1708,9 @@ def _list_integer_scalars(
     found: set[str] = set()
     for node in nodes:
         for name in walk(node, Name):
-            binding = analysis._find_binding(routine.scope, name)
+            binding = analysis.find_variable(routine.scope, name)
             if (
-                binding is not None
+                isinstance(binding, Binding)
                 and not binding.rank
                 and binding.dtype == "integer"
                 and str(name).lower() not in variables
@@ -1772,10 +1739,10 @@ def _list_loop_variables(loops: Iterable[Base]) -> set[str]:
 
 
 def _find_forwarded_scalars(
-    analysis: SourceEffects,
+    facts: ExportFacts,
     routine: Routine,
     loop: Base,
-    computed: Collection[str],
+    between: Between,
 ) -> dict[str, Base]:
     """
     Find the scalars that ``loop`` sets once from values it does not change.
@@ -1792,8 +1759,10 @@ def _find_forwarded_scalars(
     those of loop variables, constants, scalars the loop does not set and
     arrays it does not write, so the scalar is the same function of the
     iteration wherever the body that sets it reads it after the assignment.
-    ``computed`` are the scalars that the loop assigns.
+    A function may give another value each time, so none may be called.
+    ``between`` tells what the loop changes.
     """
+    scopes = facts.get_routine_scopes(routine)
     body = [
         statement
         for inner in (
@@ -1807,23 +1776,20 @@ def _find_forwarded_scalars(
         for statement in list_loop_body(inner)
     ]
 
-    # The arrays that the loop writes, as resources.
-    written: set[str] = set()
-    for statement in walk(loop, Assignment_Stmt):
-        target = statement.items[0]
-        while kind_of(target) in {"Part_Ref", "Data_Ref"}:
-            target = target.items[0]
-
-        binding = (
-            analysis._find_binding(routine.scope, target)
-            if kind_of(target) == "Name"
-            else None
-        )
-        if binding is not None and binding.rank:
-            written.add(binding.root)
+    # The variables of loops are fixed in an iteration.
+    changes = between.list_changes()
+    counters = {
+        name
+        for name, reference, _ in changes
+        if find_parent_of_kind(reference, "Loop_Control") is not None
+    }
 
     # How many assignments of the loop set each scalar.
-    counts = Counter(list_assigned_names([loop]))
+    counts = Counter(
+        name
+        for name, reference, kind in changes
+        if kind_of(reference) == "Name" and kind is not ChangeKind.HAND
+    )
 
     found: dict[str, Base] = {}
     for statement in body:
@@ -1834,22 +1800,18 @@ def _find_forwarded_scalars(
             continue
 
         name = str(statement.items[0]).lower()
-        if counts.get(name) != 1 or any(
-            kind_of(item) in {"Call_Stmt", "Function_Reference"}
-            for item in walk(statement)
-        ):
-            continue
-
-        others = collect_other_names(statement.items[2])
-        names = [
-            item
-            for item in walk(statement.items[2], Name)
-            if id(item) not in others
-        ]
-        values = [analysis._find_binding(routine.scope, item) for item in names]
-        if any(str(item).lower() in computed for item in names) or any(
-            binding is not None and binding.rank and binding.root in written
-            for binding in values
+        value = get_assignment_value(statement)
+        effects = describe(value, scopes)
+        if (
+            counts[name] != 1
+            or read_call_kind(statement, scopes) is not None
+            or effects.calls
+            or isinstance(effects.reads, UnknownPart)
+            or any(
+                read.name not in counters
+                and between.find_change_of(read, scopes) is not None
+                for read in effects.reads
+            )
         ):
             continue
 
@@ -1928,19 +1890,8 @@ _ATOMIC_NODES = _LITERAL_NODES | frozenset(
 )
 
 # Control constructs inside a helper that prevent translating a read's path.
-_UNSUPPORTED_CONSTRUCTS = frozenset(
-    {
-        "Case_Construct",
-        "Where_Construct",
-        "Where_Stmt",
-        "Forall_Construct",
-        "Forall_Stmt",
-        "Select_Type_Construct",
-    }
-)
-
-# Loop-leaving statements inside a helper loop.
-_LOOP_EXITS = frozenset({"Exit_Stmt", "Cycle_Stmt"})
+# Own statement list: it tests the conditions of IFs alone.
+_UNSUPPORTED_CONSTRUCTS = CONDITIONAL - {"If_Construct", "If_Stmt"}
 
 # Default integer kind: emitted simply as ``integer``.
 _DEFAULT_INTEGER_KIND = 4
@@ -2049,8 +2000,12 @@ def _resolve_array_target(
     ):
         return None
 
-    binding = nest.analysis._find_binding(frame.routine.scope, name_node)
-    if binding is None or not binding.rank or _is_derived_type(binding):
+    binding = nest.analysis.find_variable(frame.routine.scope, name_node)
+    if (
+        not isinstance(binding, Binding)
+        or not binding.rank
+        or _is_derived_type(binding)
+    ):
         return None
 
     if frame.parent is None:
@@ -2103,7 +2058,7 @@ def _collect_actual_array_roots(
 
 
 def _find_helper_forwarded(
-    analysis: SourceEffects, helper: Routine, computed: set[str]
+    facts: ExportFacts, helper: Routine, between: Between
 ) -> dict[str, Base]:
     """
     Find helper-local integer scalars assigned once from unchanged values.
@@ -2112,12 +2067,14 @@ def _find_helper_forwarded(
     """
     assert helper.execution is not None
     forwarded = _find_forwarded_scalars(
-        analysis, helper, helper.execution, computed
+        facts, helper, helper.execution, between
     )
     return {
         name: assignment
         for name, assignment in forwarded.items()
-        if (binding := analysis._find_binding(helper.scope, name)) is not None
+        if isinstance(
+            binding := facts.analysis.find_variable(helper.scope, name), Binding
+        )
         and binding.dtype == "integer"
     }
 
@@ -2163,16 +2120,12 @@ def _has_unsupported_enclosure(node: Base, top: Base) -> bool:
         if kind in _UNSUPPORTED_CONSTRUCTS:
             return True
 
-        if kind == DO_CONSTRUCT:
-            variable = find_do_variable(above)
-            if variable is None:
-                return True
-            if any(
-                kind_of(item) in _LOOP_EXITS
-                for item in walk(above)
-                if _is_inside(item, above)
-            ):
-                return True
+        # An iteration may leave out what a jump goes past.
+        if kind == DO_CONSTRUCT and (
+            find_do_variable(above) is None
+            or list_leaving_jumps(list_loop_body(above))
+        ):
+            return True
     return False
 
 
@@ -2398,8 +2351,8 @@ def _translate_expr(
 
         if name in frame.forwarded and _is_after(frame.forwarded[name], node):
             assignment = frame.forwarded[name]
-            binding = nest.analysis._find_binding(frame.routine.scope, name)
-            if binding is None or binding.dtype != "integer":
+            binding = nest.analysis.find_variable(frame.routine.scope, name)
+            if not isinstance(binding, Binding) or binding.dtype != "integer":
                 return None
 
             rhs = _translate_expr(
@@ -2435,8 +2388,8 @@ def _translate_expr(
                 return None
             return _parenthesize(actual.node, text)
 
-        binding = nest.analysis._find_binding(frame.routine.scope, node)
-        if binding is None:
+        binding = nest.analysis.find_variable(frame.routine.scope, node)
+        if not isinstance(binding, Binding):
             return None
 
         if "parameter" in binding.attributes:
@@ -2601,7 +2554,9 @@ def _build_helper_frame(
     if (
         helper is None
         or helper.execution is None
-        or not is_pure(nest.analysis, helper)
+        or not is_pure(
+            nest.analysis, helper, nest.facts.get_routine_scopes(helper)
+        )
         or helper.qualified in visiting
         or len(visiting) >= nest.analysis.depth_limit
     ):
@@ -2621,15 +2576,14 @@ def _build_helper_frame(
             if resolved is not None and resolved.binding.rank != dummy.rank:
                 nest.checks.refused.add(resolved.root)
 
-    computed = collect_assigned_names([helper.execution])
-    modified = computed | _list_names_set_otherwise(
-        nest.facts, helper, helper.execution
-    )
+    between = follow_nests(nest.facts, helper, [helper.execution])
+    changed = _read_changed_names(between.list_changes())
+    modified = changed.assigned | changed.otherwise
     return _HelperFrame(
         routine=helper,
         actuals=bound_actuals,
         iterators=_collect_helper_loop_vars(helper, nest.checks.next_iterator),
-        forwarded=_find_helper_forwarded(nest.analysis, helper, computed),
+        forwarded=_find_helper_forwarded(nest.facts, helper, between),
         modified_scalars=frozenset(modified.intersection(helper.arguments)),
         parent=caller_frame,
     )
@@ -2646,8 +2600,11 @@ def _refuse_module_arrays(
     seen.add(routine.qualified)
 
     for name in walk(routine.execution, Name):
-        binding = nest.analysis._find_binding(routine.scope, name)
-        if (
+        binding = nest.analysis.find_variable(routine.scope, name)
+        if isinstance(binding, Unknown):
+            # It may be any of them.
+            nest.checks.refused.update(nest.accesses)
+        elif (
             binding is not None
             and binding.rank
             and not _is_derived_type(binding)
@@ -2657,7 +2614,7 @@ def _refuse_module_arrays(
             nest.checks.refused.add(binding.root)
 
     for node in walk(routine.execution):
-        if not is_named_call(node):
+        if read_called_name(node) is None:
             continue
 
         callee = find_helper_of(nest.analysis, routine, get_designator(node))
@@ -2690,22 +2647,10 @@ def _record_helper_writes(
     if execution is None:
         return
 
-    for statement in walk(execution, Assignment_Stmt):
-        target = get_assignment_target(statement)
-        if kind_of(target) in {"Part_Ref", "Name"}:
-            resolved = _resolve_array_target(target, frame, nest)
-            if resolved is not None:
-                nest.checks.refused.add(resolved.root)
-
-    for call in walk(execution, Call_Stmt):
-        callee = _find_callee(nest.analysis, frame.routine, call)
-        for value in list_writable_actuals(
-            nest.facts, callee, list_actual_arguments(call)
-        ):
-            if kind_of(value) not in {"Name", "Part_Ref"}:
-                continue
-
-            resolved = _resolve_array_target(value, frame, nest)
+    between = follow_nests(nest.facts, frame.routine, [execution])
+    for _, reference, _ in between.list_changes():
+        if kind_of(reference) in {"Part_Ref", "Name"}:
+            resolved = _resolve_array_target(reference, frame, nest)
             if resolved is not None:
                 nest.checks.refused.add(resolved.root)
 
@@ -2774,18 +2719,19 @@ def _collect_helper_reads(nest: _Nest) -> None:
         visiting: tuple[str, ...],
         prefix: _CheckPath,
     ) -> None:
-        selectors = find_component_selectors(body, include_first=False)
-        has_return = frame.parent is not None and bool(
-            list(walk(body, Return_Stmt))
-        )
+        # A subscripted component looks like an element or a call.
+        selectors = {
+            id(part)
+            for reference in walk(body, Data_Ref)
+            for part in list_reference_parts(reference)[1:]
+        }
+        has_return = frame.parent is not None and bool(list_leaving_jumps(body))
 
         if frame.parent is not None:
             _record_helper_writes(frame, nest)
 
             for reference in walk(body, Part_Ref):
-                if id(reference) in selectors or _is_inside_call_designator(
-                    reference
-                ):
+                if id(reference) in selectors:
                     continue
                 _record_helper_reference(
                     reference,
@@ -2797,7 +2743,7 @@ def _collect_helper_reads(nest: _Nest) -> None:
                 )
 
         for node in walk(body):
-            if id(node) in selectors or not is_named_call(node):
+            if id(node) in selectors or read_called_name(node) is None:
                 continue
 
             designator = get_designator(node)
@@ -2831,11 +2777,3 @@ def _collect_helper_reads(nest: _Nest) -> None:
             )
 
     scan_body(root_frame, nest.loop, (), _CheckPath())
-
-
-def _is_inside_call_designator(reference: Base) -> bool:
-    """Tell whether ``reference`` is the callee designator itself."""
-    parent = get_parent(reference)
-    return (
-        kind_of(parent) in HELPER_CALLS and get_designator(parent) is reference
-    )

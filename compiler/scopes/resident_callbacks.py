@@ -4,11 +4,8 @@ from collections.abc import Collection
 
 from fparser.two.utils import Base, walk
 
-from compiler.frontend.arguments import pair_actuals
+from compiler.frontend.arguments import pair_arguments
 from compiler.frontend.syntax import unwrap_parentheses
-from compiler.resident.associations import Scopes
-from compiler.resident.callees import read_outside_call
-from compiler.scopes.reach import compute_closure
 from compiler.scopes.resident_calls import (
     list_called,
     list_sites,
@@ -23,7 +20,10 @@ from compiler.scopes.resident_handed_routines import (
     read_routine_address,
     read_routine_argument,
 )
-from compiler.scopes.resident_syntax import REENTRANT
+from compiler.source_analysis.associations import Scopes
+from compiler.source_analysis.callees import read_outside_call
+from compiler.source_analysis.reach import compute_closure
+from compiler.source_analysis.syntax_queries import REENTRANT
 
 
 def _read_callbacks(
@@ -95,9 +95,9 @@ def collect_callbacks(
             for outside in possible:
                 code = read_outside_call(outside, model.modules)
                 pool = described if code.described else other
-                for value, dummy in pair_actuals(
+                for value, dummy in pair_arguments(
                     code.dummies, site.call.actuals
-                ):
+                ).actuals:
                     pool.update(
                         _read_callbacks(
                             facts, scopes, value, dummy in code.c_funptrs

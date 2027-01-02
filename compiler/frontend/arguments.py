@@ -4,7 +4,7 @@ The actual arguments of a reference, each with the dummy argument it is for.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from enum import Enum, auto
 from typing import NamedTuple
 
@@ -15,16 +15,6 @@ from compiler.frontend.syntax import (
     get_keyword,
     list_children,
 )
-
-
-class AssignmentReceiver(NamedTuple):
-    """The type declaring an assignment generic and its receiver dummy."""
-
-    # Identity of the Derived_Type_Def, which may extend the type that
-    # declares the specific Routine.
-    owner: int
-
-    dummy: str
 
 
 class Misplaced(Enum):
@@ -64,6 +54,127 @@ class MisplacedArgument(Exception):
         return f"{problem} in call to {target}"
 
 
+class Actual(NamedTuple):
+    """Value without its keyword and the dummy argument it is for."""
+
+    value: Base
+
+    # In lower case, None for a misplaced argument.
+    dummy: str | None
+
+
+class Pairing(NamedTuple):
+    """
+    The actual arguments of one reference, each with its dummy argument.
+
+    A caller decides what a misplaced or a missing argument means to it: that
+    the reference is another routine's, that the sources do not show what it
+    does, or that it is refused with the reason.
+    """
+
+    # In written order.
+    actuals: tuple[Actual, ...]
+
+    # The first argument that is not in its place, None where all are.
+    misplaced: MisplacedArgument | None
+
+    # The dummy arguments that no actual argument is for, in order.
+    # Their declarations tell which of them are OPTIONAL.
+    missing: tuple[str, ...]
+
+    def find_matched(self) -> dict[str, Base] | None:
+        """
+        Find the actual argument of each dummy argument that has one, in
+        written order.
+
+        For the dummy arguments ``arr``, ``val`` and ``n``, the arguments of
+        ``scale(a, n=3)`` give ``{"arr": a, "n": 3}``. Returns None where an
+        argument is misplaced.
+        """
+        if self.misplaced is not None:
+            return None
+        return {
+            actual.dummy: actual.value
+            for actual in self.actuals
+            if actual.dummy is not None
+        }
+
+    def rename(self, names: Mapping[str, str]) -> Pairing:
+        """
+        Give the dummy arguments the names of another interface of the routine.
+
+        An argument whose dummy argument has none there is one too many.
+        """
+        misplaced = self.misplaced
+        if any(
+            actual.dummy is not None and actual.dummy not in names
+            for actual in self.actuals
+        ):
+            misplaced = misplaced or MisplacedArgument(Misplaced.TOO_MANY)
+        return Pairing(
+            tuple(
+                Actual(
+                    actual.value,
+                    None if actual.dummy is None else names.get(actual.dummy),
+                )
+                for actual in self.actuals
+            ),
+            misplaced,
+            tuple(names[name] for name in self.missing if name in names),
+        )
+
+    def require_matched(self) -> dict[str, Base]:
+        """Find what ``find_matched`` does, or raise ``MisplacedArgument``."""
+        matched = self.find_matched()
+        if matched is None:
+            assert self.misplaced is not None
+            raise self.misplaced
+        return matched
+
+
+def pair_arguments(dummies: Sequence[str], actuals: Iterable[Base]) -> Pairing:
+    """
+    Pair the actual arguments of a reference with the dummy arguments.
+
+    Positional arguments are for the dummy arguments in their order and
+    precede those with keywords.
+    """
+    pairs: list[Actual] = []
+    misplaced: MisplacedArgument | None = None
+    given: set[str] = set()
+    keyword_seen = False
+    for position, actual in enumerate(actuals):
+        keyword = get_keyword(actual)
+        dummy = problem = None
+        if keyword is not None:
+            keyword_seen = True
+            dummy = keyword.lower()
+            if dummy not in dummies:
+                problem = Misplaced.UNKNOWN_KEYWORD
+        elif keyword_seen:
+            problem = Misplaced.POSITIONAL_AFTER_KEYWORD
+        elif position >= len(dummies):
+            problem = Misplaced.TOO_MANY
+        else:
+            dummy = dummies[position]
+
+        # Alternate returns occupy positions but have no unique name.
+        if dummy in given and dummy != "*":
+            problem = Misplaced.DUPLICATE
+        if problem is not None:
+            name = keyword if problem is Misplaced.UNKNOWN_KEYWORD else dummy
+            misplaced = misplaced or MisplacedArgument(problem, name or "")
+            dummy = None
+        elif dummy is not None:
+            given.add(dummy)
+        pairs.append(Actual(get_actual_value(actual), dummy))
+    return Pairing(
+        tuple(pairs),
+        misplaced,
+        tuple(name for name in dummies if name not in given),
+    )
+
+
 def find_sole_actual(argument_list: Base | None, keyword: str) -> Base | None:
     """
     Find the actual argument of a reference that has exactly one.
@@ -73,105 +184,7 @@ def find_sole_actual(argument_list: Base | None, keyword: str) -> Base | None:
     ``kind(X=1.0d0)``. Returns None where the reference has no argument, more
     than one, or one with another keyword.
     """
-    actuals = list_children(argument_list)
-    if len(actuals) != 1:
-        return None
-
-    written = get_keyword(actuals[0])
-    if written is not None and written.lower() != keyword:
-        return None
-    return get_actual_value(actuals[0])
-
-
-class Actual[Dummy](NamedTuple):
-    """Value without its keyword and the dummy it supplies, if known."""
-
-    value: Base
-    dummy: Dummy | None
-
-
-def list_explicit_dummies(
-    dummies: Iterable[str], passed: str | None
-) -> list[str]:
-    """Omit the passed object wherever PASS places it in the header."""
-    return [name for name in dummies if name != passed]
-
-
-def pair_actuals(
-    dummies: Sequence[str],
-    actuals: Iterable[Base],
-    first: int = 0,
-    *,
-    strict: bool = False,
-) -> Iterator[Actual[str]]:
-    """
-    Pair each actual argument with its dummy, in written order.
-
-    ``first`` skips dummies already supplied, such as the object in a
-    type-bound call. A misplaced argument gets None unless ``strict``
-    asks to raise at the first one.
-    """
-    available = dummies[first:]
-    seen: set[str] = set()
-    keyword_seen = False
-    for position, actual in enumerate(actuals):
-        keyword = get_keyword(actual)
-        dummy = None
-        problem = None
-        if keyword is not None:
-            keyword_seen = True
-            dummy = keyword.lower()
-            if dummy not in available:
-                problem = Misplaced.UNKNOWN_KEYWORD
-        elif keyword_seen:
-            problem = Misplaced.POSITIONAL_AFTER_KEYWORD
-        elif position >= len(available):
-            problem = Misplaced.TOO_MANY
-        else:
-            dummy = available[position]
-
-        if dummy is not None and dummy in seen:
-            problem = Misplaced.DUPLICATE
-        if problem is not None and strict:
-            name = keyword if problem is Misplaced.UNKNOWN_KEYWORD else dummy
-            raise MisplacedArgument(problem, name or "")
-
-        if problem is not None:
-            dummy = None
-        elif dummy is not None and dummy != "*":
-            # Alternate returns occupy positions but have no unique name.
-            seen.add(dummy)
-        yield Actual(get_actual_value(actual), dummy)
-
-
-def match_actuals_to_dummies(
-    dummies: Sequence[str], actuals: Sequence[Base]
-) -> dict[str, Base]:
-    """
-    Match the actual arguments of a reference to the dummy arguments.
-
-    Returns the actual argument of each dummy argument, in the order the
-    actual arguments are written. For the dummy arguments ``arr``, ``val``
-    and ``n``, the arguments of ``scale(a, n=3)`` give
-    ``{"arr": a, "n": 3}``.
-
-    Positional arguments are for the dummy arguments in their order and
-    precede those with keywords. A dummy argument without an actual argument
-    has no entry. The first argument that is not in its place raises
-    ``MisplacedArgument``.
-    """
-    values: dict[str, Base] = {}
-    for value, dummy in pair_actuals(dummies, actuals, strict=True):
-        assert dummy is not None
-        values[dummy] = value
-    return values
-
-
-def map_actual_arguments(
-    dummies: Sequence[str], actuals: Sequence[Base]
-) -> dict[str, Base] | None:
-    """Match actual arguments, returning None for any misplaced argument."""
-    try:
-        return match_actuals_to_dummies(dummies, actuals)
-    except MisplacedArgument:
-        return None
+    matched = pair_arguments(
+        (keyword,), list_children(argument_list)
+    ).find_matched()
+    return matched.get(keyword) if matched else None

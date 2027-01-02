@@ -19,6 +19,7 @@ from typing import NamedTuple
 from fparser.two import Fortran2003
 from fparser.two.utils import Base, walk
 
+from compiler.frontend.resolver import Unknown
 from compiler.frontend.syntax import (
     get_argument_list,
     get_designator,
@@ -28,14 +29,17 @@ from compiler.frontend.syntax import (
     walk_ancestors,
 )
 from compiler.ir.intrinsics import MODEL_INQUIRIES
-from compiler.resident.editing import Numbered, Prefix
-from compiler.resident.routines import Declaration, collapse_blanks, normalize
-
-from .names import (
+from compiler.source_analysis.editing import Numbered, Prefix
+from compiler.source_analysis.names import (
     Located,
     Names,
     Unchanged,
     read_path,
+)
+from compiler.source_analysis.routines import (
+    Declaration,
+    collapse_blanks,
+    normalize,
 )
 
 
@@ -50,7 +54,7 @@ class ComponentNames(Names):
         # Empty for a name of a constant such as ``huge(1.0)``.
         self.paths = paths
 
-    def locate(self, name: str) -> Located | None:
+    def locate(self, name: str) -> Located | Unknown | None:
         path = self.paths.get(name.lower())
         if path is None:
             return super().locate(name)
@@ -73,7 +77,7 @@ class ComponentNames(Names):
         path = self.paths.get(name.lower(), ())
         for end in range(1, len(path)):
             holder = self.locate_component(path[:end])
-            if holder is None:
+            if not isinstance(holder, Located):
                 break
 
             if holder.declaration.bounds is not None:
@@ -88,7 +92,7 @@ class ComponentNames(Names):
         found = self.find(name)
         if (
             path
-            and found is not None
+            and isinstance(found, Declaration)
             and normalize(found.dtype).startswith(("type(", "class("))
         ):
             raise Unchanged(f"{name} is of a derived type")

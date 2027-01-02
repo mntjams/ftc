@@ -8,10 +8,10 @@ types say which keys a record has and who adds them.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
-from typing import Any, NotRequired, TypedDict, TypeGuard
+from collections.abc import Sequence
+from typing import Any, NotRequired, TypedDict, cast
 
-from compiler.frontend.source_effects import BindingRecord
+from compiler.source_analysis.source_effects import BindingRecord
 
 # The spans of loops, each as its first and last line: JSON knows no tuples.
 LineSpans = list[list[int]]
@@ -44,15 +44,13 @@ class ResourceRecord(BindingRecord):
     # statement runs.
     conditional: NotRequired[bool]
 
-    # The field under the type's defining name, even after a USE rename.
+    # A component under its type's defining name, even after a USE rename (see
+    # ``resident_references.find_origin``).
     field_origin: NotRequired[str]
 
-
-def list_field_names(resource: Mapping[str, Any]) -> tuple[str, ...]:
-    """Name an Entry's field by its local and defining types."""
-    if "field_origin" in resource:
-        return resource["of"], resource["field_origin"]
-    return (resource["of"],) if "of" in resource else ()
+    # Whether it may point at any array, or pointers may point at it.
+    pointer: NotRequired[bool]
+    target: NotRequired[bool]
 
 
 class Structure(TypedDict):
@@ -131,13 +129,8 @@ class StatementForm(TypedDict):
     """
 
     kind: str
-    leaves: bool
     condition: NotRequired[str]
     action: NotRequired[str]
-    condition_names: NotRequired[list[str]]
-
-    # The resource in a condition that only tests ALLOCATED.
-    allocation_test: NotRequired[str]
 
 
 class ArrayItem(TypedDict):
@@ -154,34 +147,35 @@ class ArrayItem(TypedDict):
     field: bool
     handed: bool
 
-    # The callee reads this array in its declarations.
-    on_entry: NotRequired[bool]
+    # A call gets the array or a part of it, so that an Entry may keep it.
+    given: NotRequired[bool]
 
-    # Handed as a section that a dummy of assumed shape takes where it stands.
-    section: NotRequired[bool]
+    # Only a routine that gets the whole array may change it.
+    read_here: NotRequired[bool]
+
+    # The bounds of a called routine read it, when the routine begins.
+    on_entry: NotRequired[bool]
 
     # The inquiries that say whether the array is there, such as ``allocated``.
     exists: list[str]
 
-    # Tests before asking about an array of an element or dynamic object.
-    owner_checks: NotRequired[list[str]]
-
-    # A pointer whose association can be asked where the statements start (see
-    # ``resident_uses.is_askable_pointer``).
-    pointer: NotRequired[bool]
-
-    # An array of an object that a proven call hands over by its address (see
-    # ``resident_addresses``).
-    # Entries may keep it under the name of any object of the type.
-    addressed: NotRequired[bool]
-
     # The array that ``exists`` asks about where it is not the array named:
-    # of a field, the array of derived type whose elements have it, and of an
-    # array named by an associate name, the array the name stands for.
+    # of an element field, the array of derived type whose elements have it.
     object: NotRequired[str]
 
     # Rank of the array holding an element field, when greater than one.
     object_rank: NotRequired[int]
+
+    # Of a component, its name by the type of its object (see
+    # ``resident_references``).
+    origin: NotRequired[str]
+
+    # Of an array of objects, the names of the components of an element.
+    fields: NotRequired[list[str]]
+
+    # Whether it may point at any array, or pointers may point at it.
+    pointer: NotRequired[bool]
+    target: NotRequired[bool]
 
     # ``read``, ``write`` or ``release``; an array that a called routine reaches
     # gets it from the audit.
@@ -191,8 +185,9 @@ class ArrayItem(TypedDict):
     # USE of its own.
     use: NotRequired[list[str]]
 
-    # A private array, or one that a local name hides: the block cannot name it.
-    unnameable: NotRequired[bool]
+    # Ahead of the statements, no name means the array: it is private, or
+    # something hides it, or only an associate name stands for it.
+    hidden: NotRequired[bool]
 
 
 class TableField(TypedDict):
@@ -218,15 +213,27 @@ class HostUses(TypedDict):
     calls: list[str]
     reached: NotRequired[list[ArrayItem]]
     through: NotRequired[list[TableField]]
-    inside: NotRequired[list[str]]
 
-    # The arrays of objects that proven calls hand over by address, such as
-    # ``frame%u``.
-    addressed: NotRequired[list[str]]
+    # As in ``resident_uses.ArrayUses``.
+    fields: NotRequired[dict[str, list[str]]]
+    handed_fields: NotRequired[dict[str, list[str]]]
+    given_fields: NotRequired[list[str]]
+    moves: NotRequired[list[list[str]]]
+    points: NotRequired[bool]
+    given_points: NotRequired[bool]
+    reads_unnamed: NotRequired[bool]
+    changes_unnamed: NotRequired[bool]
+    uses_shared_storage: NotRequired[bool]
+    transfers: NotRequired[bool]
+    unseen: NotRequired[bool]
+    may_launch: NotRequired[bool]
 
-    indirect_allocation: NotRequired[bool]
+    # What the statements do is not all known, or may run an Entry unseen.
     opaque: NotRequired[bool]
     reentrant: NotRequired[bool]
+
+    # The statement is evaluated again in each trip of a loop.
+    repeats: NotRequired[bool]
 
 
 class HostCode(HostUses, StatementForm):
@@ -236,14 +243,6 @@ class HostCode(HostUses, StatementForm):
     """
 
     runs: NotRequired[str]
-
-
-def is_described(host_code: HostCode | dict[str, Any]) -> TypeGuard[HostCode]:
-    """
-    Tell whether host code is described, rather than ``{}`` where how it
-    touches arrays is unknown.
-    """
-    return bool(host_code)
 
 
 class CallbackTest(TypedDict):
@@ -270,6 +269,10 @@ class HostStatement(HostCode):
     text: str
     id: str
     acknowledged: bool
+
+    # Each call of the routine runs it.
+    certain: NotRequired[bool]
+
     condition_uses: NotRequired[HostCode]
     action_uses: NotRequired[HostCode]
     callback: NotRequired[CallbackTest]
@@ -295,8 +298,7 @@ class IncomingReadReason(str):
 
 class Rejection(TypedDict, total=False):
     """
-    Nests that stay on the host, with the reason; the keys of ``HostCode`` are
-    there where they are known.
+    Nests that stay on the host, with the reason and the keys of ``HostCode``.
     """
 
     routine: str
@@ -306,21 +308,6 @@ class Rejection(TypedDict, total=False):
     reason: str
     alternative_of: LineSpans
     regions: list[dict[str, Any]]
-    inside: list[str]
-    addressed: list[str]
-    arrays: list[ArrayItem]
-    calls: list[str]
-    reached: list[ArrayItem]
-    through: list[TableField]
-    opaque: bool
-    reentrant: bool
-    kind: str
-    leaves: bool
-    condition: str
-    action: str
-    condition_names: list[str]
-    allocation_test: str
-    runs: str
 
 
 def mark_as_alternative(
@@ -351,7 +338,7 @@ def make_rejection(
     """
     rejection: Rejection = {**fields}
     mark_as_alternative(rejection, outer)
-    return {**rejection, **host_code} if is_described(host_code) else rejection
+    return cast(Rejection, {**rejection, **host_code})
 
 
 class IndependentRecord(TypedDict):

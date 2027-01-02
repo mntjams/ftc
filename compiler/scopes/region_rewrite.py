@@ -20,19 +20,13 @@ from fparser.two import Fortran2003 as F
 from fparser.two.utils import Base
 
 from compiler.frontend.arguments import find_sole_actual
-from compiler.frontend.component_bindings import (
-    find_component_access,
-    find_source_scope,
-)
-from compiler.frontend.kind_imports import evaluate_integer_literal_kind
-from compiler.frontend.source_effects import Binding, Routine, SourceEffects
+from compiler.frontend.dummies import Passing
 from compiler.frontend.syntax import (
     find_dimension,
     find_entity_shape,
     find_parent_of_kind,
     find_part,
     get_argument_list,
-    get_designator,
     get_first_line,
     get_header_prefix,
     get_parent,
@@ -52,23 +46,34 @@ from compiler.scopes.constant_parameters import (
     evaluate_integer_constant,
 )
 from compiler.scopes.helper_closure import (
-    is_intrinsic_shadowed,
     is_same_named,
     resolve_helper_actuals,
 )
-from compiler.scopes.line_maps import map_printed_lines
 from compiler.scopes.numerical import (
     ARRAY_INQUIRIES,
     DEFAULT_INTEGER,
     DEFAULT_LOGICAL,
-    LASTING,
     LOGICAL_TYPES,
     NUMERIC_TYPES,
     UNCERTAIN,
     find_known_access,
 )
-from compiler.scopes.resident_syntax import is_whole_axis
 from compiler.scopes.section_operations import expand_full_sections
+from compiler.source_analysis.associations import (
+    Scopes,
+)
+from compiler.source_analysis.component_bindings import (
+    ComponentAccess,
+    find_component_access,
+    find_source_scope,
+)
+from compiler.source_analysis.line_maps import map_printed_lines
+from compiler.source_analysis.source_effects import (
+    Binding,
+    Routine,
+    SourceEffects,
+)
+from compiler.source_analysis.syntax_queries import LASTING, is_whole_axis
 
 # How the flags are named that stand for stored LOGICAL words in calls.
 # A number follows, such as ``fort_region_flag_0``.
@@ -302,9 +307,8 @@ class _Flag(NamedTuple):
     # ``mask((i) - fort_region_lb_mask_1 + 1)``.
     word: str
 
-    # The INTENT of the dummy argument that the call hands the word to: "out"
-    # or "inout", and "inout" where the dummy argument declares none.
-    intent: str
+    # Whether the call may use the value that the word has before it.
+    is_read: bool
 
 
 @dataclass
@@ -348,6 +352,7 @@ class Rewriter:
         routine: Routine,
         bodies: Sequence[tuple[Routine, Base | None]],
         interface: Interface,
+        scopes: Scopes,
     ) -> None:
         self.analysis, self.routine, self.bodies, self.interface = (
             analysis,
@@ -355,6 +360,9 @@ class Rewriter:
             bodies,
             interface,
         )
+
+        # Those of the routine.
+        self.scopes = scopes
 
         # The index variables of whole-array sections.
         self.section_variables: list[str] = []
@@ -449,7 +457,9 @@ class Rewriter:
         captures, names = self.interface.captures, self.interface.capture_names
         if kind_of(value) == "Part_Ref" and kind_of(value.items[0]) == "Name":
             # An element of a default LOGICAL array.
-            array = self.analysis._find_binding(owner.scope, value.items[0])
+            array = self.analysis.find_known_variable(
+                owner.scope, value.items[0]
+            )
             if (
                 array is None
                 or array.root not in captures
@@ -473,7 +483,7 @@ class Rewriter:
             value,
         )
         if (
-            access is None
+            not isinstance(access, ComponentAccess)
             or not is_logical_field(access.binding)
             or access.binding.root not in captures
             or not access.indices
@@ -734,7 +744,7 @@ class Rewriter:
 
         target = value.items[0]
         base = target.items[0] if kind_of(target) == "Part_Ref" else target
-        target_binding = self.analysis._find_binding(owner.scope, base)
+        target_binding = self.analysis.find_known_variable(owner.scope, base)
         bounded = kind_of(target) == "Part_Ref" and any(
             kind_of(index) == "Subscript_Triplet" and not is_whole_axis(index)
             for index in list_children(target.items[1])
@@ -750,6 +760,7 @@ class Rewriter:
             value,
             self.section_variables,
             self.section_guards,
+            self.scopes,
         )
         return None if expanded is None else self.rewrite(expanded, owner)
 
@@ -804,15 +815,10 @@ class Rewriter:
                 else None
             )
             declared = helper.scope.bindings.get(dummy)
-            if word is not None and (
-                declared is None or declared.intent != "in"
-            ):
+            intent = Passing() if declared is None else declared.passing
+            if word is not None and intent.may_change():
                 flags[id(actual)] = _Flag(
-                    self._make_flag_name(),
-                    word,
-                    declared.intent
-                    if declared is not None and declared.intent
-                    else "inout",
+                    self._make_flag_name(), word, intent.may_read()
                 )
                 self.flag_variables.append(flags[id(actual)].name)
 
@@ -858,7 +864,7 @@ class Rewriter:
                     *(
                         f"{flag.name} = ({flag.word} /= 0)"
                         for flag in flags.values()
-                        if flag.intent != "out"
+                        if flag.is_read
                     ),
                     str(call),
                     *(
@@ -923,13 +929,16 @@ class Rewriter:
         if get_reference_name(value) != "ieee_is_nan" or argument is None:
             return None
 
-        found = self.analysis._list_candidates(
-            find_source_scope(self.analysis, value, owner.scope),
-            get_designator(value),
-        )
-        if not found or not all(
-            item.removeprefix("$intrinsic::").startswith("ieee_arithmetic::")
-            for item in found
+        scope = find_source_scope(self.analysis, value, owner.scope)
+        origins = self.analysis.look_in(scope).find_origins("ieee_is_nan")
+        if (
+            origins is None
+            or origins.is_empty()
+            or origins.outside_names
+            or not all(
+                item.module == "ieee_arithmetic"
+                for item in (*origins.intrinsic_names, *origins.declared)
+            )
         ):
             return None
 
@@ -1002,7 +1011,7 @@ class Rewriter:
         the source has the name of the intrinsic function.
         """
         intrinsic = str(value.items[0]).lower()
-        if is_intrinsic_shadowed(self.analysis, owner, intrinsic):
+        if self.analysis.has_meaning(owner.scope, intrinsic):
             raise CompilationError(
                 "inline numerical intrinsic is shadowed: " + intrinsic
             )
@@ -1044,7 +1053,7 @@ class Rewriter:
         captures, names = self.interface.captures, self.interface.capture_names
         arguments = list_children(value.items[1])
         original_array = (
-            self.analysis._find_binding(
+            self.analysis.find_known_variable(
                 find_source_scope(self.analysis, arguments[0], owner.scope),
                 arguments[0],
             )
@@ -1175,7 +1184,7 @@ class Rewriter:
             return self._rewrite_helper_call(value, helper, owner)
 
         interface = self.interface
-        binding = self.analysis._find_binding(owner.scope, value.items[0])
+        binding = self.analysis.find_known_variable(owner.scope, value.items[0])
 
         # A dummy argument or another variable of a helper's own is the
         # helper's, whatever array of the entry nests goes by the same name.
@@ -1207,7 +1216,7 @@ class Rewriter:
             if nan_test is not None:
                 return nan_test
 
-            if is_intrinsic_shadowed(self.analysis, owner, name):
+            if self.analysis.has_meaning(owner.scope, name):
                 raise CompilationError(
                     "inline numerical intrinsic is shadowed: " + name
                 )
@@ -1275,8 +1284,8 @@ class Rewriter:
         ):
             return F.Name(self.interface.helper_names[owner.qualified])
 
-        binding = self.analysis._find_binding(owner.scope, value)
-        if binding is None and owner.scope.kinds.has_constant(
+        binding = self.analysis.find_known_variable(owner.scope, value)
+        if binding is None and owner.scope.kinds.names_default_integer(
             str(value).lower()
         ):
             # A kind of an intrinsic module (``real32``): the entry's own
@@ -1318,16 +1327,8 @@ class Rewriter:
         if selector is None:
             return None
 
-        kind = (
-            evaluate_integer_literal_kind(
-                self.analysis.resolver, owner.scope, selector
-            )
-            if kind_of(value) == "Int_Literal_Constant"
-            and not selector.isdigit()
-            else owner.scope.evaluate_constant(selector)
-        )
         result = copy.copy(value)
-        result.items = (digits, str(kind))
+        result.items = (digits, str(owner.scope.evaluate_constant(selector)))
         return result
 
     def _rewrite_children(self, value: Base, owner: Routine) -> object:
@@ -1344,6 +1345,7 @@ class Rewriter:
 
     # What rewrites a node of each kind; a node of another kind, or one that
     # these leave (None), is copied with its parts rewritten.
+    # Own statement list: each has a writer of its own.
     _BY_KIND: ClassVar[
         dict[str, Callable[[Rewriter, Base, Routine], object | None]]
     ] = {

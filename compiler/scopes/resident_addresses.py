@@ -2,11 +2,11 @@
 Objects that calls hand over by their C address, such as ``c_loc(frame)``.
 
 A callee makes a pointer of the address and reaches the object's arrays through
-it. The callers cannot name such a pointer, so FTC would keep those arrays on
-the host. Where every call provably hands over one object of the pointer's
-type, the call counts as passing the object itself:
+it. C may run such a callee on a thread, beside the Nests that follow the call.
+FTC keeps their arrays on the host unless every call provably hands over one
+object of the pointer's type, as in
 
-    call save(c_loc(d))                       ! like call save_frame(d)
+    call save(c_loc(d))
     call start_thread(c_funloc(save), c_loc(d))
 
     subroutine save(p) bind(c)
@@ -37,8 +37,8 @@ from typing import NamedTuple
 
 from fparser.two.utils import Base, walk
 
+from compiler.frontend.control_flow import TRANSFERRING
 from compiler.frontend.resolver import list_specification_statements
-from compiler.frontend.source_effects import Routine
 from compiler.frontend.syntax import (
     ASSOCIATION_HEADERS,
     collect_other_names,
@@ -65,11 +65,17 @@ from compiler.frontend.syntax import (
     walk_variable_names,
 )
 from compiler.frontend.uses import read_use_statement
-from compiler.resident.associations import Scopes
-from compiler.resident.callees import (
+from compiler.scopes.resident_calls import (
+    hides_statement,
+    list_call_sites,
+    list_sites,
+)
+from compiler.scopes.resident_facts import CallSite, ExportFacts
+from compiler.scopes.resident_handed_routines import read_routine_address
+from compiler.source_analysis.associations import Scopes, TypedPath
+from compiler.source_analysis.callees import (
     INTRINSIC,
     INTRINSIC_ROUTINES,
-    TRANSFERRING,
     Callee,
     list_calls,
     list_value_dummies,
@@ -78,27 +84,23 @@ from compiler.resident.callees import (
     resolve_c_binding,
     resolve_name_in,
 )
-from compiler.resident.names import (
+from compiler.source_analysis.names import (
     DERIVED_TYPE,
     ELEMENTWISE_OPERATIONS,
+    Component,
     VisibleNames,
     is_interoperable_pointer,
 )
-from compiler.resident.routines import (
+from compiler.source_analysis.reach import compute_closure, walk_closure
+from compiler.source_analysis.routines import (
     Declaration,
     collect_escaping_names,
     list_interface_bodies,
     normalize,
 )
-from compiler.resident.source_types import SourceType
-from compiler.scopes.reach import compute_closure, walk_closure
-from compiler.scopes.resident_calls import (
-    hides_statement,
-    list_call_sites,
-    list_sites,
-)
-from compiler.scopes.resident_facts import CallSite, ExportFacts
-from compiler.scopes.resident_handed_routines import read_routine_address
+from compiler.source_analysis.source_effects import Routine
+from compiler.source_analysis.source_types import ObjectType, SourceType
+from compiler.source_analysis.statement_effects import is_explicit_call
 
 # How the parser reads a reference with arguments.
 # A keyword argument makes one look like a constructor of a type.
@@ -130,6 +132,7 @@ _USING_VALUES = ELEMENTWISE_OPERATIONS | {
 }
 
 # The statements that do so outside calls and pointer assignments.
+# Own statement list: a proof about addresses, any other fails it.
 _STATEMENTS_USING_VALUES = TRANSFERRING | {
     *("Assignment_Stmt", "Allocate_Stmt", "Deallocate_Stmt", "Nullify_Stmt"),
     *("Open_Stmt", "Close_Stmt", "Inquire_Stmt"),
@@ -156,14 +159,6 @@ class ObjectPointer(NamedTuple):
     type: SourceType
 
 
-class AddressedObject(NamedTuple):
-    """An object that a call hands over by its address."""
-
-    callee: str
-    dummy: str
-    type: SourceType
-
-
 class AddressProof(NamedTuple):
     """The callees whose calls hand over objects by their addresses."""
 
@@ -172,9 +167,6 @@ class AddressProof(NamedTuple):
 
     # Those of them that C may run, on a thread of its own.
     handed: frozenset[str] = frozenset()
-
-    # The objects by the identity of what names them: ``d`` in ``c_loc(d)``.
-    objects: dict[int, AddressedObject] = {}
 
     def leave_out(self, callees: Collection[str]) -> AddressProof:
         """Leave out the callees that ask for the arrays themselves."""
@@ -185,11 +177,6 @@ class AddressProof(NamedTuple):
                 if name not in callees
             },
             self.handed.difference(callees),
-            {
-                node: found
-                for node, found in self.objects.items()
-                if found.callee not in callees
-            },
         )
 
 
@@ -220,11 +207,13 @@ def bind_objects(facts: ExportFacts, routine: Routine) -> Generator[None]:
     facts.associated_names = {
         id(each.association) for each in pointers.values()
     }
+    facts.object_pointers = {binding.root for binding in original.values()}
     try:
         yield
     finally:
         bindings.update(original)
         facts.associated_names = set()
+        facts.object_pointers = set()
 
 
 def _prove_addresses(facts: ExportFacts) -> AddressProof:
@@ -245,7 +234,6 @@ def _prove_addresses(facts: ExportFacts) -> AddressProof:
     # The names that calls checked here give a callee, by identity.
     checked: set[int] = set()
     handed: set[str] = set()
-    addressed: dict[int, AddressedObject] = {}
     for caller, scopes in model.scopes.items():
         for site in list_sites(facts, caller):
             for target in site.call.callees.routines:
@@ -253,43 +241,33 @@ def _prove_addresses(facts: ExportFacts) -> AddressProof:
                     continue
                 if not site.call.implicit_binding:
                     checked.add(id(get_designator(site.node)))
-                found = _find_addressed_objects(
+                found = _find_given_dummies(
                     facts, scopes, site, target, pointers[target.routine]
                 )
-                addressed.update(found)
-                _keep_dummies(pointers[target.routine], found.values())
+                _keep_dummies(pointers[target.routine], found)
 
             for name, callee in _list_handed_callees(facts, scopes, site):
                 if callee not in pointers:
                     continue
                 checked.add(id(name))
                 handed.add(callee)
-                found = _find_handed_object(
+                found = _find_handed_dummy(
                     facts, scopes, site, callee, pointers[callee]
                 )
-                addressed.update(found)
-                _keep_dummies(pointers[callee], found.values())
+                _keep_dummies(pointers[callee], found)
 
     for name in list_other_references(facts, pointers, checked):
         pointers[name].clear()
 
     proven = {name: found for name, found in pointers.items() if found}
-    return AddressProof(
-        proven,
-        frozenset(handed & proven.keys()),
-        {
-            node: each
-            for node, each in addressed.items()
-            if each.dummy in proven.get(each.callee, {})
-        },
-    )
+    return AddressProof(proven, frozenset(handed & proven.keys()))
 
 
 def _keep_dummies(
-    pointers: dict[str, ObjectPointer], addressed: Iterable[AddressedObject]
+    pointers: dict[str, ObjectPointer], given: Collection[str]
 ) -> None:
     """Drop the pointers of the Dummy arguments that get no object."""
-    for dummy in pointers.keys() - {each.dummy for each in addressed}:
+    for dummy in pointers.keys() - set(given):
         del pointers[dummy]
 
 
@@ -452,7 +430,11 @@ def _read_pointer_type(
     found = facts.get_call_model().routines.types.read_object_type(
         declared.dtype, scopes.names
     )
-    return None if found is None or found.polymorphic else found.type
+    return (
+        None
+        if not isinstance(found, ObjectType) or found.polymorphic
+        else found.type
+    )
 
 
 def _keeps_association(
@@ -581,7 +563,10 @@ def follow_use(
 
         if kind in _REFERENCES:
             # A constructor such as ``view(d%u)`` looks like a reference.
-            if kind != "Part_Ref" or scopes.names.is_call(above):
+            # An element such as ``v(d%u)`` only uses the value.
+            # A part after ``%`` is looked at with the whole path.
+            path = find_parent_of_kind(above, "Data_Ref") or above
+            if kind != "Part_Ref" or is_explicit_call(path, scopes):
                 yield None
             return
 
@@ -658,33 +643,28 @@ def _list_dummies_given(
                 yield Reached(target.routine, dummy)
 
 
-def _find_addressed_objects(
+def _find_given_dummies(
     facts: ExportFacts,
     scopes: Scopes,
     site: CallSite,
     target: Callee,
     pointers: dict[str, ObjectPointer],
-) -> dict[int, AddressedObject]:
-    """List the objects of the pointers' types that a direct call passes."""
+) -> set[str]:
+    """Find the Dummy arguments that get an object of the pointer's type."""
     # An interface of its own can name the arguments differently.
     if target.interface_dummies is not None or target.unknown_interface:
-        return {}
+        return set()
 
     routines = facts.get_call_model().routines
     given = match_arguments(
         site.call, routines.dummy_names[target.routine], target
     )
     return {
-        id(designator): AddressedObject(target.routine, dummy, pointer.type)
+        dummy
         for dummy, pointer in pointers.items()
         if given is not None
         and dummy in given
-        and (
-            designator := _find_object(
-                facts, scopes, given[dummy], pointer.type
-            )
-        )
-        is not None
+        and _find_object(facts, scopes, given[dummy], pointer.type) is not None
     }
 
 
@@ -716,15 +696,16 @@ def _list_handed_callees(
             yield _HandedCallee(address.argument, routine)
 
 
-def _find_handed_object(
+def _find_handed_dummy(
     facts: ExportFacts,
     scopes: Scopes,
     site: CallSite,
     callee: str,
     pointers: dict[str, ObjectPointer],
-) -> dict[int, AddressedObject]:
+) -> set[str]:
     """
-    Find the one object that a call hands to C with the callee to run on it.
+    Find the Dummy argument that gets the one object that a call hands to C
+    beside the callee.
 
     ``call start(c_funloc(save), c_loc(d))`` hands ``d``. With another address
     or another Routine beside them, FTC cannot tell which belong together.
@@ -741,14 +722,13 @@ def _find_handed_object(
             for name in ("c_funloc", "c_loc")
         )
     ):
-        return {}
+        return set()
 
     ((dummy, pointer),) = pointers.items()
     return {
-        id(designator): AddressedObject(callee, dummy, pointer.type)
+        dummy
         for value in site.call.actuals
-        if (designator := _find_object(facts, scopes, value, pointer.type))
-        is not None
+        if _find_object(facts, scopes, value, pointer.type) is not None
     }
 
 
@@ -808,19 +788,26 @@ def _find_object(
         if designator is not None
         else None
     )
-    if located is None:
+    if not isinstance(located, TypedPath):
         return None
 
     type_spec, lookup, components = located
     for name in components:
         component = lookup.select_component(type_spec, name)
-        if component is None or component.declaration.bounds is not None:
+        if (
+            not isinstance(component, Component)
+            or component.declaration.bounds is not None
+        ):
             return None
         type_spec, lookup = component.declaration.dtype, component.owner
 
     types = facts.get_call_model().routines.types
     found = types.read_object_type(type_spec, lookup)
-    if found is None or found.polymorphic or found.type is not type_:
+    if (
+        not isinstance(found, ObjectType)
+        or found.polymorphic
+        or found.type is not type_
+    ):
         return None
     return designator
 

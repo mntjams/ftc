@@ -41,24 +41,52 @@ def check_owners(tmp_path, resident_builder, source, *, launches):
     return check_queue_modes(binaries, "owners", tmp_path, launches=launches)
 
 
+# The objects that hold an array, and whether it has a name of its own there.
+OWNERS = {
+    "d": True,
+    "c%d": True,
+    "g(2)": False,
+    "g(k)": False,
+    "g(k+1)": False,
+    "al": False,
+    "p": False,
+    "e(2)%frame": False,
+    "b(2)%d": False,
+    "b(k)%g(k+1)": False,
+    "c%g(k)": False,
+    "c%al": False,
+}
+
+
 @pytest.mark.parametrize("dtype", ["real(8)", "integer"])
-def test_element_array_read_after_plain_argument(tmp_path, dtype):
-    source = SOURCE.read_text().replace("real(8)", dtype)
+@pytest.mark.parametrize(("owner", "named"), OWNERS.items())
+def test_access_to_component_by_its_owner(tmp_path, owner, named, dtype):
+    direct = owner.replace("%frame", "")
+    source = write_run(
+        dedent(f"""\
+        real(8) :: total
+        k = 1
+        call fill_plain({direct}%s, 64)
+        total = {owner}%s(1,1)
+        {owner}%s(1,1) = 7
+        call increment({direct}%s, 64)""")
+    ).replace("real(8)", dtype)
     run = prepare_run(tmp_path, source)
-    for owner in ("d", "g(2)", "al", "p", "g(k)"):
-        assert f"resident%held({owner}%s)" in run
-        assert f"allocated({owner}%s)" in run
-    for check, owner in (("allocated", "al"), ("associated", "p")):
-        assert run.index(f"{check}({owner})") < run.index(
-            f"allocated({owner}%s)"
-        )
-        assert f"if (fort_host1) fort_host1 = allocated({owner}%s)" in run
-    write = run.split("k = 2")[1].split("g(k)%s(1,1) = 7")[0]
-    assert "resident%host_takes" in write
-    assert "resident%held(g(k)%s)" in write
-    assert "resident%held(other%s)" not in run
-    assert "resident%publish" not in run
-    assert "resident%end_epoch" not in run
+    read, _, rest = run.split(", 64)", 1)[1].partition("total = ")
+    write = rest.partition("call increment")[0]
+    if named:
+        assert "resident%publish" not in run
+        assert "resident%end_epoch" not in run
+        assert "resident%observe(" in read
+        assert "resident%host_takes(" in write
+        for access in (read, write):
+            assert f"allocated({owner}%s)" in access
+            assert f"resident%held({owner}%s)" in access
+    else:
+        # No access names an array of an element or behind a pointer.
+        assert "resident%held" not in run
+        assert "resident%publish()" in read
+        assert "resident%publish()" in write
 
 
 @pytest.mark.cuda
@@ -69,26 +97,6 @@ def test_host_changes_element_array_before_next_entry(
     assert output.split() == ["2", "2", "2", "-5", "2", "2", "8"]
 
 
-@pytest.mark.parametrize(
-    "read",
-    [
-        "print *, int(g(k+1)%s(1,1))",
-        dedent("""\
-            do k = 1, 2
-              print *, int(g(k)%s(1,1))
-            end do"""),
-    ],
-)
-def test_publish_before_unsafe_element_lookup(tmp_path, read):
-    source = SOURCE.read_text().replace("print *, int(g(k)%s(1,1))", read)
-    run = prepare_run(tmp_path, source)
-    before = run.split("call fill_plain(g(k)%s, 64)")[1].split(
-        read.splitlines()[0]
-    )[0]
-    assert "resident%publish" in before
-    assert "resident%held(g(" not in before
-
-
 def write_run(body):
     source = SOURCE.read_text()
     start = source.index("    call fill_plain(d")
@@ -97,9 +105,8 @@ def write_run(body):
 
 
 @pytest.mark.parametrize("block", [False, True])
-def test_condition_precedes_indexed_owner_check(tmp_path, block):
-    action = "print *, int(g(k)%s(1,1))"
-    action = write_if_action(action, block=block)
+def test_condition_precedes_access_to_element(tmp_path, block):
+    action = write_if_action("k = int(g(k)%s(1,1))", block=block)
     source = write_run(
         dedent(f"""\
         call fill_plain(d%s, 64)
@@ -111,9 +118,8 @@ def test_condition_precedes_indexed_owner_check(tmp_path, block):
     assert (
         run.index("resident%held(d%s)")
         < run.index("if(d%s(1,1)<0)then")
-        < run.index("allocated(g(k)%s)")
-        < run.index("resident%held(g(k)%s)")
-        < run.index("print*,int(g(k)%s(1,1))")
+        < run.index("resident%publish()")
+        < run.index("k=int(g(k)%s(1,1))")
     )
 
 
@@ -226,12 +232,8 @@ def test_read_may_change_owner_index(tmp_path, first, owner):
     before = run.split(f"call fill_plain({owner}(2)%s, 64)")[1].split(
         "read(buf"
     )[0]
-    if first == "other_index":
-        assert f"resident%held({owner}(k)%s)" in before
-        assert "resident%publish()" not in before
-    else:
-        assert "resident%publish()" in before
-        assert f"allocated({owner}(k)%s)" not in before
+    assert "resident%publish()" in before
+    assert f"allocated({owner}(k)%s)" not in before
 
 
 @pytest.mark.cuda
@@ -240,46 +242,6 @@ def test_renamed_input_sets_owner_index(tmp_path, resident_builder):
         tmp_path, resident_builder, write_input("j"), launches=1
     )
     assert output.split() == ["7"]
-
-
-@pytest.mark.parametrize(
-    ("array", "read"),
-    [
-        ("e(2)%s", "e(2)%frame%s"),
-        ("b(2)%d%s", "b(2)%d%s"),
-        ("c%g(k)%s", "c%g(k)%s"),
-        ("b(2)%g(k)%s", "b(2)%g(k)%s"),
-    ],
-)
-def test_precise_access_through_nested_owner(tmp_path, array, read):
-    source = write_run(
-        dedent(f"""\
-        k = 2
-        call fill_plain({array}, 64)
-        print *, int({read}(1,1))
-        {read}(1,1) = 7
-        call increment({array}, 64)""")
-    )
-    run = prepare_run(tmp_path, source)
-    assert "resident%publish" not in run
-    assert "resident%end_epoch" not in run
-    assert "resident%observe(" in run
-    assert "resident%host_takes(" in run
-    assert run.count(f"resident%held({read})") == 2
-
-
-@pytest.mark.parametrize("array", ["c%g(k+1)%s", "b(k)%g(k+1)%s", "c%al%s"])
-def test_publish_for_unknown_nested_owner(tmp_path, array):
-    source = write_run(
-        dedent(f"""\
-        k = 1
-        call fill_plain({array}, 64)
-        print *, int({array}(1,1))""")
-    )
-    run = prepare_run(tmp_path, source)
-    before = run.split("64)")[1].split("print")[0]
-    assert "resident%publish()" in before
-    assert "resident%held(" not in before
 
 
 @pytest.mark.cuda
@@ -305,7 +267,7 @@ def test_nested_owner_read_and_write(tmp_path, resident_builder):
 @pytest.mark.parametrize(
     "owner", ["g(2)", "e(2)%frame", "b(2)%d", "c%g(k)", "b(k)%g(2)", "al", "p"]
 )
-def test_whole_owner_copy_protects_both_directions(tmp_path, owner):
+def test_values_come_back_before_copy_of_whole_owner(tmp_path, owner):
     direct = owner.replace("%frame", "")
     source = write_run(
         dedent(f"""\
@@ -321,15 +283,8 @@ def test_whole_owner_copy_protects_both_directions(tmp_path, owner):
     )
     read = read.split("copy =")[0]
     replace = replace.split(f"{owner} =")[0]
-    if owner in {"p", "al"}:
-        check = "associated(p)" if owner == "p" else "allocated(al)"
-        for before in (read, replace):
-            assert before.index(check) < before.index(f"allocated({owner}%s)")
-        assert f"resident%held({owner}%s)" in read
-        assert f"resident%release({owner}%s)" in replace
-    else:
-        assert "resident%publish()" in read
-        assert "resident%publish()" in replace
+    assert "resident%publish()" in read
+    assert "resident%publish()" in replace
 
 
 @pytest.mark.cuda
@@ -443,15 +398,17 @@ def write_pointer_copy(change):
 
 
 @pytest.mark.parametrize("change", ["", "p => g(2)", "nullify(p)"])
-def test_associate_captures_pointer_target(tmp_path, change):
+def test_values_come_back_before_use_of_captured_target(tmp_path, change):
     run = prepare_run(tmp_path, write_pointer_copy(change))
     _, read, component = run.split("call fill_plain(g(1)%s, 64)")
     direct, replace = component.split("call fill_plain(g(2)%s, 64)")
-    assert "resident%held(a%s)" in read.split("copy = a")[0]
-    assert direct.count("resident%held(a%s)") == 2
-    assert "resident%release(a%s)" in replace.split("a = other")[0]
-    assert "associated(p)" not in read + component
-    assert "resident%publish" not in read + component
+    for access in (
+        read.split("copy = a")[0],
+        direct.split("print")[0],
+        replace.split("a = other")[0],
+    ):
+        assert "resident%publish()" in access
+    assert "associated(p)" not in run
 
 
 @pytest.mark.cuda
@@ -614,8 +571,9 @@ def test_block_bound_reads_visible_table_only(tmp_path, alias):
     for access in (local, loop):
         assert "resident%publish()" in access.split("use tables")[0]
         assert "resident%observe_field" not in access
-    assert "resident%observe_field" in direct.split("real :: arr")[0]
-    assert "resident%publish()" not in direct
+    before = direct.split("real :: arr")[0]
+    assert "resident%observe_field" in before
+    assert "resident%publish()" not in before
 
 
 @pytest.mark.cuda

@@ -9,7 +9,7 @@ from typing import Any, NamedTuple
 
 from fparser.two.utils import Base
 
-from compiler.frontend.source_effects import Binding, Routine
+from compiler.source_analysis.source_effects import Binding, Routine
 
 
 class _Change(NamedTuple):
@@ -68,11 +68,13 @@ class TreeEdits:
 
     def set_items(self, node: Base, items: tuple[Any, ...]) -> None:
         """Give ``node`` other parts, and remember those it had."""
+        self._routine.edited = True
         self._changes.append(_Change(node, "items", node.items))
         node.items = items
 
     def set_content(self, node: Base, content: list[Base]) -> None:
         """Give ``node`` other statements, and remember those it had."""
+        self._routine.edited = True
         self._changes.append(_Change(node, "content", list(node.content)))
         node.content[:] = content
 
@@ -94,6 +96,7 @@ class TreeEdits:
 
     def bind(self, binding: Binding) -> None:
         """Give the routine's scope a name of the edits' own."""
+        self._routine.edited = True
         self._routine.scope.bindings[binding.name] = binding
         self._names.append(binding.name)
 
@@ -110,3 +113,4 @@ class TreeEdits:
 
         self._changes.clear()
         self._names.clear()
+        self._routine.edited = False

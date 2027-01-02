@@ -377,8 +377,12 @@ CALL_FORMS = {
     "function": CallForm(
         "if (count_large(q(:,j), n) > 1) q(1,j) = 0", {"count_large"}
     ),
-    # Any routine of a shared name may run.
-    "generic": CallForm("call scale(q(:,j), n)", {"column", "plane"}),
+    # Only a routine that takes the arguments may run.
+    "generic": CallForm("call scale(q(:,j), n)", {"column"}),
+    "generic with unknown argument": CallForm(
+        "block\nuse lib, only: seen\ncall scale(seen, n)\nend block",
+        {"column", "plane"},
+    ),
     "assignment": CallForm(
         "fields(j) = 1d0", {"set_field"}, f"{ASSIGNING}\n{FIELD}"
     ),
@@ -561,6 +565,21 @@ def test_construct_of_main_program_counts(tmp_path, construct):
     serial = construct == "serial"
     assert prepared["selection"]["entries"] == serial
     assert ("resident" in texts["columns.f90"]) == serial
+
+
+def test_routine_of_shared_name_that_threads_cannot_call_gets_entry(tmp_path):
+    prepared, texts = prepare_sweeps(
+        tmp_path,
+        "!$omp parallel do\ndo j = 1, m\ncall scale(q(:,j), n)\nend do",
+        ("columns::column", "columns::plane"),
+        columns=FORMS,
+    )
+    rejected = prepared["selection"]["rejected"]
+    assert prepared["selection"]["entries"] == 1
+    assert "resident" in read_routine_text(texts["columns.f90"], "plane")
+    assert {(item["routine"], item["reason"]) for item in rejected} == {
+        ("columns::column", write_reason("sweeps::sweep"))
+    }
 
 
 def test_rejection_names_construct_that_keeps_nest_on_host(tmp_path):
@@ -1658,7 +1677,7 @@ def test_check_comes_before_release(tmp_path):
     assert "arrays::end_allocatable" in checked
     for name in checked:
         routine = read_routine_text(
-            texts["arrays.f90"], name.removeprefix("arrays::")
+            texts["arrays.f90"], name.rpartition("::")[2]
         )
         assert routine.index(CHECK) < routine.index("resident%")
 

@@ -38,15 +38,18 @@ def test_moving_allocation_of_component_releases_only_what_receiving_one_held(
     assert [
         (finding["text"], finding["arrays"]) for finding in result["audit"]
     ] == [
+        ("CALL move_alloc(f % flux, tmp)", ["tmp"]),
         ("CALL move_alloc(f % next, f % flux)", ["f%flux"]),
         ("CALL move_alloc(from = tmp, to = f % next)", ["f%next"]),
+        ("END SUBROUTINE", ["tmp"]),
     ]
     assert swap.index("call resident%release(f%flux)") < swap.index(
         "call move_alloc(f % next, f % flux)"
     )
-    assert (
-        "resident" not in swap[: swap.index("call move_alloc(f % flux, tmp)")]
-    )
+
+    # Only what the routine's own array may hold goes at other places.
+    assert "resident%release(tmp)" in swap
+    assert "publish" not in swap
 
 
 @pytest.mark.cuda

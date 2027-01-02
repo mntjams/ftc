@@ -1364,17 +1364,16 @@ def list_access_names(statement: Base) -> list[str] | None:
         return None
 
     return [
-        str(item).lower()
+        _read_generic_spec(item)
         for item in walk(named)
         if kind_of(item) in {"Name", "Generic_Spec"}
     ]
 
 
-def list_attributes(statement: Base) -> list[str]:
+def list_attribute_specs(statement: Base) -> list[Base]:
     """
-    List the attributes that a declaration gives, as written.
+    List the attributes that a declaration gives.
 
-    ``["PRIVATE", "POINTER"]`` for ``procedure(shape), private, pointer :: p``.
     Reads a type declaration, a PROCEDURE declaration or a derived type's
     TYPE statement.
     """
@@ -1383,7 +1382,17 @@ def list_attributes(statement: Base) -> list[str]:
         if kind_of(statement) == "Derived_Type_Stmt"
         else statement.items[1]
     )
-    return [str(item) for item in list_children(attributes)]
+    return list(list_children(attributes))
+
+
+def list_attributes(statement: Base) -> list[str]:
+    """
+    List the attributes that a declaration gives, as written.
+
+    ``["PRIVATE", "POINTER"]`` for ``procedure(shape), private, pointer :: p``
+    (see ``list_attribute_specs``).
+    """
+    return [str(item) for item in list_attribute_specs(statement)]
 
 
 def declares_routine_pointers(statement: Base) -> bool:
@@ -1469,20 +1478,6 @@ def list_declared_names(statement: Base) -> list[str]:
     return [
         str(item if kind_of(item) == "Name" else item.items[0]).lower()
         for item in statement.items[2].items
-    ]
-
-
-def list_names_given_values(statement: Base) -> list[str]:
-    """
-    List the lower-case names that a type declaration gives a value after
-    ``=`` or a target after ``=>``.
-
-    ``["p"]`` for ``integer, pointer :: p => null(), q(:)``.
-    """
-    return [
-        str(entity.items[0]).lower()
-        for entity in walk(statement)
-        if kind_of(entity) == "Entity_Decl" and entity.items[3] is not None
     ]
 
 
@@ -1741,6 +1736,42 @@ def list_written_in(node: Base) -> Iterator[Base]:
                 yield item
 
 
+# The generic spec of an operator or of assignment, as an interface, a
+# binding or a USE statement writes it: ``operator(+)`` or ``assignment(=)``.
+_GENERIC_SPEC = re.compile(r"(?i)\b(operator|assignment)\s*\(\s*([^)\s]+)\s*\)")
+
+# The relational operators that have two forms, by the one with dots.
+_RELATIONAL = {
+    ".eq.": "==",
+    ".ne.": "/=",
+    ".lt.": "<",
+    ".le.": "<=",
+    ".gt.": ">",
+    ".ge.": ">=",
+}
+
+
+def read_generic_specs(text: str) -> frozenset[str]:
+    """
+    Read the generic specs of operators and of assignment that a statement
+    writes, in lower case and with the symbol of a relational operator:
+    ``operator(==)`` for ``interface operator(.EQ.)``.
+    """
+    return frozenset(
+        f"{kind.lower()}({_RELATIONAL.get(symbol.lower(), symbol.lower())})"
+        for kind, symbol in _GENERIC_SPEC.findall(text)
+    )
+
+
+def _read_generic_spec(node: Base) -> str:
+    """
+    Read a name or a generic spec in lower case, with one form for each operator
+    (see ``read_generic_specs``).
+    """
+    text = str(node).lower()
+    return next(iter(read_generic_specs(text)), text)
+
+
 def get_generic_name(block: Base, *, operations: bool = False) -> str | None:
     """
     Read the lower-case generic name of an interface block.
@@ -1755,7 +1786,7 @@ def get_generic_name(block: Base, *, operations: bool = False) -> str | None:
         or operations
         and kind_of(generic) == "Generic_Spec"
     ):
-        return str(generic).lower()
+        return _read_generic_spec(generic)
     return None
 
 
@@ -1904,6 +1935,15 @@ class AttributeStatements:
         return self.names_by_kind.get("Contiguous_Stmt", set())
 
 
+def read_intent(node: Base) -> str:
+    """
+    Read what an INTENT attribute or statement gives: ``in``, ``out`` or
+    ``inout``, also for ``INTENT(IN OUT)``.
+    """
+    given = node.items[1 if kind_of(node) == "Intent_Attr_Spec" else 0]
+    return str(given).lower().replace(" ", "")
+
+
 def read_attribute_entities(statement: Base) -> dict[str, Base | None]:
     """Read each listed name in order and any shape its statement gives."""
     kind = kind_of(statement)
@@ -1925,9 +1965,8 @@ def read_attribute_statements(
         if specs:
             attributes.names_by_kind.setdefault(kind, set()).update(specs)
             if kind == "Intent_Stmt":
-                intent, _ = statement.items
                 attributes.intents.update(
-                    dict.fromkeys(specs, str(intent).lower())
+                    dict.fromkeys(specs, read_intent(statement))
                 )
             for name, shape in specs.items():
                 if shape is not None and kind_of(shape) != "Assumed_Rank_Spec":
@@ -2336,6 +2375,19 @@ def find_character_length(spec: Base) -> Base | None:
     if kind_of(selector) == "Length_Selector":
         return selector.items[1]
     return selector.items[0]
+
+
+def find_declared_length(statement: Base, entity: Base) -> Base | None:
+    """
+    Find the length that a type declaration gives one of its CHARACTER entities.
+
+    3 for ``label`` and 5 for ``name`` in ``character(5) :: label*3, name``.
+    Returns None for the default of one.
+    """
+    length = find_entity_length(entity)
+    if length is not None:
+        return length
+    return find_character_length(require_part(statement, "Intrinsic_Type_Spec"))
 
 
 def find_kind_selector(spec: Base) -> Base | None:

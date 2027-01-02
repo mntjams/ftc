@@ -16,15 +16,7 @@ from copy import copy
 from fparser.two.Fortran2003 import Name, Part_Ref
 from fparser.two.utils import Base, walk
 
-from compiler.frontend.source_effects import (
-    Binding,
-    PartRecord,
-    Routine,
-    Scope,
-    SourceEffects,
-)
 from compiler.frontend.syntax import (
-    find_parent_begun_by,
     find_parent_of_kind,
     find_parent_past,
     get_parent,
@@ -33,19 +25,26 @@ from compiler.frontend.syntax import (
     walk_ancestors,
 )
 from compiler.scopes.numerical import NUMERIC_TYPES
+from compiler.scopes.resident_calls import follow_nests
 from compiler.scopes.resident_facts import ExportFacts
-from compiler.scopes.resident_syntax import (
+from compiler.scopes.resident_tree_edits import TreeEdits, replace_part
+from compiler.source_analysis.component_bindings import list_named_arrays
+from compiler.source_analysis.evaluations import Evaluation
+from compiler.source_analysis.source_effects import (
+    Binding,
+    PartRecord,
+    Routine,
+    SourceEffects,
+)
+from compiler.source_analysis.syntax_queries import (
     GENERATED,
     PLAIN,
     SUBSCRIPTS,
-    collect_assigned_scalars,
     is_whole_axis,
-    list_named_arrays,
     list_subscripts_of,
     normalize_text_of,
     write_text_of,
 )
-from compiler.scopes.resident_tree_edits import TreeEdits, replace_part
 
 # The name that stands for a part of an array while nests are exported, before
 # its number.
@@ -53,8 +52,8 @@ PART_NAME = GENERATED + "part_"
 
 
 def is_whole_part(
-    analysis: SourceEffects,
-    scope: Scope,
+    facts: ExportFacts,
+    routine: Routine,
     binding: Binding | None,
     reference: Base,
 ) -> bool:
@@ -88,34 +87,21 @@ def is_whole_part(
         leading > 0
         and not any(whole[leading:])
         and all(
-            is_one_index(analysis, scope, item) for item in subscripts[leading:]
+            is_one_index(facts, routine, item) for item in subscripts[leading:]
         )
     )
 
 
-def is_one_index(
-    analysis: SourceEffects, scope: Scope, subscript: Base
-) -> bool:
+def is_one_index(facts: ExportFacts, routine: Routine, subscript: Base) -> bool:
     """
-    Tell whether a subscript is one index.
+    Tell whether a subscript of ``routine`` is surely one index.
 
-    No section, array constructor or array named whole stands in it: ``k``
-    and ``cells(k)`` are one index, ``1:n``, ``[1, 2]`` and an array
-    ``cells`` are not.
+    ``k`` and ``cells(k)`` are, ``1:n``, ``[1, 2]`` and an array ``cells`` are
+    not (see ``value_types.ValueTypes``).
     """
-    for node in walk(subscript):
-        kind = kind_of(node)
-        if kind in {"Subscript_Triplet", "Array_Constructor"}:
-            return False
-
-        if (
-            kind == "Name"
-            and find_parent_begun_by(node, "Part_Ref") is None
-            and (binding := analysis._find_binding(scope, node)) is not None
-            and binding.rank
-        ):
-            return False
-    return True
+    return kind_of(subscript) != "Subscript_Triplet" and (
+        facts.make_value_types(routine).infer_rank(subscript).is_scalar()
+    )
 
 
 def is_handed(
@@ -139,7 +125,9 @@ def is_handed(
         and kind_of(above) == "Part_Ref"
         and above.items[0] is not reference
         and kind_of(above.items[0]) == "Name"
-        and analysis._find_binding(routine.scope, above.items[0]) is None
+        and not isinstance(
+            analysis.find_variable(routine.scope, above.items[0]), Binding
+        )
     )
 
 
@@ -187,11 +175,11 @@ def find_handed_parts(facts: ExportFacts, routine: Routine) -> set[str]:
             ):
                 continue
 
-            binding = analysis._find_binding(owner.scope, value.items[0])
+            binding = analysis.find_variable(owner.scope, value.items[0])
             if (
-                binding is not None
+                isinstance(binding, Binding)
                 and len(parts) == binding.rank
-                and is_whole_part(analysis, owner.scope, binding, value)
+                and is_whole_part(facts, owner, binding, value)
                 and is_handed(analysis, owner, value)
             ):
                 found.add(binding.root)
@@ -200,35 +188,33 @@ def find_handed_parts(facts: ExportFacts, routine: Routine) -> set[str]:
     return found
 
 
-def _stays(
+def is_plain_integer(
     analysis: SourceEffects,
     routine: Routine,
     node: object,
-    assigned: Collection[str | None],
+    inquiries: bool = False,
 ) -> bool:
     """
-    Tell whether an integer expression has one value for as long as nests run.
+    Tell whether an expression is made of integer constants and of integer
+    scalars of the routine.
 
-    It is made of integer constants, of integer scalars that are none of
-    ``assigned``, and of the bounds and sizes of arrays in one dimension.
+    With ``inquiries``, it may also ask for the bounds and sizes of arrays in
+    one dimension.
     """
     kind = kind_of(node)
     if isinstance(node, Base) and kind == "Name":
-        scalar = analysis._find_binding(routine.scope, node)
+        scalar = analysis.find_variable(routine.scope, node)
         return (
-            str(node).lower() not in assigned
-            and scalar is not None
+            isinstance(scalar, Binding)
             and not scalar.rank
             and scalar.dtype == "integer"
         )
 
     if isinstance(node, Base) and kind == "Intrinsic_Function_Reference":
-        return _read_inquiry(analysis, routine, node) is not None
+        return inquiries and _read_inquiry(analysis, routine, node) is not None
 
-    if kind not in PLAIN:
-        return False
-    return all(
-        _stays(analysis, routine, item, assigned)
+    return kind in PLAIN and all(
+        is_plain_integer(analysis, routine, item, inquiries)
         for item in getattr(node, "items", ())
     )
 
@@ -257,15 +243,15 @@ def _read_inquiry(
     ):
         return None
 
-    binding = analysis._find_binding(routine.scope, arguments[0])
+    binding = analysis.find_variable(routine.scope, arguments[0])
     dimension = int(str(arguments[1].items[0]))
-    if binding is None or not 1 <= dimension <= binding.rank:
+    if not isinstance(binding, Binding) or not 1 <= dimension <= binding.rank:
         return None
     return arguments[0], dimension
 
 
 def find_fixed_sections(
-    analysis: SourceEffects,
+    facts: ExportFacts,
     routine: Routine,
     nodes: Sequence[Base],
     handed: Collection[str],
@@ -284,8 +270,7 @@ def find_fixed_sections(
 
     So the entry binds the part, where every mention of the array in
     ``nodes`` is an element of it: all end in the same last subscript, which
-    has one value while the nests run (see ``_stays``, without the scalars
-    that the nests assign or pass to a subroutine). The nests may also ask
+    has one value while the nests run. The nests may also ask
     for the array's bounds and sizes: those of the part's dimensions are the
     part's, and those of the last dimension only say which part it is. The
     array is one whose parts stand in memory as arrays (allocatable,
@@ -298,7 +283,9 @@ def find_fixed_sections(
     if not handed:
         return {}
 
-    assigned = collect_assigned_scalars(nodes, passed=True)
+    analysis = facts.analysis
+    scopes = facts.get_routine_scopes(routine)
+    between = follow_nests(facts, routine, nodes)
 
     # The elements of each array that the nests name, by array resource.
     found: dict[str, list[Base]] = {}
@@ -366,8 +353,10 @@ def find_fixed_sections(
                 if kind_of(subscripts) == SUBSCRIPTS
                 else []
             )
-            if len(parts) != binding.rank or not _stays(
-                analysis, routine, parts[-1], assigned
+            if (
+                len(parts) != binding.rank
+                or not is_plain_integer(analysis, routine, parts[-1], True)
+                or Evaluation(parts[-1], scopes).find_change(between)
             ):
                 refused.add(root)
                 continue
@@ -431,10 +420,10 @@ def rewrite_as_sections(
 
     for number, (root, references) in enumerate(sorted(parts.items()), 1):
         name = f"{PART_NAME}{number}"
-        binding = analysis._find_binding(routine.scope, references[0].items[0])
+        binding = analysis.find_variable(routine.scope, references[0].items[0])
 
         # ``find_fixed_sections`` found each array by its binding.
-        assert binding is not None
+        assert isinstance(binding, Binding)
         edits.bind(
             Binding(
                 name,

@@ -15,8 +15,8 @@ from compiler.resident.helpers import (
     prepare_helpers,
     prepare_helpers_across,
 )
-from compiler.resident.named_constants import collect_integer_constants
 from compiler.resident.storage import keep_automatic_arrays
+from compiler.source_analysis.named_constants import collect_integer_constants
 from compiler.tests.pairwise_support import PairwiseCases
 from compiler.tests.resident_application_support import (
     prepare_sources,
@@ -1000,13 +1000,13 @@ def check_one_entry(prepared, routine, array):
     "declared",
     [
         # No private array can have these bounds.
-        "integer rows\nparameter (rows = 41)\nreal(8) :: f(rows)",
-        "integer, parameter :: rows = 41_8\nreal(8) :: f(rows)",
-        "integer, parameter :: rows = 7**2\nreal(8), dimension(rows) :: f",
         "real(8), dimension(max(41, 2)) :: f",
         # These it could have, but not in loops that run to `n`.
         "real(8) :: f(5 * kind(1.0d0) + 1)",
         "integer, parameter :: rows = 40 + 1\nreal(8) :: f(rows)",
+        "integer, parameter :: rows = 7**2\nreal(8) :: f(rows)",
+        "integer, parameter :: rows = 41_8\nreal(8) :: f(rows)",
+        "integer rows\nparameter (rows = 41)\nreal(8) :: f(rows)",
     ],
 )
 def test_array_of_constant_size_that_loops_share_is_kept(tmp_path, declared):

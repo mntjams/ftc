@@ -154,9 +154,10 @@ def test_parent_assignment_changes_shape(tmp_path, destination, source):
     host, _ = prepare_parent(tmp_path, statement)
     before, _ = host.split(statement)
     assert before.count("resident%observe") == 2
+    assert before.count("resident%host_takes") == 2
     for name in ("b", "s"):
         assert f"resident%held({source}%{name})" in before
-        assert f"resident%release({destination}%{name})" in before
+        assert f"resident%held({destination}%{name})" in before
     assert "extra" not in host
     assert "resident%publish" not in host
     assert "resident%end_epoch" not in host

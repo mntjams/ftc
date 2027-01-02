@@ -6,10 +6,10 @@ from collections.abc import Sequence
 
 from fparser.two.utils import Base
 
-from compiler.frontend.source_effects import Routine
 from compiler.frontend.syntax import kind_of, list_children
 from compiler.ir import CompilationError
-from compiler.scopes.segments import Spans
+from compiler.source_analysis.segments import Spans
+from compiler.source_analysis.source_effects import Routine
 
 
 def collect_preceding(

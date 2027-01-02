@@ -1,5 +1,6 @@
 """TARGET on dummy arrays, across the sources of a resident project."""
 
+import re
 import shutil
 import subprocess
 from textwrap import dedent
@@ -907,6 +908,107 @@ def test_matching_routines_match_their_callback_interfaces(tmp_path):
         """).format(work=WORK)
     client = check_client(tmp_path, module)
     assert "TARGET :: b(3)" in client
+
+
+# `work` is an Entry over objects that `step` declares.
+OWN_OBJECTS = dedent("""\
+    module m
+    implicit none
+    type point
+    real(8) :: x = 1
+    end type
+    type table
+    type(point), allocatable :: points(:)
+    end type
+    contains
+    subroutine work(points)
+    type(point), intent(inout) :: points(:)
+    integer :: i
+    do i = 1, size(points)
+      points(i)%x = 2 * points(i)%x
+    end do
+    end subroutine
+    {step}
+    end module
+    """)
+
+
+@pytest.mark.parametrize(
+    "declaration",
+    [
+        "type(point) :: bound(4), idle(4)",
+        "type(point) :: bound, idle\ndimension bound(4), idle(4)",
+    ],
+)
+def test_own_objects_need_target_only_for_their_address(tmp_path, declaration):
+    step = dedent(f"""\
+        subroutine step()
+        {declaration}
+        real(8) :: total
+        call work(bound)
+        total = bound(1)%x + idle(1)%x
+        end subroutine
+        """)
+    project, texts = prepare_sources(
+        tmp_path, {"m.f90": OWN_OBJECTS.format(step=step)}, ("m::*",)
+    )
+
+    assert re.search(r"TARGET :: bound\b", texts["m.f90"])
+    assert not re.search(r"TARGET ::.*idle", texts["m.f90"])
+    check_syntax(tmp_path, texts, project["entries"])
+
+
+# Ways to declare an array of objects that ends with its routine.
+ENDING = {
+    "result": dedent("""\
+        function step() result(bound)
+        type(point) :: bound(4)
+        call work(bound)
+        bound(1)%x = 3
+        end function
+        """),
+    "separate save": dedent("""\
+        subroutine step()
+        type(point) :: bound(4)
+        integer :: calls
+        save calls
+        call work(bound)
+        bound(1)%x = 3
+        end subroutine
+        """),
+}
+
+
+@pytest.mark.parametrize("step", ENDING.values(), ids=ENDING)
+def test_objects_that_end_with_routine_can_be_targets(tmp_path, step):
+    text = OWN_OBJECTS.format(step=step)
+    project, texts = prepare_sources(tmp_path, {"m.f90": text}, ("m::*",))
+
+    # The domain forgets them before their storage ends.
+    _, _, after = texts["m.f90"].partition("bound(1)%x = 3")
+    assert "host_objects(.true." in after
+    assert "c_loc(bound)" in after
+    assert re.search(r"TARGET ::.*bound", texts["m.f90"])
+    check_syntax(tmp_path, texts, project["entries"])
+
+
+def test_list_of_objects_needs_no_target(tmp_path):
+    step = dedent("""\
+        subroutine step()
+        type(table) :: bound(4)
+        allocate(bound(1)%points(4))
+        call work(bound(1)%points)
+        bound(1)%points(1)%x = 3
+        end subroutine
+        """)
+    _, texts = prepare_sources(
+        tmp_path, {"m.f90": OWN_OBJECTS.format(step=step)}, ("m::*",)
+    )
+    _, _, after = texts["m.f90"].partition("call work(bound(1)%points)")
+    before, _, ending = after.partition("bound(1)%points(1)%x = 3")
+    assert "resident%publish()" in before
+    assert "resident%publish()" in ending
+    assert not re.search(r"TARGET ::.*bound", texts["m.f90"])
 
 
 def test_address_of_pointer_component_does_not_bind_parent_array(tmp_path):

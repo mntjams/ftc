@@ -59,7 +59,7 @@ RECORDS = [
     {
         "routine": "frames::scale",
         "line": 177,
-        "reason": "d % factor is a pointer and may share storage with another array: d % u",
+        "reason": "d % factor may share storage with d % u",
     },
 ]
 
@@ -276,34 +276,33 @@ def test_unsafe_component_section_stays_and_is_named(statement, reason):
     check_kept_section(statement, 1, reason)
 
 
-POINTED = "is a pointer and may share storage with another array"
+SHARED = "may share storage with"
 
 
 @pytest.mark.parametrize(
     ("statement", "reason"),
     [
         # In the value.
-        ("d%u(:,i,j) = d%u(:,i,j) * d%factor", f"d % factor {POINTED}: d % u"),
-        ("u(:,i,j) = u(:,i,j) * d%factor", f"d % factor {POINTED}"),
+        ("d%u(:,i,j) = d%u(:,i,j) * d%factor", f"d % factor {SHARED} d % u"),
         (
             "d%u(:,i,j) = min(u(:,i,j), -d%factor)",
-            f"d % factor {POINTED}: d % u",
+            f"d % factor {SHARED} d % u",
         ),
         (
             "d%u(:,i,j) = d%factor * sum(u(:,i,j))",
-            f"d % factor {POINTED}: d % u",
+            f"d % factor {SHARED} d % u",
         ),
-        ("d%u(:,i,j) = d%in%factor", f"d % in % factor {POINTED}: d % u"),
-        ("d%u(:,i,j) = d%maybe%factor", f"d % maybe % factor {POINTED}: d % u"),
-        ("d%u(:,i,j) = e%factor", f"e % factor {POINTED}: d % u"),
+        ("d%u(:,i,j) = d%in%factor", f"d % in % factor {SHARED} d % u"),
+        ("d%u(:,i,j) = d%maybe%factor", f"d % maybe % factor {SHARED} d % u"),
+        ("d%u(:,i,j) = e%factor", f"e % factor {SHARED} d % u"),
         # In a subscript.
-        ("d%k(:,d%m,j) = 0", f"d % m {POINTED}: d % k"),
-        ("d%k(:,i,j) = int(u(:,d%m,j))", f"d % m {POINTED}: d % k"),
+        ("d%k(:,d%m,j) = 0", f"d % m {SHARED} d % k"),
+        ("d%k(:,i,j) = int(u(:,d%m,j))", f"d % m {SHARED} d % k"),
         # In a bound or a step.
-        ("d%k(d%m:n,2:n,j) = 0", f"d % m {POINTED}: d % k"),
-        ("d%k(1:d%m,2:n,j) = 0", f"d % m {POINTED}: d % k"),
-        ("d%k(1:n:d%m,2:n,j) = 0", f"d % m {POINTED}: d % k"),
-        ("d%k(1:n,2:n,j) = int(u(d%m:n,2:n,j))", f"d % m {POINTED}: d % k"),
+        ("d%k(d%m:n,2:n,j) = 0", f"d % m {SHARED} d % k"),
+        ("d%k(1:d%m,2:n,j) = 0", f"d % m {SHARED} d % k"),
+        ("d%k(1:n:d%m,2:n,j) = 0", f"d % m {SHARED} d % k"),
+        ("d%k(1:n,2:n,j) = int(u(d%m:n,2:n,j))", f"d % m {SHARED} d % k"),
         # A function may read them as well.
         (
             "d%k(1:count_ones(d),2:n,j) = 0",
@@ -381,6 +380,7 @@ DEFINING_MAIN = dedent("""\
     """)
 
 NO_NUMBERS = "only numbers assigned to numbers and LOGICAL values to LOGICAL variables become loops"
+CALLS = "it may call a function: d % u(1 : n, j) + c"
 
 
 @pytest.mark.parametrize(
@@ -389,9 +389,9 @@ NO_NUMBERS = "only numbers assigned to numbers and LOGICAL values to LOGICAL var
         ("d%k(1:n,j) = flag", f"{NO_NUMBERS}: d % k"),
         ("d%k(:,j) = flag", f"{NO_NUMBERS}: d % k"),
         ("d%u(1:n,j) = c", f"{NO_NUMBERS}: d % u"),
-        ("d%u(1:n,j) = d%u(1:n,j) + c", f"{NO_NUMBERS}: d % u"),
+        ("d%u(1:n,j) = d%u(1:n,j) + c", CALLS),
         ("d%c(1:n,j) = 'pq'", f"{NO_NUMBERS}: d % c"),
-        ("d%u(1:n,j) = abs(d%u(1:n,j) + c)", f"{NO_NUMBERS}: d % u"),
+        ("d%u(1:n,j) = abs(d%u(1:n,j) + c)", CALLS),
         ("d%k(1:n,j) = int(d%u(1:n,j)) * 2", None),
         ("d%u(1:n,j) = d%k(1:n,j) * 0.5d0", None),
         ("d%l(1:n,j) = d%u(1:n,j) > 1 .or. flag", None),

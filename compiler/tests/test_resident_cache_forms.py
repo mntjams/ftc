@@ -366,6 +366,36 @@ def test_strips_stay_where_something_but_bounds_names_them_or_their_order_was_no
     )
 
 
+@pytest.mark.parametrize(("prefix", "joined"), [("pure", 1), ("", 0)])
+def test_strips_are_joined_only_where_no_call_may_change_their_bounds(
+    prefix, joined
+):
+    source = dedent(f"""\
+        module tiles
+          implicit none
+          integer :: m = 100
+        contains
+          subroutine scale(v, strip)
+            real(8), intent(inout) :: v(:)
+            integer, intent(in) :: strip
+            integer :: bi, i
+            !$omp parallel do private(i)
+            do bi = 1, m, strip
+              do i = bi, min(bi + strip - 1, m)
+                call double(v(i))
+              end do
+            end do
+          end subroutine
+          {prefix} subroutine double(x)
+            real(8), intent(inout) :: x
+            x = 2 * x
+          end subroutine
+        end module
+        """)
+    _, records = join_strips(serialize(source), ["tiles::scale"])
+    assert len(records) == joined
+
+
 DRIVER = RESIDENT / "cache_forms/check.f90"
 
 

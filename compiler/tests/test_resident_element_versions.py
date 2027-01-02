@@ -911,7 +911,7 @@ NEGATED = dedent("""\
       w(i) = weighted(points(i), u)
     end do
   end block""",
-            ["a BLOCK around the call names i in its specification part"],
+            ["the index of points may not fit the default INTEGER kind"],
             False,
         ),
     ],

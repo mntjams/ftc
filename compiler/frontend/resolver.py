@@ -33,6 +33,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping
 from copy import copy
 from enum import Enum
 from fnmatch import fnmatchcase
+from functools import lru_cache
 from string import ascii_lowercase
 from typing import NamedTuple, Protocol
 
@@ -40,10 +41,12 @@ from fparser.two.utils import Base, walk
 
 from compiler.frontend.syntax import (
     ARRAY_ATTRIBUTES,
+    ASSOCIATION_HEADERS,
     find_header,
     find_part,
     get_access_spec,
     get_array_specs,
+    get_association_header,
     get_entry_name,
     get_generic_name,
     get_module_name,
@@ -51,6 +54,7 @@ from compiler.frontend.syntax import (
     get_routine_name,
     kind_of,
     list_access_names,
+    list_associations,
     list_attributes,
     list_children,
     list_constant_names,
@@ -70,6 +74,7 @@ from compiler.frontend.syntax import (
 from compiler.frontend.uses import (
     OPENMP_MODULE,
     OPENMP_PREFIXES,
+    UseItem,
     is_intrinsic_module,
     may_bring_intrinsic_name,
     may_mean_source,
@@ -125,14 +130,15 @@ _ATTRIBUTING = frozenset(
 )
 
 
-def _list_held_modules(text: str) -> list[str]:
+@lru_cache(maxsize=1024)
+def _list_held_modules(text: str) -> tuple[str, ...]:
     """
     List the lower-case names of the modules that a source opens, in order.
 
-    ``["kinds", "flow"]`` for a source that holds ``module kinds`` and then
-    ``module flow``.
+    ``("kinds", "flow")`` for a source that holds ``module kinds`` and then
+    ``module flow``. Each resolver of a preparation asks it for all sources.
     """
-    return [name.lower() for name in _MODULE_LINE.findall(text)]
+    return tuple(name.lower() for name in _MODULE_LINE.findall(text))
 
 
 def map_held_modules[Source](
@@ -166,6 +172,23 @@ class Import(NamedTuple):
     # it means, else empty (see ``uses.is_intrinsic_module``).
     nature: str
 
+    # The operators and the assignment that it lists, which are no names of
+    # variables, by their generic specs: ``operator(+)``.
+    operations: tuple[UseItem, ...] = ()
+
+    def list_items(self, name: str) -> Iterator[UseItem]:
+        """List what it lists of the kind of ``name``: names or operations."""
+        if is_operation(name):
+            yield from self.operations
+        else:
+            for local, remote in self.names.items():
+                yield UseItem(local, remote, renamed=local != remote)
+
+
+def is_operation(name: str) -> bool:
+    """Tell a generic spec such as ``operator(+)`` from a name."""
+    return "(" in name
+
 
 def read_imports(node: Base) -> list[Import]:
     """Read the USE statements of a scope."""
@@ -176,7 +199,6 @@ def read_imports(node: Base) -> list[Import]:
 
         use = read_use_statement(statement)
 
-        # Operators and assignments are no names of variables.
         names: dict[str, str] = {}
         for item in use.items:
             if not (
@@ -196,7 +218,12 @@ def read_imports(node: Base) -> list[Import]:
             else:
                 names[item.local] = item.remote
 
-        found.append(Import(use.module, use.only, names, use.nature))
+        operations = tuple(
+            item for item in use.items if is_operation(item.local)
+        )
+        found.append(
+            Import(use.module, use.only, names, use.nature, operations)
+        )
     return found
 
 
@@ -247,18 +274,19 @@ def list_brought_from(
     """
     imports = list(imports)
     renamed = {
-        (statement.module, there)
+        (statement.module, item.remote)
         for statement in imports
-        for local, there in statement.names.items()
-        if local != there
+        for item in statement.list_items(name)
+        if item.local != item.remote
     }
     for statement in imports:
         module, nature = statement.module, statement.nature
-        if name in statement.names:
-            yield Brought(
-                module, statement.names[name], listed=True, nature=nature
-            )
-        elif not statement.only and (module, name) not in renamed:
+        listed = [
+            item for item in statement.list_items(name) if item.local == name
+        ]
+        for item in listed:
+            yield Brought(module, item.remote, listed=True, nature=nature)
+        if not listed and not statement.only and (module, name) not in renamed:
             yield Brought(module, name, listed=False, nature=nature)
 
 
@@ -498,9 +526,9 @@ def find_implicit_types(scope: Base) -> dict[str, ImplicitType]:
 
 class ScopeNames(NamedTuple):
     """
-    What a module, a routine, a main program or a BLOCK construct names
-    itself: the names it gives a meaning of its own, which hides what an outer
-    scope means by them.
+    What a module, a routine, a main program, a BLOCK construct or a
+    construct with associate names names itself: the names it gives a meaning
+    of its own, which hides what an outer scope means by them.
 
     Also the USE statements that may bring it other names, and its INCLUDE
     line, whose file may bring any name.
@@ -519,7 +547,8 @@ class ScopeNames(NamedTuple):
     # enumerators.
     not_variables: frozenset[str]
 
-    # Those of ``not_variables`` that its generic interfaces give.
+    # The names and generic specs that its generic interfaces give, such as
+    # ``step`` and ``operator(+)``.
     generics: frozenset[str]
 
     # The derived types that it defines.
@@ -561,9 +590,63 @@ class ScopeNames(NamedTuple):
         )
 
 
+# The constructs that give names a meaning of their own, and the statement that
+# opens each.
+_NAMING_HEADERS = {"Block_Construct": "Block_Stmt", **ASSOCIATION_HEADERS}
+NAMING_CONSTRUCTS = frozenset(_NAMING_HEADERS)
+
+
+def opens_naming_construct(node: Base) -> bool:
+    """
+    Tell whether a node is the statement that opens a BLOCK, an ASSOCIATE or a
+    SELECT TYPE construct. Its selectors see the names around the construct.
+    """
+    return kind_of(node) in _NAMING_HEADERS.values()
+
+
+def list_constructs_at(node: Base) -> Iterator[Base]:
+    """
+    List the BLOCK, ASSOCIATE and SELECT TYPE constructs whose names a node
+    sees, innermost first, up to the routine that holds it.
+
+    The selectors of a construct see the names around it.
+    """
+    below = node
+    for outer in walk_ancestors(node):
+        kind = kind_of(outer)
+        if kind == "Execution_Part":
+            return
+        if kind in NAMING_CONSTRUCTS and not opens_naming_construct(below):
+            yield outer
+        below = outer
+
+
+def _read_associate_names(construct: Base) -> ScopeNames:
+    """
+    Read the names that an ASSOCIATE or a SELECT TYPE construct gives anew:
+    ``p`` and ``w`` for ``associate (p => points(j), w => a(j))``.
+    """
+    return ScopeNames(
+        named=frozenset(
+            str(name).lower()
+            for name, _ in list_associations(get_association_header(construct))
+        ),
+        not_variables=frozenset(),
+        generics=frozenset(),
+        types=frozenset(),
+        attributed=frozenset(),
+        undecided=frozenset(),
+        listed=frozenset(),
+        namelists={},
+        imports=[],
+        includes=False,
+    )
+
+
 def _read_scope_names(node: Base) -> ScopeNames:
     """
-    Read what a module, a routine, a main program or a BLOCK construct names.
+    Read what a module, a routine, a main program, a BLOCK construct or a
+    construct with associate names names.
 
     For::
 
@@ -581,6 +664,9 @@ def _read_scope_names(node: Base) -> ScopeNames:
     and ``inner`` are no variables, and the SAVE statement gives ``k`` an
     attribute.
     """
+    if kind_of(node) in ASSOCIATION_HEADERS:
+        return _read_associate_names(node)
+
     named = set(_list_header_names(node))
     not_variables: set[str] = set()
     generics: set[str] = set()
@@ -612,7 +698,9 @@ def _read_scope_names(node: Base) -> ScopeNames:
             attributed |= names
 
         generic = (
-            get_generic_name(statement) if kind == "Interface_Block" else None
+            get_generic_name(statement, operations=True)
+            if kind == "Interface_Block"
+            else None
         )
         if generic is not None:
             generics.add(generic)
@@ -663,6 +751,13 @@ class Declared(NamedTuple):
     # The scope that the lookup was asked about, which names the name.
     # None for a module, which ``Resolver.find_module`` finds.
     node: Base | None = None
+
+    def is_in_construct(self) -> bool:
+        """
+        Tell whether a BLOCK construct or a construct with associate names
+        gives the name its meaning.
+        """
+        return self.module is None and kind_of(self.node) in NAMING_CONSTRUCTS
 
 
 class Unknown(Enum):
@@ -719,6 +814,12 @@ class Origins(NamedTuple):
     def outside(self) -> frozenset[str]:
         """List the modules outside the sources that may bring the name."""
         return frozenset(item.module for item in self.outside_names)
+
+    def is_intrinsic(self) -> bool:
+        """Tell whether the name surely is one of an intrinsic module."""
+        return bool(self.intrinsic_names) and not (
+            self.declared or self.outside_names
+        )
 
     def is_empty(self) -> bool:
         """Tell whether the name may have no meaning here."""
@@ -777,6 +878,35 @@ class UsedModule(Protocol):
     def nature(self) -> str: ...
 
 
+class SourceReader[Value]:
+    """
+    What ``read`` gives for a node, kept with the node.
+
+    ``read`` may ask nothing but the source that holds the node. A source that
+    no pass changes keeps its tree (see ``syntax.parse_fortran``), and with it
+    what was read: only a source whose text changed is read again.
+    What depends on other sources too, a ``Resolver`` keeps.
+    """
+
+    # The attribute of a node that holds what readers gave for it, by reader.
+    _KEPT = "ftc_readings"
+
+    def __init__(self, read: Callable[[Base], Value]):
+        self._read = read
+
+    def read(self, node: Base) -> Value:
+        """Read what ``read`` gives for ``node``, the first time it is asked."""
+        owner, readings = vars(node).get(self._KEPT, (None, {}))
+        if owner is not node:
+            # A copy of a node has its attributes, but may be changed.
+            readings = {}
+            vars(node)[self._KEPT] = node, readings
+
+        if self not in readings:
+            readings[self] = self._read(node)
+        return readings[self]
+
+
 class _Kept[Value](NamedTuple):
     """What was read of a node, and a weak reference to the node."""
 
@@ -786,7 +916,8 @@ class _Kept[Value](NamedTuple):
 
 class NodeCache[Value]:
     """
-    What ``read`` gives for the nodes asked about last, by node.
+    What ``read`` gives for the nodes asked about last, by node, where it
+    depends on more than the source of the node (see ``SourceReader``).
 
     It keeps no node alive: a tree that nothing else holds is freed.
     """
@@ -810,6 +941,20 @@ class NodeCache[Value]:
         return value
 
 
+# What each scope names, and what each module lets others see.
+_SCOPE_NAMES = SourceReader(_read_scope_names)
+_ACCESS = SourceReader(read_access)
+
+
+def read_scope_names(node: Base) -> ScopeNames:
+    """Read what a scope names (see ``ScopeNames``)."""
+    return _SCOPE_NAMES.read(node)
+
+
+# What USE statements bring as each name, and as the name of a type.
+_Found = dict[tuple[str, bool], Origins | None]
+
+
 class _Module(NamedTuple):
     """What a module names, and what it lets the scopes that use it see."""
 
@@ -824,6 +969,10 @@ def _names_without_declaring(module: _Module, name: str) -> bool:
     variable of the module.
     """
     return name in module.access.named or name in module.names.listed
+
+
+def _lower_patterns(patterns: Iterable[str]) -> tuple[str, ...]:
+    return tuple(pattern.lower() for pattern in patterns)
 
 
 class Resolver:
@@ -852,7 +1001,7 @@ class Resolver:
         self._outside_patterns = (
             None
             if outside_patterns is None
-            else tuple(pattern.lower() for pattern in outside_patterns)
+            else _lower_patterns(outside_patterns)
         )
 
         # Whether a source holds each module, by its name.
@@ -862,35 +1011,42 @@ class Resolver:
         # name.
         self._modules: dict[str, _Module] = {}
 
-        self._scope_names = NodeCache(_read_scope_names)
+        # What the USE statements of the scopes asked about last bring as each
+        # name.
+        self._brought = NodeCache[_Found](lambda node: {})
 
         # What a USE statement of each module brings as each name, and whether
         # it may bring names that the sources do not show, once asked.
         self._offered: dict[tuple[str, str, bool], Origins | None] = {}
         self._unknown: dict[str, bool] = {}
-        self._is_local: Callable[[str, str], bool] | None = None
         self._may_bring_intrinsic = may_bring_intrinsic_name
-        self._can_reexport: Callable[[Origins], bool] | None = None
+        self._skips_unknown = False
 
     def copy_with_lookup_rules(
         self,
         *,
-        is_local: Callable[[str, str], bool] | None = None,
-        can_reexport: Callable[[Origins], bool] | None = None,
         may_bring_intrinsic: Callable[
             [str, str], bool
         ] = may_bring_intrinsic_name,
+        skips_unknown: bool = False,
+        outside_patterns: Iterable[str] | None = None,
     ) -> Resolver:
         """
-        Apply local and intrinsic lookup rules through re-exports.
+        Apply lookup rules through re-exports, and the patterns of ``read``.
+
+        With ``skips_unknown``, ``find_origins`` lists the meanings that the
+        sources show also where they do not show all. It is for a caller that
+        asks what a name may mean, never for one that asks what it means.
 
         Share what was read of each module, but keep answers for this rule
         separate from other lookups.
         """
         resolver = copy(self)
-        resolver._is_local = is_local
-        resolver._can_reexport = can_reexport
         resolver._may_bring_intrinsic = may_bring_intrinsic
+        resolver._skips_unknown = skips_unknown
+        if outside_patterns is not None:
+            resolver._outside_patterns = _lower_patterns(outside_patterns)
+        resolver._brought = NodeCache(lambda node: {})
         resolver._offered = {}
         return resolver
 
@@ -981,10 +1137,6 @@ class Resolver:
             or self.means_intrinsic_module(used)
         )
 
-    def find_scope_names(self, node: Base) -> ScopeNames:
-        """Read what a scope names (see ``ScopeNames``)."""
-        return self._scope_names.read(node)
-
     def _read_module(self, module: str) -> _Module | None:
         """
         Read what ``module`` names and lets the scopes that use it see; None
@@ -996,7 +1148,7 @@ class Resolver:
                 return None
 
             self._modules[module] = _Module(
-                self.find_scope_names(node), read_access(node)
+                read_scope_names(node), _ACCESS.read(node)
             )
         return self._modules[module]
 
@@ -1018,24 +1170,27 @@ class Resolver:
             found = self.find_in_scope(node, name, type_name=type_name)
             if found is not None:
                 return found
-            if listing is None and name in self.find_scope_names(node).listed:
+            if listing is None and name in read_scope_names(node).listed:
                 listing = node
         if listing is not None:
             return Declared(module=None, name=name, node=listing)
         return None
 
-    def find_declared(
-        self, chain: Iterable[Base], name: str, *, type_name: bool = False
-    ) -> Declared | None:
+    def find_construct_naming(self, name: str, at: Base) -> Base | None:
         """
-        Find where the lower-case ``name`` is declared in the first scope of
-        ``chain``, as ``find_meaning`` finds it.
+        Find the innermost construct around the node ``at`` that gives the
+        lower-case ``name`` a meaning (see ``list_constructs_at``).
 
-        Returns None where no scope names the name, and where the sources do
-        not show what it means.
+        Returns None where the routine or a scope around it does.
         """
-        found = self.find_meaning(chain, name, type_name=type_name)
-        return found if isinstance(found, Declared) else None
+        return next(
+            (
+                construct
+                for construct in list_constructs_at(at)
+                if self.find_in_scope(construct, name) is not None
+            ),
+            None,
+        )
 
     def find_in_scope(
         self, node: Base, name: str, *, type_name: bool = False
@@ -1053,11 +1208,17 @@ class Resolver:
         which may give a derived type of another scope its constructor
         (Fortran 2018, 15.4.3.4.1).
         """
-        own = Declared(module=None, name=name, node=node)
-        return _resolve(
-            self._find_origins_in(
-                self.find_scope_names(node), own, type_name=type_name
-            )
+        return _resolve(self._find_origins_at(node, name, type_name))
+
+    def _find_origins_at(
+        self, node: Base, name: str, type_name: bool
+    ) -> Origins | None:
+        """Find the meanings in the scope of ``node``."""
+        return self._find_origins_in(
+            read_scope_names(node),
+            Declared(module=None, name=name, node=node),
+            type_name=type_name,
+            known=self._brought.read(node),
         )
 
     def find_origins(
@@ -1080,9 +1241,7 @@ class Resolver:
         origins = _EMPTY
         listing: Declared | None = None
         for node in chain:
-            names = self.find_scope_names(node)
-            own = Declared(module=None, name=name, node=node)
-            found = self._find_origins_in(names, own, type_name=type_name)
+            found = self._find_origins_at(node, name, type_name)
             if found is None:
                 return None
 
@@ -1091,31 +1250,45 @@ class Resolver:
                     found = found._replace(hidden=True)
                 return origins.join(found)
             origins = origins.join(found)
-            if listing is None and name in names.listed:
-                listing = own
+            if listing is None and name in read_scope_names(node).listed:
+                listing = Declared(module=None, name=name, node=node)
         if listing is not None:
             return origins.join(Origins((listing,)))
         return origins
 
     def find_visible_declaration(
         self, chain: Iterable[Base], name: str
-    ) -> Declared | None:
+    ) -> Resolution:
         """
-        Find the one visible declaration of a variable in the sources.
+        Find the one visible declaration of a variable in the sources, also
+        where a module that no source holds may bring the name into the same
+        scope: a valid reference cannot have two meanings there.
 
-        A valid reference cannot have two meanings in the same scope.
-        An outside module used in an inner scope may hide the declaration.
+        Returns None where no scope names the name or an intrinsic module brings
+        it, and UNKNOWN where such a module may bring another meaning.
         """
         origins = self.find_origins(chain, name)
-        if origins is None or origins.hidden or len(origins.declared) != 1:
+        if origins is None or origins.hidden:
+            return UNKNOWN
+        if len(origins.declared) == 1:
+            return origins.declared[0]
+        if origins.is_empty() or origins.is_intrinsic():
             return None
-
-        return origins.declared[0]
+        return UNKNOWN
 
     def _find_origins_in(
-        self, names: ScopeNames, own: Declared, *, type_name: bool
+        self,
+        names: ScopeNames,
+        own: Declared,
+        *,
+        type_name: bool,
+        known: _Found | None = None,
     ) -> Origins | None:
-        """Find the meanings in one scope, where a local name means ``own``."""
+        """
+        Find the meanings in one scope, where a local name means ``own``.
+
+        ``known`` keeps what the scope's USE statements bring.
+        """
         name = own.name
         constructor = (
             type_name and name in names.generics and name not in names.types
@@ -1125,9 +1298,13 @@ class Resolver:
         if name in names.undecided:
             return None
 
-        found = self.find_brought_origins(
-            names.imports, name, type_name=type_name
-        )
+        known = {} if known is None else known
+        key = name, type_name
+        if key not in known:
+            known[key] = self.find_brought_origins(
+                names.imports, name, type_name=type_name
+            )
+        found = known[key]
         if names.includes and found is not None and found.is_empty():
             return None
         return found
@@ -1143,15 +1320,16 @@ class Resolver:
         listed: tuple[str, str] | None = None
         for brought in list_brought_from(imports, name):
             module, original = brought.module, brought.original_name
-            held = self._uses_held(brought)
-            if held:
+            if self._uses_held(brought):
                 found = self._find_offered_origins(
                     module, original, type_name=type_name
                 )
             elif self.means_intrinsic_module(brought):
+                # The operators of these modules take types of their own.
                 found = (
                     Origins(intrinsic_names=frozenset({brought}))
                     if self._may_bring_intrinsic(module, original)
+                    or (brought.listed and is_operation(original))
                     else _EMPTY
                 )
             else:
@@ -1162,16 +1340,12 @@ class Resolver:
                     else _EMPTY
                 )
 
-            if found is None:
+            # A module offers nothing of a name that an ONLY list names, or
+            # does not show what it offers.
+            if found is None or brought.listed and found.is_empty():
+                if self._skips_unknown:
+                    continue
                 return None
-
-            # An ONLY list can name a public entity even when the module
-            # supplies no call candidates for it.
-            if brought.listed and found.is_empty():
-                if self._can_reexport is None or not held:
-                    return None
-                if not self.is_exported(module, original):
-                    return None
 
             origins = origins.join(found)
             if brought.listed and not self.means_intrinsic_module(brought):
@@ -1187,6 +1361,10 @@ class Resolver:
         """
         if module == OPENMP_MODULE:
             return name.startswith(OPENMP_PREFIXES)
+
+        # The patterns are those of names.
+        if is_operation(name):
+            return True
         return self._outside_patterns is None or any(
             fnmatchcase(name, pattern) for pattern in self._outside_patterns
         )
@@ -1206,21 +1384,11 @@ class Resolver:
             found = None
         elif not read.access.shows(name):
             found = _EMPTY
-        elif self._is_local and self._is_local(module, name):
-            found = Origins((Declared(module, name),))
         else:
             self._offered[key] = _CYCLE
             found = self._find_within(
                 read, Declared(module, name), type_name=type_name
             )
-
-            # An unresolved call within a module contributes no candidates.
-            # An INCLUDE in the module itself leaves its exports unknown.
-            if self._can_reexport:
-                if found is None:
-                    found = _EMPTY
-                elif not self._can_reexport(found):
-                    found = _CYCLE if found.cyclic else _EMPTY
 
             if found is not None and found.cyclic:
                 # The answer depends on where the lookup started.
@@ -1248,7 +1416,7 @@ class Resolver:
         Tell whether the scope that names a name gives it a generic interface.
         """
         if found.node is not None:
-            return found.name in self.find_scope_names(found.node).generics
+            return found.name in read_scope_names(found.node).generics
 
         module = self._read_module(found.module or "")
         return module is not None and found.name in module.names.generics
@@ -1276,9 +1444,9 @@ class Resolver:
 
         Returns None where the scope gives the name no namelist group.
         """
-        return self.find_scope_names(
-            self.find_declaring_node(found)
-        ).namelists.get(found.name)
+        return read_scope_names(self.find_declaring_node(found)).namelists.get(
+            found.name
+        )
 
     def may_bring_unknown_names(self, imports: Iterable[Import]) -> bool:
         """

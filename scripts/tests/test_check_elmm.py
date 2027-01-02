@@ -162,7 +162,7 @@ def test_kept_base_leaves_only_head_to_prepare(repository, tmp_path):
         ),
         (
             NEST_END,
-            f"{NEST_END}    print *, a(1)\n",
+            f"{NEST_END}    a(1) = 0\n",
             "scale: 1 host statements take arrays from the device, 0 before",
         ),
     ],

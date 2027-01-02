@@ -9,11 +9,12 @@ from typing import NamedTuple
 import pytest
 from fparser.two.utils import Base, walk
 
-from compiler.frontend.source_effects import Routine, SourceEffects
 from compiler.frontend.syntax import kind_of
+from compiler.scopes.resident_facts import ExportFacts
 from compiler.scopes.resident_parts import find_fixed_sections
-from compiler.scopes.resident_syntax import DO_CONSTRUCT
 from compiler.scopes.resident_values import find_arrays_under_conditions
+from compiler.source_analysis.source_effects import Routine, SourceEffects
+from compiler.source_analysis.syntax_queries import DO_CONSTRUCT
 
 # Statements that name something else like the array `t`.
 OTHERS = [
@@ -88,8 +89,9 @@ def test_part_of_array_stays_fixed_beside_other_use_of_its_name(
     tmp_path, other
 ):
     element = "u(i) = t(i, s)"
+    analysis, routine, nests = ask_about(tmp_path, element, other)
     sections = find_fixed_sections(
-        *ask_about(tmp_path, element, other), {"work::t"}
+        ExportFacts(analysis), routine, nests, {"work::t"}
     )
     assert {
         array: [str(reference) for reference in references]
@@ -97,5 +99,10 @@ def test_part_of_array_stays_fixed_beside_other_use_of_its_name(
     } == {"work::t": ["t(i, s)"]}
 
     # An element of another part of the array leaves no one part.
-    question = ask_about(tmp_path, element, "u(i) = u(i) + t(i, 1)")
-    assert find_fixed_sections(*question, {"work::t"}) == {}
+    analysis, routine, nests = ask_about(
+        tmp_path, element, "u(i) = u(i) + t(i, 1)"
+    )
+    assert (
+        find_fixed_sections(ExportFacts(analysis), routine, nests, {"work::t"})
+        == {}
+    )

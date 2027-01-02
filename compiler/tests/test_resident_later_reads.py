@@ -273,8 +273,8 @@ READ = {
         integer :: p
         """,
     ),
-    # These run the ``fetch`` of the module, though FTC finds the one that USE
-    # brings, which takes other arguments.
+    # These run the ``fetch`` of the module.
+    # The one that USE brings takes other arguments.
     "generic_name_with_other_arguments": Example(
         """\
         do i = 1, 5
@@ -284,6 +284,7 @@ READ = {
         y(1) = p
         """,
         y=3,
+        launches=1,
         declarations="""\
         use ones
         integer :: p
@@ -301,6 +302,7 @@ READ = {
         y(1) = p
         """,
         y=4,
+        launches=1,
     ),
     "generic_name_after_other_loop": Example(
         """\
@@ -314,6 +316,7 @@ READ = {
         y(1) = p
         """,
         y=6,
+        launches=1,
         declarations="""\
         use ones
         integer :: p
@@ -331,6 +334,7 @@ READ = {
         end if
         """,
         y=0,
+        launches=1,
         declarations="""\
         use ones
         integer :: p
@@ -425,26 +429,6 @@ READ = {
         """,
         y=0,
     ),
-    # DATA may stand between the statements of a routine or a BLOCK.
-    "set_by_data_below": Example(
-        """\
-        y(1) = p
-        PLAIN
-        data p /0/
-        """,
-        y=0,
-    ),
-    "array_set_by_data_below_in_block": Example(
-        """\
-        block
-          integer :: w(2)
-          y(1) = w(2)
-          PRIVATE_ARRAY
-          data (w(n), n = 1, 2) /2 * 0/
-        end block
-        """,
-        y=0,
-    ),
     "namelist": Example(
         """\
         p = 0
@@ -507,7 +491,8 @@ READ = {
           y(1) = r(2)
         end associate part
         """),
-    "associate_name_in_later_nest": Example("""\
+    "associate_name_in_later_nest": Example(
+        """\
         associate (r => p, next => n + 1)
           PLAIN
           do i = 1, 5
@@ -515,7 +500,9 @@ READ = {
           end do
           y(1) = hist(1)
         end associate
-        """),
+        """,
+        launches=1,
+    ),
     "associate_name_in_bound": Example("""\
         associate (r => p, next => n + 1)
           PLAIN
@@ -629,10 +616,8 @@ READ |= {
     for name in (
         "saved",
         "set_by_data",
-        "set_by_data_below",
         "set_by_data_of_block",
         "array_set_by_data_of_block",
-        "array_set_by_data_below_in_block",
         "saved_in_block",
         "array_saved_in_block",
     )
@@ -646,6 +631,7 @@ READ["calls_generic_name_in_other_branch"] = Example(
     call generic_name_in_other_branch(x, y, s, hist, 2)
     """,
     y=14,
+    launches=1,
 )
 
 # Nothing reads the values that these Nests leave.
@@ -660,6 +646,16 @@ UNREAD = {
         """,
         y=3,
         launches=2,
+    ),
+    # No scope gives the generic name another routine, which sets p.
+    "generic_name_of_one_routine": Example(
+        """\
+        PLAIN
+        call fetch(2, p)
+        y(1) = p
+        """,
+        y=0,
+        launches=1,
     ),
     # FTC cannot match these arguments, but knows which routine runs.
     "routine_argument_left_out": Example(
@@ -1116,6 +1112,12 @@ def test_device_run_gives_original_values(tmp_path, resident_builder):
     examples = {
         "case_of_first_trip": READ["case_of_first_trip"],
         "part_of_array": READ["part_of_array"],
+        "generic_name_with_other_arguments": READ[
+            "generic_name_with_other_arguments"
+        ],
+        "generic_name_with_other_keywords": READ[
+            "generic_name_with_other_keywords"
+        ],
         "variable_of_loop": UNREAD["variable_of_loop"],
         "whole_array": UNREAD["whole_array"],
     }

@@ -5,20 +5,22 @@ from textwrap import dedent, indent
 import pytest
 from fparser.two.Fortran2003 import Call_Stmt
 
-from compiler.frontend.call_bindings import OriginalActualType
 from compiler.frontend.syntax import (
     list_actual_arguments,
     parse_fortran,
     walk_nodes,
 )
-from compiler.resident.callees import OperandRank, OperandRanks
-from compiler.resident.change_summaries import read_call_model
+from compiler.source_analysis.callees import make_value_types
+from compiler.source_analysis.change_summaries import read_call_model
+from compiler.source_analysis.value_types import (
+    OperandRank,
+)
 
 
 def infer_rank(
-    expression, *, imports="", declarations="", result_type=None
+    expression, *, imports="", declarations="", functions=""
 ) -> OperandRank:
-    """Infer rank with an optional resolved type for the whole expression."""
+    """Infer the rank of an expression in a routine with these declarations."""
     source = dedent(f"""\
         subroutine step()
           {imports}
@@ -26,6 +28,8 @@ def infer_rank(
           integer :: i, v(2), a(2, 2), cube(2, 2, 2)
           {indent(declarations, " " * 10).lstrip()}
           call consume({expression})
+          {functions and "contains"}
+          {indent(functions, " " * 10).lstrip()}
         end subroutine
         """)
     tree = parse_fortran(source)
@@ -33,11 +37,9 @@ def infer_rank(
     (call,) = walk_nodes(tree, Call_Stmt)
     (value,) = list_actual_arguments(call)
 
-    def find_source_type(operand):
-        return result_type if operand is value else None
-
-    ranks = OperandRanks(model.scopes["$external::step"], find_source_type)
-    return ranks.infer_rank(value)
+    scopes = model.scopes["$external::step"]
+    values = make_value_types(scopes, model.routines)
+    return values.infer_rank(value)
 
 
 @pytest.mark.parametrize(
@@ -142,12 +144,184 @@ def test_defined_addition_can_return_scalar_for_vector_operand():
           end function
         end interface""")
 
-    # Without a resolved result type the vector alone cannot prove rank one.
-    assert infer_rank("b + v", declarations=declarations) == OperandRank(
-        0, exact=False
-    )
-    scalar = OriginalActualType("type(box)", kind=None, rank=0)
+    # The interface tells the rank of the result, not the vector operand.
+    assert infer_rank("b + v", declarations=declarations) == OperandRank(0)
     assert infer_rank(
-        "b + v", declarations=declarations, result_type=scalar
-    ) == OperandRank(0)
+        "b + x", declarations=declarations, imports="use data, only: x"
+    ) == OperandRank(0, exact=False)
     assert infer_rank("i + v", declarations=declarations) == OperandRank(1)
+
+
+OBJECTS = dedent("""\
+    type holder
+      real :: c(1)
+    end type
+    type group
+      type(holder) :: values(2)
+    end type
+    type(group) :: s
+    type(holder) :: values(2), other
+    integer :: idx(2), matrix(2, 1), n""")
+
+FUNCTIONS_OF_OBJECTS = dedent("""\
+    elemental function combine(x, y) result(res)
+      integer, intent(in) :: x, y
+      type(holder) :: res
+    end function
+    function indices() result(res)
+      integer :: res(2)
+    end function""")
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [
+        "values(:)",
+        "values(idx)",
+        "values([1, 2])",
+        "values(3 - idx)",
+        "values(abs(idx))",
+        "values(pack(idx, idx > 0))",
+        "s%values(pack(idx, idx > 0))",
+        "values(shape(idx))",
+        "values(pack(idx, idx > 0) + 0)",
+        "values([integer :: 1, 2])",
+        "values(maxloc(idx))",
+        "values(maxloc(reshape(idx, [2, 1]), dim=1))",
+        "values(maxloc(reshape(idx, [2, 1]), 1))",
+        "values(minloc(array=matrix, dim=1))",
+        "values(findloc(matrix, 1, 1))",
+        "values(sum(reshape(idx, [1, 2]), dim=1))",
+        "values(sum(reshape(idx, [1, size(idx)]), dim=1))",
+        "values(sum(reshape(idx, [1, sum([1, 1])]), dim=1))",
+        "values(sum(reshape(idx, [1, sum([1, 1], mask=.true.)]), dim=1))",
+        "values(sum(reshape(idx, [1, sum([1, 1], dim=1)]), dim=1))",
+        "values(sum(reshape(idx, [1, sum([1, 1], 1)]), dim=1))",
+        "values(sum(reshape(idx, [1, sum([1, 1], .true.)]), dim=1))",
+        "values(sum(reshape(idx, [1, maxval([2])]), dim=1))",
+        "values(sum(reshape(idx, [1 + 0, n]), dim=1))",
+        "values(sum(reshape(idx, ([1, 2])), dim=1))",
+        "values(sum(reshape(idx, [(1), 2]), dim=1))",
+        "values(sum(reshape(idx, [integer :: 1, 2]), dim=1))",
+        "values(sum(matrix, 1))",
+        "values(count(matrix > 0, int(1)))",
+        "values(count(matrix > 0, dim=int(1)))",
+        "values(sum(matrix, int(1)))",
+        "values(sum(matrix, +int(1)))",
+        "values(sum(matrix, dim=+int(1)))",
+        "values(sum(matrix, sum([1])))",
+        "values(sum(matrix, dim=sum([1])))",
+        "values(sum(matrix, abs(1)))",
+        "values(sum(matrix, popcnt(1)))",
+        "values(sum(matrix, exponent(1.0)))",
+        "values(sum(matrix, dim=exponent(1.0)))",
+        "values(sum(matrix, ubound(idx, 1) - 1))",
+        "values(sum(matrix, ubound(matrix, 2)))",
+        "values(sum(matrix, dim=ubound(matrix, 2)))",
+        "values(sum(matrix, dim=popcnt(1)))",
+        "values(sum(matrix, trailz(2)))",
+        "values(sum(matrix, dim=trailz(2)))",
+        "values(maxloc(idx, btest(1, 0)))",
+        "values(maxloc(idx, mask=btest(1, 0)))",
+        "values(sum(matrix, len_trim('x')))",
+        "values(sum(matrix, dim=len_trim('x')))",
+        "values(sum(matrix, merge(1, 1, n > 0)))",
+        "values(sum(matrix, dim=merge(1, 1, n > 0)))",
+        "values(sum(matrix, merge(mask=n > 0, fsource=1, tsource=1)))",
+        "values(sum(matrix, transfer(1, 1)))",
+        "values(maxloc(idx, merge(.true., .false., n > 0)))",
+        "values(maxloc(idx, mask=merge(.true., .false., n > 0)))",
+        "values(maxloc(idx, .not. logical(.false.)))",
+        "values(maxloc(idx, all([.true.])))",
+        "values(sum(matrix, dim=int(1)))",
+        "values(maxloc(idx, logical(.true.)))",
+        "values(maxloc(idx, parity(idx > 0)))",
+        "values(maxloc(idx, mask=parity(idx > 0)))",
+        "values(maxloc(idx, mask=logical(.true.)))",
+        "values(minloc(idx))",
+        "values(findloc(idx, 1))",
+        "values(maxloc(idx, idx > 0))",
+        "values(maxloc(idx, mask=idx > 0))",
+        "values(minloc(idx, .true.))",
+        "values(minloc(idx, mask=.true.))",
+        "values(findloc(idx, 1, idx > 0))",
+        "values(findloc(idx, 1, mask=idx > 0))",
+        "values(len_trim(['a ', 'ab']))",
+        "values(lbound(idx))",
+        "values(ubound(idx, kind=4))",
+        "values(reshape(idx, [2]))",
+        "values(cshift(idx, 1))",
+        "values(eoshift(idx, 1, 1))",
+        "values(eoshift(shift=1, boundary=1, array=idx))",
+        "values(sum(transpose(matrix), dim=1))",
+        "values(matmul(matrix, [1]))",
+        "values(matmul(matrix_b=[1], matrix_a=matrix))",
+        "values(matmul([1, 1], matrix))",
+        "values(sum(matmul(matrix, transpose(matrix)), dim=1))",
+        "values(sum(reshape(idx, shape(matrix)), dim=1))",
+        "values(sum(reshape(shape=shape(source=matrix), source=idx), dim=1))",
+        "values(sum(transpose(matrix=matrix), dim=1))",
+        "values(sum(spread(idx, 1, 1), dim=1))",
+        "values(sum(spread(dim=1, source=idx, ncopies=1), dim=1))",
+        "values(sum(unpack(idx, matrix > 0, 1), dim=2))",
+        "values(sum(unpack(field=1, mask=matrix > 0, vector=idx), dim=2))",
+        "values(transfer(idx, idx))",
+        "values(transfer(idx, 1, size=2))",
+        "merge(other, other, idx == [1, 2])",
+        "values(indices())",
+        "combine(sum(idx), idx)",
+        "combine(idx, sum(idx))",
+        "combine(pack(idx, idx > 0), sum(idx))",
+        "combine(idx(pack(idx, idx > 0)), sum(idx))",
+        "combine(sum(idx), idx(pack(idx, idx > 0)))",
+        "combine(matrix(pack(idx, idx > 0), 1), sum(idx))",
+        "combine(sum(idx), pack(idx, idx > 0))",
+        "merge(other, other, idx > 0)",
+        "merge(values, values, n > 1)",
+        "merge(mask=n > 1, fsource=values, tsource=values)",
+    ],
+)
+def test_array_expression_of_objects_has_rank_one(expression):
+    rank = infer_rank(
+        expression, declarations=OBJECTS, functions=FUNCTIONS_OF_OBJECTS
+    )
+    assert rank.minimum == 1
+
+
+@pytest.mark.parametrize(
+    "subscript",
+    [
+        "size(idx)",
+        "lbound(idx, dim=1)",
+        "ubound(idx,1)",
+        "sum(pack(idx, idx > 0)) - 1",
+        "maxval(eoshift(idx, 1, 1))",
+        "maxval(transpose(matrix))",
+        "maxval(matmul(matrix, [1]))",
+        "idx(maxval(pack(idx, idx > 0)))",
+        "sum(reshape(idx, shape(idx)), dim=1) - 1",
+        "maxval(spread(idx, 1, 1))",
+        "maxval(unpack(idx, matrix > 0, 1))",
+        "maxloc(idx, dim=1)",
+        "maxloc(idx, 1)",
+        "maxloc(idx, int(1))",
+        "count(idx > 0, int(1))",
+        "sum(matrix, logical(.true.))",
+        "sum(matrix, parity(idx > 0))",
+        "sum(matrix, merge(.true., .false., n > 0))",
+        "maxloc(idx, len_trim('x'))",
+        "maxloc(idx, popcnt(1))",
+        "maxloc(idx, exponent(1.0))",
+        "maxloc(idx, ubound(matrix, 2))",
+        "sum(matrix, btest(1, 0))",
+        "sum(matrix, .not. logical(.false.))",
+        "maxloc(idx, sum([1]))",
+        "maxloc(reshape(idx, [2]), dim=1)",
+        "sum(reshape(idx, [1,2]), reshape(idx, [1,2]) > 0) - 1",
+        "minloc(idx, 1)",
+        "findloc(idx, 1, 1)",
+    ],
+)
+def test_element_has_no_rank(subscript):
+    element = f"values({subscript})"
+    assert infer_rank(element, declarations=OBJECTS).is_scalar()

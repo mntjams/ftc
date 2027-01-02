@@ -110,4 +110,5 @@ def test_associate_name_hides_imported_array(tmp_path):
         tmp_path, {"work.f90": SOURCE, "main.f90": program}, ROUTINES
     )
     body = texts[program.name].split("associate (all => w(1:3))")[1]
-    assert "resident%held(w)" in body.split("total = all(1)")[0]
+    before = body.split("total = all(1)")[0]
+    assert "call resident%publish()" in before

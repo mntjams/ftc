@@ -2,6 +2,8 @@
 
 from textwrap import dedent
 
+import pytest
+
 from compiler.resident.reductions import lower_iteration_sums
 from compiler.tests.resident_application_support import (
     prepare_sources,
@@ -170,6 +172,57 @@ def test_loop_is_left_as_it_is_where_its_iterations_do_more_than_sum():
         )[1]
         == []
     )
+
+
+@pytest.mark.parametrize(
+    ("value", "summed"),
+    [
+        ("u(i,j,k)", True),
+        # A function of the nest may read what the statements after it change.
+        ("double(u(i,j,k))", True),
+        ("add_profile(u(i,j,k))", False),
+        ("missing(u(i,j,k))", False),
+    ],
+)
+def test_function_of_nest_must_read_no_profile(value, summed):
+    source = PROFILE.replace("s + u(i,j,k)", f"s + {value}").replace(
+        "end module\n",
+        dedent("""\
+            real(8) function double(x)
+              real(8), intent(in) :: x
+              double = 2 * x
+            end function
+            real(8) function add_profile(x)
+              real(8), intent(in) :: x
+              add_profile = x + profile(1)
+            end function
+            end module
+            """),
+    )
+    _, records = lower_iteration_sums(source, ["prof::planes"], unordered=["*"])
+    assert bool(records) == summed
+
+
+@pytest.mark.parametrize(
+    ("bound", "summed"),
+    [("nx", True), ("width()", True), ("count_calls()", False)],
+)
+def test_bound_of_inner_loop_may_be_read_once(bound, summed):
+    source = PROFILE.replace("do i = 1, nx", f"do i = 1, {bound}").replace(
+        "end module\n",
+        dedent("""\
+            pure integer function width()
+              width = 4
+            end function
+            integer function count_calls()
+              nx = nx + 1
+              count_calls = nx
+            end function
+            end module
+            """),
+    )
+    _, records = lower_iteration_sums(source, ["prof::planes"], unordered=["*"])
+    assert bool(records) == summed
 
 
 def test_planes_of_profile_are_summed_by_many_threads_each(tmp_path):

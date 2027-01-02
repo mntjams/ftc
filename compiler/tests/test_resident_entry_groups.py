@@ -9,12 +9,12 @@ import pytest
 from fparser.two.utils import walk
 
 from compiler.frontend.lowering import lower_file
-from compiler.frontend.source_effects import SourceEffects
 from compiler.frontend.syntax import kind_of
 from compiler.ir import CompilationError
 from compiler.scopes.regions import extract_entry_nests
 from compiler.scopes.resident_entries import export_resident_entries
 from compiler.scopes.resident_facts import ExportFacts
+from compiler.source_analysis.source_effects import SourceEffects
 from compiler.transforms.fusion import optimize_function
 
 

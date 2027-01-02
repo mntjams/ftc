@@ -49,11 +49,12 @@ elements it also assigns, so a statement is rewritten only when
   (see ``storage.keep_automatic_arrays``). Otherwise the assignment gives the
   array the shape of the right-hand side, allocating it anew where it has
   another or none: the nest runs where the array is allocated with that
-  shape already, and the statement as it stands where it is not.
+  shape already, and the statement as it stands where it is not. No bound may
+  call a function there, since the question reads the bounds again.
 
 Anything else stays as it is, with the reason in the record. So does an array
 assignment in a WHERE construct or in a FORALL, where Fortran allows no loop.
-An assignment has no record where ``_find_assigned_array`` finds no array in
+An assignment has no record where ``find_assigned_array`` finds no array in
 its target.
 """
 
@@ -74,10 +75,11 @@ from typing import NamedTuple, NotRequired
 from fparser.two import Fortran2003
 from fparser.two.utils import Base, walk
 
-from compiler.frontend.arguments import map_actual_arguments
+from compiler.frontend.arguments import pair_arguments
+from compiler.frontend.control_flow import MANY_ASSIGNING
+from compiler.frontend.resolver import Unknown
 from compiler.frontend.syntax import (
     collect_other_names,
-    find_parent_of_kind,
     find_statement_of,
     get_assignment_target,
     get_assignment_value,
@@ -96,8 +98,23 @@ from compiler.frontend.syntax import (
 )
 from compiler.frontend.uses import read_use_statement
 from compiler.ir.intrinsics import MODEL_INQUIRIES
-from compiler.ir.kinds import DEFAULT_KIND
-from compiler.resident.editing import (
+from compiler.scopes.numerical import LOGICAL_TYPES, NUMERIC_TYPES
+from compiler.source_analysis.array_assignments import (
+    find_assigned_array,
+    get_target,
+    list_assignments,
+    list_outside_nests,
+)
+from compiler.source_analysis.associations import Scopes
+from compiler.source_analysis.callees import (
+    SourceRoutines,
+    assigns_plain_values,
+)
+from compiler.source_analysis.change_summaries import (
+    ChangeSummaries,
+    summarize_changes,
+)
+from compiler.source_analysis.editing import (
     CHARACTER_LITERAL,
     INDENT,
     Edit,
@@ -108,50 +125,44 @@ from compiler.resident.editing import (
     shares_lines,
     wrap_statement,
 )
-from compiler.resident.routines import (
-    LOOP,
-    Kept,
-    Loop,
-    Place,
-    Rewrite,
-    RoutinePatterns,
-    collapse_blanks,
-    list_names_in,
-    list_referenced_names,
-    normalize,
-    read_line_span,
+from compiler.source_analysis.evaluations import (
+    Between,
+    Evaluation,
+    decides_ahead,
 )
-from compiler.scopes.numerical import LOGICAL_TYPES, NUMERIC_TYPES
-from compiler.scopes.resident_syntax import (
-    MANY_ASSIGNING,
-    VARYING,
-    collect_assigned_scalars,
-    collect_inquired_arguments,
-    is_whole_axis,
-)
-
-from .associations import Scopes
-from .callees import assigns_plain_values
-from .change_summaries import ChangeSummaries, summarize_changes
-from .component_names import NamedComponents, name_components
-from .extents import Extents
-from .forms import Form, parse_expression, parse_strict_form
-from .named_constants import IntegerConstants
-from .names import (
+from compiler.source_analysis.names import (
     ELEMENTAL,
     ELEMENTWISE_OPERATIONS,
+    Located,
     Modules,
     Names,
     Unchanged,
     list_subscripts,
 )
-from .repeated_reads import check_repeated_reads
-from .specialize import Decider
-
-# The type of a number or a LOGICAL, and the kind that it names.
-_SCALAR_TYPE = re.compile(
-    r"(integer|real|logical)(?:(?:\*|\((?:kind=)?)(.+?)\)?)?"
+from compiler.source_analysis.repeated_reads import check_repeated_reads
+from compiler.source_analysis.routines import (
+    LOOP,
+    Declaration,
+    Kept,
+    Place,
+    Rewrite,
+    RoutinePatterns,
+    collapse_blanks,
+    list_referenced_names,
+    normalize,
+    read_line_span,
 )
+from compiler.source_analysis.statement_effects import may_call
+from compiler.source_analysis.syntax_queries import (
+    collect_inquired_arguments,
+    is_whole_axis,
+)
+from compiler.source_analysis.value_types import Category, ValueTypes
+
+from .component_names import NamedComponents, name_components
+from .extents import Extents
+from .forms import Form, parse_strict_form
+from .specialize import Decider
 
 
 class _Section(NamedTuple):
@@ -260,10 +271,10 @@ def _collect_operands(
         if str(node).lower() not in reductions and names.read_rank(str(node)):
             found.append(node)
     elif kind == "Part_Ref":
-        if names.is_call(node) and not _is_section(node):
+        base = str(node.items[0])
+        if not names.is_array(base) and not _is_section(node):
             raise Unchanged("it may call a function: " + collapse_blanks(node))
 
-        base = str(node.items[0])
         if not names.read_rank(base):
             raise Unchanged(f"{base} is not an array")
 
@@ -423,34 +434,6 @@ def _write_position(variable: str, target: _Section, source: _Section) -> str:
     return f"({source.first}) + {steps} * ({source.step or 1})"
 
 
-def _find_assigned_array(target: Base, names: Names) -> str | None:
-    """
-    Find the lower-case name of the array that ``target`` assigns.
-
-    It is ``a`` for the whole array ``a`` and for a section such as
-    ``A(1:n, j)``.
-    Returns None for
-
-    * a scalar, an element or a component;
-    * a vector subscript without a section, as in ``a(list)``;
-    * an array that the sources do not declare with all its attributes (see
-      ``Names.is_array``);
-    * working storage of the routine (see ``Names.is_private``).
-    """
-    kind = kind_of(target)
-    if kind == "Part_Ref":
-        if not any(
-            kind_of(item) == "Subscript_Triplet"
-            for item in list_subscripts(target)
-        ):
-            return None
-    elif kind != "Name":
-        return None
-
-    name = str(target).lower() if kind == "Name" else get_reference_name(target)
-    return name if names.is_array(name) and not names.is_private(name) else None
-
-
 def write_nest(
     statement: Base,
     names: Names,
@@ -500,7 +483,7 @@ def write_nest(
     of the assigned array runs where the two sections share no element (see
     ``_write_apart_condition``).
 
-    Returns None when ``_find_assigned_array`` finds no array that the
+    Returns None when ``find_assigned_array`` finds no array that the
     statement assigns.
     Raises ``Unchanged``, with the reason, for an array assignment that a nest
     would not repeat exactly.
@@ -513,13 +496,15 @@ def write_nest(
         mask, statement = statement.items
 
     target, _, value = statement.items
-    name = _find_assigned_array(target, names)
+    name = find_assigned_array(target, names)
     if name is None:
         return None
 
     allocatable = kind_of(target) == "Name" and names.is_allocatable(name)
     declared = names.find(name) if allocatable else None
-    if declared is not None and normalize(declared.dtype).startswith("class("):
+    if isinstance(declared, Declaration) and normalize(
+        declared.dtype
+    ).startswith("class("):
         raise Unchanged(
             f"{name} is polymorphic and only the whole array is allocatable"
         )
@@ -623,6 +608,12 @@ def write_nest(
         raise Unchanged(
             "only numbers assigned to numbers and LOGICAL values to LOGICAL variables become loops"
         )
+
+    # The condition of a branch reads the bounds of the sections again.
+    if (reshaping or apart) and may_call(
+        [target, value], Scopes(names.scope, names)
+    ):
+        raise Unchanged("its bounds may call a function")
 
     if reshaping and otherwise is not None:
         flag = f"{prefix}{number}_fit"
@@ -1020,27 +1011,13 @@ def _read_arguments(call: Base, keywords: Sequence[str]) -> dict[str, Base]:
     keyword that is not among ``keywords``, an argument given twice, or a
     positional argument that has no place.
     """
-    found = map_actual_arguments(keywords, list_actual_arguments(call))
+    found = pair_arguments(keywords, list_actual_arguments(call)).find_matched()
     if found is None:
         raise Unchanged(
             "an intrinsic has arguments it does not take: "
             + collapse_blanks(call)
         )
     return found
-
-
-class _Assignment(NamedTuple):
-    """An assignment that stands in no nest, see ``_list_assignments``."""
-
-    # The statement as it stands in the source: the assignment, or the one-line
-    # WHERE, FORALL or IF that holds it.
-    node: Base
-
-    # The condition of the one-line IF, or None.
-    condition: Base | None
-
-    # The assignment or the WHERE statement itself.
-    statement: Base
 
 
 def _find_host_loops(
@@ -1068,11 +1045,13 @@ def _find_host_loops(
                 branches.append([get_condition(above)])
             elif kind_of(above) == "If_Construct":
                 branches.append(_list_branch_conditions(above, child))
-            elif kind_of(above) == LOOP and not any(
-                _leaves_alone(above, conditions, scopes.names)
-                for conditions in branches
-            ):
-                found.add(id(above))
+            elif kind_of(above) == LOOP:
+                nest = Between([above], scopes, helpers=summaries.routines)
+                if not any(
+                    all(decides_ahead(item, scopes, nest) for item in branch)
+                    for branch in branches
+                ):
+                    found.add(id(above))
     return frozenset(found)
 
 
@@ -1094,106 +1073,21 @@ def _list_branch_conditions(construct: Base, child: Base) -> list[Base]:
     return conditions[-1:]
 
 
-def _leaves_alone(loop: Base, conditions: Iterable[Base], names: Names) -> bool:
-    """
-    Check whether conditions name nothing but scalars that a loop neither
-    changes nor hands to a CALL (see ``DecidedBranches.is_fixed``).
-    """
-    changed = collect_assigned_scalars([loop], passed=True)
-    return all(
-        not any(kind_of(item) in VARYING for item in walk(condition))
-        and all(
-            name not in changed
-            and (found := names.find(name)) is not None
-            and found.bounds is None
-            for name in list_names_in(condition)
-        )
-        for condition in conditions
-    )
-
-
-def _list_outside_nests(
-    nodes: Iterable[Base], host_loops: Container[int] = ()
-) -> Iterator[Base]:
-    """
-    List the statements and constructs that stand in no nest.
-
-    Those are the ones outside every loop, in IF branches too, and those in the
-    body of a loop that holds a nest beside other statements or that is one of
-    ``host_loops`` (see ``_find_host_loops``). Other constructs, such as WHERE,
-    are listed whole.
-    """
-    for node in nodes:
-        if kind_of(node) == "If_Construct":
-            yield from _list_outside_nests(node.content, host_loops)
-        elif (loop := Loop.match(node)) is None:
-            yield node
-        elif loop.runs_around_nests() or id(node) in host_loops:
-            yield from _list_outside_nests(node.content, host_loops)
-
-
-def _list_assignments(
-    nodes: Iterable[Base], host_loops: Container[int] = ()
-) -> Iterator[_Assignment]:
-    """
-    List the assignments that stand in no nest (see ``_list_outside_nests``).
-
-    A loop that holds a nest beside other statements runs around nests, and an
-    array assignment in its body is one more of them. So is one in the body of
-    a loop of ``host_loops``.
-    Those in WHERE constructs, FORALL constructs and FORALL statements are
-    listed too.
-    """
-    for node in _list_outside_nests(nodes, host_loops):
-        condition, statement = (
-            (get_condition(node), get_conditional_statement(node))
-            if kind_of(node) == "If_Stmt"
-            else (None, node)
-        )
-        kind = kind_of(statement)
-        if kind in {"Assignment_Stmt", "Where_Stmt"}:
-            yield _Assignment(node, condition, statement)
-        elif kind in {"Where_Construct", "Forall_Construct", "Forall_Stmt"}:
-            for assignment in walk(statement, Fortran2003.Assignment_Stmt):
-                masked = find_parent_of_kind(assignment, "Where_Stmt")
-                inner = assignment if masked is None else masked
-                yield _Assignment(find_statement_of(inner), condition, inner)
-
-
 def _list_masked_in_nests(
     execution: Base, host_loops: Container[int]
 ) -> Iterator[Base]:
     """List the one-line WHERE and FORALL statements that stand in nests."""
     outside = {
         id(inner)
-        for node in _list_outside_nests(list_children(execution), host_loops)
+        for node in list_outside_nests(list_children(execution), host_loops)
         for inner in walk(node)
     }
+    # Own statement list: the forms of ``MANY_ASSIGNING`` that are one line.
     for statement in walk(
         execution, (Fortran2003.Where_Stmt, Fortran2003.Forall_Stmt)
     ):
         if id(statement) not in outside:
             yield statement
-
-
-def _get_target(statement: Base) -> Base:
-    """Get what an assignment or the one in a WHERE or FORALL assigns."""
-    if kind_of(statement) in {"Where_Stmt", "Forall_Stmt"}:
-        (statement, *_) = walk(statement, Fortran2003.Assignment_Stmt)
-    return get_assignment_target(statement)
-
-
-def list_array_assignments(execution: Base, names: Names) -> Iterator[Base]:
-    """
-    List the statements that ``lower_array_statements`` may write as nests,
-    since they assign an array that the sources declare.
-
-    It leaves out those that only a CALL in the loop around them puts outside
-    every nest.
-    """
-    for node, _, statement in _list_assignments(list_children(execution)):
-        if _find_assigned_array(_get_target(statement), names) is not None:
-            yield node
 
 
 def _explain_missing_loops(statement: Base, top: Base) -> str | None:
@@ -1265,7 +1159,7 @@ def lower_array_statements(
         host_loops = _find_host_loops(
             execution, Scopes(scope, names), summaries
         )
-        for node, condition, statement in _list_assignments(
+        for node, condition, statement in list_assignments(
             execution.content, host_loops
         ):
             first, last = read_line_span(node)
@@ -1281,11 +1175,11 @@ def lower_array_statements(
                 if condition is not None
                 else _indent_deeper(lines[first - 1 : last])
             )
-            target = _get_target(statement)
+            target = get_target(statement)
 
             kept = _explain_missing_loops(statement, execution)
             if kept is not None:
-                assigned = _find_assigned_array(target, names)
+                assigned = find_assigned_array(target, names)
                 nested = _is_in_loop(node, execution)
                 if assigned is not None and not _is_section_operation(
                     node, names, nested
@@ -1351,7 +1245,7 @@ def lower_array_statements(
                 "reason": "no loops replace a one-line WHERE or FORALL in a nest",
             }
             for statement in _list_masked_in_nests(execution, host_loops)
-            if _find_assigned_array(_get_target(statement), names) is not None
+            if find_assigned_array(get_target(statement), names) is not None
         )
         rewrite.declare(
             scope.node,
@@ -1383,27 +1277,6 @@ _ORDER_FREE = {
     "maxval": "max",
     "minval": "min",
 }
-
-# The intrinsic functions whose result has the type of their arguments, element
-# by element.
-_TYPE_KEEPING = frozenset(
-    {
-        "abs",
-        "min",
-        "max",
-        "sqrt",
-        "exp",
-        "log",
-        "log10",
-        "sin",
-        "cos",
-        "tan",
-        "sign",
-        "mod",
-        "modulo",
-        "spread",
-    }
-)
 
 
 class SectionOperationRecord(Place):
@@ -1442,7 +1315,7 @@ def _is_named_constant(name: str, names: Names) -> bool:
     """Check whether a name is a scalar **Named constant**."""
     found = names.find(name)
     return (
-        found is not None
+        isinstance(found, Declaration)
         and found.bounds is None
         and "parameter" in found.attributes
     )
@@ -1504,7 +1377,7 @@ def _read_declared_shape(reference: Base, names: Names) -> list[_Section]:
         reference if kind_of(reference) == "Name" else reference.items[0]
     )
     found = names.find(name)
-    declared = found.axes if found is not None else None
+    declared = found.axes if isinstance(found, Declaration) else None
     sections = _list_sections(reference, names)
 
     # The number of the array's dimension, from zero, for each section.
@@ -1559,93 +1432,44 @@ def _read_element_type(arguments: Iterable[Base], names: Names) -> str:
     Read the type of a scalar that holds what the elements of array
     expressions combine to.
 
-    ``arguments`` are the expressions.
-    The type is that of the variables they name, as a declaration writes it,
-    such as ``REAL(KIND = knd)``; REAL where they name a REAL variable,
-    INTEGER otherwise.
+    ``arguments`` are the expressions, whose elements are multiplied where
+    there are several.
+    The type is that of a variable that they name, as its declaration writes
+    it, such as ``REAL(KIND = knd)``.
 
-    Raises ``Unchanged`` where the type cannot be told: for variables of other
-    types or of different kinds, for an intrinsic function whose result has
-    not the type of its arguments, and for a kind whose name may mean
-    something else in the routine.
+    Raises ``Unchanged`` where the sources do not show the type, where it is
+    neither REAL nor INTEGER, where no variable has it, as for ``k * 0.5`` with
+    an INTEGER ``k``, and where the name of its kind may mean something else in
+    the routine.
     """
-    reals: list[str] = []
-    integers: list[str] = []
-    literal = False
+    arguments = list(arguments)
+    values = ValueTypes(Scopes(names.scope, names))
+    combined = values.find_product_type(arguments)
+    if combined is None or combined.kind is None:
+        raise Unchanged("the sources do not show the type of the elements")
+    if combined.base not in {"real", "integer"}:
+        raise Unchanged("the elements are no numbers")
 
-    def visit(node: Base) -> None:
-        nonlocal literal
-        kind = kind_of(node)
-        if kind == "Real_Literal_Constant":
-            literal = True
-        elif kind in {"Name", "Part_Ref"}:
-            name = str(node if kind == "Name" else node.items[0]).lower()
-            located = names.locate(name)
-            if located is None:
-                raise Unchanged(
-                    f"{name} is not declared in the project's sources with all its attributes"
-                )
+    reason = "the elements have the type of no variable that they name"
+    for node in walk(arguments, Fortran2003.Name):
+        located = names.locate(str(node).lower())
+        if (
+            not isinstance(located, Located)
+            or values.read_type(node, arguments[0]).intrinsic != combined
+        ):
+            continue
 
-            dtype = located.declaration.dtype
-            if normalize(dtype).startswith(("real", "doubleprecision")):
-                reals.append(dtype)
-            elif normalize(dtype).startswith("integer"):
-                integers.append(dtype)
-            else:
-                raise Unchanged(
-                    f"{name} is of a type a sum of its elements is not written for: {dtype}"
-                )
-
-            changed = names.find_changed_kind(
-                Fortran2003.Intrinsic_Type_Spec(dtype),
-                located.module,
-                variable=name,
-            )
-            if changed is not None:
-                raise Unchanged(
-                    f"the kind {changed} of {name} may mean something else in {names.qualified}"
-                )
-        elif kind == "Intrinsic_Function_Reference":
-            function = str(node.items[0]).lower()
-            if function not in _TYPE_KEEPING:
-                raise Unchanged(
-                    f"the type of what the intrinsic {function} gives is not followed"
-                )
-
-            # Of a SPREAD only the first argument gives elements.
-            arguments = (
-                getattr(node.items[1], "items", ())
-                if node.items[1] is not None
-                else ()
-            )
-            for item in arguments[:1] if function == "spread" else arguments:
-                visit(
-                    item.items[1]
-                    if kind_of(item) == "Actual_Arg_Spec"
-                    else item
-                )
-        elif kind in ELEMENTWISE_OPERATIONS or kind == "Actual_Arg_Spec":
-            for item in node.items:
-                if isinstance(item, Base):
-                    visit(item)
-
-    for argument in arguments:
-        visit(argument)
-
-    for found in (reals, integers):
-        if found:
-            if len({normalize(dtype) for dtype in found}) != 1:
-                raise Unchanged(
-                    "the elements combine numbers of different kinds"
-                )
-
-            return found[0]
-
-    raise Unchanged(
-        "the elements have no type of a declared variable"
-        if literal
-        else "the elements are no numbers"
-    )
+        dtype = located.declaration.dtype
+        name = str(node).lower()
+        changed = names.find_changed_kind(
+            Fortran2003.Intrinsic_Type_Spec(dtype),
+            located.module,
+            variable=name,
+        )
+        if changed is None:
+            return dtype
+        reason = f"the kind {changed} of {name} may mean something else in {names.qualified}"
+    raise Unchanged(reason)
 
 
 def _read_reduction_arguments(call: Base, names: Names) -> dict[str, Base]:
@@ -1659,7 +1483,8 @@ def _read_reduction_arguments(call: Base, names: Names) -> dict[str, Base]:
         keywords[1] == "dim"
         and len(given) > 1
         and kind_of(given[1]) != "Actual_Arg_Spec"
-        and _is_logical(given[1], names)
+        and ValueTypes(Scopes(names.scope, names)).find_category(given[1])
+        is Category.LOGICAL
     ):
         # The form without DIM: a LOGICAL second argument is the mask.
         keywords = tuple(keyword for keyword in keywords if keyword != "dim")
@@ -1853,35 +1678,6 @@ def _write_reduction(
     )
 
 
-def _is_logical(node: Base, names: Names) -> bool:
-    """
-    Check whether an expression is LOGICAL.
-
-    It is where it is a comparison, a logical operation or constant, or a
-    LOGICAL variable.
-    """
-    kind = kind_of(node)
-    if kind == "Parenthesis":
-        return _is_logical(node.items[1], names)
-
-    if kind in {
-        "Level_4_Expr",
-        "And_Operand",
-        "Or_Operand",
-        "Equiv_Operand",
-        "Logical_Literal_Constant",
-    }:
-        return True
-
-    if kind in {"Name", "Part_Ref"}:
-        found = names.find(str(node if kind == "Name" else node.items[0]))
-        return found is not None and normalize(found.dtype).startswith(
-            "logical"
-        )
-
-    return False
-
-
 def _write_accumulation(
     function: str, value: str, element: str, integer: bool
 ) -> tuple[str, str]:
@@ -1964,11 +1760,10 @@ def _check_names(statement: Base, names: Names) -> None:
             names.read_rank(str(node))
 
         kind = get_literal_kind(node)
-        if (
-            kind is not None
-            and not kind.isdigit()
-            and names.find_kind_source(kind.lower(), names.chain) is None
-        ):
+        if kind is None or kind.isdigit():
+            continue
+        meant = names.modules.constants.find_meaning(kind.lower(), names.chain)
+        if meant is None or isinstance(meant, Unknown):
             names.read_rank(kind)
 
 
@@ -1991,7 +1786,7 @@ def _is_fixed_vector(reference: Base, names: Names) -> bool:
     name = read_base_name(reference)
     found = names.find(name)
     if names.is_private(name) or (
-        found is not None and "parameter" in found.attributes
+        isinstance(found, Declaration) and "parameter" in found.attributes
     ):
         sections = _read_declared_shape(reference, names)
     else:
@@ -2012,7 +1807,7 @@ def _assigns_array(assignment: Base, names: Names) -> bool:
     """
     target = get_assignment_target(assignment)
     found = names.find(read_base_name(target))
-    if found is None:
+    if not isinstance(found, Declaration):
         return _is_section(target)
 
     return found.bounds is not None and (
@@ -2028,9 +1823,7 @@ def _assigns_component_section(assignment: Base) -> bool:
     )
 
 
-def _front_end_refuses(
-    statement: Base, names: Names, constants: IntegerConstants
-) -> bool:
+def _front_end_refuses(statement: Base, names: Names) -> bool:
     """
     Check whether the front end surely refuses an assignment in a nest.
 
@@ -2039,24 +1832,27 @@ def _front_end_refuses(
     Whole dimensions of plain arrays outside a reduction get their loops from
     it, unless another section of the statement names a bound.
     """
-    named = name_components(statement, names)
-    extents = Extents(named.names, constants)
-    reductions = _list_outermost_reductions(
-        get_assignment_value(named.assignment)
-    )
+    # Only the sources tell whether ``d%on`` in ``sum(u, d%on)`` is a mask, so
+    # this asks before the components get names.
     try:
         known = all(
             _is_known_to_front_end(
-                get_reference_name(call),
-                _read_reduction_arguments(call, named.names),
+                get_reference_name(call), _read_reduction_arguments(call, names)
             )
-            for call in reductions
+            for call in _list_outermost_reductions(
+                get_assignment_value(statement)
+            )
         )
     except Unchanged:
         return False
     if not known:
         return True
 
+    named = name_components(statement, names)
+    extents = Extents(named.names)
+    reductions = _list_outermost_reductions(
+        get_assignment_value(named.assignment)
+    )
     reduced = {id(item) for call in reductions for item in walk(call)}
     references = list(_list_array_references(named.assignment, named.names))
     open_shaped = [
@@ -2075,7 +1871,7 @@ def _front_end_refuses(
 
 
 def _may_need_its_if(
-    condition: Base, node: Base, names: Names, constants: IntegerConstants
+    condition: Base, node: Base, names: Names, routines: SourceRoutines
 ) -> bool:
     """
     Check whether an entry may only exist without a one-line IF.
@@ -2090,72 +1886,37 @@ def _may_need_its_if(
     loop = next(
         above for above in walk_ancestors(node) if kind_of(above) == LOOP
     )
-    if not _leaves_alone(loop, [condition], names):
-        return False
-
-    def is_taken(name: str) -> bool:
-        found = names.locate(name)
-        if found is None:
-            return False
-        module, declaration = found
-        dtype = normalize(declaration.dtype)
-        if (
-            dtype.startswith("logical")
-            and "parameter" in declaration.attributes
-        ):
-            return False
-
-        # The names in the kind mean what they do where the type is written.
-        node = None if module is None else names.modules.find_module(module)
-        chain = names.chain if node is None else [node]
-        return _is_entry_type(dtype, chain, constants)
-
-    if walk(
-        condition,
-        (
-            Fortran2003.Char_Literal_Constant,
-            Fortran2003.Logical_Literal_Constant,
-        ),
+    scopes = Scopes(names.scope, names)
+    if not decides_ahead(
+        condition, scopes, Between([loop], scopes, helpers=routines)
     ):
-        return True
-
-    for literal in walk(condition):
-        kind = get_literal_kind(literal)
-
-        # The front end takes no kind of an INTEGER literal, such as ``1_4``.
-        if kind is not None and not (
-            kind_of(literal) == "Real_Literal_Constant"
-            and _is_entry_type(
-                f"real({normalize(kind)})", names.chain, constants
-            )
-        ):
-            return True
-
-    return not all(map(is_taken, list_names_in(condition)))
-
-
-def _is_entry_type(
-    dtype: str, chain: Sequence[Base], constants: IntegerConstants
-) -> bool:
-    """
-    Check whether an entry can have a scalar of a type that stands in the
-    first scope of ``chain``.
-
-    The front end has to know the kind: ``integer(ip)`` counts with 4 for
-    ``ip``, but not with ``selected_int_kind(9)``.
-    """
-    if dtype == "doubleprecision":
-        return True
-    found = _SCALAR_TYPE.fullmatch(dtype)
-    if found is None:
         return False
-    name, kind = found.groups()
-    return (
-        name,
-        DEFAULT_KIND
-        if kind is None
-        else constants.evaluate_kind(parse_expression(kind), chain),
-    ) in NUMERIC_TYPES | LOGICAL_TYPES
+
+    values = ValueTypes(scopes)
+
+    def is_taken(operand: Base) -> bool:
+        kind = kind_of(operand)
+        types = NUMERIC_TYPES | LOGICAL_TYPES
+        if kind == "Name":
+            found = names.find(str(operand))
+            if (
+                isinstance(found, Declaration)
+                and "parameter" in found.attributes
+            ):
+                types = NUMERIC_TYPES
+        elif kind == "Int_Literal_Constant":
+            # The front end refuses ``1_4``, although its type is known.
+            return get_literal_kind(operand) is None
+        elif kind != "Real_Literal_Constant":
+            return False
+        return values.read_type(operand).intrinsic in types
+
+    return not all(
+        is_taken(operand)
+        for operand in walk(condition)
+        if kind_of(operand) == "Name"
+        or kind_of(operand).endswith("_Literal_Constant")
+    )
 
 
 def _names_bound(reference: Base) -> bool:
@@ -2189,7 +1950,7 @@ def _list_array_references(node: Base, names: Names) -> Iterator[Base]:
             continue
         if _is_section(item) or (
             kind_of(item) == "Name"
-            and (found := names.find(str(item))) is not None
+            and isinstance(found := names.find(str(item)), Declaration)
             and found.bounds is not None
         ):
             yield item
@@ -2366,13 +2127,19 @@ def _write_section_statement(
         if reduced is None:
             continue
 
+        # The loops run before the statement and read their bounds again.
+        asked = Evaluation(call, Scopes(names.scope, names))
+        found = asked.find_effect() or asked.find_other_meaning(statement)
+        if found is not None:
+            raise Unchanged(f"its loops would run elsewhere: {found}")
+
         scalar = numbers.take_name()
         reductions[scalar] = collapse_blanks(call)
-        found = _find_in_code(text, [reductions[scalar]])
-        if not found:
+        places = _find_in_code(text, [reductions[scalar]])
+        if not places:
             raise Unchanged("the statement could not be taken apart")
 
-        first = found[0]
+        first, *_ = places
         text = text[: first.start()] + scalar + text[first.end() :]
         written = _Written(
             [*written.lines, *reduced.lines],
@@ -2530,6 +2297,9 @@ def lower_section_operations(
     SUM, MAXVAL and MINVAL (each also with MASK), DOT_PRODUCT, COUNT, ANY
     and ALL of expressions that combine sections element by element are
     written so, a SPREAD of a section along a constant dimension among them.
+    One in an implied DO stays if it names the index, and so does one that
+    calls a function with an effect: its loops run ahead of the statement and
+    read inner bounds more than once.
     MAXVAL and MINVAL start from what GNU Fortran gives for no element; one
     of reals is written so outside nests only, where the intrinsic answers
     the few cases its loops cannot (see ``_write_reduction``). An array
@@ -2576,7 +2346,6 @@ def lower_section_operations(
     records: list[SectionOperationRecord] = []
     numbers = Numbered(Prefix.SECTION_LOOP)
     modules = Modules.read(text, sources)
-    constants = IntegerConstants(modules.resolver)
 
     # A reduction declaration can copy a kind from the routine's host.
     # A USE without ONLY, even inside a BLOCK, can bring additional names.
@@ -2600,7 +2369,7 @@ def lower_section_operations(
         )
         outside: set[int] = set()
         in_constructs: set[int] = set()
-        for item in _list_outside_nests(execution.content, host_loops):
+        for item in list_outside_nests(execution.content, host_loops):
             if kind_of(item) in MANY_ASSIGNING:
                 in_constructs.update(id(inner) for inner in walk(item))
             else:
@@ -2608,7 +2377,7 @@ def lower_section_operations(
 
         # The statements of ``outside`` in a loop that holds a CALL and no nest.
         beside_call = outside - {
-            id(item) for item in _list_outside_nests(execution.content)
+            id(item) for item in list_outside_nests(execution.content)
         }
 
         # What stands in an outermost loop that holds a CALL.
@@ -2642,9 +2411,7 @@ def lower_section_operations(
             if not alone and not in_loop:
                 continue
             below_call = not alone and id(node) in below_calls
-            if below_call and not _front_end_refuses(
-                statement, names, constants
-            ):
+            if below_call and not _front_end_refuses(statement, names):
                 continue
 
             component = (
@@ -2684,7 +2451,9 @@ def lower_section_operations(
                     if (
                         below_call
                         and condition is not None
-                        and _may_need_its_if(condition, node, names, constants)
+                        and _may_need_its_if(
+                            condition, node, names, summaries.routines
+                        )
                     ):
                         raise Unchanged(
                             "an entry may have to leave out its IF, and no loops can stand in a one-line IF"

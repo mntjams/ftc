@@ -11,12 +11,9 @@ from typing import NamedTuple
 
 import pytest
 
-from compiler.resident.directives import (
-    _ARGUMENTS,
-    _CLAUSES,
-    expand_directives,
-)
+from compiler.resident.directives import expand_directives
 from compiler.resident.helpers import prepare_helpers
+from compiler.source_analysis.residency_directives import _ARGUMENTS, _CLAUSES
 from compiler.tests.resident_application_support import (
     build_programs,
     check_prepared_fortran,

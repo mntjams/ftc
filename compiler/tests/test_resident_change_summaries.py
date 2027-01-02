@@ -13,15 +13,15 @@ import pytest
 from fparser.two.utils import walk
 
 from compiler.frontend.syntax import kind_of, parse_fortran
-from compiler.resident.associations import Scopes
-from compiler.resident.change_summaries import (
+from compiler.source_analysis.associations import Scopes
+from compiler.source_analysis.change_summaries import (
     Reason,
     ReasonKind,
     list_own_statements,
     summarize_changes,
 )
-from compiler.resident.names import Modules, Names, Variable
-from compiler.resident.routines import list_routines
+from compiler.source_analysis.names import Modules, Names, Variable
+from compiler.source_analysis.routines import list_routines
 from compiler.tests.source_paths import RESIDENT
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -1789,6 +1789,22 @@ def test_type_bound_call_runs_every_binding_of_its_name():
     assert summaries["user::s"].changed_dummies == {"other"}
 
 
+# A generic `set` of another module than the one that holds the call.
+OTHER_SET = dedent("""\
+    module other
+      implicit none
+      integer :: mode = 1
+      interface set
+        module procedure set_integer
+      end interface
+    contains
+      subroutine set_integer(k)
+        integer, intent(in) :: k
+        mode = k
+      end subroutine
+    end module
+    """)
+
 OPERATORS = dedent("""\
     module vectors
       implicit none
@@ -2495,7 +2511,8 @@ FUNCS = dedent("""\
     ("uses", "runs"),
     [
         pytest.param("", False, id="intrinsic any"),
-        pytest.param("use funcs", True, id="any of a source"),
+        pytest.param("use funcs", False, id="any of a source"),
+        pytest.param("use unseen, only: any", True, id="any of no source"),
     ],
 )
 @pytest.mark.parametrize("outside_code", [(), ("lib_*",)])
@@ -2503,7 +2520,8 @@ def test_operand_of_intrinsic_function_has_its_result_type(
     uses, runs, outside_code
 ):
     # `any` gives a LOGICAL, so `.and.` is the intrinsic operator, which runs
-    # no routine of `lib`; a function of the sources may give another type.
+    # no routine of `lib`.
+    # One that no source shows may give another type.
     source = dedent("""\
         module app
           use settings
@@ -3080,12 +3098,9 @@ def test_program_keeps_all_locals_but_data_only_keeps_named_variable():
                     """),
             ],
             "user::s",
-            {
-                Variable("counters", "ints"),
-                Variable("counters", "reals"),
-            },
+            {Variable("counters", "ints")},
             (),
-            id="generic_interface_runs_each_specific_routine",
+            id="generic_interface_runs_routine_that_fits",
         ),
         pytest.param(
             [
@@ -3105,16 +3120,13 @@ def test_program_keeps_all_locals_but_data_only_keeps_named_variable():
                       end subroutine
                       subroutine s()
                         call pick(.true.)
+                        call pick(1)
                       end subroutine
                     end module
                     """),
             ],
             "more::s",
-            {
-                Variable("counters", "ints"),
-                Variable("counters", "reals"),
-                Variable("more", "logicals"),
-            },
+            {Variable("counters", "ints"), Variable("more", "logicals")},
             (),
             id="generic_interface_extended_by_another_module_runs_both",
         ),
@@ -3365,6 +3377,128 @@ def test_program_keeps_all_locals_but_data_only_keeps_named_variable():
             {Variable("m", "mode")},
             (),
             id="generic_interface_of_host_stays_candidate",
+        ),
+        pytest.param(
+            [
+                OTHER_SET,
+                dedent("""\
+                    module m
+                      implicit none
+                      integer :: mode = 1
+                      interface set
+                        module procedure set_logical
+                      end interface
+                    contains
+                      subroutine set_logical(x)
+                        logical, intent(in) :: x
+                        mode = 2
+                      end subroutine
+                      subroutine s()
+                        use other
+                        call set(.true.)
+                      end subroutine
+                    end module
+                    """),
+            ],
+            "m::s",
+            {Variable("m", "mode")},
+            (),
+            id="generic_interface_around_use_stays_candidate",
+        ),
+        pytest.param(
+            [
+                OTHER_SET,
+                dedent("""\
+                    module m
+                      implicit none
+                      integer :: mode = 1
+                      interface set
+                        module procedure set_logical
+                      end interface
+                    contains
+                      subroutine set_logical(x)
+                        logical, intent(in) :: x
+                        mode = 2
+                      end subroutine
+                      subroutine s()
+                        block
+                          use other, only: set
+                          call set(.true.)
+                        end block
+                      end subroutine
+                    end module
+                    """),
+            ],
+            "m::s",
+            {Variable("m", "mode")},
+            (),
+            id="generic_interface_around_use_in_block_stays_candidate",
+        ),
+        pytest.param(
+            [
+                OTHER_SET.replace("interface set", "interface place"),
+                dedent("""\
+                    module m
+                      implicit none
+                      integer :: mode = 1
+                    contains
+                      subroutine set_logical(x)
+                        logical, intent(in) :: x
+                        mode = 2
+                      end subroutine
+                      subroutine host()
+                        interface set
+                          module procedure set_logical
+                        end interface
+                      contains
+                        subroutine s()
+                          use other, only: set => place
+                          call set(.true.)
+                        end subroutine
+                      end subroutine
+                    end module
+                    """),
+            ],
+            "m::host::s",
+            {Variable("m", "mode")},
+            (),
+            id="generic_interface_of_host_around_renamed_one_stays_candidate",
+        ),
+        pytest.param(
+            [
+                OTHER_SET,
+                dedent("""\
+                    module m
+                      use other, only: set
+                      implicit none
+                      integer :: mode = 1
+                    contains
+                      subroutine set_logical(x)
+                        logical, intent(in) :: x
+                        mode = 2
+                      end subroutine
+                      subroutine s()
+                        block
+                          use m2, only: set => set_logical
+                          call set(.true.)
+                        end block
+                      end subroutine
+                    end module
+                    module m2
+                      implicit none
+                      integer :: mode = 1
+                    contains
+                      subroutine set_logical(x)
+                        logical, intent(in) :: x
+                        mode = 2
+                      end subroutine
+                    end module
+                    """),
+            ],
+            "m::s",
+            {Variable("m2", "mode")},
+            (),
+            id="name_of_one_routine_hides_generic_interface_around_it",
         ),
         pytest.param(
             [

@@ -27,6 +27,7 @@ from compiler.ir import (
 )
 from compiler.tests.frontend_support import (
     lower_entry,
+    lower_source,
     write_entry,
     write_example,
 )
@@ -1167,3 +1168,61 @@ def test_helper_called_in_loop_sees_its_counter(
     (loop,) = lower_file(path, "entry").body.statements
     assert isinstance(loop, Loop)
     assert not any(isinstance(item, Loop) for item in loop.body.statements)
+
+
+def _write_scales(name: str, specification: str, interface: str) -> str:
+    """Write two modules with a `scale`, the second of which calls `name`."""
+    return dedent(f"""\
+        module other
+        implicit none
+        contains
+        pure subroutine scale(x)
+          real(8), intent(inout) :: x
+          x = 2 * x
+        end subroutine
+        end module
+        module flow
+        {specification}
+        implicit none
+        {interface}
+        contains
+        pure subroutine scale(x)
+          real(8), intent(inout) :: x
+          x = 3 * x
+        end subroutine
+        pure subroutine double(x)
+          real(8), intent(inout) :: x
+          x = 2 * x
+        end subroutine
+        subroutine entry(a)
+          real(8), intent(inout) :: a(:)
+          integer :: i
+          do i = 1, size(a)
+            call {name}(a(i))
+          end do
+        end subroutine
+        end module
+        """)
+
+
+@pytest.mark.parametrize(
+    ("name", "specification", "interface"),
+    [
+        # A generic name may mean another routine than its namesake.
+        pytest.param(
+            "scale",
+            "",
+            "interface scale\nmodule procedure scale, double\nend interface",
+            id="generic",
+        ),
+        # A name that only another module of the file has.
+        pytest.param("grow", "use other, only: grow => scale", "", id="used"),
+        pytest.param("missing", "", "", id="missing"),
+    ],
+)
+def test_call_of_other_than_modules_own_routine_is_refused(
+    tmp_path, name, specification, interface
+):
+    source = _write_scales(name, specification, interface)
+    with pytest.raises(CompilationError, match="unknown or external kernel"):
+        lower_source(tmp_path, source, "flow::entry")

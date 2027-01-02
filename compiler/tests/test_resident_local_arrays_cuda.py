@@ -11,7 +11,6 @@ from compiler.tests.test_resident_local_arrays import (
     HIDINGS,
     ROUTINES,
     SOURCES,
-    Ending,
 )
 
 pytestmark = pytest.mark.cuda
@@ -28,9 +27,7 @@ def binaries(tmp_path_factory, resident_builder):
     ).binaries
 
 
-@pytest.mark.parametrize(
-    "row", [*ENDINGS, Ending("hand_on", None)], ids=lambda row: row.routine
-)
+@pytest.mark.parametrize("row", ENDINGS, ids=lambda row: row.routine)
 def test_array_that_ends_leaves_no_values(tmp_path, binaries, row):
     # Each of three rounds divides by one more array, which stands where the
     # last one ended.
@@ -39,8 +36,7 @@ def test_array_that_ends_leaves_no_values(tmp_path, binaries, row):
         "main",
         tmp_path,
         row.routine,
-        # The epoch ends before the first call of `hand_on`.
-        launches=0 if row.routine == "hand_on" else 3 * (row.launches + 1),
+        launches=3 * (row.launches + 1),
     )
 
 
@@ -48,7 +44,10 @@ def test_array_that_ends_leaves_no_values(tmp_path, binaries, row):
 def test_hidden_array_that_ends_leaves_other_values_alone(
     tmp_path, binaries, row
 ):
-    # The epoch ends in the first of three rounds.
     check_queue_modes(
-        binaries, "main", tmp_path, row.routine, launches=row.launches
+        binaries,
+        "main",
+        tmp_path,
+        row.routine,
+        launches=3 * (row.launches + 1),
     )

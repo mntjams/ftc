@@ -14,7 +14,7 @@ import pytest
 from compiler.resident.associations import expand_associations
 from compiler.resident.helpers import prepare_helpers
 from compiler.resident.project import Assumption
-from compiler.scopes.line_maps import follow_line_map, trace_changes
+from compiler.source_analysis.line_maps import follow_line_map, trace_changes
 from compiler.tests.pairwise_support import PairwiseCases
 from compiler.tests.resident_application_support import prepare_sources
 from compiler.tests.source_paths import RESIDENT
@@ -937,8 +937,10 @@ def test_array_in_selector_keeps_line_of_select_case(tmp_path: Path, default):
         integer, intent(inout) :: a(n, n)
         type(cell), intent(inout), target :: cells(n)
         integer :: x
+        do x = 1, n
+        cells(x)%v = 2
+        end do
         x = 0
-        cells%v = 2
         select case (cells(1)%v)
         @DEFAULT@
         case (1)

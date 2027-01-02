@@ -908,3 +908,39 @@ def test_condition_is_evaluated_once_around_nest_of_where_statement(
         """)
     before, after = run_before_and_after(tmp_path, source, main, rewritten)
     assert before == after == ["2", "9", "9", "4", "9"]
+
+
+MEANINGS = RESIDENT / "array_statements/meanings"
+
+
+def test_statements_stay_whose_loops_mean_something_else(tmp_path):
+    source = (MEANINGS / "work.f90").read_text()
+    main = (MEANINGS / "main.f90").read_text()
+    text, operations = lower_section_operations(source, ["steps::gpu_step"])
+    text, statements = lower_array_statements(text, ["steps::gpu_step"])
+    before, after = run_before_and_after(tmp_path, source, main, text)
+    assert before == after
+
+    # The statement is left as it stands in each case.
+    plain = "only numbers assigned to numbers and LOGICAL values to LOGICAL variables become loops"
+    assert [row.get("reason") for row in [*operations, *statements]] == [
+        "the elements have the type of no variable that they name",
+        *["its loops would run elsewhere: has another meaning there: j"] * 2,
+        "its loops would run elsewhere: may call a function: next()",
+        "its bounds may call a function",
+        *[plain] * 3,
+    ]
+
+
+@pytest.mark.cuda
+def test_device_keeps_meaning_of_array_statements(tmp_path, resident_builder):
+    _, binaries = build_programs(
+        tmp_path,
+        resident_builder,
+        (MEANINGS / "work.f90",),
+        {"meanings": MEANINGS / "main.f90"},
+        ("steps::gpu_step",),
+        minimum_nests=0,
+    )
+    device, native = run_twins(binaries, "meanings")
+    assert device.output == native.output

@@ -22,8 +22,7 @@ from typing import Any, NamedTuple
 from fparser.two.Fortran2003 import Data_Ref, Proc_Component_Ref
 from fparser.two.utils import Base, walk
 
-from compiler.frontend.component_bindings import find_component_declaration
-from compiler.frontend.source_effects import Routine, SourceEffects
+from compiler.frontend.control_flow import list_leaving_jumps
 from compiler.frontend.syntax import (
     find_do_counter,
     find_part,
@@ -36,11 +35,7 @@ from compiler.frontend.syntax import (
     list_children,
     list_reference_parts,
 )
-from compiler.resident.associations import Scopes, TypedPath
-from compiler.resident.names import CALL_REFERENCES, DEFINED_OPERATIONS
-from compiler.resident.source_types import SourceType
 from compiler.scopes.numerical import find_known_access
-from compiler.scopes.reach import compute_closure
 from compiler.scopes.resident_addresses import (
     Reached,
     follow_use,
@@ -49,24 +44,34 @@ from compiler.scopes.resident_addresses import (
 )
 from compiler.scopes.resident_calls import list_sites
 from compiler.scopes.resident_facts import ExportFacts
-from compiler.scopes.resident_syntax import (
+from compiler.source_analysis.associations import Scopes, TypedPath
+from compiler.source_analysis.component_bindings import (
+    ComponentAccess,
+    find_component_declaration,
+)
+from compiler.source_analysis.reach import compute_closure
+from compiler.source_analysis.segments import IF_PARTS
+from compiler.source_analysis.source_effects import Routine, SourceEffects
+from compiler.source_analysis.source_scopes import Binding
+from compiler.source_analysis.source_types import (
+    ObjectType,
+    OwnedComponent,
+    SourceType,
+)
+from compiler.source_analysis.statement_effects import read_call_kind
+from compiler.source_analysis.syntax_queries import (
     DERIVED_TYPE,
     DO_CONSTRUCT,
     INQUIRIES,
-    LEAVING,
     list_subscripts_of,
 )
-from compiler.scopes.segments import IF_PARTS
 
 # The subscripts in a resource such as ``m::faces(i, j)%points%flux``.
 _SUBSCRIPTS = re.compile(r"\([^()]*\)")
 
-# The expressions that may leave an operand without evaluating it.
-_CHOOSING = (
-    CALL_REFERENCES
-    | DEFINED_OPERATIONS
-    | {"And_Operand", "Or_Operand", "Ac_Implied_Do"}
-)
+# The expressions that may leave an operand without evaluating it, besides a
+# call.
+_CHOOSING = frozenset({"And_Operand", "Or_Operand", "Ac_Implied_Do"})
 
 
 class ThreadArrays(NamedTuple):
@@ -123,9 +128,9 @@ class ThreadArrays(NamedTuple):
         owner = (
             module.bindings.get(name)
             if module is not None
-            else analysis._find_binding(routine.scope, name)
+            else analysis.find_variable(routine.scope, name)
         )
-        if owner is None:
+        if not isinstance(owner, Binding):
             return True
 
         dtype, scope = owner.dtype, owner.declaring_scope or routine.scope
@@ -137,9 +142,13 @@ class ThreadArrays(NamedTuple):
                 typename[1] if typename is not None else None,
                 component,
             )
-            if declared is None or id(declared.schema.node) in self.definitions:
+            if (
+                not isinstance(declared, OwnedComponent)
+                or id(declared.owner.derived.definition) in self.definitions
+            ):
                 return True
-            dtype, scope = declared.read_dtype(), declared.schema.scope
+            dtype = declared.read_dtype()
+            scope = analysis.get_defining_scope(declared.owner)
         return False
 
 
@@ -160,7 +169,7 @@ def _find_thread_arrays(facts: ExportFacts) -> ThreadArrays:
         yield from found.list_chain()
         for component in found.derived.components.values():
             held = source_types.read_object_type(component.dtype, found.lookup)
-            if held is not None:
+            if isinstance(held, ObjectType):
                 yield from held.type.list_family()
 
     types = compute_closure(
@@ -239,7 +248,7 @@ def _may_name_array(
     source_types = facts.get_call_model().routines.types
     found = source_types.read_object_type(start.type_spec, start.lookup)
     for name in start.components:
-        if found is None:
+        if not isinstance(found, ObjectType):
             return True
         if any(
             owner in types
@@ -253,13 +262,17 @@ def _may_name_array(
 
 
 def find_used_arrays(
-    analysis: SourceEffects, routine: Routine, nodes: Iterable[Base]
+    analysis: SourceEffects,
+    routine: Routine,
+    nodes: Iterable[Base],
+    scopes: Scopes,
 ) -> set[str]:
     """
     Find the arrays whose elements a sequence of statements uses in any case.
 
     Each loop counts as one with iterations. A use counts where no condition,
     call or statement such as CYCLE may leave it out. Returns the resources.
+    ``scopes`` are those of the routine.
     """
     used: set[str] = set()
     for node in nodes:
@@ -269,25 +282,31 @@ def find_used_arrays(
                 analysis,
                 routine,
                 (get_assignment_target(node), get_assignment_value(node)),
+                scopes,
             )
         elif kind == "If_Stmt":
             used |= _find_evaluated_arrays(
-                analysis, routine, (get_condition(node),)
+                analysis, routine, (get_condition(node),), scopes
             )
         elif kind == "If_Construct":
             used |= _find_arrays_used_by_branches(
-                analysis, routine, list_children(node)
+                analysis, routine, list_children(node), scopes
             )
         elif kind == DO_CONSTRUCT and find_do_counter(node) is not None:
-            used |= find_used_arrays(analysis, routine, list_children(node))
+            used |= find_used_arrays(
+                analysis, routine, list_children(node), scopes
+            )
 
-        if any(kind_of(item) in LEAVING for item in walk(node)):
+        if list_leaving_jumps(node):
             break
     return used
 
 
 def _find_arrays_used_by_branches(
-    analysis: SourceEffects, routine: Routine, parts: Sequence[Base]
+    analysis: SourceEffects,
+    routine: Routine,
+    parts: Sequence[Base],
+    scopes: Scopes,
 ) -> set[str]:
     """
     Find what the parts of an IF construct use, from one condition on.
@@ -302,17 +321,23 @@ def _find_arrays_used_by_branches(
     end = next(
         index for index, part in enumerate(rest) if kind_of(part) in IF_PARTS
     )
-    branch = find_used_arrays(analysis, routine, rest[:end])
+    branch = find_used_arrays(analysis, routine, rest[:end], scopes)
     if kind_of(opening) == "Else_Stmt":
         return branch
 
     return _find_evaluated_arrays(
-        analysis, routine, (get_condition(opening),)
-    ) | (branch & _find_arrays_used_by_branches(analysis, routine, rest[end:]))
+        analysis, routine, (get_condition(opening),), scopes
+    ) | (
+        branch
+        & _find_arrays_used_by_branches(analysis, routine, rest[end:], scopes)
+    )
 
 
 def _find_evaluated_arrays(
-    analysis: SourceEffects, routine: Routine, parts: Iterable[Base]
+    analysis: SourceEffects,
+    routine: Routine,
+    parts: Iterable[Base],
+    scopes: Scopes,
 ) -> set[str]:
     """
     Find the arrays of which expressions evaluate or assign elements.
@@ -325,9 +350,13 @@ def _find_evaluated_arrays(
     while pending:
         node = pending.pop()
         kind = kind_of(node)
-        if kind in _CHOOSING or (
-            kind == "Intrinsic_Function_Reference"
-            and get_reference_name(node) in INQUIRIES | {"merge"}
+        if (
+            kind in _CHOOSING
+            or read_call_kind(node, scopes) is not None
+            or (
+                kind == "Intrinsic_Function_Reference"
+                and get_reference_name(node) in INQUIRIES | {"merge"}
+            )
         ):
             continue
 
@@ -336,13 +365,14 @@ def _find_evaluated_arrays(
             name = get_designator(node) if kind == "Part_Ref" else node
             binding = (
                 access.binding
-                if access is not None
-                else analysis._find_binding(routine.scope, name)
+                if isinstance(access, ComponentAccess)
+                else analysis.find_variable(routine.scope, name)
                 if kind != "Data_Ref"
                 else None
             )
-            if binding is None or (kind == "Part_Ref" and not binding.rank):
-                # It may call a function, with its arguments in parentheses.
+            if not isinstance(binding, Binding) or (
+                kind == "Part_Ref" and not binding.rank
+            ):
                 continue
 
             used.add(binding.root)

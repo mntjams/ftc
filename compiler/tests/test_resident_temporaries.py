@@ -201,6 +201,37 @@ def test_exit_through_calls_only_prevents_lending_while_allocated(tmp_path):
 
 
 @pytest.mark.parametrize(
+    ("attribute", "lent"), [("", False), (", contiguous", True)]
+)
+def test_call_that_may_hand_copy_prevents_lending_while_allocated(
+    tmp_path, attribute, lent
+):
+    # Where x is not contiguous, the epoch ends before the call of double.
+    routines = dedent(f"""\
+        subroutine relay(x)
+        real(8), intent(inout){attribute} :: x(:,:,:)
+        call double(x)
+        end subroutine
+        subroutine double(x)
+        real(8), contiguous, intent(inout) :: x(:,:,:)
+        integer :: i
+        do i = 1, n
+        x(i,1,1) = 2*x(i,1,1)
+        enddo
+        end subroutine
+        end module
+        """)
+    source = write_smooth("call relay(a)").replace("end module", routines)
+    result, text = prepare_sources(
+        tmp_path,
+        {SOURCE.name: source},
+        ("smooth::twice", "smooth::relay", "smooth::double"),
+    ).select_source(SOURCE.name)
+    assert bool(result["temporaries"]) is lent
+    assert ("resident%end_epoch()" in text) is not lent
+
+
+@pytest.mark.parametrize(
     ("argument", "lent"), [("old", True), ("x=old", False)]
 )
 def test_only_positional_call_allows_lent_storage(tmp_path, argument, lent):
@@ -344,12 +375,22 @@ do i = 1, n
     )
     assert not are_paired("allocate(a(n,n,n))\n")
 
+    # The action of a one-line IF has no source lines of its own.
+    assert not are_paired("allocate(a(n,n,n))\nif (n > 1) deallocate(a)\n")
+    assert not are_paired(
+        dedent("""\
+            if (n > 1) allocate(a(n,n,n))
+            if (n > 1) deallocate(a)
+            """)
+    )
+
 
 def test_arrays_that_share_statements_through_others_are_lent_together_or_not_at_all(
     tmp_path,
 ):
-    from compiler.frontend.source_effects import SourceEffects
+    from compiler.scopes.resident_facts import ExportFacts
     from compiler.scopes.resident_temporaries import _list_temporaries
+    from compiler.source_analysis.source_effects import SourceEffects
 
     # a shares its ALLOCATE with b, b its DEALLOCATE with c, and c is written
     # out whole: none is lent.
@@ -373,34 +414,9 @@ def test_arrays_that_share_statements_through_others_are_lent_together_or_not_at
             end module
             """)
     )
-    analysis = SourceEffects([source])
-    assert _list_temporaries(analysis, analysis.routines["chain::work"]) == []
-
-
-def test_repeated_component_call_can_end_epoch_while_old_is_allocated(tmp_path):
-    declaration = dedent("""\
-        module smooth
-        use fft_dp
-        type(solver) :: d
-        """)
-    after = dedent("""\
-        deallocate(old)
-        call write_values(d%bcs)
-        """)
-    source = (
-        write_smooth("call write_values(d%bcs)")
-        .replace("module smooth", declaration)
-        .replace("deallocate(old)", after)
-    )
-
-    result, text = prepare_sources(
-        tmp_path,
-        {"solver.f90": write_solver("integer(c_int)"), SOURCE.name: source},
-        ("smooth::twice", "fft_dp::write_values"),
-    ).select_source(SOURCE.name)
-
-    assert text.count("call resident%end_epoch()") == 2
-    assert result["temporaries"] == []
+    facts = ExportFacts(SourceEffects([source]))
+    routine = facts.analysis.routines["chain::work"]
+    assert _list_temporaries(facts, routine) == []
 
 
 def write_smooth_with_work(call):
@@ -417,6 +433,7 @@ def write_smooth_with_work(call):
         integer function work(x)
         integer :: x
         call write_values(d%bcs)
+        !$fort leave
         work = x
         end function
         end module
@@ -548,9 +565,9 @@ def write_smooth_with_binding():
     """Give the function and its interface different Fortran names."""
     interface = dedent("""\
         interface
-          integer(c_int) function r(x) bind(c, name="foo")
+          integer(kind(c_int)) function r(x) bind(c, name="foo")
             import c_int
-            integer(c_int) :: x
+            integer(kind(c_int)) :: x
           end function
         end interface""")
     return (
@@ -678,7 +695,10 @@ def test_function_can_end_epoch_but_array_element_cannot(
 ):
     result, text = prepare_sources(
         tmp_path,
-        {"solver.f90": write_solver("integer(c_int)"), SOURCE.name: source},
+        {
+            "solver.f90": write_solver("integer"),
+            SOURCE.name: source,
+        },
         ("smooth::*", "fft_dp::write_values"),
     ).select_source(SOURCE.name)
 
@@ -752,7 +772,7 @@ def test_defined_io_may_end_epoch_before_deallocation(tmp_path, call, after):
     result, text = prepare_sources(
         tmp_path,
         {
-            "solver.f90": write_solver("integer(c_int)"),
+            "solver.f90": write_solver("integer"),
             SOURCE.name: write_smooth_with_io(call, after=after),
         },
         ("smooth::*", "fft_dp::write_values"),

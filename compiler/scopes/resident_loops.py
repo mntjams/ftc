@@ -20,12 +20,10 @@ from fparser.two.Fortran2003 import (
 )
 from fparser.two.utils import Base, walk
 
-from compiler.frontend.component_bindings import find_component_access
-from compiler.frontend.source_effects import Binding, Routine, SourceEffects
+from compiler.frontend.resolver import Unknown
 from compiler.frontend.syntax import (
     find_do_counter,
     find_parent_begun_by,
-    get_reference_name,
     kind_of,
     list_children,
 )
@@ -38,7 +36,16 @@ from compiler.scopes.resident_parts import (
     is_handed,
     is_whole_part,
 )
-from compiler.scopes.resident_syntax import (
+from compiler.source_analysis.associations import Scopes
+from compiler.source_analysis.component_bindings import find_component_access
+from compiler.source_analysis.segments import list_loop_body, read_directive
+from compiler.source_analysis.source_effects import (
+    Binding,
+    Routine,
+    SourceEffects,
+)
+from compiler.source_analysis.statement_effects import may_call
+from compiler.source_analysis.syntax_queries import (
     DO_CONSTRUCT,
     SUBSCRIPTS,
     collect_inquired_arguments,
@@ -46,7 +53,6 @@ from compiler.scopes.resident_syntax import (
     list_subscripts_of,
     write_text_of,
 )
-from compiler.scopes.segments import list_loop_body, read_directive
 
 # The directive by which the body of a loop says of itself that it is host code.
 _HOST_DIRECTIVE = ["!$fort", "host"]
@@ -171,6 +177,7 @@ def _is_around_nests(loop: Base, conditional: bool) -> bool:
         for item in items:
             if kind_of(item) == DO_CONSTRUCT:
                 count += 1
+            # Own statement list: the constructs that the export goes into.
             elif conditional and kind_of(item) in {
                 "If_Construct",
                 "Block_Construct",
@@ -196,31 +203,11 @@ def states_host(node: Base) -> bool:
     return kind_of(node) == "Comment" and str(node).split() == _HOST_DIRECTIVE
 
 
-def _may_call_function(
-    analysis: SourceEffects, routine: Routine, node: Base
-) -> bool:
-    """Tell whether a loop bound could call a function at this node."""
-    scope = routine.scope
-    match kind_of(node):
-        case "Function_Reference":
-            return True
-        case "Part_Ref":
-            # A typed external function also has a scalar binding.
-            binding = analysis._find_binding(scope, get_reference_name(node))
-            return binding is None or not binding.rank
-        case "Structure_Constructor":
-            # pick() parses like box().
-            # Even a known type may share its name with a generic function.
-            name = get_reference_name(node)
-            return analysis.derived_types.resolve(scope, name) is None or bool(
-                analysis._list_candidates(scope, name)
-            )
-        case _:
-            return False
-
-
 def write_runs_condition(
-    analysis: SourceEffects, routine: Routine, nodes: Sequence[Base]
+    analysis: SourceEffects,
+    routine: Routine,
+    nodes: Sequence[Base],
+    scopes: Scopes,
 ) -> str | None:
     """
     Write a condition under which any of the given counted loops runs at all.
@@ -232,7 +219,8 @@ def write_runs_condition(
     Each loop has no stated step. The condition is asked before the first of
     them: a later loop's bounds can only have changed where an earlier loop
     ran. Bounds that read an array's values are not asked that early, since
-    the values on the host may not be the newest. The directives of an
+    the values on the host may not be the newest. ``scopes`` are those of the
+    routine, which tell whether a bound calls a function. The directives of an
     OpenMP construct that holds nothing but such loops run no statement.
     """
     conditions: list[str] = []
@@ -264,19 +252,16 @@ def write_runs_condition(
             }
 
             for name in walk(bound, Name):
-                binding = analysis._find_binding(routine.scope, name)
-                if (
-                    binding is not None
-                    and binding.rank
+                found = analysis.find_variable(routine.scope, name)
+                if isinstance(found, Unknown) or (
+                    found is not None
+                    and found.rank
                     and id(name) not in inquired
                 ):
                     return None
 
             # The loop itself must be the only call to a bound's function.
-            if any(
-                _may_call_function(analysis, routine, item)
-                for item in walk(bound)
-            ):
+            if may_call(bound, scopes):
                 return None
 
             # Nor are bounds that read an array component of an object.
@@ -369,11 +354,15 @@ def _is_over_points(facts: ExportFacts, routine: Routine, loop: Base) -> bool:
 
     for reference in walk(loop, Part_Ref):
         binding = (
-            analysis._find_binding(routine.scope, reference.items[0])
+            analysis.find_variable(routine.scope, reference.items[0])
             if kind_of(reference.items[0]) == "Name"
             else None
         )
-        if binding is None or not binding.rank or _is_bound_object(reference):
+        if (
+            not isinstance(binding, Binding)
+            or not binding.rank
+            or _is_bound_object(reference)
+        ):
             continue
 
         subscripts = list_subscripts_of(reference)
@@ -439,12 +428,12 @@ def _is_over_parts(
     found = False
     for reference in walk(loop, Part_Ref):
         binding = (
-            analysis._find_binding(routine.scope, reference.items[0])
+            analysis.find_variable(routine.scope, reference.items[0])
             if kind_of(reference.items[0]) == "Name"
             else None
         )
         if (
-            binding is None
+            not isinstance(binding, Binding)
             or binding.rank < 2
             or kind_of(reference.items[1]) != SUBSCRIPTS
         ):
@@ -455,7 +444,7 @@ def _is_over_parts(
             kind_of(subscripts[0]) == "Subscript_Triplet"
             and kind_of(subscripts[-1]) != "Subscript_Triplet"
             and names_variable(subscripts[-1])
-            and is_whole_part(analysis, routine.scope, binding, reference)
+            and is_whole_part(facts, routine, binding, reference)
             and is_handed(analysis, routine, reference)
         ):
             found = True
@@ -469,7 +458,7 @@ def _is_over_parts(
             for item in walk(node)
         ):
             sections = find_fixed_sections(
-                analysis, routine, body, find_handed_parts(facts, routine)
+                facts, routine, body, find_handed_parts(facts, routine)
             )
             found = any(
                 names_variable(list_children(references[0].items[1])[-1])
@@ -489,21 +478,22 @@ def holds_entries(
     Tell whether a loop is one that the host runs while entries run in it, so
     that its statements are looked at.
 
-    Such a loop works on no points, and a call in it comes to an entry (see
-    ``find_launching_routines``). With ``nests``, in a selected routine, the
-    nests of the loop are entries themselves (see ``is_around_nests``). Any
-    other loop is one piece of host code: it gets its arrays once, around all
-    its iterations, and no statement in it, or in what it calls, asks again.
+    A call in such a loop comes to an entry (see ``find_launching_routines``):
+    what stands beside it may read in each iteration what the entry changed.
+    With ``nests``, in a selected routine, the nests of a loop that works on no
+    points are entries themselves (see ``is_around_nests``). Any other loop is
+    one piece of host code: it gets its arrays once, around all its iterations,
+    and no statement in it, or in what it calls, asks again.
     """
-    if is_over_points(facts, routine, loop):
-        return False
-    return (
+    return any(
+        name in launching for name in list_callees(facts, routine, loop)
+    ) or (
         nests
+        and not is_over_points(facts, routine, loop)
         and (
             is_around_nests(facts, loop)
             or is_over_parts_of_nests(facts, routine, loop)
         )
-        or any(name in launching for name in list_callees(facts, routine, loop))
     )
 
 

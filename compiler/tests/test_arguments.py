@@ -10,14 +10,15 @@ from fparser.two.utils import walk
 from compiler.frontend.arguments import (
     Misplaced,
     MisplacedArgument,
-    map_actual_arguments,
-    match_actuals_to_dummies,
-    pair_actuals,
+    pair_arguments,
 )
-from compiler.frontend.source_effects import SourceEffects
 from compiler.frontend.syntax import list_actual_arguments, parse_alone
 from compiler.ir import CompilationError
 from compiler.scopes.helper_closure import resolve_helper_actuals
+from compiler.scopes.resident_calls import list_call_sites
+from compiler.scopes.resident_facts import ExportFacts
+from compiler.source_analysis.change_summaries import summarize_changes
+from compiler.source_analysis.source_effects import SourceEffects
 
 
 class Pair(NamedTuple):
@@ -30,73 +31,75 @@ class Call(NamedTuple):
     pairs: list[Pair]
     error: Misplaced | None = None
     dummies: tuple[str, ...] = ("a", "b", "c")
-    first: int = 0
+    missing: tuple[str, ...] = ()
 
 
 @pytest.mark.parametrize(
     "call",
     [
-        Call("call s(x, c=z)", [Pair("x", "a"), Pair("z", "c")]),
+        Call(
+            "call s(x, c=z)", [Pair("x", "a"), Pair("z", "c")], missing=("b",)
+        ),
         # fparser reads this reference with Component_Spec arguments.
-        Call("s(C=z, a=x)", [Pair("z", "c"), Pair("x", "a")]),
+        Call("s(C=z, a=x)", [Pair("z", "c"), Pair("x", "a")], missing=("b",)),
         Call(
             "call s(x, a=y)",
             [Pair("x", "a"), Pair("y", None)],
             Misplaced.DUPLICATE,
+            missing=("b", "c"),
         ),
         Call(
             "call s(x, d=z)",
             [Pair("x", "a"), Pair("z", None)],
             Misplaced.UNKNOWN_KEYWORD,
+            missing=("b", "c"),
         ),
         Call(
             "call s(d=x, b=y)",
             [Pair("x", None), Pair("y", "b")],
             Misplaced.UNKNOWN_KEYWORD,
+            missing=("a", "c"),
         ),
         Call(
             "call s(a=x, y)",
             [Pair("x", "a"), Pair("y", None)],
             Misplaced.POSITIONAL_AFTER_KEYWORD,
+            missing=("b", "c"),
         ),
         Call(
             "sum(array=a, b)",
             [Pair("a", "array"), Pair("b", None)],
             Misplaced.POSITIONAL_AFTER_KEYWORD,
             ("array", "dim", "mask"),
+            ("dim", "mask"),
         ),
         Call(
             "call s(x,y,z,w)",
             [Pair("x", "a"), Pair("y", "b"), Pair("z", "c"), Pair("w", None)],
             Misplaced.TOO_MANY,
         ),
-        Call("call obj%s(x,c=z)", [Pair("x", "b"), Pair("z", "c")], first=1),
-        Call(
-            "call obj%s(a=x)",
-            [Pair("x", None)],
-            Misplaced.UNKNOWN_KEYWORD,
-            first=1,
-        ),
     ],
 )
 def test_match_actual_arguments(call: Call):
     syntax = Call_Stmt if call.source.startswith("call ") else Expr
     actuals = list_actual_arguments(parse_alone(syntax, call.source))
-    dummies = call.dummies[call.first :]
-    pairs = pair_actuals(call.dummies, actuals, first=call.first)
-    assert [Pair(str(value), dummy) for value, dummy in pairs] == call.pairs
+    pairing = pair_arguments(call.dummies, actuals)
+    pairs = [Pair(str(value), dummy) for value, dummy in pairing.actuals]
+    assert pairs == call.pairs
+    assert pairing.missing == call.missing
 
+    matched = pairing.find_matched()
     if call.error is None:
-        matched = match_actuals_to_dummies(dummies, actuals)
+        assert matched is not None
         assert [
             Pair(str(value), dummy) for dummy, value in matched.items()
         ] == call.pairs
-        assert map_actual_arguments(dummies, actuals) == matched
+        assert pairing.require_matched() == matched
     else:
+        assert matched is None
         with pytest.raises(MisplacedArgument) as failure:
-            match_actuals_to_dummies(dummies, actuals)
+            pairing.require_matched()
         assert failure.value.reason is call.error
-        assert map_actual_arguments(dummies, actuals) is None
 
 
 @pytest.mark.parametrize(
@@ -145,3 +148,108 @@ def test_helper_allows_omitted_optional_argument(tmp_path, arguments, error):
         None,
         "z",
     ]
+
+
+class Targets(NamedTuple):
+    """The routines that a call may run, and why it may run another."""
+
+    call: str
+    routines: tuple[str, ...]
+    reason: str | None = None
+
+
+SHAPES = dedent("""\
+    module shapes
+      implicit none
+      interface fill
+        module procedure fill_one, fill_two
+      end interface
+      type :: shape
+      contains
+        procedure :: grow
+        procedure, pass(self) :: move
+      end type
+      real(8), allocatable :: u(:)
+      type(shape) :: s
+    contains
+      subroutine fill_one(a)
+        real(8), intent(inout) :: a(:)
+        a = 1
+      end subroutine
+      subroutine fill_two(a, n, by)
+        real(8), intent(inout) :: a(:)
+        integer, intent(in) :: n
+        real(8), optional, intent(in) :: by
+        a(n) = 2
+      end subroutine
+      subroutine grow(self, a)
+        class(shape), intent(in) :: self
+        real(8), intent(inout) :: a(:)
+        a = 3
+      end subroutine
+      subroutine move(a, self)
+        real(8), intent(inout) :: a(:)
+        class(shape), intent(in) :: self
+        a = 4
+      end subroutine
+      subroutine step()
+        {call}
+      end subroutine
+    end module
+    """)
+
+
+@pytest.mark.parametrize(
+    "expected",
+    [
+        Targets("call fill_one(u)", ("fill_one",)),
+        Targets("call fill_two(u, 1)", ("fill_two",)),
+        Targets("call s%grow(u)", ("grow",)),
+        Targets("call s%move(a=u)", ("move",)),
+        # The arguments decide which specific routine a generic name means.
+        Targets("call fill(u)", ("fill_one",)),
+        Targets("call fill(u, n=1)", ("fill_two",)),
+        # Where they fit none, the call may run what the sources do not show.
+        Targets(
+            "call fill_one(u, 1)",
+            ("fill_one",),
+            "too many arguments in call to shapes::fill_one",
+        ),
+        Targets(
+            "call fill_two(u)",
+            ("fill_two",),
+            "missing argument n in call to shapes::fill_two",
+        ),
+        Targets(
+            "call s%grow(b=u)",
+            ("grow",),
+            "unknown keyword b in call to shapes::grow",
+        ),
+        Targets(
+            "call s%move(u, u)",
+            ("move",),
+            "too many arguments in call to shapes::move",
+        ),
+        Targets(
+            "call fill(u, 1, by=2d0, to=3)",
+            ("fill_one", "fill_two"),
+            "too many arguments in call to shapes::fill_one",
+        ),
+    ],
+    ids=lambda expected: expected.call,
+)
+def test_mismatched_call_gives_reason_and_keeps_its_targets(tmp_path, expected):
+    path = tmp_path / "shapes.f90"
+    path.write_text(SHAPES.format(call=expected.call))
+    facts = ExportFacts(SourceEffects([path]))
+    step = facts.analysis.routines["shapes::step"]
+    (site,) = list_call_sites(facts, step)
+    callees = site.call.callees
+    assert callees.reason == expected.reason
+    assert {target.routine for target in callees.routines} == {
+        f"shapes::{name}" for name in expected.routines
+    }
+
+    # The change summaries follow the same calls.
+    summaries = summarize_changes([path.read_text()])
+    assert summaries["shapes::step"].is_known() == (expected.reason is None)

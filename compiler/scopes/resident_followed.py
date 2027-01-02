@@ -8,12 +8,12 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import NamedTuple, NotRequired, TypedDict
 
 from fparser.two.Fortran2003 import Name
 from fparser.two.utils import Base, walk
 
-from compiler.frontend.source_effects import Binding, Routine
 from compiler.frontend.syntax import (
     collect_other_names,
     find_statement_of,
@@ -24,10 +24,6 @@ from compiler.frontend.syntax import (
     walk_ancestors,
 )
 from compiler.ir import CompilationError
-from compiler.resident.callees import (
-    list_defined_io_sites,
-)
-from compiler.scopes.reach import compute_closure, invert_edges
 from compiler.scopes.resident_addresses import (
     bind_objects,
     list_other_references,
@@ -52,38 +48,63 @@ from compiler.scopes.resident_lifetimes import (
     find_fallthrough,
     list_host_nodes,
 )
-from compiler.scopes.resident_loops import holds_entries
-from compiler.scopes.resident_syntax import (
-    DO_CONSTRUCT,
-    OPAQUE,
-    REENTRANT,
-    collect_inquired_arguments,
-    is_dummy_resource,
-    read_resource_owner,
-)
+from compiler.scopes.resident_loops import holds_entries, is_over_points
+from compiler.scopes.resident_references import FieldUse, has_attribute
 from compiler.scopes.resident_uses import (
     ArrayUses,
     collect_array_uses,
-    list_addressed_fields,
-    list_fields_inside,
+    describe_array,
 )
-from compiler.scopes.segments import (
+from compiler.source_analysis.callees import (
+    list_defined_io_sites,
+)
+from compiler.source_analysis.reach import compute_closure, invert_edges
+from compiler.source_analysis.segments import (
     group_nodes,
     read_directive,
     read_statement_span,
 )
+from compiler.source_analysis.source_effects import Binding, Routine
+from compiler.source_analysis.syntax_queries import (
+    DO_CONSTRUCT,
+    OPAQUE,
+    REENTRANT,
+    UNRESOLVED,
+    collect_inquired_arguments,
+    is_dummy_resource,
+    read_resource_owner,
+)
+
+
+class HeldRoutine(NamedTuple):
+    """A routine whose statements may run while a stay is open."""
+
+    # The lines that may do so, each span with its first and its last one.
+    # None for all of them.
+    spans: list[tuple[int, int]] | None
+
+    # Whether it opens a stay itself, so that what it calls is followed.
+    opens: bool
+
+    def runs_in_stay(self, line: int) -> bool:
+        """Tell whether a line may run while a stay is open."""
+        return self.spans is None or any(
+            first <= line <= last for first, last in self.spans
+        )
 
 
 def find_launching_routines(
-    facts: ExportFacts, selected: Collection[str]
+    facts: ExportFacts,
+    selected: Collection[str],
+    held: Collection[str] = (),
 ) -> set[str]:
     """
     Find the routines in whose calls an entry may run.
 
     Those are the selected routines that hold a loop, which is what becomes an
     entry, and whatever reaches one of them by calls. Looked at is what the
-    selected routines reach by calls of routines that could be followed (see
-    ``is_followable``).
+    selected and the ``held`` routines reach by calls of routines that could be
+    followed (see ``is_followable``).
     """
     analysis = facts.analysis
     calls: dict[str, set[str]] = {}
@@ -96,7 +117,7 @@ def find_launching_routines(
         }
         return calls[name]
 
-    compute_closure(selected, note_followable_calls)
+    compute_closure([*selected, *held], note_followable_calls)
 
     holders = [
         name
@@ -199,12 +220,15 @@ def _is_beside_entries(
     launching: Collection[str],
     nests: bool,
     entered: dict[int, bool],
+    anticipating: bool,
 ) -> bool:
     """
     Tell whether a call stands in a loop that holds no entries.
 
     ``holds_entries`` says that of a loop, from ``launching`` and ``nests``.
-    ``entered`` keeps the answer for each loop of the routine, by identity.
+    Where that only anticipates a selection, a loop over points may become an
+    entry itself, with what it calls: it holds none. ``entered`` keeps the
+    answer for each loop of the routine, by identity.
     """
     for above in walk_ancestors(call):
         if above is routine.execution:
@@ -214,6 +238,8 @@ def _is_beside_entries(
             if id(above) not in entered:
                 entered[id(above)] = holds_entries(
                     facts, routine, above, launching, nests
+                ) and not (
+                    anticipating and is_over_points(facts, routine, above)
                 )
             if not entered[id(above)]:
                 return True
@@ -225,6 +251,9 @@ def _follow_calls(
     selected: Collection[str],
     launching: Collection[str],
     serialized: Collection[str] = (),
+    held: Mapping[str, HeldRoutine] = MappingProxyType({}),
+    *,
+    anticipating: bool = False,
 ) -> _Reach:
     """
     Follow the calls of the selected routines and of what they call.
@@ -232,11 +261,14 @@ def _follow_calls(
     A call is followed where entries may run around it: what an OpenMP parallel
     construct calls, and what a loop that holds no entries calls, is set apart
     (see ``_Reach``). The OpenMP directives of a ``serialized`` routine are
-    taken as gone: one thread runs it, and whatever it calls.
+    taken as gone: one thread runs it, and whatever it calls. Of the calls of a
+    ``held`` routine, only those count that come to an entry in a stay that it
+    opens: any other is judged where it stands. With ``anticipating``, the
+    ``launching`` routines are not settled (see ``_is_beside_entries``).
     """
     analysis = facts.analysis
-    reach = _Reach(set(selected), {}, set(), set())
-    pending = list(selected)
+    reach = _Reach({*selected, *held}, {}, set(), set())
+    pending = [*selected, *held]
     while pending:
         current = pending.pop()
         routine = analysis.routines.get(current)
@@ -254,6 +286,13 @@ def _follow_calls(
         entered: dict[int, bool] = {}
         for site in list_call_sites(facts, routine):
             call, names = site.node, site.list_source_targets()
+            if current in held:
+                line = read_statement_span(find_statement_of(call))[0]
+                names = (
+                    [name for name in names if name in launching]
+                    if held[current].opens and held[current].runs_in_stay(line)
+                    else []
+                )
             if not names:
                 continue
 
@@ -268,6 +307,7 @@ def _follow_calls(
                     launching,
                     current in selected,
                     entered,
+                    anticipating,
                 )
                 else None
             )
@@ -285,29 +325,26 @@ def _follow_calls(
 
 def _find_routines_naming_arrays(
     facts: ExportFacts, names: Collection[str]
-) -> tuple[set[str], set[str]]:
+) -> set[str]:
     """
     Find the routines among ``names`` that name an array not local to them.
 
-    Returns them, and those that are not understood. A routine that formats a
-    number names none. The call of one that is not understood is judged where it
-    stands, as one that may do anything.
+    A routine that formats a number names none. The call of one that only uses
+    what the sources do not show is judged where it stands.
     """
     naming: set[str] = set()
-    unknown: set[str] = set()
     for name in sorted(names):
         routine = facts.analysis.routines[name]
-        try:
-            arrays = collect_array_uses(
-                facts, routine, tuple(list_children(routine.execution))
-            ).arrays
-        except CompilationError:
-            unknown.add(name)
-            continue
-
-        if any(not root.startswith(name + "::") for root in arrays):
+        uses = collect_array_uses(
+            facts, routine, tuple(list_children(routine.execution))
+        )
+        if (
+            uses.fields != FieldUse()
+            or uses.points
+            or any(not root.startswith(name + "::") for root in uses.arrays)
+        ):
             naming.add(name)
-    return naming, unknown
+    return naming
 
 
 def find_reached_selection(
@@ -558,6 +595,7 @@ def find_followed_routines(
     serialized: Collection[str] = (),
     excluded: Collection[str] = (),
     run_by_c: Collection[str] | None = None,
+    held: Mapping[str, HeldRoutine] = MappingProxyType({}),
 ) -> Followed:
     """
     Find the routines to follow among those the selected ones reach by calls.
@@ -581,20 +619,29 @@ def find_followed_routines(
     holds no entries calls it in turn does not keep it from being followed: once
     selected, it is called there as a selected routine may be called anywhere.
     An ``excluded`` routine is not followed either, nor is one that C may run
-    (``run_by_c``, by default the result of ``_find_run_by_c``).
+    (``run_by_c``, by default the result of ``_find_run_by_c``). The ``held``
+    routines (see ``find_held_routines``) are looked at too, and so is what they
+    call in a stay that comes to an entry.
 
     Followed are those of the reached routines that have to do with arrays: they
     name one that is not a local of their own, or reach a routine that does or
     that is selected.
     """
-    chosen = set(selected)
+    chosen = {*selected, *held}
 
     # Routines that are about to be selected launch entries as well (see
     # ``find_reachable_routines``).
-    launching = find_launching_routines(facts, {*selected, *anticipated})
+    launching = find_launching_routines(facts, {*selected, *anticipated}, held)
 
-    reach = _follow_calls(facts, selected, launching, serialized)
-    naming, unknown = _find_routines_naming_arrays(facts, reach.seen - chosen)
+    reach = _follow_calls(
+        facts,
+        selected,
+        launching,
+        serialized,
+        held,
+        anticipating=bool(anticipated),
+    )
+    naming = _find_routines_naming_arrays(facts, reach.seen - chosen)
     barred = (
         _collect_with_their_calls(facts, reach.threaded)
         | _collect_with_their_calls(facts, reach.looped) - set(serialized)
@@ -602,7 +649,7 @@ def find_followed_routines(
         | set(_find_run_by_c(facts) if run_by_c is None else run_by_c)
     ) - chosen
 
-    seen = reach.seen - unknown - barred
+    seen = reach.seen - barred
     callers = invert_edges(reach.calls)
     kept = set(
         compute_closure(
@@ -611,7 +658,7 @@ def find_followed_routines(
         )
     )
 
-    followed = kept - chosen
+    followed = (kept - chosen) | held.keys()
     return Followed(sorted(followed), sorted(followed & launching), launching)
 
 
@@ -646,7 +693,7 @@ def _collect_callers(facts: ExportFacts) -> dict[str, set[str]]:
 
 # The residency directives that open a stay, and those that may end one (see
 # ``compiler.resident.directives``).
-_OPENING = re.compile(r"^\s*!\$fort\s+(?:enter|stay)\b", re.IGNORECASE)
+OPENING = re.compile(r"^\s*!\$fort\s+(?:enter|stay)\b", re.IGNORECASE)
 _CLOSING = re.compile(
     r"^\s*!\$fort\s+(?:leave|close|end\s+stay)\b", re.IGNORECASE
 )
@@ -709,15 +756,14 @@ def find_epoch_exits(
             and _CLOSING.match(str(node))
         }
 
-        # An implicit call may reach a generated exit.
-        if generated:
-            lines.update(
-                get_item_span(find_statement_of(item))[0]
-                for item in list_defined_io_sites(
-                    facts.get_call_model().scopes[name],
-                    facts.get_call_model().routines,
-                )
+        # An implicit call may reach an exit.
+        lines.update(
+            get_item_span(find_statement_of(item))[0]
+            for item in list_defined_io_sites(
+                facts.get_call_model().scopes[name],
+                facts.get_call_model().routines,
             )
+        )
 
         # An unresolved call through a pointer can reach a routine with
         # an exit even when there is no edge to it in the call graph.
@@ -746,42 +792,36 @@ def find_epoch_exits(
     return exits
 
 
-def find_stay_spans(
+def _find_stay_spans(
     facts: ExportFacts, qualified: str, opening: Collection[str]
-) -> list[tuple[int, int]] | None:
+) -> list[tuple[int, int]]:
     """
-    Find the lines of a routine that may run while a stay is open.
-
-    Returns them as spans, each with its first and its last line; None where
-    none can be told apart.
+    Find the lines of a main program that may run while a stay is open.
 
     A stay opens at an ``enter`` or ``stay`` directive, and comes back from a
     call of a routine of ``opening``, which leave one open. It may be open in a
     loop that holds such a place, and from the first place on, up to a directive
     that may end it after the last place, outside every construct.
 
-    For a routine with ``!$fort enter`` on line 11 and nothing else to do with
+    For a program with ``!$fort enter`` on line 11 and nothing else to do with
     stays, whose last statement stands on line 12: ``[(11, 12)]``.
     """
     routine = facts.analysis.routines[qualified]
-    if routine.execution is None:
-        return None
-
     nodes = _list_own_nodes(routine)
     places = [
         get_item_span(node)[0]
         for node in nodes
         if kind_of(node) == "Comment"
         and node.item is not None
-        and _OPENING.match(str(node))
+        and OPENING.match(str(node))
     ]
     places += [
         read_statement_span(find_statement_of(site.node))[0]
         for site in list_call_sites(facts, routine)
         if not set(site.list_source_targets()).isdisjoint(opening)
     ]
-    if not places:
-        return None
+    if not places or routine.execution is None:
+        return []
 
     end = read_statement_span(find_fallthrough(routine.scope.node))[1]
     closing = [
@@ -803,23 +843,19 @@ def find_stay_spans(
 
 
 def find_held_routines(
-    facts: ExportFacts,
-    stays: Stays,
-    launching: Collection[str],
-    looked_at: Collection[str],
-) -> tuple[list[str], list[str]]:
+    facts: ExportFacts, stays: Stays, excluded: Collection[str]
+) -> dict[str, HeldRoutine]:
     """
-    Find the routines whose statements may run while a stay is open.
+    Find the routines whose statements may run while a stay is open, by the
+    directives of the sources.
 
-    Those ``looked_at`` already are left out. Those are the routines that open a
-    stay, and whatever calls one that opens it with ``enter``, in turn: the stay
-    goes on after the call. Their statements are looked at like those of a
-    followed routine; what they call is judged where it stands, by all it may
-    do. Returns them, and those of them in whose calls an entry may run: they
-    reach a routine of ``launching`` or one of them that opens a stay.
+    Those are the routines that open a stay, and whatever calls one that opens
+    it with ``enter``, in turn: the stay goes on after the call. Only of a main
+    program, which nothing calls, can some lines be known to run in none. Those
+    ``excluded``, which are looked at already or run by threads, are left out.
     """
     if not stays.entering and not stays.staying:
-        return [], []
+        return {}
 
     callers = _collect_callers(facts)
     opening = {
@@ -828,6 +864,7 @@ def find_held_routines(
         if name in facts.analysis.routines
     }
     entering = opening & stays.entering
+    _check_entering(facts, entering)
 
     # One that only stays closes its stay again: what calls it is in none.
     held = opening | set(
@@ -837,25 +874,49 @@ def find_held_routines(
         )
     )
 
-    reaching = set(
-        compute_closure(
-            sorted(set(launching) | entering),
-            lambda name: callers.get(name, set()) & held,
-        )
-    )
+    # Those that leave a stay open.
+    leaving = held - (opening - entering)
 
-    # Threads may run a refused routine, which is ``looked_at`` then.
-    refused = held & facts.analysis.refused.keys()
-    held -= set(looked_at)
-    if refused:
-        name = min(refused)
+    # Threads may run a refused routine, which is ``excluded`` then.
+    for name in sorted(held & facts.analysis.refused.keys()):
         path = facts.analysis.routines[name].scope.path
         refusal = facts.analysis.refused[name]
         raise CompilationError(
             f"{path}:{refusal.line}: a stay may be open in {name}, which has"
             f" {refusal.form}: FTC does not accept that"
         )
-    return sorted(held), sorted(held & reaching)
+    return {
+        name: HeldRoutine(
+            _find_stay_spans(facts, name, leaving)
+            if is_main_program(name)
+            else None,
+            opens=name in opening,
+        )
+        for name in sorted(held - set(excluded))
+    }
+
+
+def is_main_program(name: str) -> bool:
+    """Tell whether a qualified name is that of a main program."""
+    return name.startswith("$program::") and name.count("::") == 1
+
+
+def _check_entering(facts: ExportFacts, entering: Collection[str]) -> None:
+    """
+    Refuse a routine with ``enter`` that a call may reach under another name:
+    the stay would go on where nothing shows it.
+    """
+    exposed = list_other_references(
+        facts,
+        {name for name in entering if not is_main_program(name)},
+        _collect_direct_names(facts),
+    )
+    for name in sorted(exposed):
+        path = facts.analysis.routines[name].scope.path
+        raise CompilationError(
+            f"{path}: {name} opens a stay that lasts, and may be called through"
+            " a procedure pointer or an argument: FTC does not accept that"
+        )
 
 
 class OutsideArray(TypedDict):
@@ -865,8 +926,11 @@ class OutsideArray(TypedDict):
     """
 
     binding: Binding
+    pointer: bool
+    target: bool
     host: str | None
     passed: bool
+    given: bool
     written: bool
     released: bool
 
@@ -880,12 +944,17 @@ class HostRecord(TypedDict):
     used: list[str]
     calls: list[str]
     opaque: bool
-    uses_shared_storage: NotRequired[bool]
-    indirect_allocation: NotRequired[bool]
+    may_launch: bool
     reentrant: bool
     outside: dict[str, OutsideArray]
-    inside: list[str]
-    addressed: NotRequired[list[str]]
+    fields: dict[str, list[str]]
+    handed_fields: dict[str, list[str]]
+    given_fields: list[str]
+
+    points: NotRequired[bool]
+    given_points: NotRequired[bool]
+    uses_shared_storage: NotRequired[bool]
+    changes_unnamed: NotRequired[bool]
     hands_own: NotRequired[list[str]]
 
 
@@ -894,9 +963,10 @@ def _find_takers_of_own_arrays(
 ) -> list[str]:
     """Find the routines to which one hands arrays that end with it."""
     own = {
-        read_resource_owner(binding.root)
+        read_resource_owner(array.root)
         for node in walk(statements)
-        for binding in facts.ending_arrays.get(id(node), ())
+        if (ending := facts.ending_arrays.get(id(node))) is not None
+        for array in ending.arrays
     }
     if not own:
         return []
@@ -925,35 +995,42 @@ def build_host_routine_records(
     Returns a function from a name to a record, and all the records that the
     function has made, by name.
 
-    The function answers None for a selected routine, which sees to its own
-    arrays, and for one that is no routine of the sources: a library routine
-    sees only what it is handed. A routine with a form that is not accepted
-    may do anything. A record has the arrays the routine ``used``
-    other than by passing them whole, by resource; the routines it ``calls``;
-    ``opaque`` where a call of it may reach a routine of the sources that is not
-    known; and under ``outside`` the arrays it touches that are not its own
-    dummies or locals, each with whether it is only ``passed`` whole to
-    routines, may be ``written`` or ``released``, and the ``host`` routine it
-    belongs to if it is no module array (an internal routine sees the variables
-    of its host). Under ``inside`` stand the fields it reaches in elements of
-    arrays of derived type that none of these arrays stands for
-    (``list_fields_inside``). ``addressed`` names the fields of objects that it
-    hands over by their addresses. ``hands_own`` names the routines to which it
-    hands arrays that end with it.
+    The function answers None only for a selected routine, which sees to its own
+    arrays, and for ``UNRESOLVED``. A routine with a form that is not accepted
+    may do anything, and so may one without an analysis, such as an external
+    function. A record has the arrays the routine ``used`` other than by passing
+    them whole, by resource; the routines it ``calls``; ``opaque`` where what it
+    does is not all known; ``may_launch`` as in ``ArrayUses``; and under
+    ``outside`` the arrays it touches that are not its own dummies or locals,
+    each with whether it is only ``passed`` whole to routines, may be
+    ``written`` or ``released``, and the ``host`` routine it belongs to if it is
+    no module array (an internal routine sees the variables of its host).
+    ``fields``, ``handed_fields`` and ``given_fields`` are as in ``ArrayUses``.
+    ``hands_own`` names the routines to which it hands arrays that end with it.
 
     For a routine that only doubles its dummy argument ``arr``:
 
-        {
-            "used": ["argument::arr"],
-            "calls": [],
-            "opaque": False,
-            "reentrant": False,
-            "outside": {},
-            "inside": [],
-        }
+        {"used": ["argument::arr"], "calls": [], "opaque": False, ...}
     """
     analysis = facts.analysis
     records: dict[str, HostRecord] = {}
+
+    def make_record(
+        uses: ArrayUses | None, used: Collection[str] = ()
+    ) -> HostRecord:
+        """Make a record, for a routine that may do anything without uses."""
+        calls = uses.calls if uses is not None else {OPAQUE, REENTRANT}
+        return {
+            "used": sorted(used),
+            "calls": sorted(calls - {OPAQUE, REENTRANT}),
+            "opaque": OPAQUE in calls or (uses is not None and uses.unseen),
+            "may_launch": uses is None or uses.may_launch,
+            "reentrant": REENTRANT in calls,
+            "outside": {},
+            "fields": uses.fields.make_record() if uses else {},
+            "handed_fields": uses.handed_fields.make_record() if uses else {},
+            "given_fields": sorted(uses.given_fields) if uses else [],
+        }
 
     def scan(name: str) -> HostRecord | None:
         if name in records:
@@ -961,69 +1038,32 @@ def build_host_routine_records(
 
         if name in analysis.refused:
             # It may do anything, such as run an **Entry** or free storage.
-            records[name] = {
-                "used": [],
-                "calls": [],
-                "opaque": True,
-                "reentrant": True,
-                "outside": {},
-                "inside": [],
-            }
+            records[name] = make_record(None)
             return records[name]
 
-        routine = find_routine(analysis, name)
-        if name in selected or routine is None:
+        if name in selected or name == UNRESOLVED:
             return None
+
+        routine = find_routine(analysis, name)
+        if routine is None:
+            # Calls of it count as those of a routine that is not known.
+            records[name] = {**make_record(None), "reentrant": False}
+            return records[name]
 
         statements = list_host_nodes(facts, routine)
-        if not statements:
-            return None
 
         # Whoever hands over an object by its address names its arrays.
-        try:
-            with bind_objects(facts, routine):
-                uses = collect_array_uses(facts, routine, statements)
-        except CompilationError:
-            uses = ArrayUses(
-                arrays={},
-                declarations={},
-                calls={OPAQUE},
-                elsewhere=set(),
-                written=set(),
-                released=set(),
-                changed=set(),
-                sections=set(),
-                objects={},
-                through=set(),
-                pointers=set(),
-            )
+        with bind_objects(facts, routine):
+            uses = collect_array_uses(facts, routine, statements)
 
-        calls = uses.calls
-        indirect = uses.indirect_allocation
-
-        outside: dict[str, OutsideArray] = {}
-        # A wrapper must include the declarations of the calls it makes.
-        used = (
-            uses.elsewhere
-            | uses.declaration_arguments
-            | uses.declarations.keys()
-        )
-        for root, binding in (uses.declarations | uses.arrays).items():
-            # A caller cannot repeat the callee's choice of owner, index
-            # or pointer target.
-            if "dynamic_owner" in binding.attributes:
-                indirect = True
-                continue
-            if "pointer" in binding.attributes and hasattr(
-                binding, "component_object"
-            ):
-                calls = calls | {OPAQUE}
-                continue
-
+        record = records[name] = make_record(uses, uses.elsewhere)
+        for root, binding in {**uses.on_entry, **uses.arrays}.items():
             # A pointer of its own may point at anything: what the statements
             # read or change through it, the callers cannot name.
-            if root.startswith(name + "::") and root in uses.through:
-                calls = calls | {OPAQUE}
+            if root in uses.elsewhere and has_attribute(
+                facts, binding, "pointer"
+            ):
+                record["points"] = True
 
             # An array of an object the routine is handed is the object's:
             # whoever hands it on names it.
@@ -1045,46 +1085,32 @@ def build_host_routine_records(
                 and variable.split("::", 1)[0] in analysis.modules
                 else name.rsplit("::", 1)[0]
             )
-            outside[root] = {
+            keys = describe_array(facts, binding)
+            record["outside"][root] = {
                 "binding": binding,
+                "pointer": keys.get("pointer", False),
+                "target": keys.get("target", False),
                 "host": host,
-                "passed": root not in used,
+                "passed": root not in uses.elsewhere
+                and root not in uses.on_entry,
+                "given": root in uses.given,
                 "written": root in uses.written,
                 "released": root in uses.released,
             }
 
-        try:
-            with bind_objects(facts, routine):
-                inside = list_fields_inside(
-                    analysis,
-                    routine,
-                    tuple(list_children(routine.execution)),
-                    copied=uses.copied_fields,
-                )
-        except CompilationError:
-            inside, calls = [], calls | {OPAQUE}
-
-        records[name] = {
-            "used": sorted(used),
-            "calls": sorted(calls - {OPAQUE, REENTRANT}),
-            "opaque": OPAQUE in calls,
-            "reentrant": REENTRANT in calls,
-            "outside": outside,
-            "inside": inside,
-        }
-
+        if uses.points:
+            record["points"] = True
+        if uses.reads_unnamed:
+            record["opaque"] = True
+        if uses.given_points:
+            record["given_points"] = True
+        if uses.changes_unnamed:
+            record["changes_unnamed"] = True
         # EQUIVALENCE can give an array of the host routine another name.
         if uses.uses_shared_storage:
-            records[name]["uses_shared_storage"] = True
-        # The callers may know such an object by another name, or not at all.
-        if uses.addressed:
-            records[name]["addressed"] = list_addressed_fields(
-                analysis, routine.scope, uses
-            )
-        if indirect or uses.addressed:
-            records[name]["indirect_allocation"] = True
+            record["uses_shared_storage"] = True
         if hands_own := _find_takers_of_own_arrays(facts, routine, statements):
-            records[name]["hands_own"] = hands_own
-        return records[name]
+            record["hands_own"] = hands_own
+        return record
 
     return scan, records

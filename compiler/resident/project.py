@@ -32,26 +32,21 @@ from compiler.resident.array_statements import (
 )
 from compiler.resident.associations import expand_associations
 from compiler.resident.cache_forms import forward_scratch_arrays, join_strips
-from compiler.resident.change_summaries import (
-    ChangeSummaries,
-    summarize_changes,
-)
 from compiler.resident.configure import configure_sources
-from compiler.resident.constant_arrays import fold_constant_arrays
 from compiler.resident.copies import CopyWriter
 from compiler.resident.directives import expand_directives, find_stay_holders
-from compiler.resident.editing import (
-    replace_openmp_sentinels,
-    uncomment_openmp_lines,
-)
 from compiler.resident.files import make_distinct_name, write_record
 from compiler.resident.helpers import prepare_helpers_across
+from compiler.resident.host_access import (
+    ARRAYS,
+    LEAVE,
+    PUBLISH,
+    AuditFinding,
+    HostAudit,
+    apply_need,
+)
 from compiler.resident.inlining import InlineRecord, inline_calls
 from compiler.resident.list_gathers import gather_lists, guard_list_gathers
-from compiler.resident.named_constants import (
-    IntegerConstants,
-    collect_integer_constants,
-)
 from compiler.resident.private_arrays import expand_private_arrays
 from compiler.resident.reductions import (
     LOWERED_NESTS,
@@ -60,15 +55,10 @@ from compiler.resident.reductions import (
     lower_element_sums,
     lower_iteration_sums,
     lower_reductions,
-    lower_scattered_sums,
+    split_scattered_sums,
     write_original_marker,
 )
 from compiler.resident.refusals import list_refused_forms
-from compiler.resident.routines import (
-    Selected,
-    collect_unit_names,
-    list_routines,
-)
 from compiler.resident.specialize import specialize
 from compiler.resident.storage import (
     keep_automatic_arrays,
@@ -82,13 +72,6 @@ from compiler.resident.switches import (
 )
 from compiler.resident.targets import TargetSource, find_required_targets
 from compiler.resident.thread_checks import write_thread_checks
-from compiler.scopes.line_maps import (
-    LineMap,
-    Locate,
-    follow_line_map,
-    trace_changes,
-)
-from compiler.scopes.reach import compute_closure, invert_edges
 from compiler.scopes.resident_entries import (
     compile_resident_entries,
     export_resident_entries,
@@ -101,18 +84,30 @@ from compiler.scopes.resident_records import (
     IncomingReadReason,
     ListChoiceReason,
 )
-from compiler.scopes.resident_splice import (
-    collect_bound_fields,
-    collect_bound_resources,
-    may_be_kept,
-    may_hold_kept,
-    only_releases,
-    splice_resident_entries,
+from compiler.scopes.resident_splice import splice_resident_entries
+from compiler.source_analysis.change_summaries import (
+    ChangeSummaries,
+    summarize_changes,
 )
-from compiler.scopes.resident_syntax import (
-    OPAQUE,
-    UNRESOLVED,
-    is_dummy_resource,
+from compiler.source_analysis.editing import (
+    replace_openmp_sentinels,
+    uncomment_openmp_lines,
+)
+from compiler.source_analysis.line_maps import (
+    LineMap,
+    Locate,
+    follow_line_map,
+    trace_changes,
+)
+from compiler.source_analysis.named_constants import (
+    IntegerConstants,
+    collect_integer_constants,
+)
+from compiler.source_analysis.reach import compute_closure
+from compiler.source_analysis.routines import (
+    Selected,
+    collect_unit_names,
+    list_routines,
 )
 
 type _Edit = Callable[[dict[Path, str]], Mapping[Path, str]]
@@ -145,28 +140,6 @@ PACKAGES = "packages.json"
 # ``_Sources.add_original_place``).
 _PLACE = "place"
 
-# The kinds of access the audit gives host code: to the arrays it touches, to
-# every value (all come back first), or none (the values stop being kept on the
-# device).
-# Where the storage or the old values of all arrays end, the domain forgets
-# them and moves nothing.
-ARRAYS, PUBLISH, LEAVE = "arrays", "publish", "leave"
-RELEASE = "release"
-
-
-class Need(NamedTuple):
-    """What the audit says a piece of host code needs."""
-
-    # The names of the arrays, as the code can name them.
-    arrays: list[str]
-
-    # ARRAYS, PUBLISH or LEAVE.
-    access: str
-
-    # The records of the arrays, for
-    # ``resident_splice.write_host_access_block``.
-    records: list[dict[str, Any]]
-
 
 class ResidentSource(TypedDict):
     """An original source and the resident file built in its place."""
@@ -196,23 +169,6 @@ class RefusedRoutine(TypedDict):
     form: str
 
 
-class AuditFinding(TypedDict):
-    """A host statement that touches an array an entry binds."""
-
-    id: str
-    routine: str
-    source: str
-    first_line: int
-    last_line: int
-    arrays: list[str]
-    calls: list[str]
-    text: str
-    access: str
-
-    # When a copy or callback needs no handover.
-    unless: NotRequired[str]
-
-
 class _PassReport(TypedDict):
     """Ordinary passes in report order, independent of when they run."""
 
@@ -226,7 +182,6 @@ class _PassReport(TypedDict):
     iteration_sums: list[dict[str, Any]]
     element_accumulators: list[dict[str, Any]]
     private_arrays: list[dict[str, Any]]
-    constant_arrays: list[dict[str, Any]]
     gathered_lists: list[dict[str, Any]]
     strips: list[dict[str, Any]]
     automatic: list[dict[str, Any]]
@@ -364,10 +319,11 @@ class ResidentProject:
       nest instead of the default, which publishes the device values first.
       The record names original lines, as the report does.
     - ``addressable`` lists the sources whose own arrays (those of modules
-      and main programs, and allocatable locals) get the TARGET
-      attribute a binding needs, as paths or, where a file name is unique, as
-      names; None means every source. Dummy arrays in any source get it where
-      a binding or a matching interface needs it.
+      and main programs, allocatable locals, and locals whose address the
+      generated code takes) get the TARGET attribute a binding needs, as paths
+      or, where a file name is unique, as names; None means every source.
+      Dummy arrays in any source get it where a binding or a matching interface
+      needs it.
     """
 
     sources: tuple[Path, ...]
@@ -380,475 +336,6 @@ class ResidentProject:
     edit: _Edit | None = None
     native: Callable[[dict[str, Any], str], str | None] | None = None
     addressable: tuple[str | Path, ...] | None = None
-
-
-def _collect_launching(
-    packages: Sequence[Mapping[str, Any]], calls: Mapping[str, Iterable[str]]
-) -> set[str]:
-    """
-    Collect the routines in whose calls an entry runs.
-
-    They are the routines with entries, and those that call one of them in turn,
-    by the ``calls`` of each.
-    """
-    callers = invert_edges(calls)
-    return set(
-        compute_closure(
-            {
-                item["entry_nests"]["routine"]
-                for package in packages
-                for item in package["entries"]
-            },
-            lambda name: callers.get(name, ()),
-        )
-    )
-
-
-class HostAudit:
-    """
-    The judgment on the host code of the routines that see to their own arrays.
-
-    These include followed Routines and exclude PURE Routines, even where
-    the selection names them.
-    The code is a host statement, or a nest that stays on the host, as the
-    export describes them.
-
-    A finding's ``access`` says what happens before the statement:
-    - ``arrays`` gives the host the arrays the statement touches.
-    - ``publish`` brings every value back when some array is unknown or
-      cannot be named here.
-    - ``leave`` ends the stay when a call may deallocate a kept array or
-      both access arrays and reach entries, or when a loop statement reads
-      an array while entries run inside the loop.
-    """
-
-    def __init__(
-        self,
-        extracted: Mapping[str, Any],
-        packages: Sequence[Mapping[str, Any]],
-        gathered: Iterable[Mapping[str, Any]] = (),
-    ) -> None:
-        self.asking = set(extracted["asking"])
-        self.bound = collect_bound_resources(packages)
-        gathered = [record for record in gathered if record.get("compiled")]
-        self.gatherers = {
-            f"{record['routine']}::{record['tag'].removesuffix('_')}"
-            for record in gathered
-        }
-        self.gathered_tables = {
-            table["resource"]
-            for record in gathered
-            for table in record.get("tables", ())
-        }
-
-        # Fields of elements that host code may reach in an array no item of it
-        # names (``inside``).
-        self.fields = collect_bound_fields(packages)
-
-        # Those that Entries gather from the elements of an array.
-        # The address of an element does not find the gathered copy.
-        self.element_fields = collect_bound_fields(packages, elements=True)
-
-        # A component whose owner the caller cannot name may still be
-        # kept through a Dummy argument or a pointer.
-        # Direct field bindings are already checked against "inside".
-        self.indirect_allocation = any(
-            resource["rank"]
-            and (
-                (
-                    is_dummy_resource(resource["resource"])
-                    and "element_field" not in resource["attributes"]
-                )
-                or "pointer" in resource["attributes"]
-            )
-            for package in packages
-            for item in package["entries"]
-            for resource in item["entry_nests"]["resources"]
-        )
-
-        self.forwarders: Mapping[str, Any] = extracted.get("forwarders", {})
-        self.followed = set(extracted.get("followed", ()))
-
-        # The routines in whose calls an entry runs: those with entries of their
-        # own, and those that call one of them, themselves or through the host
-        # routines they call.
-        self.launching = _collect_launching(
-            packages,
-            {
-                **extracted.get("callees", {}),
-                **{
-                    name: record["calls"]
-                    for name, record in self.forwarders.items()
-                },
-            },
-        )
-
-        # An array that host code hands to a call in which entries may run may
-        # stay on the device when the call returns, kept under the name the
-        # callee gives it: whether the domain holds it is asked where host code
-        # names it.
-        self.bound = self.bound | {
-            item["resource"]
-            for statement in extracted.get("host_statements", ())
-            if any(self.reaches(call) for call in statement["calls"])
-            for item in statement["arrays"]
-            if item.get("handed")
-        }
-
-    def _is_theirs(self, item: Mapping[str, Any], calls: Sequence[str]) -> bool:
-        """
-        Check whether host code hands an array to its calls, and they see to it.
-
-        A routine that sees to its own arrays sees to one handed whole. A
-        section only one with entries sees to: a followed routine asks for its
-        dummy argument, which is no array the domain keeps.
-        """
-        return bool(item["handed"]) and all(
-            self.is_covered(call, entries=bool(item.get("section")))
-            for call in calls
-        )
-
-    def is_covered(
-        self,
-        call: str,
-        visiting: tuple[str, ...] = (),
-        *,
-        entries: bool = False,
-    ) -> bool:
-        """
-        Check whether the callee handles its own Host access or just
-        forwards arrays to Routines that do.
-
-        With ``entries``, a followed routine does not count. ``visiting`` are
-        the wrappers on the way to this one.
-        """
-        if call in self.asking:
-            return not (entries and call in self.followed)
-
-        wrapper = self.forwarders.get(call)
-        return bool(
-            wrapper
-            and call not in visiting
-            and not any(
-                may_be_kept(resource, self.bound)
-                for resource in wrapper["used"]
-            )
-            and all(
-                self.is_covered(item, (*visiting, call), entries=entries)
-                for item in wrapper["calls"]
-            )
-        )
-
-    def reaches(self, call: str) -> bool:
-        """
-        Check whether an entry may run in a call (see ``launching``).
-
-        A selected routine without entries, which calls none that has one, runs
-        host code only: what a call into it hands over stays handed.
-        """
-        return call in self.launching
-
-    def collect_reached(
-        self, calls: Iterable[str]
-    ) -> tuple[dict[str, dict[str, bool]], bool]:
-        """
-        Collect the arrays that the host routines behind ``calls`` touch without
-        being handed them.
-
-        Each array comes with whether it may be ``written`` or ``released``. An
-        array that a routine only passes whole to selected routines, or to
-        wrappers around them, is theirs. The flag that is returned too says that
-        a call may reach a routine that is not known.
-        """
-        found: dict[str, dict[str, bool]] = {}
-        opaque = False
-        for name in compute_closure(
-            calls,
-            lambda name: (
-                self.forwarders[name]["calls"]
-                if name in self.forwarders
-                else ()
-            ),
-        ):
-            record = self.forwarders.get(name)
-            if record is None:
-                continue
-
-            opaque = (
-                opaque
-                or record["opaque"]
-                or not self.fields.isdisjoint(record.get("inside", ()))
-                or not self.fields.isdisjoint(record.get("addressed", ()))
-            )
-            handed_on = all(self.is_covered(call) for call in record["calls"])
-            for root, item in record["outside"].items():
-                if item["passed"] and handed_on:
-                    continue
-
-                known = found.setdefault(
-                    root, {"written": False, "released": False}
-                )
-                known.update(
-                    written=known["written"] or item["written"],
-                    released=known["released"] or item["released"],
-                )
-        return found, opaque
-
-    def _leaves_ended_arrays(self, calls: Iterable[str]) -> bool:
-        """
-        Tell whether a call may leave the domain an array that has ended.
-
-        A host routine behind it can hand an entry an array of its own.
-        """
-        return any(
-            self.reaches(taker)
-            for name in compute_closure(
-                calls,
-                lambda name: self.forwarders.get(name, {}).get("calls", ()),
-            )
-            for taker in self.forwarders.get(name, {}).get("hands_own", ())
-        )
-
-    def find_need(self, code: Mapping[str, Any]) -> Need | None:
-        """Find what a piece of host code needs; None where it needs nothing."""
-        items = {
-            item["resource"]: (
-                item
-                if may_hold_kept(item, self.bound)
-                else {**item, "gathered": True}
-            )
-            for item in code["arrays"]
-            if may_hold_kept(item, self.bound)
-            or (
-                item["access"] != "read"
-                and item["resource"] in self.gathered_tables
-            )
-        }
-        # A BLOCK bound may read an array that first becomes visible
-        # inside the BLOCK.
-        # Its Host access must precede the BLOCK.
-        if any(item.get("unnameable") for item in items.values()):
-            return Need([], LEAVE, [])
-        if code.get("reentrant"):
-            # Publishing leaves Entries active.
-            # Host code could launch one, then read or free its data.
-            return Need([], LEAVE, [])
-        if code.get("acknowledged"):
-            return None
-
-        # A callee handles its body, but the caller must supply the
-        # values read by its declarations, even before an Entry runs.
-        for root, item in items.items():
-            if item.get("on_entry") and self._is_theirs(item, code["calls"]):
-                items[root] = {**item, "handed": False, "access": "read"}
-
-        touched, opaque = self.collect_reached(code["calls"])
-        opaque = (
-            opaque
-            or code.get("opaque", False)
-            or (
-                self.indirect_allocation
-                and code.get("indirect_allocation", False)
-            )
-            or not self.fields.isdisjoint(code.get("inside", ()))
-            or not self.element_fields.isdisjoint(code.get("addressed", ()))
-        )
-        forgets = self._leaves_ended_arrays(code["calls"])
-
-        # The arrays that routines behind the calls touch on their own, where
-        # the code cannot see when.
-        behind: set[str] = set()
-        for item in code.get("reached", ()):
-            use = touched.get(item["resource"])
-            held = may_hold_kept(item, self.bound)
-            if use is None or not (
-                held
-                or (
-                    (use["written"] or use["released"])
-                    and item["resource"] in self.gathered_tables
-                )
-            ):
-                continue
-
-            behind.add(item["resource"])
-
-            # What the code cannot name, it cannot ask for alone.
-            opaque = opaque or item.get("unnameable", False)
-
-            forgets = forgets or use["released"]
-            access = "write" if use["written"] else "read"
-            known = items.get(
-                item["resource"],
-                {
-                    **item,
-                    "access": "read",
-                    **({} if held else {"gathered": True}),
-                },
-            )
-            items[item["resource"]] = {
-                **known,
-                "handed": False,
-                "access": known["access"]
-                if known["access"] != "read"
-                else access,
-            }
-
-        kept = [
-            items[resource]
-            for resource in sorted(items)
-            if not items[resource].get("unnameable")
-        ]
-        arrays = _list_host_names(kept)
-        if forgets:
-            # Host code in there may deallocate an array: nothing of it may stay
-            # registered.
-            return Need(arrays, LEAVE, kept)
-
-        # A required leave takes precedence over publication.
-        # A call can launch and change the array even after publication.
-        calls = code["calls"]
-        launches = any(self.reaches(call) for call in calls)
-        if (
-            opaque
-            and code["kind"] == "Call_Stmt"
-            and UNRESOLVED in calls
-            and not behind
-            and not code.get("through")
-            and all(name == UNRESOLVED or name in self.asking for name in calls)
-        ):
-            # Re-entry was ruled out above.
-            # Publish before evaluating callback arguments, including copies.
-            # The known targets handle their own Host access when they run.
-            return Need(arrays, PUBLISH, kept)
-        rest = [item for item in kept if not self._is_theirs(item, calls)]
-        if (
-            launches
-            and arrays
-            and (
-                code.get("through")
-                or any(
-                    item["access"] != "read" or item["resource"] in behind
-                    for item in rest
-                )
-            )
-        ):
-            return Need(arrays, LEAVE, kept)
-
-        if opaque:
-            # What the code reaches is not all known, or cannot be named here:
-            # every value comes back first.
-            return Need(arrays, PUBLISH, kept)
-
-        if not arrays:
-            # The fields it reaches through the lists of a table are asked for
-            # where the statements stand.
-            return Need([], ARRAYS, []) if code.get("through") else None
-
-        if not rest and code["calls"] and not code.get("through"):
-            return None
-
-        # A loop statement that reads an array while entries run in its loop
-        # cannot be given it.
-        if code["kind"] == "Nonlabel_Do_Stmt":
-            return Need(arrays, LEAVE, kept)
-
-        if launches:
-            # The host can read its own arrays before the calls.
-            # Arrays handed whole to Entries remain theirs.
-            return _need_arrays(rest)
-
-        # No entry runs in the calls.
-        # The routines they come to may ask for arrays where their statements
-        # stand: the code takes the arrays before it and holds none across it
-        # (see ``write_host_access_block``).
-        return _need_arrays(kept)
-
-    def list_findings(
-        self, statements: Iterable[Mapping[str, Any]]
-    ) -> list[tuple[AuditFinding, dict[str, Any]]]:
-        """
-        List the host statements that need something, each with its record for
-        the access generated around it.
-        """
-        found: list[tuple[AuditFinding, dict[str, Any]]] = []
-        for statement in statements:
-            # A conditional call can publish just before launching,
-            # exactly as the standalone CALL of a block IF does.
-            # Only the audit summary combines both paths.
-            condition = statement.get("condition_uses")
-            action = statement.get("action_uses")
-            branch = {}
-            if condition and action:
-                before = self.find_need(condition)
-                inside = self.find_need(action)
-                need = _combine_needs(before, inside)
-                branch["before_condition"] = _apply_need(condition, before)
-                branch["inside_branch"] = _apply_need(action, inside)
-            else:
-                need = self.find_need(statement)
-            if need is None:
-                continue
-            finding: AuditFinding = {
-                "id": statement["id"],
-                "routine": statement["routine"],
-                "source": statement["source"],
-                "first_line": statement["first_line"],
-                "last_line": statement["last_line"],
-                "arrays": need.arrays,
-                "calls": statement["calls"],
-                "text": statement["text"],
-                "access": need.access,
-            }
-            code = {
-                **statement,
-                **branch,
-                "arrays": need.records,
-                "gathering": statement["routine"] in self.gatherers,
-            }
-
-            # Even a condition with no array names can read kept values
-            # through a call.
-            # Judge it before moving access into the branch.
-            if condition and not action:
-                code["action_only"] = self.find_need(condition) is None
-
-            if need.access == ARRAYS and only_releases(code, self.bound):
-                finding["access"] = RELEASE
-
-            # Keep the fallback for an unseen caller.
-            # Only skip it if ordinary dispatch needs no Host access.
-            if callback := statement.get("callback"):
-                # A guard on the action cannot cover the condition.
-                dispatch = action or statement
-                calls = [
-                    name for name in dispatch["calls"] if name != UNRESOLVED
-                ]
-                known = {
-                    **dispatch,
-                    "calls": calls,
-                    "reentrant": False,
-                    "opaque": False,
-                }
-                # Every call must be to a target that the test names.
-                local = callback["targets"]
-                if (
-                    need.access == LEAVE
-                    and not branch.get("before_condition", {}).get("leave")
-                    and all(
-                        name in self.asking and name in local for name in calls
-                    )
-                    and self.find_need(known) is None
-                ):
-                    targets = [local[name] for name in calls]
-                    guarded = branch.get("inside_branch", code)
-                    guarded["callback"] = callback
-                    guarded["targets"] = targets
-                    finding["unless"] = (
-                        f"{callback['name']} is {' or '.join(targets)}"
-                    )
-
-            found.append((finding, code))
-        return found
 
 
 class _SourceFile(NamedTuple):
@@ -1935,7 +1422,6 @@ def rewrite_sources(sources: _Sources, selection: Selection) -> _Rewrites:
             ),
             ("tag", "fields", "tables"),
         ),
-        _Pass("constant_arrays", apply_to_each(fold_constant_arrays)),
         _Pass(
             "section_operations",
             apply_to_each(
@@ -1979,7 +1465,7 @@ def rewrite_sources(sources: _Sources, selection: Selection) -> _Rewrites:
             "scattered_sums",
             apply_to_each(
                 partial(
-                    lower_scattered_sums,
+                    split_scattered_sums,
                     unordered=unordered,
                     split_sources=split_sources,
                 )
@@ -2121,9 +1607,6 @@ def prepare(
       gathered copies of and whether that nest ``compiled``, and with the
       ``reason`` it reads them as they are where it does not (see
       ``compiler.resident.list_gathers``);
-    - ``constant_arrays``: the arrays that every assignment gives one constant,
-      each read as that ``constant`` or with the ``reason`` it stays (see
-      ``compiler.resident.constant_arrays``);
     - ``strips``: the nests whose loops over strips were joined with the loops
       over a strip's points (see ``compiler.resident.cache_forms``);
     - ``automatic``: the automatic arrays that now live from call to call (see
@@ -2132,9 +1615,9 @@ def prepare(
       in each call, whose storage the domain lends instead (see
       ``storage.lend_storage``);
     - ``copies``: the calls that would hand a routine that sees to its arrays a
-      copy, each with the test of contiguity it runs and the temporaries it
-      manages otherwise, or the end of the stay on the device before it (see
-      ``compiler.resident.copies``).
+      copy, each with the ``temporaries`` it manages for values, or why the stay
+      on the device ends before it (``leave``) and the test of contiguity by
+      which it lasts (see ``compiler.resident.copies``).
     """
     directory = directory.resolve()
     directory.mkdir(parents=True, exist_ok=False)
@@ -2681,91 +2164,23 @@ class _HostAccess(NamedTuple):
     kept: set[str]
 
 
-def _need_arrays(items: list[dict[str, Any]]) -> Need:
-    """Publish numeric values hidden behind unlimited polymorphic arrays."""
-    # Object access covers fields alone, and passing a CLASS(*) pointer
-    # to the runtime can give it the address of a temporary.
-    publish = any(item["type"] == "class(*)" for item in items)
-    return Need(_list_host_names(items), PUBLISH if publish else ARRAYS, items)
-
-
-def _list_host_names(items: Iterable[Mapping[str, Any]]) -> list[str]:
-    """
-    List the names of arrays as host code names them.
-
-    A module array that it reaches through a call goes by the name its module
-    gives it.
-    """
-    return [
-        item["use"][1] + item["name"][len(item["name"].split("%", 1)[0]) :]
-        if item.get("use")
-        else item["name"]
-        for item in items
-    ]
-
-
-def _judge_host_code(code: dict[str, Any], judge: HostAudit) -> dict[str, Any]:
-    """
-    Judge statements that stay on the host.
-
-    Return the statements with the arrays they need and whether the values
-    leave the device for them.
-    """
-    if "arrays" not in code:
-        return code
-
-    return _apply_need(code, judge.find_need(code))
-
-
-def _combine_needs(before: Need | None, inside: Need | None) -> Need | None:
-    """Summarize access to the condition and the guarded statement."""
-    if before is None:
-        return inside
-    if inside is None:
-        return before
-    access = {before.access, inside.access}
-    return Need(
-        sorted(set(before.arrays + inside.arrays)),
-        LEAVE if LEAVE in access else PUBLISH if PUBLISH in access else ARRAYS,
-        before.records + inside.records,
-    )
-
-
-def _apply_need(code: Mapping[str, Any], need: Need | None) -> dict[str, Any]:
-    """Record the Host access that the splice will generate."""
-    return {
-        **code,
-        "arrays": need.records if need else [],
-        "leave": bool(need and need.access == LEAVE),
-        "publish": bool(need and need.access == PUBLISH),
-    }
-
-
 def _list_copied_calls(
     calls: Iterable[dict[str, Any]], judge: HostAudit
 ) -> list[dict[str, Any]]:
     """
     List the calls that manage copies of their own or end the stay.
 
-    For an untracked component, a section or a value, the stay ends only where
-    Entries can run: they alone keep a copy of it.
+    For a section or a value, the stay ends only where Entries can run: they
+    alone keep a copy of it.
     """
-    result = []
-    for call in calls:
-        # An Opaque call can reach any Entry.
-        reached = call.get("untracked_reaches", ())
-        if judge.launching and (
-            OPAQUE in reached or any(judge.reaches(name) for name in reached)
-        ):
-            reason = "cannot track " + ", ".join(call["untracked"])
-            result.append({**call, "leave": reason, "arguments": []})
-        elif call["arguments"] and (
-            "leave" not in call
-            or any(item["whole"] for item in call["arguments"])
-            or any(judge.reaches(name) for name in call["callees"])
-        ):
-            result.append(call)
-    return result
+    return [
+        call
+        for call in calls
+        if "leave" not in call
+        or any(item["whole"] for item in call["arguments"])
+        or any(map(judge.may_launch, call["callees"]))
+        or (call.get("unseen") and judge.launching)
+    ]
 
 
 def _list_lent_storage(
@@ -2839,7 +2254,10 @@ def _find_host_access(
         for item in package.get("host_statements", ())
     ]
     judge = HostAudit(extracted, packages, gathered=gathered)
-    audited = judge.list_findings(reached)
+    covered = judge.find_covered_routines(reached, packages)
+    audited = judge.list_findings(
+        item for item in reached if item["routine"] not in covered
+    )
 
     # A nest that stays on the host is host code like any statement, and is
     # judged the same way.
@@ -2853,16 +2271,18 @@ def _find_host_access(
                     **item,
                     "entry_nests": {
                         **item["entry_nests"],
-                        "fallback": _judge_host_code(
-                            dict(item["entry_nests"].get("host_code", {})),
-                            judge,
+                        "fallback": judge.judge(
+                            item["entry_nests"]["host_code"]
                         ),
                     },
                 }
                 for item in package["entries"]
             ],
             "rejected": [
-                _judge_host_code(nest, judge) for nest in package["rejected"]
+                apply_need(nest, None)
+                if nest["routine"] in covered
+                else judge.judge(nest)
+                for nest in package["rejected"]
             ],
         }
         for package in packages
@@ -2885,11 +2305,9 @@ def _find_host_access(
         # like the statement: a dummy argument among its arrays may be
         # associated with one an entry elsewhere binds under another name.
         nests = (
-            [
-                _judge_host_code(nest, judge)
-                for nest in host_nests.get(id(record), ())
-            ]
+            [judge.judge(nest) for nest in host_nests.get(id(record), ())]
             if record.get("lowered") is False
+            and record["routine"] not in covered
             else []
         )
         needing = [
@@ -2935,10 +2353,7 @@ def _find_host_access(
         # The original nest of a reduction runs where its rewritten nests do
         # not, as host code: no finding of the audit, since it does not run
         # while they do.
-        nests = [
-            _judge_host_code(nest, judge)
-            for nest in host_nests.get(id(record), ())
-        ]
+        nests = [judge.judge(nest) for nest in host_nests.get(id(record), ())]
         accessed += [
             nest
             for nest in nests

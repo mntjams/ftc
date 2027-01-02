@@ -114,20 +114,27 @@ from collections.abc import (
 )
 from itertools import chain, count
 from textwrap import dedent, indent
-from typing import Any, NamedTuple, NotRequired, TypedDict
+from typing import Any, NamedTuple, Never, NotRequired, TypedDict
 
 from fparser.two.Fortran2003 import Intrinsic_Type_Spec
 from fparser.two.utils import Base, walk
 
+from compiler.frontend.changed_references import (
+    ChangeKind,
+    collect_changed_names,
+)
+from compiler.frontend.control_flow import (
+    INPUT_OUTPUT_STATEMENTS,
+    UnknownPart,
+)
 from compiler.frontend.kinds import NUMERIC_TYPES, KindScope
 from compiler.frontend.resolver import Declared, Resolver
 from compiler.frontend.syntax import (
-    find_kind_selector,
     find_parent_of_kind,
     find_parent_past,
     find_part,
     find_result_type_spec,
-    get_assignment_target,
+    find_statement_of,
     get_construct_name,
     get_header_binding,
     get_intrinsic_type_spec,
@@ -147,8 +154,22 @@ from compiler.frontend.syntax import (
 )
 from compiler.ir import CompilationError, FileLine, SourceLocation
 from compiler.ir.intrinsics import ARRAY_INQUIRIES
-from compiler.resident.calls import ModuleRoutines, find_called
-from compiler.resident.editing import (
+from compiler.resident.storage import write_allocation_lines
+from compiler.resident.switches import (
+    write_switch,
+    write_switch_construct,
+    write_switch_test,
+)
+from compiler.resident.versions import (
+    add_use,
+    check_module_usable,
+    declare_public,
+    find_reason_against_version,
+    write_version,
+)
+from compiler.source_analysis.associations import Scopes
+from compiler.source_analysis.calls import ModuleRoutines, find_called
+from compiler.source_analysis.editing import (
     Code,
     Edit,
     Numbered,
@@ -160,18 +181,18 @@ from compiler.resident.editing import (
     find_top_level_parts,
     read_indent,
 )
-from compiler.resident.names import (
-    CALL_REFERENCES,
-    DEFINED_OPERATIONS,
+from compiler.source_analysis.line_maps import GivenLines
+from compiler.source_analysis.names import (
+    Entity,
+    Located,
     Modules,
     Names,
     Unchanged,
-    list_kind_names,
     list_subscripts,
     read_path,
 )
-from compiler.resident.routines import (
-    INPUT_OUTPUT_STATEMENTS,
+from compiler.source_analysis.reach import walk_closure
+from compiler.source_analysis.routines import (
     LOOP,
     Declaration,
     Rewrite,
@@ -189,22 +210,12 @@ from compiler.resident.routines import (
     read_header_margin,
     read_line_span,
 )
-from compiler.resident.storage import write_allocation_lines
-from compiler.resident.switches import (
-    write_switch,
-    write_switch_construct,
-    write_switch_test,
+from compiler.source_analysis.statement_effects import (
+    CallKind,
+    CallPlace,
+    describe,
+    read_call_kind,
 )
-from compiler.resident.versions import (
-    add_use,
-    check_module_usable,
-    declare_public,
-    find_reason_against_version,
-    write_version,
-)
-from compiler.scopes.line_maps import GivenLines
-from compiler.scopes.reach import walk_closure
-from compiler.scopes.resident_syntax import DO_STATEMENT, collect_assigned_names
 
 
 class GatheredTable(TypedDict):
@@ -461,18 +472,6 @@ class _HelperPlan(NamedTuple):
 
 # A keyword argument in a call: ``name = expr`` (not ``==`` or ``=>``).
 _KEYWORD_ARG = re.compile(r"\s*[a-z_]\w*\s*=(?![=>])", re.IGNORECASE)
-
-# The statements that may change what a table or its lists hold, besides an
-# assignment: a nest with one of them reads the lists as they are.
-_CHANGING_STATEMENTS = frozenset(
-    {
-        "Call_Stmt",
-        "Allocate_Stmt",
-        "Deallocate_Stmt",
-        "Nullify_Stmt",
-        "Pointer_Assignment_Stmt",
-    }
-)
 
 # The type specs of the fields that are gathered, of whichever kind (see
 # ``_is_entry_kind``).
@@ -739,7 +738,7 @@ def _plan_nest[Source: Hashable](
     """
     reachable, names = context.reachable, context.names
     direct_reads = _find_list_reads(
-        nest, names, collect_assigned_names([nest], loops=DO_STATEMENT)
+        nest, names, collect_changed_names(nest, whole=True)
     )
     helpers = _plan_helpers(nest, scope, reachable, names)
     all_reads = _merge_reads(direct_reads, helpers.values())
@@ -982,12 +981,12 @@ def _find_list_reads(
             [table, component, str(field).lower()]
         )
         if (
-            table_declaration is None
+            not isinstance(table_declaration, Declaration)
             or table_declaration.rank != len(element_subscripts)
             or "pointer" in table_declaration.attributes
             or "*" in (table_declaration.bounds or "")
-            or list_declaration is None
-            or field_located is None
+            or not isinstance(list_declaration, Declaration)
+            or not isinstance(field_located, Located)
             or "allocatable" not in list_declaration.attributes
             or not is_derived_array_of_rank_one(list_declaration)
         ):
@@ -1052,32 +1051,59 @@ def _check_only_reads(
                 "write its lists"
             )
 
-    for item in walk(nest):
-        kind = kind_of(item)
-        if kind in _CHANGING_STATEMENTS:
-            raise Unchanged(
-                "the nest may change what the lists hold: "
-                + _read_first_line(item)
-            )
+    effects = describe(nest, Scopes(scope, names))
+    if isinstance(effects.calls, UnknownPart):
+        raise Unchanged(f"a statement of the nest {effects.calls}")
+    if isinstance(effects.changes, UnknownPart):
+        raise Unchanged(f"a statement of the nest {effects.changes}")
 
-        if kind in INPUT_OUTPUT_STATEMENTS:
+    for item in walk(nest):
+        if kind_of(item) in INPUT_OUTPUT_STATEMENTS:
             raise Unchanged(
                 "the nest does input or output: " + _read_first_line(item)
             )
-
-        if kind == "Assignment_Stmt":
-            _check_assigned(get_assignment_target(item), reads, names, scope)
-
-        if kind in DEFINED_OPERATIONS:
-            raise Unchanged(
-                f"the nest calls a function through an operator: {item}"
-            )
-
         if _is_whole_reference(item):
             _check_object(item, reads, names)
 
-        if _is_call(item, scope, names):
-            _check_called(item, scope, reachable, names, versioned_helpers)
+    # A reason that names something in the statement says more.
+    for call in sorted(effects.calls, key=_is_hidden):
+        if call.kind is CallKind.FUNCTION:
+            _check_called(call.node, scope, reachable, names, versioned_helpers)
+        elif call.kind is CallKind.OPERATOR:
+            raise Unchanged(
+                f"the nest calls a function through an operator: {call.node}"
+            )
+        elif call.kind is CallKind.CALL:
+            _refuse_change(call.node)
+        else:
+            raise Unchanged(
+                "the nest may run a routine that an interface defines: "
+                + _read_first_line(call.node)
+            )
+
+    # The functions are PURE: they change nothing that they are handed.
+    for change in effects.changes:
+        if change.kind is ChangeKind.STORE:
+            _check_assigned(change.at, reads, names, scope)
+        elif change.kind is not ChangeKind.HAND:
+            _refuse_change(find_statement_of(change.at))
+
+
+def _is_hidden(call: CallPlace) -> bool:
+    """Tell whether no text in a statement names what it calls."""
+    return call.kind not in {
+        CallKind.CALL,
+        CallKind.FUNCTION,
+        CallKind.OPERATOR,
+    }
+
+
+def _refuse_change(statement: Base) -> Never:
+    """Refuse a statement that may change a table or a list."""
+    raise Unchanged(
+        "the nest may change what the lists hold: "
+        + _read_first_line(statement)
+    )
 
 
 def _check_field_kinds(
@@ -1102,32 +1128,11 @@ def _check_field_kinds(
                 f"constant in {scope.qualified} than in {module}"
             )
 
-        kinds = _read_kinds(spec, scope, names)
-        if not _is_entry_kind(spec, scope, kinds):
+        if not _is_entry_kind(spec, scope, names.modules):
             raise Unchanged(
                 f"the field {read.field} of {read.lists} is {type_spec}, "
                 "of a kind that an entry does not bind"
             )
-
-
-def _is_call(item: Base, scope: Routine, names: Names) -> bool:
-    """
-    Tell whether a node of the routine ``scope`` calls a function.
-
-    ``f(x)`` does where ``f`` is no array (see ``Names.is_call``), as does what
-    the parser takes for a function reference or a structure constructor.
-    What it takes for a reference to an intrinsic function does where a scope
-    of the routine may give that name another meaning.
-    """
-    kind = kind_of(item)
-    if kind == "Intrinsic_Function_Reference":
-        return (
-            names.resolver.find_meaning(
-                scope.list_scopes_at(item), get_reference_name(item)
-            )
-            is not None
-        )
-    return kind in CALL_REFERENCES or names.is_call(item)
 
 
 def _check_called(
@@ -1180,15 +1185,16 @@ def _may_read_lists(
         assert qualified is not None
         routine = routines[qualified]
         names = Names(routine, modules)
+        scopes = Scopes(routine, names)
         for item in walk(routine.node):
-            kind = kind_of(item)
-            if kind in DEFINED_OPERATIONS or (
-                kind == "Data_Ref" and _may_name_list(item, names)
+            call = read_call_kind(item, scopes)
+            if call not in {None, CallKind.CALL, CallKind.FUNCTION} or (
+                kind_of(item) == "Data_Ref" and _may_name_list(item, names)
             ):
                 yield None
                 return
 
-            if kind == "Call_Stmt" or _is_call(item, routine, names):
+            if call is not None:
                 called = reachable.find_called(
                     routine, item, get_reference_name(item), modules.resolver
                 )
@@ -1208,11 +1214,12 @@ def _may_name_list(reference: Base, names: Names) -> bool:
     not declare what it selects.
     """
     path = read_path(reference)
-    if path is None or names.find_component(path) is None:
+    if path is None or not isinstance(names.find_component(path), Declaration):
         return True
 
     return any(
-        _is_list(names.find_component(path[:end]))
+        isinstance(holder := names.find_component(path[:end]), Declaration)
+        and _is_list(holder)
         for end in range(2, len(path) + 1)
     )
 
@@ -1253,47 +1260,14 @@ def _find_module_name(scope: Routine) -> str | None:
     )
 
 
-def _read_kinds(spec: Base, scope: Routine, names: Names) -> KindScope:
-    """
-    Read named constants in a field's kind selector where the copy will stand.
-
-    Evaluate each named constant where the resolver finds it, under its own
-    name. Follow imports of intrinsic kinds to their original names.
-    """
-    kinds = KindScope()
-    selector = find_kind_selector(spec)
-    if selector is None:
-        return kinds
-
-    for name in list_kind_names(selector):
-        found = names.find_kind_source(name, scope.chain)
-        if isinstance(found, Declared):
-            node = names.resolver.find_declaring_node(found)
-            declaring = KindScope(find_part(node, "Specification_Part"))
-            kinds.values[name] = _evaluate_kind(found.name, scope, declaring)
-        elif found is not None:
-            kinds.values[name] = found
-    return kinds
-
-
-def _evaluate_kind(name: str, scope: Routine, kinds: KindScope) -> int | None:
-    """
-    Evaluate the name of a kind as ``kinds`` give it; None where they do not.
-    """
-    # The error is dropped, so the routine's name can stand for its file.
-    location = SourceLocation(FileLine(scope.qualified), ())
-    try:
-        return kinds.evaluate_constant(name, location)
-    except CompilationError:
-        return None
-
-
-def _is_entry_kind(spec: Base, scope: Routine, kinds: KindScope) -> bool:
+def _is_entry_kind(spec: Base, scope: Routine, modules: Modules) -> bool:
     """
     Tell whether an entry binds an array of a REAL or INTEGER type spec, as the
-    constants ``kinds`` of the selected routine give its kind (see the module's
+    constants of the selected routine ``scope`` give its kind (see the module's
     description).
     """
+    kinds = KindScope(modules.constants, scope.chain)
+
     # The error is dropped, so the routine's name can stand for its file.
     location = SourceLocation(FileLine(scope.qualified), ())
     try:
@@ -1327,7 +1301,7 @@ def _check_assigned(
         return
 
     path = read_path(target)
-    if path is None or names.find_component(path) is None:
+    if path is None or not isinstance(names.find_component(path), Declaration):
         raise Unchanged(
             f"the nest assigns what the sources do not declare: {target}"
         )
@@ -1384,7 +1358,7 @@ def _check_object(
 
     # A component that the sources do not declare is a function that a type
     # binds.
-    if kind_of(reference) == "Data_Ref" and located is None:
+    if kind_of(reference) == "Data_Ref" and not isinstance(located, Located):
         raise Unchanged(
             f"the nest names what the sources do not declare: {reference}"
         )
@@ -1392,7 +1366,7 @@ def _check_object(
     # An operator or an assignment may call a routine for an object of derived
     # type, and the end of such a value its final routine.
     if (
-        located is not None
+        isinstance(located, Located)
         and _is_derived(located.declaration)
         and not _is_inquired(reference)
     ):
@@ -2001,8 +1975,9 @@ def _collect_helper_calls(
 ) -> list[_HelperCall]:
     """List resolved calls inside ``node``."""
     found: list[_HelperCall] = []
+    scopes = Scopes(scope, names)
     for item in walk(node):
-        if not _is_call(item, scope, names):
+        if read_call_kind(item, scopes) is not CallKind.FUNCTION:
             continue
 
         name = get_reference_name(item)
@@ -2049,16 +2024,16 @@ def _collect_helper_plan(
     # The version indexes the starts with the dummy.
     # Its actual argument can differ between calls as well as between
     # iterations of the nest.
-    callee_varying = set(
-        list_dummy_names(callee.node)
-    ) | collect_assigned_names([execution], loops=DO_STATEMENT)
+    callee_varying = set(list_dummy_names(callee.node)) | collect_changed_names(
+        execution, whole=True
+    )
     raw_reads = _find_list_reads(execution, callee_names, callee_varying)
     reads: dict[str, _Read] = {}
     local_tables: dict[str, str] = {}
     for key, read in raw_reads.items():
         table = read.lists.table
         mod_var = callee_names.find_module_variable(table)
-        if mod_var is not None:
+        if isinstance(mod_var, Entity):
             caller_table = (
                 table
                 if root_names.find_module_variable(table) == mod_var
@@ -2073,7 +2048,7 @@ def _collect_helper_plan(
             callee.is_internal()
             and callee.hosts[-1] is root_scope.node
             and table not in read_declarations(callee.node)
-            and root_names.find(table) is not None
+            and isinstance(root_names.find(table), Declaration)
         ):
             caller_table = table
         else:
@@ -2371,14 +2346,14 @@ def _collect_gathered_fields(
         located = names.locate_component(
             [read.lists.table, read.lists.component]
         )
-        assert located is not None
+        assert isinstance(located, Located)
         matched = _TYPE_NAME.search(located.declaration.dtype)
         assert matched is not None
         name = matched.group(1).lower()
         declared = (
             names.resolver.find_within(located.module, name, type_name=True)
             if located.module
-            else names.resolver.find_declared(names.chain, name, type_name=True)
+            else names.resolver.find_meaning(names.chain, name, type_name=True)
         )
         if isinstance(declared, Declared):
             name = declared.name
@@ -2407,13 +2382,13 @@ def _collect_gathered_tables(
         is_dummy = lists.table in dummies
         own_decl = own.get(lists.table)
         is_local = (
-            mod_var is None
+            not isinstance(mod_var, Entity)
             and not is_dummy
             and own_decl is not None
             and "save" not in own_decl.attributes
             and not own_decl.initialized
         )
-        if mod_var is not None:
+        if isinstance(mod_var, Entity):
             resource = f"{mod_var.module}::{mod_var.name}"
         elif is_dummy:
             resource = f"argument::{lists.table}"

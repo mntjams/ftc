@@ -23,9 +23,7 @@ from typing import NamedTuple
 from fparser.two.utils import Base, walk
 
 from compiler.frontend.changed_references import list_reassociated_objects
-from compiler.frontend.component_bindings import find_source_scope
-from compiler.frontend.resolver import Declared
-from compiler.frontend.source_effects import Routine, Scope
+from compiler.frontend.resolver import Declared, list_constructs_at
 from compiler.frontend.syntax import (
     find_header,
     find_part,
@@ -43,22 +41,6 @@ from compiler.frontend.syntax import (
     unwrap_parentheses,
     walk_ancestors,
 )
-from compiler.resident.associations import Scopes
-from compiler.resident.callees import (
-    INTRINSIC,
-    Callee,
-    OutsideCode,
-    is_block_local,
-    may_mean_intrinsic,
-    read_receiver_type_name,
-    resolve_name_in,
-)
-from compiler.resident.editing import (
-    OPENMP_ONLY_LINE,
-    read_code,
-    uncomment_openmp_line,
-)
-from compiler.resident.names import VisibleNames, read_path
 from compiler.scopes.resident_calls import (
     find_declared_type,
     find_routine,
@@ -67,7 +49,25 @@ from compiler.scopes.resident_calls import (
     list_sites_at,
 )
 from compiler.scopes.resident_facts import CallSite, ExportFacts
-from compiler.scopes.resident_syntax import DO_CONSTRUCT, REENTRANT
+from compiler.source_analysis.associations import Scopes
+from compiler.source_analysis.callees import (
+    INTRINSIC,
+    Callee,
+    OutsideCode,
+    may_mean_intrinsic,
+    read_receiver_type_name,
+    resolve_name_in,
+)
+from compiler.source_analysis.component_bindings import find_source_scope
+from compiler.source_analysis.editing import (
+    OPENMP_ONLY_LINE,
+    read_code,
+    uncomment_openmp_line,
+)
+from compiler.source_analysis.names import VisibleNames, read_path
+from compiler.source_analysis.routines import Declaration
+from compiler.source_analysis.source_effects import Routine, Scope
+from compiler.source_analysis.syntax_queries import DO_CONSTRUCT, REENTRANT
 
 _C_FUNLOC = Callee(INTRINSIC + "c_funloc")
 
@@ -158,7 +158,7 @@ def read_hidden_routines(facts: ExportFacts, scopes: Scopes) -> set[str]:
     routines: set[str] = set()
     # A BLOCK can rename what the lines in it name.
     for _, group in groupby(
-        comments, lambda line: [*map(id, scopes.routine.list_blocks_at(line))]
+        comments, lambda line: [*map(id, list_constructs_at(line))]
     ):
         lines = list(group)
         lookup = scopes.names.look_at(lines[0])
@@ -225,11 +225,7 @@ def read_routine_argument(
         name = str(value).lower()
         if name in routine.arguments or name in facts.routine_pointers:
             return _find_targets(facts, scope, value, routine)
-        return {
-            target
-            for target in analysis._list_candidates(scope, value)
-            if find_routine(analysis, target)
-        }
+        return set()
 
     if kind == "Data_Ref":
         component = str(list_reference_parts(value)[-1]).lower()
@@ -279,7 +275,9 @@ def is_function_pointer(
         if (
             kind_of(value) == "Data_Ref"
             and (path := read_path(value))
-            and scopes.find_selected_declaration(path, value) is not None
+            and isinstance(
+                scopes.find_selected_declaration(path, value), Declaration
+            )
         ):
             return False
         return None
@@ -305,9 +303,9 @@ def _read_named_routine(
     targets = {target.routine for target in given.routines}
     if given.reason:
         # An internal Routine may name a Dummy argument of its host.
-        # No BLOCK declares one.
+        # No construct declares one.
         found = lookup.find_meaning(name)
-        if isinstance(found, Declared) and not is_block_local(found):
+        if isinstance(found, Declared) and not found.is_in_construct():
             holder = lookup.read_scope_name(found)
             targets.update(list_given_routines(facts, holder, name))
         targets.add(REENTRANT)
@@ -322,10 +320,13 @@ def _find_targets(
 ) -> set[str]:
     """Keep known routines alongside the possibility of another target."""
     analysis = facts.analysis
+    found = analysis.resolve_routine(scope, target)
     names = {
-        name if find_routine(analysis, name) else REENTRANT
-        for name in analysis._list_candidates(scope, target)
+        callee.routine if find_routine(analysis, callee.routine) else REENTRANT
+        for callee in (found.routines if found is not None else ())
     }
+    if found is not None and (found.reason is not None or found.outside):
+        names.add(REENTRANT)
     names.update(
         list_given_routines(facts, routine.qualified, str(target).lower())
     )

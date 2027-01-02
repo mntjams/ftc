@@ -27,7 +27,7 @@ def test_block_declarations_stay_before_host_access(tmp_path, initializer):
     assert "k%s" not in before
     access, assignment = after.split("k = o")
     access = "".join(access.replace("&", "").split())
-    assert "resident%release(k%s)" in access
+    assert "resident%host_takes([resident%held(k%s)])" in access
     assert "resident%observe([resident%held(o%s)])" in access
     assert "call fill(k, n)" in assignment
 
@@ -50,7 +50,7 @@ def test_block_bound_uses_local_import(tmp_path, loop):
     )
     check_prepared_fortran(tmp_path, prepared)
     after = texts["main.f90"].rsplit("call set_values(w)", 1)[1]
-    assert after.index("resident%end_epoch()") < after.index("use work")
+    assert after.index("resident%publish()") < after.index("use work")
 
 
 def test_block_inquiry_skips_host_access_until_nested_bound(tmp_path):

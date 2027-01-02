@@ -11,13 +11,13 @@ import pytest
 from fparser.two.utils import walk
 
 from compiler.frontend.syntax import kind_of, parse_fortran
-from compiler.resident.callees import Callees, resolve_call
-from compiler.resident.change_summaries import (
+from compiler.scopes.resident_entries import export_resident_entries
+from compiler.source_analysis.callees import Callees, resolve_call
+from compiler.source_analysis.change_summaries import (
     read_call_model,
     summarize_changes,
 )
-from compiler.resident.names import Variable
-from compiler.scopes.resident_entries import export_resident_entries
+from compiler.source_analysis.names import Variable
 from compiler.tests.resident_application_support import (
     prepare_sources,
     read_routine_text,
@@ -300,8 +300,11 @@ def test_extension_of_unknown_parent_may_override(uses, parent, outside_code):
     ).routines == ["boxes::plane_fill"]
 
 
-def test_generic_name_joins_bindings_of_parent_types():
-    source = dedent("""\
+@pytest.mark.parametrize(
+    ("actual", "target"), [("1", "put_one"), ("1.0", "put_two")]
+)
+def test_generic_name_joins_bindings_of_parent_types(actual, target):
+    source = dedent(f"""\
         module work
           implicit none
           type :: base
@@ -323,14 +326,11 @@ def test_generic_name_joins_bindings_of_parent_types():
           end subroutine
           subroutine step(c)
             type(child) :: c
-            call c%put(1)
+            call c%put({actual})
           end subroutine
         end module
         """)
-    assert resolve_in("work::step", source).routines == [
-        "work::put_one",
-        "work::put_two",
-    ]
+    assert resolve_in("work::step", source).routines == [f"work::{target}"]
 
 
 @pytest.mark.parametrize(
@@ -511,8 +511,8 @@ def test_overriding_writer_controls_access_of_polymorphic_receiver(
 
 def test_consumers_agree_on_targets_of_receiver(tmp_path):
     # Both bindings of fill use a module array.
-    # The one of plane has a Nest and needs a contiguous array, which
-    # frame_save may have to copy.
+    # The one of plane has a Nest and needs a contiguous array, which the one
+    # that frame_save hands on may not be.
     source = FRAMES.read_text()
     caller = read_routine_text(source, "frame_save")
     for old, new in (
@@ -561,8 +561,7 @@ def test_consumers_agree_on_targets_of_receiver(tmp_path):
     assert summary.changed_dummies == {"self"}
     assert summary.variables == {Variable("frames", "seen")}
 
-    # Reading a is all that the call does to it.
+    # Only the call of plane_fill asks for a contiguous array.
     caller = read_routine_text(text, "frame_save")
-    assert "resident%observe(resident%held(a))" in caller
-    assert "resident%end_epoch()" not in caller
-    assert "a = fort_copy1" not in caller
+    assert caller.count("if (is_contiguous(a)) then") == 1
+    assert "call self % fill(fort_contig1)" in caller

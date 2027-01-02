@@ -28,10 +28,14 @@ contains
       end do
     end do
   end subroutine
-  subroutine step(a, b, c)
-    real(8), contiguous, intent(inout) :: a(-1:, -1:), b(-1:, -1:), c(:, :)
-    call middle(a)
+  subroutine double_columns(b)
+    real(8), contiguous, intent(inout) :: b(-1:, -1:)
+    call middle(b)
     call strided(b(:, -1:10:2))
+  end subroutine
+  subroutine add_rows(a, c)
+    real(8), contiguous, intent(inout) :: a(-1:, -1:), c(:, :)
+    call middle(a)
     call spread(a(-1:10:2, :), c)
   end subroutine
 end module

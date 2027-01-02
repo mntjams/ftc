@@ -13,7 +13,8 @@ from compiler.analysis.iteration_space import (
     has_initial_reads,
     make_iteration_set,
 )
-from compiler.frontend.arguments import map_actual_arguments
+from compiler.frontend.arguments import pair_arguments
+from compiler.frontend.resolver import Declared
 from compiler.frontend.syntax import (
     get_operator,
     get_reference_name,
@@ -22,10 +23,10 @@ from compiler.frontend.syntax import (
     list_operands,
     unwrap_parentheses,
 )
-from compiler.resident.associations import Scopes
-from compiler.resident.callees import means_intrinsic
-from compiler.resident.names import Unchanged, list_subscripts
-from compiler.resident.routines import Loop, normalize
+from compiler.source_analysis.associations import Scopes
+from compiler.source_analysis.names import Unchanged, list_subscripts
+from compiler.source_analysis.routines import Loop, normalize
+from compiler.source_analysis.value_types import means_intrinsic
 
 
 def read_value(node: Base, scopes: Scopes) -> Affine:
@@ -37,7 +38,7 @@ def read_value(node: Base, scopes: Scopes) -> Affine:
     if kind == "Name":
         name = normalize(node)
         origin = scopes.find_declaration(name, node)
-        if origin is None:
+        if not isinstance(origin, Declared):
             raise Unchanged("unknown declaration")
         declaration = scopes.names.modules.read_declaring(
             origin
@@ -63,7 +64,9 @@ def read_value(node: Base, scopes: Scopes) -> Affine:
         and get_reference_name(node) == "mod"
         and means_intrinsic("mod", node, scopes)
     ):
-        args = map_actual_arguments(("a", "p"), list_actual_arguments(node))
+        args = pair_arguments(
+            ("a", "p"), list_actual_arguments(node)
+        ).find_matched()
         if (
             args
             and len(args) == 2

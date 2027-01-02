@@ -17,13 +17,7 @@ from compiler.analysis import ParallelizationError, build_execution_plan
 from compiler.driver.options import CompilerOptions
 from compiler.emission.common.c_family import render_expression
 from compiler.emission.cuda.scoped import ScopedEmission, generate_scoped
-from compiler.frontend.call_bindings import resolve_original_call
-from compiler.frontend.component_bindings import (
-    find_source_scope,
-    register_associates,
-)
-from compiler.frontend.source_effects import SourceEffects
-from compiler.frontend.source_scopes import Binding
+from compiler.frontend.resolver import UNKNOWN
 from compiler.frontend.syntax import is_declared_pure, parse_fortran
 from compiler.ir import (
     Assignment,
@@ -45,23 +39,32 @@ from compiler.resident.build import (
     write_cmake_lists,
     write_cmake_path,
 )
-from compiler.resident.change_summaries import summarize_changes
-from compiler.resident.editing import Edit, rename_in_lines
 from compiler.resident.helpers import (
     _replace_element_pointer,
     _rewrite_select_case,
 )
 from compiler.resident.inlining import inline_calls
-from compiler.resident.named_constants import (
+from compiler.resident.reductions import lower_reductions
+from compiler.resident.specialize import specialize
+from compiler.scheduling import schedule_plan
+from compiler.scopes.resident_calls import find_called_routine
+from compiler.scopes.resident_entries import export_resident_entries
+from compiler.scopes.resident_facts import ExportFacts
+from compiler.source_analysis.callees import find_only_routine
+from compiler.source_analysis.change_summaries import summarize_changes
+from compiler.source_analysis.component_bindings import (
+    find_source_scope,
+    register_associates,
+)
+from compiler.source_analysis.editing import Edit, rename_in_lines
+from compiler.source_analysis.named_constants import (
     NO_CONSTANTS,
     collect_integer_constants,
 )
-from compiler.resident.names import Modules
-from compiler.resident.reductions import lower_reductions
-from compiler.resident.routines import list_routines, read_declarations
-from compiler.resident.specialize import specialize
-from compiler.scheduling import schedule_plan
-from compiler.scopes.resident_entries import export_resident_entries
+from compiler.source_analysis.names import Modules
+from compiler.source_analysis.routines import list_routines, read_declarations
+from compiler.source_analysis.source_effects import SourceEffects
+from compiler.source_analysis.source_scopes import Binding
 from compiler.tests.frontend_support import lower_source
 from compiler.tests.ir_support import narrow
 from compiler.transforms.fusion import optimize_function
@@ -346,8 +349,8 @@ def test_empty_use_only_is_not_wildcard(tmp_path: Path):
     )
     se = SourceEffects([p])
     mod = se.modules["m2"]
-    assert se.variables.resolve(mod, "g") is None
-    assert "ieee_exceptions" not in mod.intrinsic_wildcards
+    assert se.find_variable(mod, "g") is None
+    assert se.look_in(mod).find_meaning("ieee_overflow") is None
 
 
 def test_unsupported_associate_does_not_leak_enclosing_scope(tmp_path: Path):
@@ -378,8 +381,9 @@ def test_unsupported_associate_does_not_leak_enclosing_scope(tmp_path: Path):
     )
     inner = find_source_scope(se, inner_assign, None)
     assert inner is not None
-    assert se._find_binding(inner, "x") is None
-    assert se._find_binding(inner, "y") is se._find_binding(routine.scope, "y")
+    assert se.find_variable(inner, "x") is UNKNOWN
+    y = narrow(se.find_variable(inner, "y"), Binding)
+    assert y is se.find_variable(routine.scope, "y")
 
 
 def test_unsupported_associate_alias_hides_routine_of_same_name(
@@ -411,19 +415,15 @@ def test_unsupported_associate_alias_hides_routine_of_same_name(
 
     # Inside the construct the alias is neither a variable nor the module's
     # routine.
-    assert se._find_binding(inner, "take") is None
-    assert se._list_candidates(inner, "take") == []
-    assert se._list_candidates(routine.scope, "take") == ["m::take"]
+    assert se.find_variable(inner, "take") is UNKNOWN
+    assert se.resolve_routine(inner, "take") is None
+    found = se.resolve_routine(routine.scope, "take")
+    assert find_only_routine(found) == "m::take"
 
 
-def test_associate_alias_of_component_is_refused_as_call_actual(
-    tmp_path: Path,
-):
+def test_associate_alias_leaves_called_routine_known(tmp_path: Path):
     """
-    Check that the alias of a component is refused like the alias of a
-    variable, not with a crash.
-
-    An alias is no declared binding.
+    An alias is no declared variable, but the name alone decides the call.
     """
     p = tmp_path / "assoc.f90"
     p.write_text(
@@ -449,12 +449,14 @@ def test_associate_alias_of_component_is_refused_as_call_actual(
             """)
     )
     se = SourceEffects([p])
+    facts = ExportFacts(se)
     for call in walk(se.routines["m::s"].execution, Call_Stmt):
         scope = find_source_scope(se, call, None)
         assert scope is not None
         assert scope.qualified == "m::s$associate:0"
-        with pytest.raises(CompilationError, match="exact declared binding"):
-            resolve_original_call(se, scope, call)
+        called = find_called_routine(facts, se.routines["m::s"], call)
+        assert called is not None
+        assert called.qualified == "m::take"
 
 
 def test_kind_parameter_is_one_of_nearest_scope_that_declares_it(
@@ -507,18 +509,19 @@ def test_name_that_begins_like_ieee_name_is_still_modules_own(
     )
     analysis = SourceEffects([source])
     scope = analysis.routines["m::s"].scope
-    binding = narrow(analysis._find_binding(scope, "ieee_scale"), Binding)
+    binding = narrow(analysis.find_known_variable(scope, "ieee_scale"), Binding)
     assert binding.root == "m::ieee_scale"
-    assert analysis._list_candidates(scope, "ieee_helper") == ["m::ieee_helper"]
-    assert analysis._list_candidates(scope, "ieee_is_nan")[0].endswith(
-        "ieee_arithmetic::ieee_is_nan"
-    )
+    found = analysis.resolve_routine(scope, "ieee_helper")
+    assert find_only_routine(found) == "m::ieee_helper"
+    origins = analysis.look_in(scope).find_origins("ieee_is_nan")
+    assert origins is not None
+    assert origins.intrinsic == {"ieee_is_nan"}
 
 
 def test_rank_of_component_is_number_of_its_dimensions(
     tmp_path: Path,
 ):
-    from compiler.frontend.component_bindings import Member, find_member
+    from compiler.source_analysis.component_bindings import Member, find_member
 
     source = tmp_path / "m.f90"
     source.write_text(
@@ -1394,7 +1397,7 @@ def test_dummy_argument_receives_routines_from_direct_and_renamed_calls(
         for item in exported["host_statements"]
         if item["routine"] == "work::apply"
     ]
-    assert call["opaque"]
+    assert call["unseen"]
     assert exported["callees"]["work::apply"] == [
         "work::touch_a",
         "work::touch_b",

@@ -9,7 +9,7 @@ HOST_CODE: HostCode = {
     "arrays": [],
     "calls": ["flux"],
     "kind": "statements",
-    "leaves": False,
+    "unseen": True,
 }
 
 
@@ -24,7 +24,7 @@ def test_rejection_marks_loops_and_adds_described_host_code():
         ("arrays", []),
         ("calls", ["flux"]),
         ("kind", "statements"),
-        ("leaves", False),
+        ("unseen", True),
     ]
 
 

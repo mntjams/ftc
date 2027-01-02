@@ -5,11 +5,10 @@ gives the native build's results.
 Each step doubles an allocatable array through a routine that hands its
 dummy on to a CONTIGUOUS one (gfortran 11 copies it there even though it is
 contiguous: the call finds it contiguous and hands it over through a
-CONTIGUOUS pointer), doubles the columns of a section with a stride the same
-way (a copy is made with any compiler: the call manages a temporary of its
-own instead), and adds a section with a stride that an entry only reads (the
-copy stands where the last one stood, and the domain must not take it for
-that one).
+CONTIGUOUS pointer). Then the stay on the device ends before a call hands on a
+copy (made with any compiler) of a section of that array: one with a stride
+between its columns, which the callee changes, and one with a stride between
+its rows, which an entry only reads.
 """
 
 import shutil
@@ -19,7 +18,6 @@ import pytest
 from compiler.tests.resident_application_support import (
     build_programs,
     check_queue_modes,
-    count_events,
     count_launches,
     run_twins,
 )
@@ -61,19 +59,16 @@ def test_arrays_handed_through_copies_get_native_results(
         (row["routine"], row["text"], row.get("tested"))
         for row in prepared["copies"]
     ] == [
+        ("work::add_rows", "CALL spread(a(- 1 : 10 : 2, :), c)", None),
         ("work::middle", "CALL scale(y)", "is_contiguous(y)"),
-        ("work::step", "CALL spread(a(- 1 : 10 : 2, :), c)", None),
         ("work::strided", "CALL scale(y)", "is_contiguous(y)"),
     ]
     device, native = run_twins(binaries, "main", tmp_path)
     assert device.output == native.output
 
-    # The entries ran.
-    # Of the four steps' temporaries, the domain forgets those of the strided
-    # columns and of the section, which entries bound; middle's call takes its
-    # pointer, which needs none.
-    assert count_launches(device.trace) > 0
-    assert count_events(device.trace, "retire") == 2 * 4
+    # In each of the four steps, both calls of middle run an entry.
+    # Nothing runs on the device once the stay has ended.
+    assert count_launches(device.trace) == 2 * 4
 
 
 @pytest.mark.parametrize("calls", ["narrowed", "ambiguous", "blocks"])

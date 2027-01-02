@@ -17,6 +17,7 @@ from textwrap import dedent
 import pytest
 
 from compiler.tests.resident_application_support import (
+    check_prepared_fortran,
     prepare_sources,
     require_fortran,
 )
@@ -206,6 +207,60 @@ def test_field_keeps_array_name_used_by_routine(tmp_path):
         in fallback
     )
     assert "all_points" not in fallback
+
+
+@pytest.mark.parametrize(
+    ("words", "access"),
+    [
+        ("character(3) :: words(:)", None),
+        ("character(*) :: words(:)", None),
+        ("character(:), allocatable :: words(:)", None),
+        ("character(kind=c_char) :: words(:)", None),
+        ("character(3) :: words(2)", None),
+        #
+        # A pointer can give the bytes of any array as characters.
+        ("character(3), pointer :: words(:)", "publish"),
+        ("character(kind=c_char), pointer :: words(:)", "publish"),
+    ],
+)
+def test_characters_get_access_only_through_pointer(tmp_path, words, access):
+    source = dedent(f"""\
+        module work
+          use iso_c_binding, only: c_char
+          implicit none
+        contains
+          subroutine step(a, words, counts)
+            real(8), intent(inout) :: a(:)
+            {words}
+            integer, intent(inout) :: counts(:)
+            integer :: i
+            do i = 1, size(a)
+              a(i) = 2 * a(i)
+            end do
+            words(1) = 'n'
+            counts(1) = 3
+            call show(words)
+          end subroutine
+          subroutine show(words)
+            character(*), intent(in) :: words(:)
+            print *, words
+          end subroutine
+        end module
+        """)
+    prepared, _ = prepare_sources(
+        tmp_path, {"work.f90": source}, ("work::step",)
+    )
+
+    # A routine that gets the characters asks for nothing itself.
+    assert {item["text"]: item["access"] for item in prepared["audit"]} == {
+        "counts(1) = 3": "arrays",
+        **(
+            {"words(1) = 'n'": access, "CALL show(words)": access}
+            if access
+            else {}
+        ),
+    }
+    check_prepared_fortran(tmp_path, prepared)
 
 
 def test_prepared_source_compiles(objects, tmp_path):

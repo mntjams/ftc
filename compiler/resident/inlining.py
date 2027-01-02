@@ -62,6 +62,13 @@ from typing import NamedTuple, TypedDict
 from fparser.two import Fortran2003
 from fparser.two.utils import Base, NoMatchError, walk
 
+from compiler.frontend.arguments import Actual, pair_arguments
+from compiler.frontend.changed_references import (
+    ChangeKind,
+    collect_changed_names,
+)
+from compiler.frontend.control_flow import UnknownPart, list_jumps
+from compiler.frontend.dummies import read_passing
 from compiler.frontend.resolver import UNKNOWN, Declared, Resolver
 from compiler.frontend.syntax import (
     ASSOCIATION_HEADERS,
@@ -73,6 +80,8 @@ from compiler.frontend.syntax import (
     get_assignment_target,
     get_assignment_value,
     get_construct_name,
+    get_keyword,
+    get_literal_kind,
     get_parent,
     get_reference_name,
     kind_of,
@@ -84,8 +93,16 @@ from compiler.frontend.syntax import (
     require_part,
     walk_ancestors,
 )
-from compiler.ir.intrinsics import ARRAY_INQUIRIES
-from compiler.resident.editing import (
+from compiler.source_analysis.associations import (
+    Scopes,
+    list_associate_names,
+)
+from compiler.source_analysis.calls import find_reason_in_caller
+from compiler.source_analysis.change_summaries import (
+    ChangeSummaries,
+    summarize_changes,
+)
+from compiler.source_analysis.editing import (
     INTEGER_LITERAL,
     NAME_NUMBER_OR_OPERATOR,
     OPENMP_ONLY_LINE,
@@ -102,8 +119,18 @@ from compiler.resident.editing import (
     uncomment_openmp_line,
     uncomment_openmp_lines,
 )
-from compiler.resident.named_constants import NO_CONSTANTS, IntegerConstants
-from compiler.resident.routines import (
+from compiler.source_analysis.evaluations import Between, Evaluation
+from compiler.source_analysis.named_constants import (
+    NO_CONSTANTS,
+    IntegerConstants,
+)
+from compiler.source_analysis.names import (
+    Modules,
+    Names,
+    Unchanged,
+    list_subscripts,
+)
+from compiler.source_analysis.routines import (
     Declaration,
     Loop,
     Rewrite,
@@ -111,7 +138,6 @@ from compiler.resident.routines import (
     RoutinePatterns,
     Selected,
     collapse_blanks,
-    find_do_variable,
     find_local_candidate,
     join_split_words,
     list_accepted_routines,
@@ -119,35 +145,22 @@ from compiler.resident.routines import (
     list_names_in,
     list_referenced_names,
     normalize,
-    read_called_name,
     read_constant_bounds,
     read_declarations,
     read_line_span,
 )
-from compiler.scopes.resident_syntax import (
-    collect_inquired_arguments,
+from compiler.source_analysis.segments import read_private_names
+from compiler.source_analysis.statement_effects import (
+    ReadKind,
+    describe,
+    read_called_name,
+)
+from compiler.source_analysis.syntax_queries import (
+    PLAIN,
     is_whole_axis,
 )
-from compiler.scopes.segments import read_private_names
 
-from .associations import (
-    Change,
-    Scopes,
-    list_associate_names,
-    list_changed_names,
-)
-from .calls import find_reason_in_caller
-from .change_summaries import (
-    ChangeSummaries,
-    FollowedChanges,
-    find_variable_at,
-    list_explicit_calls,
-    list_referenced_variables,
-    may_change_variable,
-    summarize_changes,
-)
 from .configure import serialize_openmp
-from .names import Modules, Names, Unchanged, Variable, list_subscripts
 from .specialize import Conditions, Folder
 
 # A name in the bounds of an array or in the selector of a type spec: a
@@ -280,11 +293,10 @@ class _Callee:
             self.reason = "it has more than declarations and statements"
             return
 
+        passing = read_passing(node)
         for name, found in self.declared.items():
-            if name in self.dummies:
-                if found.bounds is None and "intent(in)" not in normalize(
-                    found.attributes
-                ):
+            if name in passing:
+                if found.bounds is None and not passing[name].is_fixed():
                     self.reason = (
                         f"its scalar argument {name} is not INTENT(IN)"
                     )
@@ -298,8 +310,19 @@ class _Callee:
         if set(self.dummies) - set(self.declared):
             self.reason = "it does not declare all its arguments"
 
-        assigned: set[str] = set()
-        passed: set[str] = set()
+        jumps = list_jumps(self.execution)
+        if isinstance(jumps, UnknownPart):
+            self.reason = f"control may leave it at an unknown place: {jumps}"
+        else:
+            for jump in jumps:
+                # An EXIT or a CYCLE without a name goes on in a loop of the
+                # callee's own, wherever its statements stand.
+                if jump.target is None or jump.names_construct():
+                    self.reason = f"it has a {jump.kind.value} statement" + (
+                        " that names a loop" if jump.target is not None else ""
+                    )
+
+        assigned = collect_changed_names(self.execution, whole=True)
         constructs: dict[int, str] = {}
         for item in walk(self.execution):
             kind = kind_of(item)
@@ -335,25 +358,6 @@ class _Callee:
                     if kind_of(value := get_actual_value(argument)) == "Name"
                 )
 
-            if kind in {"Return_Stmt", "Stop_Stmt"}:
-                self.reason = (
-                    "it has a "
-                    + kind.removesuffix("_Stmt").upper()
-                    + " statement"
-                )
-
-            if (
-                kind in {"Cycle_Stmt", "Exit_Stmt"}
-                and item.items[1] is not None
-            ):
-                # One without a name goes on in a loop of the callee's own,
-                # wherever its statements stand.
-                self.reason = (
-                    "it has a "
-                    + kind.removesuffix("_Stmt").upper()
-                    + " statement that names a loop"
-                )
-
             if getattr(getattr(item, "item", None), "label", None) is not None:
                 self.reason = "it has a labelled statement"
 
@@ -373,24 +377,16 @@ class _Callee:
                 target = get_assignment_target(item)
                 if kind_of(target) == "Name":
                     name = str(target).lower()
-                    assigned.add(name)
                     if name in self.declared and name not in self.dummies:
                         self.local_values.update(
                             list_referenced_names(get_assignment_value(item))
                         )
 
-            if (
-                kind == "Nonlabel_Do_Stmt"
-                and (variable := find_do_variable(item)) is not None
-            ):
-                assigned.add(variable)
-
             if kind == "Call_Stmt":
                 # What a call changes is not visible here; the arguments could
                 # be the dummies.
-                passed.update(list_names_in(item.items[1]))
+                assigned.update(list_names_in(item.items[1]))
 
-        assigned |= passed
         self.assigned = assigned
 
         scalar_dummies = {
@@ -705,25 +701,24 @@ def _resubscript(code: Code, match: re.Match[str], placed: _Placed) -> None:
 
 def _list_kept_locals(execution: Base, scopes: Scopes) -> set[str]:
     """Keep assignments to locals written by READ, a call or another name."""
+    changes = describe(execution, scopes).changes
+    if isinstance(changes, UnknownPart):
+        return set(list_names_in(execution))
+
     kept = set()
-    for change in list_changed_names(execution, scopes).named:
+    for change in changes:
         name = scopes.find_standing_for(change.name, change.at).name
         if (
             name != change.name
+            or change.kind is not ChangeKind.STORE
             or find_parent_of_kind(change.at, "Assignment_Stmt") is None
         ):
             kept.add(name)
-
-    for call in list_explicit_calls(execution, scopes):
-        kept.update(
-            scopes.find_standing_for(name, call).name
-            for name in list_names_in(call)
-        )
     return kept
 
 
 def _keeps_value(
-    value: str, names: Names, dtype: str, changes: FollowedChanges
+    value: str, scopes: Scopes, dtype: str, changes: Between
 ) -> bool:
     """
     Tell whether assigning ``value`` to an integer local of type ``dtype``
@@ -733,7 +728,7 @@ def _keeps_value(
     type under + - * / and parentheses: substituted for the local, it then has
     the local's value.
     A name has the type that its declaration gives it where the callee's
-    ``names`` mean it, a USE statement of the callee's module included.
+    ``scopes`` mean it, a USE statement of the callee's module included.
     A real, a call, an element or another kind would lose the conversion of
     the assignment.
     """
@@ -741,36 +736,31 @@ def _keeps_value(
     if not wanted.startswith("integer"):
         return False
 
-    # A name takes the parenthesis that follows it, so that a call or an element
-    # is no name the checks below find.
-    for token in re.findall(r"[a-z_]\w*(?:\s*\()?|\d\w*|\S", value.lower()):
-        if token[0].isdigit():
-            if not token.isdigit():
-                return False
-        elif token[0].isalpha() or token[0] == "_":
-            declared = None if token.endswith("(") else names.find(token)
-            if (
-                declared is None
-                or declared.bounds is not None
-                or normalize(declared.dtype) != wanted
-                or may_change_variable(
-                    changes,
-                    names.find_variable(token),
-                    any(names.read_aliasing([[token]])),
-                )
-            ):
-                return False
-        elif token not in "+-*/()":
-            return False
-    return True
+    try:
+        expression = parse_alone(Fortran2003.Expr, value)
+    except NoMatchError:
+        return False
+    return all(
+        (
+            isinstance(declared := scopes.names.find(str(node)), Declaration)
+            and declared.bounds is None
+            and normalize(declared.dtype) == wanted
+            if kind_of(node) == "Name"
+            else get_literal_kind(node) is None
+            if kind_of(node) == "Int_Literal_Constant"
+            else kind_of(node) in PLAIN
+        )
+        for node in walk(expression)
+        if isinstance(node, Base)
+    ) and not Evaluation(expression, scopes).find_change(changes)
 
 
 def _substitute_locals(
     lines: Sequence[str],
     callee: _Callee,
     indent: str,
-    names: Names,
-    changes: FollowedChanges,
+    scopes: Scopes,
+    changes: Between,
 ) -> tuple[list[str], set[str]]:
     """
     Replace locals that are assigned once, at the top, from values the
@@ -819,7 +809,7 @@ def _substitute_locals(
             and name in callee.locals
             and name not in callee.kept
             and _keeps_value(
-                match.group(2), names, callee.locals[name], changes
+                match.group(2), scopes, callee.locals[name], changes
             )
             and sum(
                 bool(compile_name_pattern(name, r"\s*=(?!=)").search(other))
@@ -879,8 +869,8 @@ def _read_argument_declarations(
     """Find declarations of the caller's arrays and their subscripts."""
     declared: dict[str, Declaration] = {}
     for name in set(list_names_in(arguments)):
-        found = modules.resolver.find_declared(chain, name)
-        if found is None:
+        found = modules.resolver.find_meaning(chain, name)
+        if not isinstance(found, Declared):
             continue
 
         scope = modules.read_declaring(found)
@@ -909,43 +899,28 @@ def _check_argument_values(
     arguments: Sequence[Base],
     caller: Routine,
     summaries: ChangeSummaries,
-) -> FollowedChanges:
+) -> Between:
     """Check arguments and return what the call may change."""
     scopes = Scopes(caller, Names(caller, summaries.modules))
-    changes = summaries.list_statement_changes(call, scopes)
+    changes = Between(call, scopes, summaries=summaries)
     for actual in arguments:
         if kind_of(actual) == "Name":
             continue
 
-        if summaries.list_functions(actual, scopes) != frozenset():
+        if Evaluation(actual, scopes).find_effect() is not None:
             raise Unchanged(
                 f"the argument {collapse_blanks(actual)} may call a function"
             )
 
-        for read, reference in list_referenced_variables(actual, scopes):
-            # For an element or a section, it is the subscripts that need
-            # their values at the call.
-            # The array itself can change.
-            if reference is actual and kind_of(actual) == "Part_Ref":
-                continue
-            if not isinstance(read, Change):
-                if (
-                    changes.stores_aliased or changes.reasons
-                ) and summaries.may_return_pointer(read, scopes):
-                    raise Unchanged(
-                        f"the argument {collapse_blanks(actual)} may read a changed pointer target"
-                    )
-                continue
-
-            # A BLOCK local with no SAVE is omitted from summaries, even
-            # when the call writes it through a different argument.
-            variable = find_variable_at(read.name, read.at, scopes)
-            if not isinstance(variable, Variable) or may_change_variable(
-                changes,
-                variable,
-                scopes.may_designate_pointer(reference, actual)
-                or scopes.may_designate_target(reference, actual),
-            ):
+        # For an element or a section, it is the subscripts that need their
+        # values at the call.
+        # The array itself can change.
+        for part in (
+            list_subscripts(actual)
+            if kind_of(actual) == "Part_Ref"
+            else [actual]
+        ):
+            if Evaluation(part, scopes).find_change(changes) is not None:
                 raise Unchanged(
                     f"the statements change what the argument {collapse_blanks(actual)} names"
                 )
@@ -988,10 +963,10 @@ def _bind_arguments(
     given = _Arguments({}, {}, [])
     scalars = {
         dummy: _parenthesize_argument(collapse_blanks(actual))
-        for dummy, actual in zip(callee.dummies, arguments, strict=False)
+        for dummy, actual in zip(callee.dummies, arguments, strict=True)
         if callee.declared[dummy].bounds is None
     }
-    for dummy, actual in zip(callee.dummies, arguments, strict=False):
+    for dummy, actual in zip(callee.dummies, arguments, strict=True):
         declaration = callee.declared[dummy]
         if declaration.bounds is not None:
             _check_dummy_bounds(dummy, callee)
@@ -1071,7 +1046,7 @@ def _write_statements(
     lines: Sequence[str],
     constants: IntegerConstants,
     modules: Modules,
-    changes: FollowedChanges,
+    changes: Between,
 ) -> _Taken:
     """
     Write the statements of a callee for one call, the ``number``-th inlined.
@@ -1114,7 +1089,11 @@ def _write_statements(
     serialize_openmp(body_lines, 0, len(body_lines))
 
     body_lines, gone = _substitute_locals(
-        body_lines, callee, indent, Names(callee.scope, modules), changes
+        body_lines,
+        callee,
+        indent,
+        Scopes(callee.scope, Names(callee.scope, modules)),
+        changes,
     )
     fresh = {
         name: f"{Prefix.INLINED}{number}_{name}"
@@ -1140,7 +1119,7 @@ def _write_statements(
 
 def _keeps_nest_on_host(
     call: Base,
-    arguments: Sequence[Base],
+    arguments: Sequence[Actual],
     target: Routine,
     scope: Routine,
     lines: Sequence[str],
@@ -1156,7 +1135,7 @@ def _keeps_nest_on_host(
     decides and which a loop around the call makes private.
 
     ``target`` is the routine called and ``arguments`` are the actual arguments
-    of the call.
+    of the call, each with its dummy argument.
     """
     if not target.is_internal() or target.node is scope.node:
         return False
@@ -1185,9 +1164,10 @@ def _keeps_nest_on_host(
     # A bound that names nothing but constants that the caller sees is the
     # source's.
     known = constants.find_values(scope)
-    for dummy, actual in zip(
-        list_dummy_names(target.node), arguments, strict=False
-    ):
+    for actual, dummy in arguments:
+        if dummy is None:
+            continue
+
         kind = kind_of(actual)
         if (
             kind == "Part_Ref"
@@ -1275,32 +1255,12 @@ def _check_construct_names(
     _check_scopes(callee, call, resolver, around, inside)
 
 
-def _reads_elements(bound: str, array: str, names: Names) -> bool:
-    """Tell whether a bound may read values of the array's elements."""
-    try:
-        expression = parse_alone(Fortran2003.Expr, bound)
-    except NoMatchError:
-        return True
-
-    # A change of idx(1) cannot affect size(idx) or lbound(idx, 1).
-    inquiries = {
-        name for name in ARRAY_INQUIRIES if names.find_meaning(name) is None
-    }
-    inquired = collect_inquired_arguments(expression, inquiries)
-    return any(
-        kind_of(item) in {"Name", "Intrinsic_Name"}
-        and str(item).lower() == array
-        and id(item) not in inquired
-        for item in walk(expression)
-    )
-
-
 def _check_section_bounds(
     callee: _Callee,
     call: Base,
     given: _Arguments,
-    names: Names,
-    changes: FollowedChanges,
+    scopes: Scopes,
+    changes: Between,
 ) -> None:
     """Check names in the offsets that adjust each subscript."""
     offsets: set[str] = set()
@@ -1315,7 +1275,7 @@ def _check_section_bounds(
     if not bounds:
         return
 
-    resolver = names.resolver
+    resolver = scopes.names.resolver
 
     # A caller's array can be declared outside a BLOCK around the call.
     for block in (
@@ -1340,31 +1300,20 @@ def _check_section_bounds(
 
     # A declared bound is evaluated on entry.
     # An offset written into each subscript reads it again.
-    for name in sorted(bounds):
-        found = names.find_meaning(name)
-        if not isinstance(found, Declared):
-            continue
+    for bound in sorted(offsets):
+        try:
+            expression = parse_alone(Fortran2003.Expr, bound)
+        except NoMatchError as error:
+            raise Unchanged(f"cannot read the lower bound {bound}") from error
 
-        # A separate POINTER or ALLOCATABLE statement also gives shape.
-        scope = names.modules.read_declaring(found)
-        if found.name in scope.not_variables:
-            continue
-
-        if may_change_variable(
-            changes,
-            names.find_variable(name),
-            any(names.read_aliasing([[name]])),
-        ) and (
-            found.name not in scope.arrays
-            or (
-                name not in assumed_shape
-                and found.name in scope.allocatables | scope.pointers
-            )
-            or any(_reads_elements(bound, name, names) for bound in offsets)
-        ):
-            raise Unchanged(
-                f"the statements may change {name} in a lower bound"
-            )
+        reads = describe(expression, scopes).reads
+        for read in () if isinstance(reads, UnknownPart) else reads:
+            if (
+                read.kind is ReadKind.VALUE or read.name not in assumed_shape
+            ) and changes.find_change_of(read, scopes, call):
+                raise Unchanged(
+                    f"the statements may change {read.name} in a lower bound"
+                )
 
 
 def _check_scopes(
@@ -1537,13 +1486,10 @@ def inline_calls(
             if target is None:
                 continue
 
-            arguments = (
-                list(getattr(call.items[1], "items", ()))
-                if call.items[1] is not None
-                else []
-            )
+            arguments = list_actual_arguments(call)
+            pairing = pair_arguments(list_dummy_names(target.node), arguments)
             if target.qualified not in inlined and not _keeps_nest_on_host(
-                call, arguments, target, scope, lines, constants
+                call, pairing.actuals, target, scope, lines, constants
             ):
                 continue
 
@@ -1576,8 +1522,10 @@ def inline_calls(
                 ):
                     raise Unchanged("the call is not a statement of its own")
 
-                if len(arguments) != len(callee.dummies) or any(
-                    kind_of(item) == "Actual_Arg_Spec" for item in arguments
+                if (
+                    pairing.misplaced is not None
+                    or pairing.missing
+                    or any(get_keyword(item) is not None for item in arguments)
                 ):
                     raise Unchanged(
                         "the arguments are not all given, by position"
@@ -1596,7 +1544,11 @@ def inline_calls(
 
                 if given.sections:
                     _check_section_bounds(
-                        callee, call, given, Names(scope, modules), changes
+                        callee,
+                        call,
+                        given,
+                        Scopes(scope, Names(scope, modules)),
+                        changes,
                     )
 
                 _check_names_keep_meaning(callee, call, scope, modules.resolver)

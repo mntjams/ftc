@@ -21,7 +21,6 @@ from compiler.driver.options import (
     IndependentLoop,
 )
 from compiler.ir import CompilationError, FileLine
-from compiler.scopes.line_maps import Locate, locate_mentions
 from compiler.scopes.resident_records import (
     CompiledEntry,
     EntryNests,
@@ -31,7 +30,8 @@ from compiler.scopes.resident_records import (
     make_rejection,
     mark_as_alternative,
 )
-from compiler.scopes.resident_syntax import ID_LENGTH
+from compiler.source_analysis.line_maps import Locate, locate_mentions
+from compiler.source_analysis.syntax_queries import ID_LENGTH
 
 if TYPE_CHECKING:
     from concurrent.futures import Future, ProcessPoolExecutor

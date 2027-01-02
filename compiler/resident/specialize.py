@@ -42,18 +42,17 @@ from compiler.frontend.syntax import (
     parse_fortran,
     parse_fortran_once,
 )
-from compiler.resident.associations import (
+from compiler.source_analysis.associations import (
     Scopes,
-    calls_function,
     list_given_names,
 )
-from compiler.resident.change_summaries import (
+from compiler.source_analysis.change_summaries import (
     ChangeStep,
     ChangeSummaries,
     FollowedChanges,
     list_own_statements,
 )
-from compiler.resident.editing import (
+from compiler.source_analysis.editing import (
     INTEGER_LITERAL,
     OPENMP_ONLY_LINE,
     Edit,
@@ -63,22 +62,23 @@ from compiler.resident.editing import (
     uncomment_openmp_line,
     uncomment_openmp_lines,
 )
-from compiler.resident.named_constants import IntegerConstants
-from compiler.resident.names import (
+from compiler.source_analysis.named_constants import IntegerConstants
+from compiler.source_analysis.names import (
     Names,
     Variable,
     list_path_parts,
     read_path,
 )
-from compiler.resident.openmp_directives import read_directive
-from compiler.resident.routines import (
+from compiler.source_analysis.openmp_directives import read_directive
+from compiler.source_analysis.routines import (
     LOOP,
     Routine,
     collapse_blanks,
     list_routines,
     normalize,
 )
-from compiler.scopes.segments import read_statement_span
+from compiler.source_analysis.segments import read_statement_span
+from compiler.source_analysis.statement_effects import may_call
 
 # Every comparison of two known integers is decided, not only the equalities a
 # condition may state.
@@ -718,11 +718,12 @@ def _refuse_calling_conditions(
     not intrinsic, as ``get_mode() == 1`` does: it may read what no tested
     variable shows.
 
-    ``abs(mode) == 1`` is kept.
+    So does ``state == ON`` where an interface gives ``==`` for the type of
+    ``state`` a function. ``abs(mode) == 1`` is kept.
     """
     for text in conditions:
         condition = parse_alone(Fortran2003.Expr, text)
-        if any(calls_function(node, node, scopes) for node in walk(condition)):
+        if may_call(condition, scopes):
             raise ValueError(
                 f"An assumed condition of {name} calls a function: {text}"
             )

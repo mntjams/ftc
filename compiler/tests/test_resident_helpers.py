@@ -807,6 +807,97 @@ def test_exit_of_loop_inside_loop_without_control_leaves_inner_loop_only():
     assert capped.count("if (i >= 3) fort_go_1 = .false.") == 2
 
 
+@pytest.mark.parametrize(
+    ("first", "inside", "counted"),
+    [
+        ("call note(x)", "call note(x)", True),
+        # Another part than the addition may change ``i``.
+        ("", "if (x > 1) call restart(i)", False),
+        ("", "if (x > 1) read (*, *) i", False),
+        ("", "x = x + reset(i)", False),
+        ("", "if (x > 1) pointed = 0", False),
+        # So may a statement between the loop and ``i = 0``.
+        ("call restart(i)", "", False),
+        ("if (x > 1) read (*, *) i", "", False),
+    ],
+)
+def test_loop_without_control_needs_counter_that_only_addition_changes(
+    first, inside, counted
+):
+    pointed = "pointed" in inside
+    text = dedent(f"""\
+        module m
+        contains
+        subroutine top(a)
+        real(8), intent(inout) :: a(:)
+        integer :: j
+        do j = 1, size(a)
+        call capped(a(j))
+        end do
+        end subroutine
+        subroutine capped(x)
+        real(8), intent(inout) :: x
+        {"integer, target :: i" if pointed else "integer :: i"}
+        integer, pointer :: pointed
+        {"pointed => i" if pointed else ""}
+        i = 0
+        {first}
+        do
+          i = i + 1
+          {inside}
+          if (i >= 3) exit
+        end do
+        end subroutine
+        subroutine note(x)
+        real(8), intent(inout) :: x
+        x = x + 1
+        end subroutine
+        subroutine restart(i)
+        integer, intent(out) :: i
+        i = 0
+        end subroutine
+        integer function reset(i)
+        integer, intent(inout) :: i
+        i = 0
+        reset = 1
+        end function
+        end module
+        """)
+    rewritten, records = prepare_helpers(text, ["m::top"])
+    assert ("fort_trip_1" in rewritten) == counted
+    assert [record.get("reason") for record in records] == [
+        None if counted else _UNCOUNTED
+    ]
+
+
+OUTER_EXITS = RESIDENT / "helpers/outer_exits"
+
+
+_UNCOUNTED = "a loop without control whose iterations are not counted"
+
+
+@pytest.mark.parametrize(
+    ("caller", "helper", "reason"),
+    [
+        ("step", "drain", _UNCOUNTED),
+        ("step_skipping", "skip", _UNCOUNTED),
+        (
+            "step_searching",
+            "search",
+            "an EXIT that is not the last statement of a branch",
+        ),
+    ],
+)
+def test_loop_without_control_that_jump_leaves_from_afar_stays(
+    caller, helper, reason
+):
+    text = (OUTER_EXITS / "work.f90").read_text()
+    assert prepare_helpers(text, [f"work::{caller}"]) == (
+        text,
+        [{"routine": f"work::{helper}", "reason": reason}],
+    )
+
+
 def test_do_while_loop_beside_pointer_at_elements_of_list_is_no_loop_over_them():
     text = dedent("""\
         module m

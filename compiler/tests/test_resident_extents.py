@@ -6,9 +6,8 @@ import pytest
 
 from compiler.frontend.syntax import parse_fortran
 from compiler.resident.extents import Extents
-from compiler.resident.named_constants import IntegerConstants
-from compiler.resident.names import Modules, Names
-from compiler.resident.routines import list_routines
+from compiler.source_analysis.names import Modules, Names
+from compiler.source_analysis.routines import list_routines
 
 SOURCE = dedent("""\
     module work
@@ -19,6 +18,7 @@ SOURCE = dedent("""\
       integer, parameter :: ip = 4
       integer(4), parameter :: np = 3
       integer(kind=ip), parameter :: mp = np
+      integer(selected_int_kind(9)), parameter :: lp = np
       integer, parameter :: widest = max(2, 3)
       real(8), parameter :: half = 0.5d0
       type csr
@@ -42,7 +42,9 @@ CLOSED = [
     ("(k - 1)*nb + 1", "k*nb"),
     ("(k - 1)*np + 1", "k*np"),
     ("(k - 1)*3 + 1", "k*mp"),
+    ("(k - 1)*lp + 1", "k*3"),
     ("(k - 1)*int32 + 1", "k*4"),
+    ("(k - 1)*kind(1) + 1", "k*4"),
     # Only the front end knows the values of these.
     ("(k - 1)*mod(7, 4) + 1", "k*mod(7, 4)"),
     ("(k - 1)*3 + 1", "k*mod(7, 4)"),
@@ -57,6 +59,8 @@ CLOSED = [
     ("max(k, 1)", "max(1, k) + 2"),
     ("size(u, dim=1) - 2", "size(u, 1)"),
     ("size(first) - 2", "size(first, 1)"),
+    ("size(dim=1, array=u)", "size(u, 1) + 2"),
+    ("int(kind=8, a=n)", "n + 2"),
     ("a%ia(k)", "a%ia(k) + nb"),
     ("1", "size(dims)"),
     ("1", "size(a%weights)"),
@@ -75,6 +79,7 @@ OPEN = [
     ("1", "n/2"),
     ("1", "n*np"),
     ("1", "n*mod(7, 4)"),
+    ("(k - 1)*3 + 1", "k*kind(1)"),
     ("1", "int(0.5*n)"),
     ("int(half*n) + 1", "n"),
     ("int(half*real(n, wp)) + 1", "n"),
@@ -126,7 +131,7 @@ OPEN = [
 def read_extents():
     modules = Modules.read(SOURCE, [])
     (routine,) = list_routines(parse_fortran(SOURCE))
-    return Extents(Names(routine, modules), IntegerConstants(modules.resolver))
+    return Extents(Names(routine, modules))
 
 
 @pytest.mark.parametrize(("first", "last"), CLOSED)

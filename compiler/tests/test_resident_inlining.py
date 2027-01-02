@@ -8,7 +8,7 @@ from textwrap import dedent
 import pytest
 
 from compiler.resident.inlining import inline_calls
-from compiler.resident.named_constants import collect_integer_constants
+from compiler.source_analysis.named_constants import collect_integer_constants
 from compiler.tests.resident_application_support import (
     find_fortran_compiler,
     prepare_sources,
@@ -1059,6 +1059,16 @@ def test_entry_keeps_call_unless_routine_is_named(old, new):
       if (size(a) == 0) return
       do i""",
             "it has a RETURN statement",
+        ),
+        (
+            """\
+      integer :: i
+      do i""",
+            """\
+      integer :: i
+      if (size(a) == 0) error stop
+      do i""",
+            "it has a STOP statement",
         ),
     ],
 )

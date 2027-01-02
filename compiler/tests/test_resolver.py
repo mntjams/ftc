@@ -4,6 +4,7 @@ reader of **Named constants** and the frontend (``SourceEffects``) give one
 answer, the resolver's.
 """
 
+import copy
 import gc
 import weakref
 from pathlib import Path
@@ -11,14 +12,28 @@ from textwrap import dedent
 from typing import NamedTuple
 
 import pytest
+from fparser.two.Fortran2003 import Name
+from fparser.two.utils import walk
 
-from compiler.frontend.resolver import UNKNOWN, Declared, Resolver
-from compiler.frontend.source_effects import SourceEffects
+from compiler.frontend.resolver import (
+    UNKNOWN,
+    Declared,
+    Resolver,
+    read_scope_names,
+)
 from compiler.frontend.syntax import parse_fortran, parse_fortran_once
-from compiler.resident.associations import Scopes
-from compiler.resident.named_constants import collect_integer_constants
-from compiler.resident.names import Modules, Names, Variable
-from compiler.resident.routines import Routine, list_routines
+from compiler.source_analysis.associations import Scopes
+from compiler.source_analysis.callees import find_only_routine
+from compiler.source_analysis.component_bindings import (
+    find_component_declaration,
+    find_source_scope,
+)
+from compiler.source_analysis.named_constants import collect_integer_constants
+from compiler.source_analysis.names import Located, Modules, Names, Variable
+from compiler.source_analysis.routines import Routine, list_routines
+from compiler.source_analysis.source_effects import SourceEffects
+from compiler.source_analysis.source_scopes import Binding
+from compiler.source_analysis.source_types import OwnedComponent, SourceType
 from compiler.tests.resident_application_support import (
     prepare_sources,
 )
@@ -102,13 +117,11 @@ def _ask(tmp_path: Path, host: str, sources: str = MODULES) -> Answers:
     value = collect_integer_constants([sources, host]).find_values(routine)
 
     analysis = _analyze(tmp_path, sources, host)
-    binding = analysis.variables.resolve(
-        analysis.routines["host::s"].scope, "x"
-    )
+    binding = analysis.find_variable(analysis.routines["host::s"].scope, "x")
     return Answers(
-        None if located is None else located.module or "host",
+        located.module or "host" if isinstance(located, Located) else None,
         value.get("x"),
-        None if binding is None else binding.root,
+        binding.root if isinstance(binding, Binding) else None,
     )
 
 
@@ -249,10 +262,8 @@ KIND_HOST = dedent("""\
 def _read_kind(tmp_path: Path, host: str) -> int | None:
     """Read the kind that the frontend gives `a` of `host::s` in ``host``."""
     analysis = _analyze(tmp_path, KINDS, host)
-    binding = analysis.variables.resolve(
-        analysis.routines["host::s"].scope, "a"
-    )
-    assert binding is not None
+    binding = analysis.find_variable(analysis.routines["host::s"].scope, "a")
+    assert isinstance(binding, Binding)
     return binding.kind
 
 
@@ -445,9 +456,8 @@ def test_renamed_ieee_routine_leaves_host_routine_to_its_name(tmp_path):
             """),
     )
     scope = analysis.routines["host::s"].scope
-    assert analysis._list_candidates(scope, "ieee_is_nan") == [
-        "host::ieee_is_nan"
-    ]
+    found = analysis.resolve_routine(scope, "ieee_is_nan")
+    assert find_only_routine(found) == "host::ieee_is_nan"
 
 
 def test_routine_of_module_that_includes_file_is_no_known_routine(tmp_path):
@@ -456,7 +466,7 @@ def test_routine_of_module_that_includes_file_is_no_known_routine(tmp_path):
     ).replace("a = 1", "a = f()")
     analysis = _analyze(tmp_path, KINDS, host)
     scope = analysis.routines["host::s"].scope
-    assert analysis._list_candidates(scope, "f") == []
+    assert find_only_routine(analysis.resolve_routine(scope, "f")) is None
 
 
 # A module that gives a derived type of another module a generic constructor
@@ -493,14 +503,14 @@ def test_generic_constructor_leaves_type_to_its_name(tmp_path):
     routine = _find_routine(CONSTRUCTED, "boxes::fill")
     names = Names(routine, Modules.read(CONSTRUCTED, []))
     w = names.locate_component(["b", "w"])
-    assert w is not None
+    assert isinstance(w, Located)
     assert w.module == "shapes"
 
     analysis = _analyze(tmp_path, CONSTRUCTED)
     scope = analysis.routines["boxes::fill"].scope
-    schema = analysis.derived_types.resolve(scope, "box")
-    assert schema is not None
-    assert schema.scope.module == "shapes"
+    box = analysis.find_type(scope, "box")
+    assert isinstance(box, SourceType)
+    assert box.module == "shapes"
 
 
 @pytest.mark.parametrize(
@@ -672,3 +682,184 @@ def test_meaning_and_origins_beside_outside_module(
     assert origins is not None
     assert origins.declared == declared
     assert origins.outside == outside
+
+
+# What a name means where it stands: in the statement that names it.
+PLACES = dedent("""\
+    module shown
+      implicit none
+      integer :: count = 0
+    contains
+      subroutine act()
+      end subroutine
+    end module
+    module places
+      use shown, only: total => count, act
+      use hidden, only: secret
+      use iso_fortran_env, only: real64
+      implicit none
+      integer :: level = 1
+      type pair
+        integer :: a = 0
+      end type
+    contains
+      subroutine step(x, shape)
+        real, intent(inout) :: x(:)
+        class(pair), intent(in) :: shape
+        real :: w
+        save w
+        namelist /group/ level
+        {statements}
+      end subroutine
+    end module
+    """)
+
+
+@pytest.mark.parametrize(
+    ("statements", "expected"),
+    [
+        ("w = {name}", {"x": "argument::x", "w": "places::step::w"}),
+        ("w = {name}", {"total": "shown::count", "level": "places::level"}),
+        # No variable: undeclared names, routines, types and namelist groups.
+        ("w = {name}", dict.fromkeys(["z", "act", "pair", "group"])),
+        ("w = {name}", {"real64": None}),
+        ("w = {name}", {"secret": UNKNOWN}),
+        (
+            "associate (p => level, q => x(2))\nw = {name}\nend associate",
+            {
+                "p": "places::level",
+                "level": "places::level",
+                "x": "argument::x",
+            },
+        ),
+        # An associate name of what is no whole scalar variable.
+        (
+            "associate (level => x(2))\nw = {name}\nend associate",
+            {"level": UNKNOWN},
+        ),
+        # The selector of a construct sees the names around it.
+        (
+            "associate (level => {name})\nw = 1\nend associate",
+            {"level": "places::level"},
+        ),
+        (
+            "select type (shape)\ntype is (pair)\nw = {name}\nend select",
+            {"shape": "argument::shape"},
+        ),
+        (
+            "select type (w => shape)\ntype is (pair)\nx(1) = {name}\nend select",
+            {"w": "argument::shape"},
+        ),
+        (
+            "block\nreal :: level\nw = {name}\nend block",
+            {"level": "places::step$block:0::level"},
+        ),
+        (
+            "block\nuse shown\nw = {name}\nend block",
+            {"count": "shown::count", "level": "places::level"},
+        ),
+        (
+            "block\nuse hidden\nw = {name}\nend block",
+            {"level": UNKNOWN, "w": UNKNOWN},
+        ),
+    ],
+)
+def test_variable_lookup_tells_undeclared_from_unknown(
+    tmp_path, statements, expected
+):
+    def find(name):
+        text = PLACES.format(statements=statements.format(name=name))
+        analysis = _analyze(tmp_path, text)
+        step = analysis.routines["places::step"]
+        *_, at = (
+            node for node in walk(step.execution, Name) if str(node) == name
+        )
+        found = analysis.find_variable(
+            find_source_scope(analysis, at, step.scope), name
+        )
+        return found.root if isinstance(found, Binding) else found
+
+    assert {name: find(name) for name in expected} == expected
+
+
+def test_edit_of_one_source_leaves_others_read():
+    def read(own, others, name):
+        modules = Modules.read(own, [others])
+        node = modules.find_module(name)
+        assert node is not None
+        return modules.read_scope(node)
+
+    host = HOST.format(statements="use used")
+    edited_host = host.replace("v = x", "v = y")
+    edited_used = USED_MODULE.replace("x = 2", "x = 7")
+    used = read(host, USED_MODULE, "used")
+    assert read(edited_host, USED_MODULE, "used") is used
+    assert read(host, edited_used, "used") is not used
+    assert read(edited_host, USED_MODULE, "host") is not read(
+        host, USED_MODULE, "host"
+    )
+
+
+def test_changed_copy_of_node_is_read_anew():
+    node = Modules.read(USED_MODULE, []).find_module("used")
+    assert node is not None
+    assert "x" in read_scope_names(node).named
+
+    changed = copy.copy(node)
+    changed.content = [
+        item for item in node.content if "x = 2" not in str(item)
+    ]
+    assert "x" not in read_scope_names(changed).named
+    assert "x" in read_scope_names(node).named
+
+
+# Types whose components the sources show, in full or in part.
+TYPES = dedent("""\
+    module types
+      use hidden, only: unseen
+      implicit none
+      type base
+        real :: w(3)
+      end type
+      type, extends(base) :: grown
+        integer :: n
+        procedure(), pointer, nopass :: run
+      end type
+      type, extends(unseen) :: partial
+        integer :: n
+      end type
+      type sized(k)
+        integer, len :: k
+        real :: w(k)
+      end type
+    end module
+    """)
+
+
+@pytest.mark.parametrize(
+    ("type_name", "member", "expected"),
+    [
+        ("grown", "n", "integer"),
+        ("grown", "w", "real"),
+        ("grown", "base", "type(base)"),
+        ("grown", "m", None),
+        ("grown", "run", None),
+        ("partial", "n", "integer"),
+        ("partial", "w", UNKNOWN),
+        ("partial", "unseen", UNKNOWN),
+        ("sized", "w", UNKNOWN),
+        ("unseen", "w", UNKNOWN),
+        # The type spec of an intrinsic type names none.
+        (None, "w", None),
+    ],
+)
+def test_component_lookup_tells_missing_from_unknown(
+    tmp_path, type_name, member, expected
+):
+    analysis = _analyze(tmp_path, TYPES)
+    found = find_component_declaration(
+        analysis, analysis.modules["types"], type_name, member
+    )
+    assert (
+        found.read_dtype() if isinstance(found, OwnedComponent) else found
+    ) == expected

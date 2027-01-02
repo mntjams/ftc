@@ -1,5 +1,17 @@
 """
-Which values the statements that run after a **Nest** read before they set them.
+Where control goes: the statements through which it leaves others, and which
+values the statements that run after a **Nest** read before they set them.
+
+``list_leaving_jumps`` lists the statements through which control may leave
+some statements without coming to their end:
+
+    do j = 1, n
+      if (x(j) < 0) exit outer
+      if (x(j) > 9) cycle
+    end do
+
+For this loop, it is the EXIT alone, which leaves the loop ``outer`` around it.
+A form that is not known gives an ``UnknownPart``, which is no empty list.
 
 ``ControlFlow`` follows the ways that control can take through the statements
 of a **Routine**: along loops, branches, EXIT, CYCLE, RETURN and STOP. Its
@@ -27,14 +39,20 @@ be read. None is left in the Fortran that a preparation accepts (see
 
 from __future__ import annotations
 
+import re
 from collections import defaultdict
-from collections.abc import Callable, Collection, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
+from enum import Enum
+from itertools import takewhile
 from typing import NamedTuple
 
+from fparser.two.Fortran2003 import Comment
 from fparser.two.utils import Base
 
+from compiler.frontend.accepted_forms import name_refused_form
 from compiler.frontend.syntax import (
+    NodeOrSequence,
     find_loop_condition,
     find_part,
     get_condition,
@@ -44,7 +62,72 @@ from compiler.frontend.syntax import (
     get_selector,
     kind_of,
     list_children,
+    walk_nodes,
+    walk_parent_pairs,
 )
+
+
+@dataclass(frozen=True)
+class UnknownPart:
+    """
+    A part of a statement that does more than the sources or FTC tell.
+
+    It stands in place of a list. It counts as true, as a list with items does,
+    and iterating over it fails: whoever asks has to say what it means there.
+    """
+
+    node: Base
+
+    # What it does or holds that is not known: ``has a branch to a label``.
+    reason: str
+
+    def __str__(self) -> str:
+        first, _, _ = str(self.node).partition("\n")
+        return f"{self.reason}: {first}"
+
+
+# What a query lists, or the part that keeps it from listing all.
+type Answer[T] = tuple[T, ...] | UnknownPart
+
+
+class JumpKind(Enum):
+    """How a statement sends control elsewhere than to the next statement."""
+
+    # Behind the construct it leaves.
+    EXIT = "EXIT"
+
+    # To the next iteration of a loop.
+    CYCLE = "CYCLE"
+
+    # To the caller of the **Routine**.
+    RETURN = "RETURN"
+
+    # Nowhere: STOP and ERROR STOP end the program.
+    STOP = "STOP"
+
+
+class Jump(NamedTuple):
+    """A statement that sends control elsewhere than to the next statement."""
+
+    # The EXIT, CYCLE, RETURN, STOP or ERROR STOP itself, without the IF of a
+    # one-line IF.
+    statement: Base
+
+    kind: JumpKind
+
+    # The statement that opens the construct that an EXIT leaves or a CYCLE
+    # goes on with.
+    # Loops that share an end are one construct, so the construct would not tell
+    # them apart.
+    # None for RETURN and STOP.
+    target: Base | None
+
+    def names_construct(self) -> bool:
+        """Tell whether an EXIT or a CYCLE names what it leaves."""
+        return (
+            self.target is not None
+            and get_left_construct_name(self.statement) is not None
+        )
 
 
 class Effects(NamedTuple):
@@ -92,40 +175,76 @@ class Reads(NamedTuple):
 type Describe = Callable[[Base], Effects]
 
 
+# The statements that transfer values between variables and a file, by a Routine
+# where a type defines its own input or output.
+TRANSFERRING = frozenset({"Print_Stmt", "Read_Stmt", "Write_Stmt"})
+
+# Those, and the others that do input or output.
+INPUT_OUTPUT_STATEMENTS = TRANSFERRING | {
+    "Backspace_Stmt",
+    "Close_Stmt",
+    "Endfile_Stmt",
+    "Flush_Stmt",
+    "Inquire_Stmt",
+    "Open_Stmt",
+    "Rewind_Stmt",
+    "Wait_Stmt",
+}
+
+# The statements and constructs that assign many values wherever they stand.
+MANY_ASSIGNING = frozenset(
+    {"Forall_Construct", "Forall_Stmt", "Where_Construct", "Where_Stmt"}
+)
+
 # What runs and goes on to the next statement.
-_PLAIN = frozenset(
-    {
+_PLAIN = (
+    INPUT_OUTPUT_STATEMENTS
+    | MANY_ASSIGNING
+    | {
         "Allocate_Stmt",
         "Assignment_Stmt",
-        "Backspace_Stmt",
         "Call_Stmt",
-        "Close_Stmt",
         "Deallocate_Stmt",
-        "Endfile_Stmt",
-        "Flush_Stmt",
-        "Forall_Construct",
-        "Forall_Stmt",
-        "Inquire_Stmt",
         "Nullify_Stmt",
-        "Open_Stmt",
         "Pointer_Assignment_Stmt",
-        "Print_Stmt",
-        "Read_Stmt",
-        "Rewind_Stmt",
-        "Wait_Stmt",
-        "Where_Construct",
-        "Where_Stmt",
-        "Write_Stmt",
     }
 )
+
+# The constructs and statements under which a statement runs only where a
+# condition holds.
+CONDITIONAL = MANY_ASSIGNING | {
+    "Case_Construct",
+    "If_Construct",
+    "If_Stmt",
+    "Select_Type_Construct",
+}
 
 # What only leads to the next statement.
 _INERT = frozenset(
     {"Comment", "Continue_Stmt", "Data_Stmt", "End_Do_Stmt", "Format_Stmt"}
 )
 
-# What no other statement follows.
-_LAST = frozenset({"Error_Stop_Stmt", "Return_Stmt", "Stop_Stmt"})
+# What sends control elsewhere.
+_JUMPS = {
+    "Cycle_Stmt": JumpKind.CYCLE,
+    "Error_Stop_Stmt": JumpKind.STOP,
+    "Exit_Stmt": JumpKind.EXIT,
+    "Return_Stmt": JumpKind.RETURN,
+    "Stop_Stmt": JumpKind.STOP,
+}
+
+# The statements that open a construct that an EXIT may name.
+_LOOP_OPENINGS = frozenset({"Label_Do_Stmt", "Nonlabel_Do_Stmt"})
+_OPENINGS = _LOOP_OPENINGS | {
+    "Associate_Stmt",
+    "Block_Stmt",
+    "If_Then_Stmt",
+    "Select_Case_Stmt",
+    "Select_Type_Stmt",
+}
+
+# A directive with which OpenMP leaves a construct.
+_CANCELLING = re.compile(r"(?i)\s*!\$omp\s+cancel")
 
 # The constructs whose statements the flow follows one by one.
 #
@@ -161,6 +280,134 @@ _DIVIDING = frozenset(
 )
 
 
+# The other statements that lead to the next one, or to a part of the construct
+# that they stand in.
+_LEADING = (
+    _PLAIN
+    | _INERT
+    | _OPENINGS
+    | _DIVIDING
+    | {
+        # Declarations, which only evaluate bounds and lengths.
+        "Contiguous_Stmt",
+        "Type_Declaration_Stmt",
+        "Use_Stmt",
+        # Parts of constructs.
+        "Elsewhere_Stmt",
+        "End_Associate_Stmt",
+        "End_Block_Stmt",
+        "End_Forall_Stmt",
+        "End_Where_Stmt",
+        "Forall_Construct_Stmt",
+        "If_Stmt",
+        "Masked_Elsewhere_Stmt",
+        "Where_Construct_Stmt",
+    }
+)
+
+
+def read_jump_kind(statement: Base) -> JumpKind | None:
+    """
+    Read how a statement itself sends control elsewhere.
+
+    None for any other statement, a one-line IF with an EXIT among them, and
+    for one whose way ``list_jumps`` does not know, such as a GOTO.
+    """
+    return _JUMPS.get(kind_of(statement))
+
+
+def list_jumps(nodes: NodeOrSequence) -> Answer[Jump]:
+    """
+    List the statements in ``nodes`` that send control elsewhere than to the
+    next statement, also those that stay inside ``nodes``.
+
+    Unknown where ``nodes`` have a form that may do it in another way, such as
+    a branch to a label.
+    """
+    jumps: list[Jump] = []
+    for node in _walk_executable(nodes):
+        kind = kind_of(node)
+        if kind == "Comment":
+            if _CANCELLING.match(str(node)):
+                return UnknownPart(node, "has a directive that may leave")
+            continue
+
+        if (jump := _JUMPS.get(kind)) is not None:
+            target = None
+            if jump in {JumpKind.EXIT, JumpKind.CYCLE}:
+                target = _find_opening(node)
+                if target is None:
+                    return UnknownPart(node, "leaves what FTC looks at")
+            jumps.append(Jump(node, jump, target))
+
+        # A label after ``err=`` or in the arguments of a CALL is no accepted
+        # form either.
+        reason = name_refused_form(node, kind)
+        if reason is not None:
+            return UnknownPart(node, f"has {reason}")
+        if jump is None and kind.endswith("_Stmt") and kind not in _LEADING:
+            return UnknownPart(node, f"has an unknown statement ({kind})")
+    return tuple(jumps)
+
+
+def list_leaving_jumps(nodes: NodeOrSequence) -> Answer[Jump]:
+    """
+    List the statements in ``nodes`` through which control may go on outside
+    of them, without coming to their end.
+
+    For the body of a loop, a CYCLE of that loop is one, for the loop itself it
+    is none. Unknown as ``list_jumps`` says.
+    """
+    jumps = list_jumps(nodes)
+    if isinstance(jumps, UnknownPart) or not jumps:
+        return jumps
+
+    inside = {id(node) for node in walk_nodes(nodes)}
+    return tuple(
+        jump
+        for jump in jumps
+        if jump.target is None or id(jump.target) not in inside
+    )
+
+
+def _walk_executable(node: NodeOrSequence) -> Iterator[Base]:
+    """
+    Walk the nodes that run, so without the declarations of a BLOCK.
+
+    fparser puts comments between its statements among declarations too.
+    """
+    if isinstance(node, Base):
+        yield node
+    for child in list_children(node):
+        if kind_of(child) == "Specification_Part":
+            yield from walk_nodes(child, Comment)
+        elif isinstance(child, (Base, tuple, list)):
+            yield from _walk_executable(child)
+
+
+def _find_opening(statement: Base) -> Base | None:
+    """
+    Find the statement that opens the construct that an EXIT or a CYCLE names
+    or, unnamed, the innermost loop around it.
+
+    None where that stands outside the tree of the statement.
+    """
+    name = get_left_construct_name(statement)
+    for child, parent in walk_parent_pairs(statement):
+        before = takewhile(
+            lambda node, child=child: node is not child, list_children(parent)
+        )
+        for opening in reversed(list(before)):
+            if (
+                kind_of(opening) in _LOOP_OPENINGS
+                if name is None
+                else kind_of(opening) in _OPENINGS
+                and _read_name(opening) == name
+            ):
+                return opening
+    return None
+
+
 @dataclass
 class _Place:
     """A point that control passes."""
@@ -178,7 +425,9 @@ class _Place:
 class _Enclosing(NamedTuple):
     """A construct around a statement, which EXIT may leave."""
 
-    name: str | None
+    # The statement that opens it.
+    opening: Base
+
     end: int
 
     # Where the next trip of a loop starts, None for any other construct.
@@ -373,36 +622,33 @@ class ControlFlow:
         if kind in _PLAIN:
             return self._add_place(place, node)
 
-        target = None
-        if kind in _LAST:
+        jumps = list_jumps(node)
+        if read_jump_kind(node) is None or isinstance(jumps, UnknownPart):
+            self._add_place(place, unknown=True)
+            return self._add_place()
+
+        (jump,) = jumps
+        if jump.target is None:
             self._add_place(place, node)
-        elif (
-            kind in {"Cycle_Stmt", "Exit_Stmt"}
-            and (target := self._find_target(node)) is not None
-        ):
+        elif (target := self._find_target(jump)) is not None:
             self._connect(place, target)
         else:
             self._add_place(place, unknown=True)
         return self._add_place()
 
-    def _find_target(self, statement: Base) -> int | None:
+    def _find_target(self, jump: Jump) -> int | None:
         """
         Find the place that an EXIT or a CYCLE leads to, None where the
         construct is not in the flow.
         """
-        name = get_left_construct_name(statement)
-        for construct in reversed(self._enclosing):
-            if (
-                construct.trip is not None
-                if name is None
-                else construct.name == name
-            ):
-                return (
-                    construct.end
-                    if kind_of(statement) == "Exit_Stmt"
-                    else construct.trip
-                )
-        return None
+        return next(
+            (
+                construct.end if jump.kind is JumpKind.EXIT else construct.trip
+                for construct in self._enclosing
+                if construct.opening is jump.target
+            ),
+            None,
+        )
 
     def _add_loop(self, header: Base, body: Sequence[Base], place: int) -> int:
         """Add a DO statement and what it repeats."""
@@ -419,7 +665,7 @@ class ControlFlow:
         trip = self._add_place(place, condition)
         end = self._add_place(trip if control is not None else None)
 
-        self._enclosing.append(_Enclosing(_read_name(header), end, trip))
+        self._enclosing.append(_Enclosing(header, end, trip))
         self._connect(self._add_sequence(body, trip), trip)
         self._enclosing.pop()
         return end
@@ -427,7 +673,7 @@ class ControlFlow:
     def _add_if(self, header: Base, rest: Sequence[Base], place: int) -> int:
         """Add the branches of an IF construct."""
         end = self._add_place()
-        self._enclosing.append(_Enclosing(_read_name(header), end))
+        self._enclosing.append(_Enclosing(header, end))
         for opening, body in _divide(header, rest):
             kind = kind_of(opening)
             if kind == "End_If_Stmt":
@@ -447,7 +693,7 @@ class ControlFlow:
     ) -> int:
         """Add the branches of a SELECT construct, of which one runs at most."""
         end = self._add_place()
-        self._enclosing.append(_Enclosing(_read_name(header), end))
+        self._enclosing.append(_Enclosing(header, end))
 
         chosen = kind_of(header) == "Select_Case_Stmt"
         place = self._add_place(
@@ -466,7 +712,7 @@ class ControlFlow:
     def _add_block(self, header: Base, rest: Sequence[Base], place: int) -> int:
         """Add the statements of an ASSOCIATE or BLOCK construct."""
         end = self._add_place()
-        self._enclosing.append(_Enclosing(_read_name(header), end))
+        self._enclosing.append(_Enclosing(header, end))
 
         body = rest
         if kind_of(header) == "Associate_Stmt":

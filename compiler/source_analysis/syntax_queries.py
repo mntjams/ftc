@@ -1,0 +1,402 @@
+"""
+What the passes ask of a parse tree, whatever the question is about.
+
+The kinds of nodes and the sets of them that several modules name, and the
+readings of a loop, a reference or a list of statements that they share.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable, Collection
+from hashlib import sha256
+from typing import TYPE_CHECKING, NamedTuple
+
+from fparser.two.Fortran2003 import (
+    Allocate_Stmt,
+    Intrinsic_Function_Reference,
+    Name,
+)
+from fparser.two.utils import Base, walk
+
+from compiler.frontend.arguments import pair_arguments
+from compiler.frontend.control_flow import MANY_ASSIGNING
+from compiler.frontend.syntax import (
+    NodeOrSequence,
+    find_do_counter,
+    find_part,
+    find_statement_of,
+    get_allocation_object,
+    get_designator,
+    get_parent,
+    get_reference_name,
+    kind_of,
+    list_actual_arguments,
+    list_children,
+    require_part,
+    walk_ancestors,
+    walk_nodes,
+)
+from compiler.ir.intrinsics import ARRAY_INQUIRIES, INTRINSICS
+from compiler.source_analysis.editing import LITERAL_OR_COMMENT
+
+if TYPE_CHECKING:
+    from compiler.source_analysis.source_scopes import Binding
+
+DO_CONSTRUCT = "Block_Nonlabel_Do_Construct"
+DO_STATEMENT = "Nonlabel_Do_Stmt"
+SUBSCRIPTS = "Section_Subscript_List"
+
+# Bounds and character lengths that can read module data on routine entry.
+SPECIFICATION_EXPRESSIONS = frozenset(
+    {
+        "Explicit_Shape_Spec",
+        "Assumed_Shape_Spec",
+        "Assumed_Size_Spec",
+        "Length_Selector",
+        "Char_Length",
+        "Char_Selector",
+    }
+)
+
+# The intrinsic functions that ask about an array without reading a value of it.
+_INQUIRY_ARGUMENT = {
+    **{
+        name: INTRINSICS[name].keywords[0]
+        for name in ARRAY_INQUIRIES | {"kind"}
+    },
+    "shape": "source",
+    "allocated": "array",
+    "associated": "pointer",
+    "present": "a",
+    "rank": "a",
+    "storage_size": "a",
+    "is_contiguous": "array",
+}
+INQUIRIES = frozenset(_INQUIRY_ARGUMENT)
+
+# The statements that open the parts of a construct whose own statements are
+# host code.
+# A BLOCK evaluates specification expressions on entry, so
+# their Host access must precede the BLOCK and all its declarations.
+CONSTRUCT_HEADERS = frozenset(
+    {
+        "If_Then_Stmt",
+        "Else_If_Stmt",
+        "Associate_Stmt",
+        "Select_Case_Stmt",
+        "Select_Type_Stmt",
+        "Block_Stmt",
+        "Specification_Part",
+    }
+)
+
+# The attributes of storage that something else may reach or that an allocation
+# decides.
+REACHABLE = frozenset({"allocatable", "pointer", "target"})
+
+# Those, or the attribute of storage that a routine keeps from call to call.
+LASTING = REACHABLE | {"save"}
+
+# The inquiry that says whether an array with the attribute exists.
+EXISTS = {
+    "allocatable": "allocated",
+    "pointer": "associated",
+    "optional": "present",
+}
+
+# The attributes of an array that may not be there when it is named.
+ABSENT = frozenset(EXISTS)
+
+# What names the routine of a function reference: fparser reads one without
+# arguments as a constructor of a type.
+FUNCTION_NAMES = frozenset({"Name", "Type_Name"})
+
+# A declared derived type, with its name.
+DERIVED_TYPE = re.compile(r"(?:type|class)\s*\(\s*(\w+)\s*\)")
+
+# The intrinsic types at the start of a **Type spec** without blanks.
+_INTRINSIC = re.compile("(integer|logical|character)|real|double|complex")
+
+
+def read_storage_family(type_spec: str) -> str | None:
+    """
+    Name the types whose variables can have storage in common.
+
+    REAL and COMPLEX are one family, since a pointer may stand for ``z%re``.
+    None for a derived type, whose components have any type.
+    """
+    found = _INTRINSIC.match(re.sub(r"\s", "", type_spec).lower())
+    return None if found is None else found[1] or "real"
+
+
+class Reachable(NamedTuple):
+    """How another name can stand for a variable while a routine runs."""
+
+    is_target: bool
+    is_dummy: bool
+
+    # Whether the variable may exist before the call.
+    # A **Dummy argument** can stand for no other.
+    outlives_call: bool
+
+
+def may_share_storage(one: Reachable, other: Reachable) -> bool:
+    """
+    Tell whether two variables may be one, where neither is a pointer.
+
+    A **Dummy argument** can stand for the other variable, or both for one of
+    the caller's: ``t`` is an element of ``u`` after ``call scale(u, u(1, 1))``.
+    Two variables of modules are apart.
+    """
+    return (
+        one.is_target
+        and other.is_target
+        and one.outlives_call
+        and other.outlives_call
+        and (one.is_dummy or other.is_dummy)
+    )
+
+
+# What an expression of integer constants and scalars is made of.
+PLAIN = frozenset(
+    {
+        "Name",
+        "Int_Literal_Constant",
+        "Level_2_Expr",
+        "Level_2_Unary_Expr",
+        "Add_Operand",
+        "Mult_Operand",
+        "Parenthesis",
+        SUBSCRIPTS,
+        "str",
+        "NoneType",
+    }
+)
+
+# A call that may reach a routine of the sources that is not known.
+OPAQUE = "$opaque"
+
+# A call that may run an Entry and then touch its data on the host.
+REENTRANT = "$reentrant"
+
+# A call that names no known routine.
+UNRESOLVED = "$unresolved"
+
+# The first part of the names that generated code gives to what it declares.
+GENERATED = "fort_"
+
+# Names a host access block can import alongside generated locals.
+HOST_C_IMPORTS = ("c_loc", "c_size_t")
+HOST_RUNTIME_IMPORT = "resident"
+
+# The most characters a Fortran name may have.
+NAME_LENGTH = 63
+
+# Blanks and line ends, which one space can stand for.
+_BLANKS = re.compile(r"\s+")
+
+# The characters of a hash that stands for a longer name or names a record.
+ID_LENGTH = 16
+
+
+def is_do_construct(node: Base) -> bool:
+    """Tell whether a node is a DO loop, labelled or not."""
+    return kind_of(node).endswith("_Do_Construct")
+
+
+def write_text_of(node: Base | str) -> str:
+    """
+    Write a node as Fortran text on one line, with single spaces outside
+    character constants.
+
+    ``f( x,  'a  b')`` becomes ``f( x, 'a  b')``.
+    """
+    text = str(node)
+    pieces: list[str] = []
+    cursor = 0
+    for found in LITERAL_OR_COMMENT.finditer(text):
+        # A comment or a directive is no constant: its blanks collapse too.
+        if found.lastgroup is not None:
+            continue
+
+        pieces += [
+            _BLANKS.sub(" ", text[cursor : found.start()]),
+            found.group(),
+        ]
+        cursor = found.end()
+    return "".join([*pieces, _BLANKS.sub(" ", text[cursor:])]).strip()
+
+
+def normalize_text_of(node: Base) -> str:
+    """
+    Write a node as text that is the same however an expression is written.
+
+    Neither case nor spaces tell two ways of writing one expression apart:
+    ``A(i, J)`` and ``a( I,j )`` both give ``a(i,j)``.
+    """
+    return write_text_of(node).lower().replace(" ", "")
+
+
+def make_short_id(text: str) -> str:
+    """
+    Make an id of a text: the first ``ID_LENGTH`` characters of its SHA-256.
+
+    The id is stable while the text is.
+    """
+    return sha256(text.encode()).hexdigest()[:ID_LENGTH]
+
+
+def read_resource_owner(root: str) -> str:
+    """Read the declaring variable name from a resource such as m::obj%c."""
+    return root.rsplit("::", 1)[-1].split("%", 1)[0]
+
+
+def is_dummy_resource(root: str) -> bool:
+    """Tell whether a dummy argument supplies the resource."""
+    return root.startswith("argument::")
+
+
+def make_module_alias(module: str, entity: str, resource: str) -> str:
+    """
+    Make a name under which a block can use a variable of a module that has no
+    name where the block stands.
+
+    For the variable ``u`` of the module ``flow`` it is ``fort_flow_u``. Where
+    that is longer than a Fortran name may be, it is ``fort_`` and the short
+    id of ``resource``.
+    """
+    alias = f"{GENERATED}{module}_{entity}"
+    return (
+        alias
+        if len(alias) <= NAME_LENGTH
+        else GENERATED + make_short_id(resource)
+    )
+
+
+def read_do_statement(loop: Base) -> Base:
+    """Read the DO statement of a DO construct."""
+    return require_part(loop, DO_STATEMENT)
+
+
+def is_whole_axis(subscript: Base) -> bool:
+    """Tell whether a subscript is a colon alone: all of its dimension."""
+    return kind_of(subscript) == "Subscript_Triplet" and all(
+        part is None for part in subscript.items
+    )
+
+
+def list_subscripts_of(reference: Base) -> tuple[Base, ...]:
+    """
+    List the subscripts of a ``Part_Ref``.
+
+    For ``a(i, 1:n)`` they are the nodes of ``i`` and ``1:n``.
+    """
+    listed = reference.items[1]
+    return tuple(listed.items) if kind_of(listed) == SUBSCRIPTS else (listed,)
+
+
+def find_do_variable(statement: Base) -> str | None:
+    """Read the variable of a counted DO, or None for other loops."""
+    counter = find_do_counter(statement)
+    return counter.name if counter else None
+
+
+def find_target_base(target: Base) -> str | None:
+    """Read the first name of a target, such as p in p(i)%left."""
+    return next((str(name).lower() for name in walk(target, Name)), None)
+
+
+def list_allocated_objects(statement: Base) -> list[Base]:
+    """List ALLOCATE targets, including those taking their shape from SOURCE."""
+    return [
+        get_allocation_object(item) if kind_of(item) == "Allocation" else item
+        for item in list_children(require_part(statement, "Allocation_List"))
+    ]
+
+
+def collect_allocation_shapes(node: Base) -> set[int]:
+    """
+    Collect the ids of what the ALLOCATE statements in ``node`` allocate.
+
+    Also those of the arrays whose type and shape they copy (``MOLD=``): no
+    value of either is read.
+    """
+    found: set[int] = set()
+    for statement in walk(node, Allocate_Stmt):
+        found.update(map(id, list_allocated_objects(statement)))
+        options = find_part(statement, "Alloc_Opt_List")
+        for option in options.items if options is not None else ():
+            if str(option.items[0]).upper() == "MOLD":
+                value = option.items[1]
+                found.update(
+                    {
+                        id(value),
+                        *(
+                            [id(value.items[0])]
+                            if kind_of(value) == "Part_Ref"
+                            else []
+                        ),
+                    }
+                )
+    return found
+
+
+def collect_inquired_arguments(
+    node: NodeOrSequence,
+    inquiries: Collection[str] = INQUIRIES,
+    *,
+    find_binding: Callable[[Base], Binding | None] | None = None,
+) -> set[int]:
+    """
+    Collect the ids of the first arguments of the inquiry functions in
+    ``node``, of those named in ``inquiries``.
+
+    They are asked about, not read: ``a`` in ``size(a, 1)``. Where ``size``
+    names an array, its subscripts are reads.
+    """
+    return {
+        id(value)
+        for reference in walk_nodes(node, Intrinsic_Function_Reference)
+        if (name := get_reference_name(reference)) in inquiries
+        if find_binding is None
+        or (binding := find_binding(get_designator(reference))) is None
+        or not binding.rank
+        for value, dummy in pair_arguments(
+            (_INQUIRY_ARGUMENT[name],), list_actual_arguments(reference)
+        ).actuals
+        if dummy is not None
+    }
+
+
+# The statements that stand inside a construct after its first: what goes before
+# them goes before the construct.
+_INSIDE = frozenset(
+    {
+        "Else_If_Stmt",
+        "Else_Stmt",
+        "End_If_Stmt",
+        "Case_Stmt",
+        "End_Select_Stmt",
+        "End_Do_Stmt",
+        "Masked_Elsewhere_Stmt",
+        "Elsewhere_Stmt",
+        "End_Where_Stmt",
+        "Type_Guard_Stmt",
+    }
+)
+
+
+def find_exit_statement(node: Base) -> Base:
+    """Find the statement before which the call ends the stay."""
+    statement = find_statement_of(node)
+    if kind_of(statement) in _INSIDE:
+        statement = get_parent(statement)
+
+    for above in walk_ancestors(statement):
+        if kind_of(above) in MANY_ASSIGNING:
+            statement = above
+
+    if getattr(statement, "item", None) is None:
+        return list_children(statement)[0]
+    return statement

@@ -114,7 +114,9 @@ from typing import NamedTuple, NotRequired, TypedDict
 from fparser.two.Fortran2003 import Comment, Name
 from fparser.two.utils import Base, walk
 
-from compiler.frontend.arguments import map_actual_arguments
+from compiler.frontend.arguments import pair_arguments
+from compiler.frontend.control_flow import MANY_ASSIGNING
+from compiler.frontend.dummies import read_passing
 from compiler.frontend.resolver import read_imports
 from compiler.frontend.syntax import (
     find_parent_of_kind,
@@ -122,7 +124,6 @@ from compiler.frontend.syntax import (
     find_statement_of,
     get_assignment_target,
     get_header_binding,
-    get_literal_kind,
     get_parent,
     get_reference_name,
     get_result_name,
@@ -133,9 +134,14 @@ from compiler.frontend.syntax import (
     list_prefix_specs,
     walk_ancestors,
 )
-from compiler.resident.associations import list_associate_names
-from compiler.resident.calls import find_reason_in_caller
-from compiler.resident.editing import (
+from compiler.ir.kinds import DEFAULT_KIND
+from compiler.resident.versions import (
+    find_reason_against_version,
+    write_version,
+)
+from compiler.source_analysis.associations import Scopes, list_associate_names
+from compiler.source_analysis.calls import find_reason_in_caller
+from compiler.source_analysis.editing import (
     OPENMP_ONLY_LINE,
     Code,
     Edit,
@@ -146,30 +152,29 @@ from compiler.resident.editing import (
     read_indent,
     rename_in_lines,
 )
-from compiler.resident.names import (
+from compiler.source_analysis.names import (
+    Entity,
     Names,
     Unchanged,
     list_path_parts,
     list_subscripts,
 )
-from compiler.resident.openmp_directives import read_directive
-from compiler.resident.routines import (
+from compiler.source_analysis.openmp_directives import read_directive
+from compiler.source_analysis.routines import (
     Declaration,
     Routine,
     TypeDeclaration,
     is_derived_array_of_rank_one,
     list_dummy_names,
     normalize,
-    read_called_name,
     read_header,
     read_line_span,
     read_routine_name,
 )
-from compiler.resident.versions import (
-    find_reason_against_version,
-    write_version,
+from compiler.source_analysis.statement_effects import (
+    read_called_name,
 )
-from compiler.scopes.resident_syntax import MANY_ASSIGNING
+from compiler.source_analysis.value_types import IntrinsicType, ValueTypes
 
 # The attributes that keep a dummy argument from standing for an element: the
 # version could not read the element where the routine reads the dummy.
@@ -208,6 +213,7 @@ _CONVERSION = "int"
 _REBINDING = r"\s*(?:=>|:(?!:))"
 
 # The constructs that give no name another meaning.
+# Own statement list: it tells of names, not of what statements do.
 # The index of a FORALL or of a DO CONCURRENT has the type of the routine's
 # variable of its name, and is never an array.
 _PLAIN_CONSTRUCTS = frozenset(
@@ -349,64 +355,10 @@ class _Caller:
 
 def _fits_default_integer(index: Base, caller: _Caller) -> bool:
     """Recognize indices that INT can convert without narrowing."""
-    kind = kind_of(index)
-    if kind == "Name":
-        return _is_default_integer(str(index), caller.names)
-    if kind == "Int_Literal_Constant":
-        return get_literal_kind(index) is None
-    if kind == "Part_Ref":
-        name = get_reference_name(index)
-        declared = caller.names.find(name)
-        return (
-            declared is not None
-            and declared.bounds is not None
-            and normalize(declared.dtype) == "integer"
-        )
-    if kind == "Intrinsic_Function_Reference":
-        name = get_reference_name(index)
-        if caller.may_shadow(name):
-            return False
-
-        # An explicit KIND can be positional or a keyword, even when DIM
-        # is absent from an inquiry.
-        if name in {
-            "size",
-            "lbound",
-            "ubound",
-            "int",
-            "nint",
-            "floor",
-            "ceiling",
-        }:
-            dummies = (
-                ("array", "dim", "kind")
-                if name in {"size", "lbound", "ubound"}
-                else ("a", "kind")
-            )
-            arguments = map_actual_arguments(
-                dummies, list_actual_arguments(index)
-            )
-            return arguments is not None and "kind" not in arguments
-
-        return name in {"abs", "max", "min", "mod", "modulo", "sign"} and all(
-            _fits_default_integer(argument, caller)
-            for argument in list_actual_arguments(index)
-        )
-    if kind in {
-        "Parenthesis",
-        "Level_2_Unary_Expr",
-        "Level_2_Expr",
-        "Add_Operand",
-        "Mult_Operand",
-        "Array_Constructor",
-        "Ac_Value_List",
-    }:
-        return all(
-            _fits_default_integer(child, caller)
-            for child in list_children(index)
-            if isinstance(child, Base)
-        )
-    return False
+    types = ValueTypes(Scopes(caller.routine, caller.names))
+    return types.read_type(index).intrinsic == IntrinsicType(
+        "integer", DEFAULT_KIND
+    )
 
 
 class _Handing(NamedTuple):
@@ -546,7 +498,7 @@ def _list_names_of_arrays(
     names: set[str] = set()
     for item in handed:
         variable = caller_names.find_module_variable(item.given)
-        if variable is not None:
+        if isinstance(variable, Entity):
             names.update(caller_names.list_names_of(variable))
     return sorted(names)
 
@@ -761,12 +713,13 @@ def _find_reason_in_assignments(
         return f"{place} assigns to {array}"
 
     for item in handed:
-        declared = caller_names.find(item.given)
-        if declared is not None and re.search(
-            r"\btarget\b", declared.attributes
+        given = caller_names.find_named(item.given)
+        if given is not None and (
+            given.is_target or not given.attributes_known
         ):
+            known = "is" if given.is_target else "may be"
             return (
-                f"{place} assigns, and {item.given} is a TARGET that a "
+                f"{place} assigns, and {item.given} {known} a TARGET that a "
                 "pointer may name"
             )
     return None
@@ -974,10 +927,13 @@ def _list_handed_elements(
     Raises ``Unchanged`` where neither an index nor fields can be passed.
     """
     dummies = list_dummy_names(callee.node)
-    actuals = map_actual_arguments(dummies, list_actual_arguments(call))
+    actuals = pair_arguments(
+        dummies, list_actual_arguments(call)
+    ).find_matched()
     if actuals is None:
         return []
 
+    passing = read_passing(callee.node)
     caller_names = caller.names
     handed: list[HandedElement] = []
     for dummy, actual in actuals.items():
@@ -994,16 +950,16 @@ def _list_handed_elements(
             raise Unchanged(
                 f"{dummy} of {callee.qualified} is not a scalar of the type of {array.name}"
             )
-        if "intent(in)" not in declared.attributes.replace(
-            " ", ""
-        ) or _NOT_READ_ONLY.search(declared.attributes):
+        if not passing[dummy].is_fixed() or _NOT_READ_ONLY.search(
+            declared.attributes
+        ):
             raise Unchanged(
                 f"{dummy} of {callee.qualified} is not only read: its type "
                 "declaration does not say INTENT(IN), or says another attribute"
             )
 
         variable = caller_names.find_module_variable(array.name)
-        if variable is None:
+        if not isinstance(variable, Entity):
             raise Unchanged(f"{array.name} is no variable of a module")
 
         # A version reads the element that the pointer points at when it reads
@@ -1064,7 +1020,9 @@ def _read_element_array(
 
     name = get_reference_name(actual)
     declared = caller_names.find(name)
-    if declared is None or not is_derived_array_of_rank_one(declared):
+    if not isinstance(
+        declared, Declaration
+    ) or not is_derived_array_of_rank_one(declared):
         return None
     return _ElementArray(name, declared)
 
@@ -1512,4 +1470,7 @@ def _is_default_integer(index: str, caller_names: Names) -> bool:
         return False
 
     declared = caller_names.find(index)
-    return declared is not None and normalize(declared.dtype) == "integer"
+    return (
+        isinstance(declared, Declaration)
+        and normalize(declared.dtype) == "integer"
+    )

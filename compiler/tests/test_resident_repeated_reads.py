@@ -187,7 +187,7 @@ class Case(NamedTuple):
 
 
 IN_SUBSCRIPT = "it reads k in a subscript while assigning to it"
-POINTED = "is a pointer and may share storage with another array"
+SHARED = "may share storage with"
 
 SECOND = "2 2 2 2 1 1 1 1"
 DOUBLED = "4 4 4 4 2 2 2 2"
@@ -196,10 +196,10 @@ CASES = [
     Case("k(1:n,k(1,1)) = 2", IN_SUBSCRIPT, k=SECOND),
     Case("k(:,k(1,1)) = 2", IN_SUBSCRIPT, k=SECOND, considered=False),
     Case("k(1:4,k(1,1)) = 2", IN_SUBSCRIPT, k=SECOND, considered=False),
-    Case("k(1:n,p) = 2", f"p {POINTED}", k=SECOND),
-    Case("u(1:n,1) = u(1:n,1) * s", f"s {POINTED}", u=DOUBLED),
-    Case("u(:,1) = u(:,1) * s", f"s {POINTED}", u=DOUBLED, considered=False),
-    Case("u = u * s", f"s {POINTED}", u="4 4 4 4 4 4 4 4", considered=False),
+    Case("k(1:n,p) = 2", f"p {SHARED} k", k=SECOND),
+    Case("u(1:n,1) = u(1:n,1) * s", f"s {SHARED} u", u=DOUBLED),
+    Case("u(:,1) = u(:,1) * s", f"s {SHARED} u", u=DOUBLED, considered=False),
+    Case("u = u * s", f"s {SHARED} u", u="4 4 4 4 4 4 4 4", considered=False),
     Case(
         "where (u(:,1) > 0) k(:,k(1,1)) = 2",
         IN_SUBSCRIPT,
@@ -226,7 +226,7 @@ CASES = [
     ),
     # The inner loop would read its bounds again for the second column.
     Case("k(1:k(1,1)+1,1:2) = 3", IN_SUBSCRIPT, k="3 3 1 1 3 3 1 1"),
-    Case("k(1:p+1,1:2) = 3", f"p {POINTED}", k="3 3 1 1 3 3 1 1"),
+    Case("k(1:p+1,1:2) = 3", f"p {SHARED} k", k="3 3 1 1 3 3 1 1"),
     Case("k(1:get_first(k)+1,1:2) = 3", IN_SUBSCRIPT, k="3 3 1 1 3 3 1 1"),
     # The dimension of an inquiry is read too.
     Case("k(1:size(k,k(1,1))-2,1:2) = 3", IN_SUBSCRIPT, k="3 3 1 1 3 3 1 1"),
@@ -366,14 +366,14 @@ def test_ordinary_assignments_become_entries(tmp_path):
     ("statement", "reason"),
     [
         # A pointer component.
-        ("k(1:g%px,1:2) = 0", f"g % px {POINTED}"),
-        ("k(1:h%nx,1:2) = 0", f"h {POINTED}"),
+        ("k(1:g%px,1:2) = 0", f"g % px {SHARED} k"),
+        ("k(1:h%nx,1:2) = 0", f"h % nx {SHARED} k"),
         # The caller can hand over `objects(:)%nx` for `k`, and one of these
         # objects for `g`.
         ("k(1:g%nx,1:2) = 0", "g % nx may share storage with k"),
         # The first bound and the step of a section are read for each element.
-        ("k(2:n,1) = int(a(p:n-1,1))", f"p {POINTED}"),
-        ("k(2:n:p,1) = int(a(1:n-1:2,1))", f"p {POINTED}"),
+        ("k(2:n,1) = int(a(p:n-1,1))", f"p {SHARED} k"),
+        ("k(2:n:p,1) = int(a(1:n-1:2,1))", f"p {SHARED} k"),
         ("k(k(1,1):n,1) = int(a(1:n,1))", IN_SUBSCRIPT),
         # A variable of a module can be the actual argument.
         ("pointed(1:n,1) = v(1:n,2)", "v may share storage with pointed"),

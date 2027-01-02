@@ -32,7 +32,7 @@ def test_pure_condition_sees_device_write(tmp_path, resident_builder):
         ("first_w() > 0", "total = 9", "observe"),
         ("first_w() > 0", "then\n  total = 9\nend if", "observe"),
         ("unknown()", "total = 9", "publish"),
-        ("first_w() < 0", "deallocate(w)", "host_takes"),
+        ("first_w() < 0", "deallocate(w)", "observe"),
     ],
 )
 def test_condition_gets_access_before_evaluation(
@@ -60,7 +60,10 @@ def test_condition_gets_access_before_evaluation(
     host = texts["main.f90"].lower().split("call fill(w, 2)")[1]
     assert host.count(test) == 1
     assert host.index(f"resident%{access}(") < host.index(test)
-    assert "resident%release(" not in host
+    if action.startswith("deallocate"):
+        assert host.index(test) < host.index("resident%release(")
+    else:
+        assert "resident%release(" not in host
 
 
 def test_array_free_function_guards_action_access(tmp_path):

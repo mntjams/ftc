@@ -67,7 +67,14 @@ from typing import NamedTuple, NotRequired, TypedDict
 from fparser.two import Fortran2003
 from fparser.two.utils import Base, walk
 
-from compiler.frontend.arguments import map_actual_arguments
+from compiler.frontend.arguments import pair_arguments
+from compiler.frontend.changed_references import collect_changed_names
+from compiler.frontend.control_flow import (
+    JumpKind,
+    UnknownPart,
+    list_leaving_jumps,
+    read_jump_kind,
+)
 from compiler.frontend.syntax import (
     DoCounter,
     find_do_counter,
@@ -88,14 +95,23 @@ from compiler.frontend.syntax import (
     walk_ancestors,
     walk_parent_pairs,
 )
-from compiler.resident.editing import (
+from compiler.source_analysis.associations import Scopes
+from compiler.source_analysis.editing import (
     Edit,
     read_comment,
     read_indent,
     shares_lines,
     wrap_statement,
 )
-from compiler.resident.routines import (
+from compiler.source_analysis.evaluations import Between, Evaluation
+from compiler.source_analysis.names import (
+    Modules,
+    Named,
+    Names,
+    Unchanged,
+    list_subscripts,
+)
+from compiler.source_analysis.routines import (
     LOOP,
     NEST_STATEMENTS,
     Loop,
@@ -107,20 +123,15 @@ from compiler.resident.routines import (
     normalize,
     read_line_span,
 )
-from compiler.scopes.resident_syntax import (
-    collect_assigned_names,
-    find_target_base,
-    leaves_inner_construct,
-)
-from compiler.scopes.segments import (
+from compiler.source_analysis.segments import (
     PRIVATE_MARKER,
     count_collapsed_loops,
     read_private_names,
     write_private_marker,
 )
+from compiler.source_analysis.statement_effects import may_call
+from compiler.source_analysis.value_types import means_intrinsic
 
-from .associations import Scopes, calls_function
-from .callees import means_intrinsic
 from .forms import (
     Form,
     are_equal,
@@ -132,7 +143,6 @@ from .forms import (
     parse_expression,
     read_form,
 )
-from .names import Modules, Named, Names, Unchanged, list_subscripts
 from .reductions import find_marker_before
 
 # How many scalars deep a subscript is followed to the statements that give them
@@ -240,8 +250,9 @@ def _has_value(reference: Base, top: Base) -> bool:
     )
 
 
-# What may follow a nest that assigns a scratch array, in its block.
-_ACTIONS = NEST_STATEMENTS | {"Continue_Stmt", "Cycle_Stmt", "Comment"}
+# What may follow a nest that assigns a scratch array, in its block, besides a
+# CYCLE.
+_ACTIONS = NEST_STATEMENTS | {"Continue_Stmt", "Comment"}
 
 
 def _build_name_pattern(names: Iterable[str]) -> re.Pattern[str]:
@@ -329,14 +340,16 @@ class _Producer:
             )
 
         self.variables = [variable for variable, _lower, _upper in self.loops]
-        changed = collect_assigned_names(
-            block, target=find_target_base, loops="Loop_Control"
-        )
-        for _variable, lower, upper in self.loops:
-            if (lower.list_names() | upper.list_names()) & changed:
-                raise Unchanged(
-                    "the bounds of the nest that assigns it change in the block"
-                )
+        between = Between(block, scopes)
+        if any(
+            Evaluation(limit, scopes).find_change(between) is not None
+            for loop in chain
+            for limit in loop.limits
+        ):
+            raise Unchanged(
+                "the bounds of the nest that assigns it change in the block"
+            )
+        changed = collect_changed_names(block)
 
         # The scalars of the nest's statements: as sums of its variables where
         # they are sums, and as text.
@@ -483,9 +496,7 @@ def _write_defining_expression(
                 read_form(counter.upper),
             )
 
-    changed = collect_assigned_names(
-        block, target=find_target_base, loops="Loop_Control"
-    )
+    changed = collect_changed_names(block)
 
     def substitute_scalars(form: Form, place: Base, depth: int = 0) -> Form:
         """
@@ -741,6 +752,7 @@ class _Forwarding:
                 if (
                     getattr(part, "item", None) is not None
                     and kind_of(part) not in _ACTIONS
+                    and read_jump_kind(part) is not JumpKind.CYCLE
                 ):
                     raise Unchanged(
                         f"a {kind_of(part)} follows the nest that assigns it"
@@ -1074,9 +1086,9 @@ def _join_parity_start(
     ):
         raise Unchanged("the offset must be intrinsic MOD")
 
-    arguments = map_actual_arguments(
+    arguments = pair_arguments(
         ("a", "p"), list_actual_arguments(reference)
-    )
+    ).find_matched()
     if not arguments or len(arguments) != 2:
         raise Unchanged("MOD requires a dividend and divisor")
 
@@ -1154,12 +1166,13 @@ def _can_simplify(statement: Base, scopes: Scopes) -> bool:
         ):
             return False
 
-        if kind_of(node) == "Intrinsic_Function_Reference":
-            if not means_intrinsic(get_reference_name(node), statement, scopes):
-                return False
-        elif calls_function(node, statement, scopes):
+        if kind_of(
+            node
+        ) == "Intrinsic_Function_Reference" and not means_intrinsic(
+            get_reference_name(node), statement, scopes
+        ):
             return False
-    return True
+    return not may_call(statement, scopes)
 
 
 def _find_strips(
@@ -1263,12 +1276,16 @@ def _find_strips(
 
         node = inner[0] if inner else node
 
-    # An EXIT from a points loop must stop at this strip.
-    # An EXIT inside a nested loop can still leave just that loop.
-    innermost = points[-1].loop.node
-    if any(
-        not leaves_inner_construct(statement, innermost)
-        for statement in walk(innermost, Fortran2003.Exit_Stmt)
+    # An EXIT from the innermost loop must stop at this strip.
+    # Joined loops visit the points in another order, so nothing else may leave
+    # them early either.
+    # A CYCLE of the innermost loop skips one point in both.
+    innermost = points[-1].loop
+    jumps = list_leaving_jumps(innermost.list_body())
+    if isinstance(jumps, UnknownPart) or any(
+        jump.kind is not JumpKind.CYCLE
+        or jump.target is not innermost.statement
+        for jump in jumps
     ):
         return None
 
@@ -1348,16 +1365,11 @@ def _join(
 
             strips, points, condition = found
             variables = {strip.variable for strip in strips}
-            fixed = set().union(
-                *(
-                    strip.lower.list_names()
-                    | strip.upper.list_names()
-                    | strip.step.list_names()
-                    for strip in strips
-                )
-            )
-            if fixed & collect_assigned_names(
-                [top], target=find_target_base, loops="Loop_Control"
+            between = Between(top, scopes)
+            if any(
+                Evaluation(limit, scopes).find_change(between) is not None
+                for strip in strips
+                for limit in strip.loop.limits
             ):
                 continue
 

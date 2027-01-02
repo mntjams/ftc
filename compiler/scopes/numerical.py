@@ -13,21 +13,27 @@ from dataclasses import dataclass
 
 from fparser.two.utils import Base
 
-from compiler.frontend.component_bindings import (
+from compiler.frontend.lowering import SCALARIZED_ELEMENTS
+from compiler.frontend.resolver import (
+    UNKNOWN,
+    Unknown,
+    list_listed_names,
+    list_whole_uses,
+    read_scope_names,
+)
+from compiler.frontend.syntax import kind_of
+from compiler.ir import CompilationError
+from compiler.ir.integers import fits_integer, write_integer
+from compiler.source_analysis.component_bindings import (
     ComponentAccess,
     find_component_access,
 )
-from compiler.frontend.lowering import SCALARIZED_ELEMENTS
-from compiler.frontend.resolver import list_listed_names, list_whole_uses
-from compiler.frontend.source_effects import (
+from compiler.source_analysis.source_effects import (
     Binding,
     Routine,
     Scope,
     SourceEffects,
 )
-from compiler.frontend.syntax import kind_of
-from compiler.ir import CompilationError
-from compiler.ir.integers import fits_integer, write_integer
 
 # The types an entry takes as arrays and scalar values: REAL of either kind and
 # default INTEGER.
@@ -40,17 +46,10 @@ LOGICAL_TYPES = frozenset({("logical", 1), ("logical", 4)})
 DEFAULT_INTEGER = ("integer", 4)
 DEFAULT_LOGICAL = ("logical", 4)
 
-# The next three are attributes of a variable that decide whether entry nests
-# may take it for their own, or be given it.
-
-# Storage that something else may reach or that an allocation decides.
-REACHABLE = frozenset({"allocatable", "pointer", "target"})
-
-# That, or storage a routine keeps from call to call.
-LASTING = REACHABLE | {"save"}
-
-# An association that may not be there, or may change, while the entry nests
-# run.
+# The attributes of an association that may not be there, or may change, while
+# the entry nests run.
+# Like ``syntax_queries.REACHABLE`` and ``LASTING``, they decide whether entry
+# nests may take a variable for their own, or be given it.
 UNCERTAIN = frozenset({"optional", "asynchronous"})
 
 # The inquiries about an array that an entry answers from the bounds and extents
@@ -89,17 +88,17 @@ class DummyArgument:
 
 def find_known_access(
     analysis: SourceEffects, scope: Scope, node: Base
-) -> ComponentAccess | None:
+) -> ComponentAccess | Unknown | None:
     """
     Find what a component reference accesses.
 
-    Returns None for any other node, and for a reference that does not
-    resolve.
+    Returns None for any other node, and UNKNOWN for a reference that cannot be
+    followed.
     """
     try:
         return find_component_access(analysis, scope, node)
     except CompilationError:
-        return None
+        return UNKNOWN
 
 
 def resolve_resource_binding(
@@ -115,7 +114,7 @@ def resolve_resource_binding(
     candidates = {resource.rsplit("::", 1)[-1]}
     current: Scope | None = routine.scope
     while current:
-        imports = analysis.resolver.find_scope_names(current.node).imports
+        imports = read_scope_names(current.node).imports
         candidates.update(current.bindings)
         candidates.update(list_listed_names(imports))
         for module in list_whole_uses(imports):
@@ -123,8 +122,8 @@ def resolve_resource_binding(
         current = current.parent
 
     for name in sorted(candidates):
-        binding = analysis._find_binding(routine.scope, name)
-        if binding and binding.root == resource:
+        binding = analysis.find_variable(routine.scope, name)
+        if isinstance(binding, Binding) and binding.root == resource:
             return binding
 
     raise CompilationError(

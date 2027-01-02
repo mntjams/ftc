@@ -36,15 +36,6 @@ from compiler.frontend.syntax import (
     list_reference_parts,
     list_written_in,
 )
-from compiler.resident.associations import Scopes
-from compiler.resident.callees import (
-    Callees,
-    SourceRoutines,
-    resolve_name_at,
-)
-from compiler.resident.names import read_generic_specs
-from compiler.resident.routines import list_routines, read_line_span
-from compiler.scopes.reach import compute_closure
 from compiler.scopes.resident_calls import (
     list_direct_sites,
     list_given_routines,
@@ -54,7 +45,17 @@ from compiler.scopes.resident_handed_routines import (
     list_handed_routines,
     read_routine_argument,
 )
-from compiler.scopes.resident_syntax import REENTRANT, is_do_construct
+from compiler.source_analysis.associations import Scopes
+from compiler.source_analysis.callees import (
+    Callees,
+    SourceRoutines,
+    resolve_bindings_named,
+    resolve_name_at,
+    resolve_operator,
+)
+from compiler.source_analysis.reach import compute_closure
+from compiler.source_analysis.routines import list_routines, read_line_span
+from compiler.source_analysis.syntax_queries import REENTRANT, is_do_construct
 
 # The words of each directive known to start no threads, up to its first
 # clause with arguments.
@@ -195,13 +196,14 @@ def _list_in_clauses(
     for part in _PART.findall(clauses):
         if part in routines.pointer_components:
             yield part, _ANY_CALLEE
-        if part in routines.bindings:
-            yield part, routines.bindings[part]
+        found = resolve_bindings_named(part, routines)
+        if found is not None:
+            yield part, found
 
     for symbol in _OPERATOR.findall(clauses):
-        (spec,) = read_generic_specs(f"operator({symbol})")
-        if spec in routines.operators:
-            yield symbol, routines.operators[spec]
+        found = resolve_operator(symbol, routines)
+        if found is not None:
+            yield symbol, found
         elif _DEFINED_OPERATOR.fullmatch(symbol):
             yield symbol, _ANY_CALLEE
 

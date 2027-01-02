@@ -56,15 +56,19 @@ from compiler.frontend.syntax import (
     walk_nodes,
 )
 from compiler.ir.intrinsics import ARRAY_INQUIRIES, MODEL_INQUIRIES
-from compiler.resident.editing import (
+from compiler.source_analysis.associate_names import find_leading_name
+from compiler.source_analysis.editing import (
     OPENMP_ONLY_LINE,
     Edit,
     apply_edits,
     read_indent,
     wrap_statement,
 )
-from compiler.resident.named_constants import NO_CONSTANTS, IntegerConstants
-from compiler.resident.routines import (
+from compiler.source_analysis.named_constants import (
+    NO_CONSTANTS,
+    IntegerConstants,
+)
+from compiler.source_analysis.routines import (
     LOOP,
     DeclaredAxis,
     Place,
@@ -91,9 +95,8 @@ from compiler.resident.routines import (
     read_routine_name,
     read_separate_attributes,
 )
-from compiler.scopes.associate_names import find_leading_name
-from compiler.scopes.resident_syntax import FUNCTION_NAMES
-from compiler.scopes.segments import read_private_names
+from compiler.source_analysis.segments import read_private_names
+from compiler.source_analysis.syntax_queries import FUNCTION_NAMES
 
 
 class KeptArray(Place):
@@ -912,6 +915,7 @@ def _lend_deallocation(
 
 
 # What writes each kind of statement that names a lent array.
+# Own statement list: each has a writer of its own.
 _LENDERS: dict[
     str, Callable[[Base, Collection[str], Sequence[str], str], _Lent | None]
 ] = {
@@ -1119,7 +1123,11 @@ def _collect_bindable_names(
         return (
             own
             and kind_of(scope) not in _BODIES
-            and (allocatable or owner in _LASTING_SCOPES)
+            and (
+                allocatable
+                or owner in _LASTING_SCOPES
+                or (required is not None and name in required)
+            )
         )
 
     return {
@@ -1270,7 +1278,7 @@ def write_targets(
     required: Mapping[int, set[str]] | None,
     ordinary: Base | None = None,
 ) -> str:
-    """Add TARGET for required dummy arguments and eligible own arrays."""
+    """Add TARGET for required arrays and eligible own arrays."""
     lines = text.splitlines(keepends=True)
     changes: list[Edit] = []
 

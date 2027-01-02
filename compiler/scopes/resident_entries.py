@@ -18,11 +18,8 @@ from tempfile import TemporaryDirectory
 from types import MappingProxyType
 from typing import Any
 
-from compiler.frontend.source_effects import SourceEffects
 from compiler.frontend.syntax import is_declared_pure, kind_of, walk_ancestors
 from compiler.ir import CompilationError
-from compiler.resident.editing import replace_openmp_sentinels
-from compiler.scopes.reach import compute_closure
 from compiler.scopes.resident_addresses import get_address_proof
 from compiler.scopes.resident_callbacks import collect_callbacks
 from compiler.scopes.resident_calls import (
@@ -34,7 +31,7 @@ from compiler.scopes.resident_compile import (
     compile_resident_entry,
     make_compiling_pool,
 )
-from compiler.scopes.resident_copies import CopiedCall, find_copied_calls
+from compiler.scopes.resident_copies import find_copied_calls
 from compiler.scopes.resident_export import (
     Exported,
     ExportSetting,
@@ -53,21 +50,24 @@ from compiler.scopes.resident_followed import (
     find_followed_routines,
     find_held_routines,
     find_reached_selection,
-    find_stay_spans,
 )
 from compiler.scopes.resident_lifetimes import collect_ending_arrays
 from compiler.scopes.resident_records import (
     RetriedExport,
     Temporary,
-    list_field_names,
     make_rejection,
 )
-from compiler.scopes.resident_syntax import DO_CONSTRUCT, OPAQUE
+from compiler.scopes.resident_references import list_type_families
 from compiler.scopes.resident_temporaries import _list_temporaries
 from compiler.scopes.threaded_routines import (
     ThreadedRoutines,
     find_threaded_routines,
 )
+from compiler.source_analysis.editing import replace_openmp_sentinels
+from compiler.source_analysis.reach import compute_closure
+from compiler.source_analysis.source_effects import SourceEffects
+from compiler.source_analysis.source_scopes import INTERNAL_FUNCTION
+from compiler.source_analysis.syntax_queries import DO_CONSTRUCT
 
 __all__ = [
     "compile_resident_entries",
@@ -116,6 +116,7 @@ def _list_programs(routines: Iterable[str]) -> tuple[str, ...]:
 def _build_analysis(
     paths: Sequence[Path],
     programs: Sequence[str],
+    outside_code: Sequence[str] = (),
     *,
     shares_trees: bool = False,
 ) -> SourceEffects:
@@ -127,13 +128,17 @@ def _build_analysis(
     it, is asked for by name.
     """
     analysis = SourceEffects(
-        paths, program_roots=tuple(programs), shares_trees=shares_trees
+        paths,
+        program_roots=tuple(programs),
+        shares_trees=shares_trees,
+        outside_code=outside_code,
     )
 
     # The body of a module function holds nests like any subroutine's.
+    # Those of an internal one stay on the host (see
+    # ``resident_calls.is_followable``).
     for name, routine in analysis.numerical_helpers.items():
-        if routine.source_kind == "function" and name not in analysis.routines:
-            analysis.routines[name] = routine
+        analysis.routines.setdefault(name, routine)
 
     # So does the body of a main program that was asked for.
     # Its variables live as long as the run, like a module's; the analysis keeps
@@ -174,8 +179,10 @@ def list_reached_routines(
     (see ``find_reached_selection``). One thread must run what is selected: a
     routine that the threads of a construct elsewhere call is not among them.
     """
-    analysis = _build_analysis(tuple(paths), _list_programs(routines))
-    facts = ExportFacts(analysis, outside_code)
+    analysis = _build_analysis(
+        tuple(paths), _list_programs(routines), outside_code
+    )
+    facts = ExportFacts(analysis)
     return find_reached_selection(facts, _resolve_routines(analysis, routines))
 
 
@@ -216,87 +223,70 @@ def list_threaded_routines(
 
         # The passes read these sources next.
         analysis = _build_analysis(
-            paths, sorted(_read_program_names(paths)), shares_trees=True
+            paths,
+            sorted(_read_program_names(paths)),
+            (*outside_code, "omp_*"),
+            shares_trees=True,
         )
-    return find_threaded_routines(
-        ExportFacts(analysis, (*outside_code, "omp_*"))
-    )
+    return find_threaded_routines(ExportFacts(analysis))
 
 
-def _find_reentering_callees(
-    facts: ExportFacts, calls: Iterable[CopiedCall], stays: Stays
-) -> set[str]:
-    """Find routines reached by an untracked component across a stay opening."""
-    # An Opaque call can reach any routine, but not a main program.
-    opening = stays.entering | stays.staying
-    if not opening:
-        return set()
-
-    can_reenter = any(not _PROGRAM.fullmatch(name) for name in opening)
-
-    # The exit guards the whole statement.
-    # A condition, an Actual argument or a repeated evaluation can open
-    # another stay before the writer.
-    # Do not rely on the order in which functions are evaluated.
-    unsafe: set[str] = set()
-    for call in calls:
-        if "untracked_reaches" not in call or not (
-            can_reenter or call["routine"] in opening
-        ):
-            continue
-
-        reached = call["untracked_reaches"]
-        if OPAQUE in reached:
-            return {
-                name
-                for name in facts.analysis.routines
-                if not _PROGRAM.fullmatch(name)
-            }
-        unsafe.update(reached)
-    return unsafe
-
-
-def _keep_untracked_arrays_on_host(
-    exports: Iterable[Exported],
+def _keep_arrays_of_callbacks_on_host(
+    exports: Sequence[Exported],
     host_routines: Mapping[str, HostRecord],
-    reentering: Collection[str],
+    families: Mapping[str, Sequence[str]],
+    callbacks: Collection[str],
 ) -> None:
     """
-    Reject Entries whose arrays Host access cannot track.
+    Reject Entries over arrays that a thread of C may still use.
 
-    A call handing over an untracked component may open another stay.
-    Keep all nests reached by such a call on the host.
-
-    A routine that the selection calls and that is not selected may reach the
-    fields of an array that one object holds in a way no access names: through a
-    pointer it makes of an address it is handed, or through an object of a type
-    that extends the one its caller knows. Wherever such a routine runs, every
-    value would come back first (see ``HostAudit.collect_reached``). Kept on the
-    host, the field needs nothing there. An entry that the export may still
-    split (``descends``) stays.
+    C may run one of the ``callbacks`` on a thread of its own, where it makes a
+    pointer of the address of an object. Without a proof of which object that
+    is (see ``resident_addresses``), no Nest can tell whether it uses an array
+    that the thread may still change (see ``resident_threads``). Any component
+    counts where it is not all known what a callback does. An entry that the
+    export may still split (``descends``) stays.
     """
+    calls = {
+        name
+        for export in exports
+        for code in (
+            *export.host_statements,
+            *export.rejected,
+            *(entry["host_code"] for entry in export.entries),
+        )
+        for name in code.get("calls", ())
+    }
+    running = [
+        host_routines[name]
+        for name in compute_closure(
+            sorted(calls & host_routines.keys() & set(callbacks)),
+            lambda name: (
+                host_routines[name]["calls"] if name in host_routines else ()
+            ),
+        )
+        if name in host_routines
+    ]
+    unknown = any(record["opaque"] for record in running)
     unnamed = {
-        field for record in host_routines.values() for field in record["inside"]
+        f"{related}%{component}"
+        for record in running
+        for field in record["fields"].get("inside", ())
+        for typename, _, component in [field.rpartition("%")]
+        for related in (typename, *families.get(typename, ()))
     }
     for export in exports:
         kept: list[Any] = []
         for entry in export.entries:
             reached = sorted(
                 {
-                    of
+                    origin.rpartition("::")[2]
                     for resource in entry.get("resources", ())
-                    for of in list_field_names(resource)
-                    if of in unnamed
+                    if (origin := resource.get("field_origin")) is not None
+                    and (unknown or origin in unnamed)
                 }
             )
-            if entry["routine"] in reentering:
-                reason = "a call handing over an untracked component may open another stay"
-            elif reached and not entry.get("descends"):
-                reason = (
-                    "host code that the selection calls reaches fields the entry would keep where "
-                    "no access names them: " + ", ".join(reached)
-                )
-            else:
+            if not reached or entry.get("descends"):
                 kept.append(entry)
                 continue
 
@@ -307,7 +297,9 @@ def _keep_untracked_arrays_on_host(
                         "source": entry["source"],
                         "first_line": entry["first_line"],
                         "last_line": entry["last_line"],
-                        "reason": reason,
+                        "reason": "a callback that C may run on a thread"
+                        " reaches components that the entry would keep, of an"
+                        f" object that is not known: {', '.join(reached)}",
                     },
                     entry.get("alternative_of", ()),
                     entry["host_code"],
@@ -339,9 +331,15 @@ def _resolve_routines(
 
     The routines come in the order of the selection, each once, and all of them
     without ``routines``. Raises ``CompilationError`` for a name that is no
-    accepted routine, and for a pattern that matches no routine at all.
+    accepted routine, and for a pattern that matches no routine at all. An
+    internal function is none of them.
     """
-    available = sorted(analysis.routines.keys() - analysis.refused.keys())
+    available = sorted(
+        name
+        for name, routine in analysis.routines.items()
+        if name not in analysis.refused
+        and routine.source_kind != INTERNAL_FUNCTION
+    )
     if routines is None:
         return available
 
@@ -361,7 +359,7 @@ def _resolve_routines(
                 f"Resident routine {spec} has {analysis.refused[pattern].form},"
                 " which is not accepted"
             )
-        elif pattern in analysis.routines:
+        elif pattern in available:
             matches = [pattern]
         else:
             raise CompilationError("Resident routine is unavailable: " + spec)
@@ -463,9 +461,9 @@ def export_resident_entries(
         # main program, which may open one.
         programs = tuple(sorted({*programs, *_read_program_names(paths)}))
 
-    analysis = _build_analysis(paths, programs)
+    analysis = _build_analysis(paths, programs, outside_code)
     directory.mkdir(parents=True, exist_ok=False)
-    facts = ExportFacts(analysis, outside_code)
+    facts = ExportFacts(analysis)
     requested = _resolve_routines(analysis, routines)
     facts.ending_arrays = collect_ending_arrays(facts)
 
@@ -479,17 +477,10 @@ def export_resident_entries(
     ]
     facts.callbacks = collect_callbacks(facts, selected_routines)
 
+    held = find_held_routines(facts, stays, {*selected_routines, *threaded})
     followed, reaching, launching = find_followed_routines(
-        facts, selected_routines, excluded=threaded
+        facts, selected_routines, excluded=threaded, held=held
     )
-    held, held_reaching = find_held_routines(
-        facts, stays, launching, {*selected_routines, *followed, *threaded}
-    )
-    followed, reaching = (
-        sorted({*followed, *held}),
-        sorted({*reaching, *held_reaching}),
-    )
-    launching = {*launching, *held_reaching}
 
     asking = {*selected_routines, *followed}
     facts.address_proof = get_address_proof(facts).leave_out(asking)
@@ -520,6 +511,7 @@ def export_resident_entries(
         host_routine,
         launching,
         asking,
+        entering=stays.entering,
         called_in_loops=_find_called_in_loops(facts, asking),
     )
     exports = [
@@ -528,27 +520,14 @@ def export_resident_entries(
         else export_selected(setting, routine)
         for routine in requested
     ]
-    exports += [
-        export_followed(setting, routine)
-        for routine in followed
-        if routine not in held
-    ]
-
-    # Of a routine whose statements may run in a stay, only those that may run
-    # while it is open are host code that needs anything.
-    opening = {*stays.entering, *held_reaching}
-    for routine in held:
+    for routine in followed:
         export = export_followed(setting, routine)
-        spans = find_stay_spans(facts, routine, opening)
-        if spans is not None:
+        if routine in held:
             export.host_statements[:] = [
                 item
                 for item in export.host_statements
-                if any(
-                    first <= item["first_line"] <= last for first, last in spans
-                )
+                if held[routine].runs_in_stay(item["first_line"])
             ]
-
         exports.append(export)
 
     def list_temporaries(
@@ -560,7 +539,7 @@ def export_resident_entries(
             item
             for name in selected_routines
             for item in _list_temporaries(
-                analysis, analysis.routines[name], exits.get(name, ())
+                facts, analysis.routines[name], exits.get(name, ())
             )
         ]
 
@@ -586,8 +565,12 @@ def export_resident_entries(
         host_routines,
     )
 
-    _keep_untracked_arrays_on_host(
-        exports, host_routines, _find_reentering_callees(facts, copies, stays)
+    families = list_type_families(facts)
+    _keep_arrays_of_callbacks_on_host(
+        exports,
+        host_routines,
+        families,
+        set[str]().union(*facts.callbacks.values()),
     )
 
     return {
@@ -607,6 +590,7 @@ def export_resident_entries(
         "reaching": reaching,
         "callees": _list_callees_of(facts, asking),
         "copies": copies,
+        "families": families,
         "forwarders": {
             name: {
                 **record,

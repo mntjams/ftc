@@ -1,6 +1,6 @@
 """
 A call that would hand a routine that sees to its arrays a copy hands it the
-array itself, or a copy it manages.
+array itself, or ends the stay on the device first.
 
 A CONTIGUOUS dummy, or one of explicit shape, takes an array that is not
 known to be contiguous through a copy that the caller makes and unpacks
@@ -67,8 +67,7 @@ MAIN = dedent("""\
     """)
 
 # The call as it is written anew: through a CONTIGUOUS pointer where the array
-# is contiguous when it runs, and through a temporary of its own, which the
-# domain knows, otherwise.
+# is contiguous when it runs, and after the end of the stay otherwise.
 TESTED = """    if (is_contiguous(y)) then
       block
         real(kind(y)), pointer, contiguous :: fort_contig1(:, :)
@@ -78,16 +77,9 @@ TESTED = """    if (is_contiguous(y)) then
     else
       block
         use fort_resident_application, only: resident
-        real(kind(y)), allocatable :: fort_copy1(:, :)
-        if (resident%active) call resident%observe(resident%held(y))
-        allocate(fort_copy1, source=y)
-        call scale(fort_copy1)
-        if (resident%active) call resident%observe(resident%held(fort_copy1))
-        if (resident%active) call resident%host_takes(resident%held(y))
-        y = fort_copy1
-        if (resident%active) call resident%release(fort_copy1)
-        deallocate(fort_copy1)
+        if (resident%active) call resident%end_epoch()
       end block
+      call scale(y)
     end if
 """
 
@@ -182,15 +174,23 @@ def packs_array(code):
 def test_copy_and_pointer_numbers_advance_past_separate_highest_suffixes(
     tmp_path,
 ):
-    source = WORK.replace(
-        "    call scale(y)",
-        indent(
-            dedent("""\
+    source = (
+        WORK.replace(
+            "    call scale(y)",
+            indent(
+                dedent("""\
                 integer :: fort_copy1, FORT_COPY3, fort_contig6
                 integer :: old_fort_copy8, fort_contig9_old
-                call scale(y)"""),
-            "    ",
-        ),
+                call scale(y)
+                call scale(2 * y)"""),
+                "    ",
+            ),
+        )
+        .replace("intent(inout) :: x", "intent(in) :: x")
+        .replace("x(i, j) = 2", "shared(i, j) = 2")
+        .replace(
+            "pointer :: shared(:, :) => null()", "allocatable :: shared(:, :)"
+        )
     )
     _, text = prepare_work(tmp_path, "call middle(a)", work=source)
     middle = read_routine_text(text, "middle")
@@ -214,7 +214,7 @@ def test_call_that_hands_array_of_assumed_shape_asks_whether_it_is_contiguous(
                 "callees",
                 "text",
                 "arrays",
-                "temporaries",
+                "leave",
                 "tested",
                 "statements",
             )
@@ -226,7 +226,7 @@ def test_call_that_hands_array_of_assumed_shape_asks_whether_it_is_contiguous(
             "callees": ["work::scale"],
             "text": "CALL scale(y)",
             "arrays": ["y"],
-            "temporaries": True,
+            "leave": "y may not be contiguous",
             "tested": "is_contiguous(y)",
             "statements": 1,
         }
@@ -235,8 +235,7 @@ def test_call_that_hands_array_of_assumed_shape_asks_whether_it_is_contiguous(
     assert "REAL(KIND = 8), INTENT(INOUT), TARGET :: y(- 1 :, - 1 :)" in middle
     assert TESTED in middle
 
-    # Where the test fails, the call brings the array back and hands it to the
-    # host: the finding says so.
+    # Where the test fails, the stay ends: the finding says so.
     assert [
         (
             row["routine"],
@@ -253,7 +252,7 @@ def test_call_that_hands_array_of_assumed_shape_asks_whether_it_is_contiguous(
             "CALL scale(y)",
             ["y"],
             ["work::scale"],
-            "arrays",
+            "leave",
             "is_contiguous(y)",
         )
     ]
@@ -291,7 +290,41 @@ def test_arrays_handed_whole_are_tested_together(tmp_path):
     ]
     pair = read_routine_text(text, "pair")
     assert "call both(fort_contig1, fort_contig2)" in pair
-    assert "call both(fort_copy1, fort_copy2)" in pair
+    assert pair.index("resident%end_epoch()") < pair.index("call both(y, w)")
+
+
+def test_array_and_value_are_replaced_together(tmp_path):
+    more = indent(
+        dedent("""\
+            subroutine weigh(x, w)
+              real(8), contiguous, intent(inout) :: x(:, :)
+              real(8), intent(in) :: w(:)
+              integer :: i
+              do i = 1, size(w)
+                x(i, 1) = w(i) * x(i, 1)
+              end do
+            end subroutine
+            subroutine hand(y, w)
+              real(8), intent(inout) :: y(:, :), w(:)
+              call weigh(y, 2 * w)
+            end subroutine"""),
+        "  ",
+    )
+    result, text = prepare_work(
+        tmp_path,
+        "call hand(a, a(:, 1))",
+        more=more,
+        routines=("work::weigh", "work::hand"),
+    )
+    hand = read_routine_text(text, "hand")
+    assert (
+        hand.index("if (is_contiguous(y)) then")
+        < hand.index("call weigh(fort_contig1, fort_copy1)")
+        < hand.index("resident%release(fort_copy1)")
+        < hand.index("resident%end_epoch()")
+        < hand.index("call weigh(y, 2 * w)")
+    )
+    dump_compiled_tree(result, tmp_path, "work.f90")
 
 
 def declare_middle_argument(declaration):
@@ -327,7 +360,7 @@ def test_target_or_pointer_allows_contiguity_test(tmp_path, declaration):
 
 
 @pytest.mark.parametrize("bound", [None, "4", "size(y,1)"])
-def test_array_without_pointer_or_target_keeps_only_its_temporary(
+def test_stay_ends_before_call_with_array_that_is_no_pointer_or_target(
     tmp_path, bound
 ):
     # A dummy without INTENT gets no TARGET, even when it gives w its size.
@@ -341,13 +374,13 @@ def test_array_without_pointer_or_target_keeps_only_its_temporary(
     untargeted = declare_middle_argument(declaration)
     result, text = prepare_work(tmp_path, "call middle(a)", work=untargeted)
     dump_compiled_tree(result, tmp_path, "work.f90")
-    assert [
-        (row["untested"], row["temporaries"]) for row in result["copies"]
-    ] == [("y is neither a pointer nor a target", True)]
+    assert [row["leave"] for row in result["copies"]] == [
+        "y is neither a pointer nor a target"
+    ]
     middle = read_routine_text(text, "middle")
     assert "is_contiguous" not in middle
     assert "=> y" not in middle
-    assert "call scale(fort_copy1)" in middle
+    assert middle.index("resident%end_epoch()") < middle.index("call scale(y)")
     assert "unless" not in result["audit"][0]
 
 
@@ -401,26 +434,11 @@ def test_condition_of_rewritten_call_keeps_blanks_of_character_constant(
     assert "    if (name == 'a  b') then\n" in read_routine_text(text, "middle")
 
 
-def test_pointer_is_pointed_at_and_its_temporary_follows_dummy(tmp_path):
+def test_pointer_is_tested_inside_condition_of_its_call(tmp_path):
     # A pointer may point at a section with a stride.
-    # Where it does, a callee that only reads gets a temporary it does not give
-    # back, one that only defines it one that takes nothing in, and the
-    # temporary holds on to the pointer's target, which the callee may point the
-    # pointer away from.
     # The call of a one-line IF becomes an IF construct.
     more = indent(
         dedent("""\
-            subroutine reader(x, total)
-              real(8), intent(in) :: x(12, *)
-              real(8), intent(out) :: total
-              integer :: i, j
-              total = 0
-              do j = 1, 6
-                do i = 1, 12
-                  total = total + x(i, j)
-                end do
-              end do
-            end subroutine
             subroutine filler(x)
               real(8), contiguous, intent(out) :: x(:, :)
               integer :: i, j
@@ -432,8 +450,6 @@ def test_pointer_is_pointed_at_and_its_temporary_follows_dummy(tmp_path):
             end subroutine
             subroutine pointed(flag)
               logical, intent(in) :: flag
-              real(8) :: total
-              call reader(shared, total)
               if (flag) call filler(shared)
             end subroutine"""),
         "  ",
@@ -442,39 +458,20 @@ def test_pointer_is_pointed_at_and_its_temporary_follows_dummy(tmp_path):
         tmp_path,
         "shared => a(:, 1:10:2)\n  call pointed(.true.)",
         more=more,
-        routines=("work::reader", "work::filler", "work::pointed"),
+        routines=("work::filler", "work::pointed"),
     )
     assert [(row["text"], row["tested"]) for row in result["copies"]] == [
-        ("CALL reader(shared, total)", "is_contiguous(shared)"),
         ("IF (flag) CALL filler(shared)", "is_contiguous(shared)"),
     ]
-    pointed = read_routine_text(text, "pointed")
-    read = pointed[: pointed.index("if (flag) then")]
+    pointed = read_routine_text(text, "pointed").lower()
     assert (
-        read.index("fort_contig1 => shared")
-        < read.index("call reader(fort_contig1, total)")
-        < read.index("    else\n")
-    )
-    assert (
-        read.index("fort_copy1_target => shared")
-        < read.index("allocate(fort_copy1, source=fort_copy1_target)")
-        < read.index("call reader(fort_copy1, total)")
-        < read.index("call resident%release(fort_copy1)")
-        < read.index("deallocate(fort_copy1)")
-    )
-    assert "= fort_copy1\n" not in read
-    defined = pointed[pointed.index("if (flag) then") :]
-    assert defined.index("if (is_contiguous(shared)) then") < defined.index(
-        "call filler(fort_contig2)"
-    )
-    assert (
-        "call resident%observe(resident%held(fort_copy2_target))" not in defined
-    )
-    assert (
-        defined.index("allocate(fort_copy2, mold=fort_copy2_target)")
-        < defined.index("call filler(fort_copy2)")
-        < defined.index("fort_copy2_target = fort_copy2")
-        < defined.index("""\
+        pointed.index("if (flag) then")
+        < pointed.index("if (is_contiguous(shared)) then")
+        < pointed.index("fort_contig1 => shared")
+        < pointed.index("call filler(fort_contig1)")
+        < pointed.index("call resident%end_epoch()")
+        < pointed.index("call filler(shared)")
+        < pointed.index("""\
       end if
     end if
 """)
@@ -482,26 +479,22 @@ def test_pointer_is_pointed_at_and_its_temporary_follows_dummy(tmp_path):
     dump_compiled_tree(result, tmp_path, "work.f90")
 
 
-def test_section_only_read_by_routine_with_entries_is_copied_and_released(
-    tmp_path,
-):
+def test_stay_ends_before_routine_with_entries_reads_section(tmp_path):
     # The copy of a section stands at an address the domain would keep a
     # registration of after it is freed, and the next copy of another section
     # may stand there again.
-    # One the callee may change makes the stay end before the call already, one
-    # handed to a routine without entries is not bound at all, and a section
+    # One handed to a routine without entries is not bound at all, and a section
     # that is simply contiguous is handed over as it stands.
     # A section asks nothing when the call runs.
     more = indent(
         dedent("""\
-            subroutine reader(x, total)
-              real(8), intent(in) :: x(6, *)
-              real(8), intent(out) :: total
+            subroutine reader(x, z)
+              real(8), intent(in) :: x(6, 6)
+              real(8), contiguous, intent(inout) :: z(:, :)
               integer :: i, j
-              total = 0
               do j = 1, 6
                 do i = 1, 6
-                  total = total + x(i, j)
+                  z(i, j) = x(i, j)
                 end do
               end do
             end subroutine
@@ -509,19 +502,18 @@ def test_section_only_read_by_routine_with_entries_is_copied_and_released(
               real(8), intent(in) :: x(6, *)
               print *, x(1, 1)
             end subroutine
-            subroutine sections(w)
-              real(8), contiguous, intent(inout) :: w(-1:, -1:)
-              real(8) :: total
-              call reader(w(1:11:2, :), total)
+            subroutine sections(w, z)
+              real(8), contiguous, intent(inout) :: w(-1:, -1:), z(:, :)
+              call reader(w(1:11:2, :), z)
               call quiet(w(1:11:2, :))
               call scale(w(1:11:2, :))
-              call reader(w(:, 2:5), total)
+              call reader(w(:, 2:5), z)
             end subroutine"""),
         "  ",
     )
     result, text = prepare_work(
         tmp_path,
-        "call sections(a)",
+        "call sections(a, a)",
         more=more,
         routines=(
             "work::scale",
@@ -531,47 +523,39 @@ def test_section_only_read_by_routine_with_entries_is_copied_and_released(
         ),
     )
     assert [
-        (row["text"], row["arrays"], row.get("temporaries"), row["untested"])
-        for row in result["copies"]
+        (row["text"], row["arrays"], row["leave"]) for row in result["copies"]
     ] == [
         (
-            "CALL reader(w(1 : 11 : 2, :), total)",
+            "CALL reader(w(1 : 11 : 2, :), z)",
             ["w(1 : 11 : 2, :)"],
-            True,
-            "it hands no whole array",
-        )
+            "it hands a section of w",
+        ),
+        (
+            "CALL scale(w(1 : 11 : 2, :))",
+            ["w(1 : 11 : 2, :)"],
+            "it hands a section of w",
+        ),
     ]
     sections = read_routine_text(text, "sections")
-    assert "real(kind(w)), allocatable :: fort_copy1(:, :)" in sections
-    copied = sections[
-        sections.index("allocate(fort_copy1, source=w(1 : 11 : 2, :))") :
-    ]
-    assert copied.index("call reader(fort_copy1, total)") < copied.index(
-        "call resident%release(fort_copy1)"
+    assert sections.index("resident%end_epoch()") < sections.index(
+        "call reader(w(1:11:2, :), z)"
     )
-
-    # The audit sees the array used at the call and brings it back there; the
-    # call does not ask again.
-    assert "resident%held(w(1 : 11 : 2, :))" not in sections
     assert "is_contiguous" not in sections
     assert [
         (row["text"], row["access"])
         for row in result["audit"]
         if row["routine"] == "work::sections"
     ] == [
-        ("CALL reader(w(1 : 11 : 2, :), total)", "arrays"),
+        ("CALL reader(w(1 : 11 : 2, :), z)", "leave"),
         ("CALL quiet(w(1 : 11 : 2, :))", "arrays"),
         ("CALL scale(w(1 : 11 : 2, :))", "leave"),
-        ("CALL reader(w(:, 2 : 5), total)", "arrays"),
     ]
     assert "call quiet(w(1:11:2, :))" in sections
     assert "call scale(w(1:11:2, :))" in sections
-    assert "call reader(w(:, 2:5), total)" in sections
+    assert "call reader(w(:, 2:5), z)" in sections
 
 
-def test_where_no_temporary_can_stand_in_stay_ends_where_test_fails(
-    tmp_path,
-):
+def test_function_is_tested_and_optional_dummy_ends_stay(tmp_path):
     # A function reference is written once with a pointer and once after the end
     # of the stay; an optional dummy may be absent, which no test may ask, and
     # the stay ends before its call as it stands.
@@ -603,21 +587,11 @@ def test_where_no_temporary_can_stand_in_stay_ends_where_test_fails(
         routines=("work::scale", "work::total_of", "work::either"),
     )
     assert [
-        (row["text"], row["leave"], row.get("tested"), row.get("untested"))
+        (row["text"], row["leave"], row.get("tested"))
         for row in result["copies"]
     ] == [
-        (
-            "s = total_of(v)",
-            "a function reference hands them",
-            "is_contiguous(v)",
-            None,
-        ),
-        (
-            "IF (PRESENT(o)) CALL scale(o)",
-            "o may be absent",
-            None,
-            "o may be absent",
-        ),
+        ("s = total_of(v)", "v may not be contiguous", "is_contiguous(v)"),
+        ("IF (PRESENT(o)) CALL scale(o)", "o may be absent", None),
     ]
     either = read_routine_text(text, "either")
     ending = "if (resident%active) call resident%end_epoch()\n"
@@ -671,7 +645,7 @@ VALUE_FORMS = [
     ValueForm("intrinsic", temporary=True),
     ValueForm("keywords", temporary=True),
     ValueForm("explicit shape", temporary=True),
-    ValueForm("no intent", temporary=True, leaves=True),
+    ValueForm("no intent", temporary=True),
     ValueForm("mask", temporary=True),
     #
     # Element fields.
@@ -684,13 +658,13 @@ VALUE_FORMS = [
     ValueForm("function", leaves=True),
     ValueForm("unknown rank", leaves=True),
     ValueForm("changed field", leaves=True),
+    ValueForm("guarded component", leaves=True),
     #
     # Storage that lasts longer than the call.
     ValueForm("whole array"),
     ValueForm("column"),
     ValueForm("slice"),
     ValueForm("pointer function"),
-    ValueForm("guarded component", launches=2),
 ]
 
 
@@ -728,10 +702,12 @@ def test_complex_part_is_handed_over_as_written(tmp_path):
             end subroutine"""),
         "  ",
     )
-    result, _ = prepare_work(
+    result, text = prepare_work(
         tmp_path, "", more=more, routines=("work::scale", "work::halve")
     )
-    assert result["copies"] == []
+    (copied,) = result["copies"]
+    assert copied["leave"] == "z % re may stand in a copy"
+    assert "call scale(z%re)" in read_routine_text(text, "halve")
     dump_compiled_tree(result, tmp_path, "work.f90")
 
 
@@ -766,7 +742,7 @@ def test_epoch_ends_for_value_only_where_entry_runs(tmp_path, writes):
         routines=("work::measure", "work::relate"),
     )
     assert [row["leave"] for row in result["copies"]] == (
-        [] if writes else ["a function reference hands them"]
+        [] if writes else ["a function reference hands 2 * y(:, 1)"]
     )
 
 
@@ -817,7 +793,7 @@ def test_statement_with_two_references_that_hand_copies_is_not_tested(
         more=more,
         routines=("work::total_of", "work::two"),
     )
-    assert [row["untested"] for row in result["copies"]] == reasons
+    assert [row["leave"] for row in result["copies"]] == reasons
     two = read_routine_text(text, "two")
     assert two.count("call resident%end_epoch()") == 1
     assert "is_contiguous" not in two
@@ -863,7 +839,7 @@ def test_host_calls_passing_contiguous_arrays_or_routines_stay_unchanged(
     ] == [("CALL report(y)", ["y"], "arrays")]
 
 
-def test_binding_passes_object_at_named_dummy_and_copies_other_arguments(
+def test_binding_passes_object_at_named_dummy_and_tests_other_arguments(
     tmp_path,
 ):
     for binding, args in (
@@ -897,8 +873,7 @@ def test_binding_passes_object_at_named_dummy_and_copies_other_arguments(
         (copy,) = result["copies"]
         assert copy["arrays"] == ["y"]
         middle = read_routine_text(text, "middle")
-        assert "call b % scale(fort_copy1)" in middle
-        assert "y = fort_copy1" in middle
+        assert "call b % scale(fort_contig1)" in middle
 
 
 @pytest.mark.parametrize(
@@ -941,8 +916,7 @@ def test_receiver_type_selects_descriptor_or_copy(tmp_path):
 
     (copy,), middle = prepare_receiver("unrelated")
     assert copy["callees"] == ["work::scale"]
-    assert "call b % scale(fort_copy1)" in middle
-    assert "y = fort_copy1" in middle
+    assert "call b % scale(fort_contig1)" in middle
 
 
 def test_keyword_excludes_unrelated_writer_from_copy_plan(tmp_path):
@@ -957,8 +931,7 @@ def test_keyword_excludes_unrelated_writer_from_copy_plan(tmp_path):
     (copy,) = result["copies"]
     assert copy["callees"] == ["work::scale"]
     middle = read_routine_text(text, "middle")
-    assert "call one % scale(x=fort_copy1)" in middle
-    assert "y = fort_copy1" in middle
+    assert "call one % scale(x=fort_contig1)" in middle
 
 
 def write_two_bindings(

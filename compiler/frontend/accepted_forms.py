@@ -34,6 +34,8 @@ from compiler.frontend.syntax import (
     get_array_specs,
     get_assignment_target,
     get_item_span,
+    get_module_name,
+    get_parent,
     get_reference_name,
     get_source_line,
     get_specifier,
@@ -121,7 +123,7 @@ ACCEPTED = frozenset(_ACCEPTED_KINDS.split())
 
 # Of OpenMP directives, only clauses are read (see ``_list_ordering_clauses``).
 # A line that only OpenMP compiles, such as ``!$ n = 1``, is no comment here
-# (see ``compiler.resident.editing.replace_openmp_sentinels``).
+# (see ``compiler.source_analysis.editing.replace_openmp_sentinels``).
 # A BLOCK DATA unit only gives variables of COMMON blocks their first values.
 # No accepted routine reads such a variable, so its COMMON is no refusal.
 _UNREAD = frozenset({"Comment", "Directive", "Block_Data"})
@@ -138,6 +140,7 @@ _INCLUDE = "an INCLUDE line"
 _COMMON = "COMMON"
 _ENTRY = "an ENTRY statement"
 _FINAL = "a FINAL binding"
+_LATE_DATA = "DATA after an executable statement"
 _RANK = "assumed rank"
 _STATEMENT_FUNCTION = "a statement function"
 _UNCLEAR_FUNCTION = (
@@ -235,7 +238,7 @@ def find_refusals(tree: Base) -> Refusals:
 
 def _read_refusals(tree: Base) -> Refusals:
     """Read all of a tree once (see ``find_refusals``)."""
-    source: list[Refusal] = []
+    source = list(_list_modules_beside_program(tree))
     routines: dict[int, Refusal] = {}
 
     # Each routine after the one it stands in, or None.
@@ -271,7 +274,7 @@ def _read_refusals(tree: Base) -> Refusals:
             source.extend(
                 Refusal(form, _read_first_line(item))
                 for item in walk(node)
-                if (form := _name_refused_form(item, kind_of(item)))
+                if (form := name_refused_form(item, kind_of(item)))
                 in {_INCLUDE, _SEPARATE}
             )
             continue
@@ -283,7 +286,7 @@ def _read_refusals(tree: Base) -> Refusals:
             if function is not None:
                 add(function, routine)
 
-        form = _name_refused_form(node, kind)
+        form = name_refused_form(node, kind)
         if form is None and kind == "Equivalence_Stmt" and routine is None:
             form = "EQUIVALENCE outside a routine"
         if form is None:
@@ -305,10 +308,32 @@ def _read_refusals(tree: Base) -> Refusals:
     )
 
 
-def _name_refused_form(node: Base, kind: str) -> str | None:
+def _list_modules_beside_program(tree: Base) -> Iterator[Refusal]:
+    """
+    List the modules of a source that holds the main program too.
+
+    The native and the GPU executable each compile that file, so both would
+    write the same module file.
+    """
+    units = list_children(tree)
+    if not any(kind_of(unit) == "Main_Program" for unit in units):
+        return
+
+    for unit in units:
+        if kind_of(unit) == "Module":
+            yield Refusal(
+                f"module {get_module_name(unit)} in the file of the main"
+                " program (give it a file of its own)",
+                _read_first_line(unit),
+            )
+
+
+def name_refused_form(node: Base, kind: str) -> str | None:
     """Name the form that a node is, or None where it is accepted."""
     if kind in REFUSED:
         return REFUSED[kind]
+    if kind == "Data_Stmt" and not _stands_among_declarations(node):
+        return _LATE_DATA
     if _is_module_prefix(node):
         return _SEPARATE
     if kind == "Attr_Spec" and str(node).upper() == _VOLATILE:
@@ -444,6 +469,20 @@ def _shows_array(scope: Base, name: str) -> bool | None:
         if name in shapes:
             declared = False
     return declared
+
+
+def _stands_among_declarations(statement: Base) -> bool:
+    """
+    Tell whether a statement comes before the executable ones of its scope.
+
+    In a BLOCK, fparser puts comments and FORMAT lines between statements into
+    another specification part, with the DATA statements after them.
+    """
+    part = get_parent(statement)
+    return (
+        kind_of(part) == "Specification_Part"
+        and find_part(get_parent(part), "Specification_Part") is part
+    )
 
 
 def _is_module_prefix(node: object) -> bool:

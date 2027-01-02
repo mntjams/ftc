@@ -12,7 +12,7 @@ from fparser.two.utils import walk
 
 from compiler.frontend.resolver import UNKNOWN, Declared
 from compiler.frontend.syntax import parse_fortran
-from compiler.resident.names import (
+from compiler.source_analysis.names import (
     Entity,
     Located,
     Modules,
@@ -22,7 +22,7 @@ from compiler.resident.names import (
     Variable,
     read_scope_name,
 )
-from compiler.resident.routines import Declaration, list_routines
+from compiler.source_analysis.routines import Declaration, list_routines
 from compiler.tests.ir_support import narrow
 from compiler.tests.source_paths import RESIDENT
 
@@ -124,7 +124,7 @@ def test_name_means_what_innermost_scope_that_holds_it_says():
     # weights of counters, which hide the host's arrays of those names.
     assert names.locate("tick") is None
     weights = names.locate("weights")
-    assert weights is not None
+    assert isinstance(weights, Located)
     assert weights.module == "counters"
     assert "target" in weights.declaration.attributes
 
@@ -133,9 +133,9 @@ def test_name_means_what_innermost_scope_that_holds_it_says():
 
     # What no scope nearer holds is the host's, and the routine's own is its.
     scale = names.locate("scale")
-    assert scale is not None
+    assert isinstance(scale, Located)
     assert scale.module is None
-    assert names.locate("x") is not None
+    assert isinstance(names.locate("x"), Located)
 
 
 # Modules that offer a function, a generic one, an array they keep to
@@ -159,7 +159,7 @@ def test_name_that_scope_holds_as_no_variable_hides_hosts():
     # ones named.
     for name in ("level", "scale", "relayed"):
         located = names.locate(name)
-        assert located is not None
+        assert isinstance(located, Located)
         assert located.module is None
         assert "target" in located.declaration.attributes
 
@@ -385,9 +385,9 @@ def test_only_shape_and_storage_statements_change_known_declarations():
     names = _read_names(source, "host::s", [])
     assert narrow(names.find("w"), Declaration).bounds == "k:n"
     for name in ("p", "c", "e"):
-        assert names.locate(name) is None
+        assert names.locate(name) is UNKNOWN
     for name in ("n", "k", "q"):
-        assert names.locate(name) is not None
+        assert isinstance(names.locate(name), Located)
 
 
 STORED = dedent("""\
@@ -433,7 +433,7 @@ def test_variable_that_statement_stores_is_none_of_one_call():
     assert names.find_reach("w") is Reach.NOTHING
 
     # With a TARGET statement besides, nothing is told of v.
-    assert names.locate("v") is None
+    assert names.locate("v") is UNKNOWN
     assert names.find_reach("v") is Reach.ANYTHING
 
 
@@ -504,7 +504,7 @@ def test_block_local_shadows_renamed_module_variable_only_inside_block():
             names.resolver,
             names.chain,
             names.qualified,
-            name_block_after_routine=True,
+            name_construct_after_routine=True,
         )
         == "host::s"
     )
