@@ -1240,3 +1240,35 @@ def test_assignment_keeps_routine_without_source(interface):
         )
         found = find_callees(written, "work::step")
         assert found.outside or found.missing, value
+
+
+def test_associate_name_of_logical_operation_has_kind_of_compiler():
+    # GNU Fortran 11 to 16 give `q` the default kind, not that of `small`.
+    source = dedent("""\
+        module work
+          implicit none
+          interface put
+            module procedure put_small, put_default, put_number
+          end interface
+        contains
+          subroutine put_small(x)
+            logical(1), intent(in) :: x
+          end subroutine
+          subroutine put_default(x)
+            logical, intent(in) :: x
+          end subroutine
+          subroutine put_number(x)
+            integer, intent(in) :: x
+          end subroutine
+          subroutine step(small)
+            logical(1) :: small
+            {statement}
+          end subroutine
+        end module
+        """)
+    direct = source.format(statement="call put(.not. small)")
+    assert list_targets(direct, "work::step") == {"put_small"}
+    named = source.format(
+        statement="associate (q => .not. small)\ncall put(q)\nend associate"
+    )
+    assert list_targets(named, "work::step") == {"put_small", "put_default"}

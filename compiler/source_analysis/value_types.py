@@ -908,7 +908,17 @@ class ValueTypes:
             alias = self.scopes.find_associate_name(str(value).lower(), at)
             if alias is not None:
                 found = self.read_type(alias.selector, alias.construct)
-                return ValueType(found.rank) if alias.is_guarded else found
+                if alias.is_guarded:
+                    return ValueType(found.rank)
+                if (
+                    found.category is Category.LOGICAL
+                    and kind_of(unwrap_parentheses(alias.selector))
+                    in INTRINSIC_OPERATIONS
+                ):
+                    # GNU Fortran gives the name the default kind.
+                    unsure = IntrinsicType("logical", None)
+                    return found._replace(intrinsic=unsure)
+                return found
             return self._find_implicit_type(value, at)
         return self.find_result(value) or self.find_constructed_type(value, at)
 
