@@ -1273,20 +1273,28 @@ def write_assigning_solver(statement):
 @pytest.mark.parametrize(
     ("statement", "exit_needed"),
     [
-        ("d%bcs = increment(1)", True),
-        ("if (d%bcs(1) > 0) d%bcs(:) = increment(1)", True),
+        # Nothing but `add` can assign an object to an array of numbers.
+        ("d%bcs = increment(1)", False),
         ("call add(d%bcs,increment(1))", False),
         ("call relay(d%bcs)", False),
         ("d%bcs = 2", False),
+        # `add` takes `secret` if that is an `increment`.
+        ("d%bcs = secret", True),
+        ("if (d%bcs(1) > 0) d%bcs(:) = secret", True),
     ],
 )
 def test_defined_assignment_can_hand_component_to_writer(
     tmp_path, statement, exit_needed
 ):
+    imports = "use iso_c_binding"
+    if "secret" in statement:
+        imports = f"use unseen, only: secret\n  {imports}"
     prepared, text = prepare_sources(
         tmp_path,
         {
-            "solver.f90": write_assigning_solver(statement),
+            "solver.f90": write_assigning_solver(statement).replace(
+                "use iso_c_binding", imports
+            ),
             "main.f90": RESIDENT / "components/sum.f90",
         },
         ("fft_dp::init", "fft_dp::write_values"),
@@ -1301,7 +1309,7 @@ def test_defined_assignment_can_hand_component_to_writer(
             run.index("resident%publish()")
             < run.index("if(d%bcs(1)>0)then")
             < run.index("resident%end_epoch()")
-            < run.index("d%bcs(:)=increment(1)")
+            < run.index("d%bcs(:)=secret")
             < run.index("endif")
         )
         return

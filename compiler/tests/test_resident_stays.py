@@ -257,12 +257,11 @@ def test_component_arguments_select_specific_routine_for_generic_call(
     text = prepared_texts["planes.f90"]
 
     # The team of generator_step calls set_2d, and advance calls set_3d.
-    # Only set_3d is selected, but it stays on the host: any routine of a name
-    # that threads call may be the one they run.
-    rejected = reached["selection"]["rejected"]
-    assert [item["routine"] for item in rejected] == ["planes::set_3d"]
-    for name in ("set_2d", "set_3d"):
-        assert "!$omp parallel do" in read_routine_text(text, name)
+    # Only set_3d is selected, and no thread can call it.
+    assert reached["selection"]["rejected"] == []
+    assert reached["selection"]["entries"] == 1
+    assert "!$omp parallel do" in read_routine_text(text, "set_2d")
+    assert "resident" in read_routine_text(text, "set_3d")
 
 
 def test_selection_reaches_what_it_calls_where_entries_run_wherever_else_it_is_called(

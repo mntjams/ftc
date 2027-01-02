@@ -2511,7 +2511,8 @@ FUNCS = dedent("""\
     ("uses", "runs"),
     [
         pytest.param("", False, id="intrinsic any"),
-        pytest.param("use funcs", True, id="any of a source"),
+        pytest.param("use funcs", False, id="any of a source"),
+        pytest.param("use unseen, only: any", True, id="any of no source"),
     ],
 )
 @pytest.mark.parametrize("outside_code", [(), ("lib_*",)])
@@ -2519,7 +2520,8 @@ def test_operand_of_intrinsic_function_has_its_result_type(
     uses, runs, outside_code
 ):
     # `any` gives a LOGICAL, so `.and.` is the intrinsic operator, which runs
-    # no routine of `lib`; a function of the sources may give another type.
+    # no routine of `lib`.
+    # One that no source shows may give another type.
     source = dedent("""\
         module app
           use settings
@@ -3096,12 +3098,9 @@ def test_program_keeps_all_locals_but_data_only_keeps_named_variable():
                     """),
             ],
             "user::s",
-            {
-                Variable("counters", "ints"),
-                Variable("counters", "reals"),
-            },
+            {Variable("counters", "ints")},
             (),
-            id="generic_interface_runs_each_specific_routine",
+            id="generic_interface_runs_routine_that_fits",
         ),
         pytest.param(
             [
@@ -3121,16 +3120,13 @@ def test_program_keeps_all_locals_but_data_only_keeps_named_variable():
                       end subroutine
                       subroutine s()
                         call pick(.true.)
+                        call pick(1)
                       end subroutine
                     end module
                     """),
             ],
             "more::s",
-            {
-                Variable("counters", "ints"),
-                Variable("counters", "reals"),
-                Variable("more", "logicals"),
-            },
+            {Variable("counters", "ints"), Variable("more", "logicals")},
             (),
             id="generic_interface_extended_by_another_module_runs_both",
         ),
@@ -3405,7 +3401,7 @@ def test_program_keeps_all_locals_but_data_only_keeps_named_variable():
                     """),
             ],
             "m::s",
-            {Variable("m", "mode"), Variable("other", "mode")},
+            {Variable("m", "mode")},
             (),
             id="generic_interface_around_use_stays_candidate",
         ),
@@ -3434,7 +3430,7 @@ def test_program_keeps_all_locals_but_data_only_keeps_named_variable():
                     """),
             ],
             "m::s",
-            {Variable("m", "mode"), Variable("other", "mode")},
+            {Variable("m", "mode")},
             (),
             id="generic_interface_around_use_in_block_stays_candidate",
         ),
@@ -3464,7 +3460,7 @@ def test_program_keeps_all_locals_but_data_only_keeps_named_variable():
                     """),
             ],
             "m::host::s",
-            {Variable("m", "mode"), Variable("other", "mode")},
+            {Variable("m", "mode")},
             (),
             id="generic_interface_of_host_around_renamed_one_stays_candidate",
         ),
