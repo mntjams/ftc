@@ -621,16 +621,6 @@ def _list_known_targets(found: Callees) -> list[Target]:
     return [*found.routines, *found.outside, *found.missing]
 
 
-def _select_targets(found: Callees, kept: Iterable[Target]) -> Callees:
-    """Keep only these targets, and the reason why a call may run another."""
-    kept = list(kept)
-    return found._replace(
-        routines=tuple(t for t in kept if isinstance(t, Callee)),
-        outside=tuple(t for t in kept if isinstance(t, OutsideCode)),
-        missing=tuple(t for t in kept if isinstance(t, MissingBody)),
-    )
-
-
 # What each specific name of one generic interface runs: a routine, or the
 # routines of a binding and its overrides.
 # One that ``may_run_none`` stands for another meaning of the name, such as a
@@ -1267,7 +1257,7 @@ def match_calls(call: Call, routines: SourceRoutines) -> Iterator[MatchedCall]:
 
 def _describe_misfit(
     call: Call,
-    target: Callee | OutsideCode | MissingBody,
+    target: Target,
     routines: SourceRoutines,
 ) -> str | None:
     """
@@ -1322,7 +1312,7 @@ def _keep_fitting_targets(call: Call, routines: SourceRoutines) -> Call:
     too: its keywords may be others.
     """
     found = call.callees
-    targets = (*found.routines, *found.outside, *found.missing)
+    targets = _list_known_targets(found)
     misfits = [_describe_misfit(call, target, routines) for target in targets]
     hidden = [
         isinstance(target, Callee) and target.unknown_interface
@@ -1335,7 +1325,7 @@ def _keep_fitting_targets(call: Call, routines: SourceRoutines) -> Call:
     ]
     reasons = [found.unresolved]
     if targets and not fitting:
-        fitting = list(targets)
+        fitting = targets
         reasons.append(misfits[0])
     elif any(hidden) and (
         any(get_keyword(actual) is not None for actual in call.actuals)
