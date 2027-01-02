@@ -241,7 +241,7 @@ while a Routine too many costs a transfer.
 | --- | --- |
 | `call put(x)`, `y = val(x)` | Those of each scope that makes the name generic, the nearest scope first |
 | `call obj%put(x)` | Those of the generic binding in the Receiver's type and the types that it extends |
-| `u + v`, `u .plus. v`, `a = b` | Those of each interface in sight, through `USE`, `ONLY`, `PUBLIC`, `PRIVATE` and renames, and those of the generic bindings of both operands |
+| `u + v`, `u .plus. v`, `a = b` | Those of each interface in sight, after `USE`, `ONLY`, `PRIVATE` and renames, and of both operands' generic bindings |
 
 Each answer of `_takes_call` is yes, no, or None where the sources don't tell.
 

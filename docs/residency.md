@@ -239,10 +239,11 @@ If `column` is selected and the Routine around this loop is not, `column` stays 
   assignment, or a value in a structure constructor. So does every Routine with `BIND(C)` or a refused
   form, unless `outside_code` names the code that threads call. The OpenMP library calls nothing back.
   If such code can get a Dummy argument or a procedure pointer variable, its calls also count as Opaque calls.
-- **Shared names.** A call by a generic name, an operator or assignment counts for every specific routine
-  that it may stand for. A Selected routine can lose its Entries because threads call another Routine of
-  the same generic name. To avoid this, let the threads call that one by its specific name. An assignment
-  or operation that FTC sees to take numbers alone counts for none.
+- **Shared names.** A call by a generic name, an operator or assignment counts for the specific Routines
+  that [may take its arguments](change-analyses.md#which-routine-does-a-generic-reference-run). If FTC can't tell the
+  types of the arguments, a Selected routine can lose its Entries because threads call another Routine of
+  the same generic name. To avoid this, let the threads call that one by its specific name. In a clause, such a
+  name or operator counts for all its Routines.
 - **Opaque calls** include those of a Routine with a refused form. Selected routines that its statements
   call stay on the host as usual. FTC also takes a construct to make an Opaque call if it stands in such a
   Routine, or if a source declares defined input or output or an OpenMP reduction. The same goes for a
