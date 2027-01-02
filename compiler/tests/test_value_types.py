@@ -69,6 +69,8 @@ ROWS = [
     Row("sum(a, 1)", "real 8", 1),
     Row("size(a)", "integer 4", 0),
     Row("size(a, kind=8)", "integer 8", 0),
+    Row("bit_size(1_8)", "integer 8", 0),
+    Row("digits(1_8)", "integer 4", 0),
     Row("maxval(idx) + 1", "integer 4", 0),
     # The sources show these results too.
     Row("half(x)", "real 8", 0),

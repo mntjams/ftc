@@ -242,7 +242,6 @@ _ROUNDINGS = frozenset({"int", "nint", "floor", "ceiling"})
 # Scalar integer functions that can supply DIM irrespective of input rank.
 _INTEGER_INQUIRIES = frozenset(
     {
-        "bit_size",
         "command_argument_count",
         "digits",
         "maxexponent",
@@ -257,7 +256,7 @@ _INTEGER_INQUIRIES = frozenset(
 )
 
 # Scalar functions of the type and kind of their argument.
-_MODEL_INQUIRIES = frozenset({"epsilon", "huge", "tiny"})
+_MODEL_INQUIRIES = frozenset({"bit_size", "epsilon", "huge", "tiny"})
 
 # The MERGE arguments that supply the result type.
 _MERGE_SOURCES = tuple(
@@ -853,6 +852,7 @@ class ValueTypes:
             or name in _LOCATIONS
             or name in _OPERAND_ELEMENTALS
             or name in _INTEGER_INQUIRIES
+            or name in _MODEL_INQUIRIES
             or name in INTRINSICS
         ):
             return Category.NUMERIC
