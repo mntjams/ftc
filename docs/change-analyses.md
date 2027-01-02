@@ -252,7 +252,8 @@ Each answer of `_takes_call` is yes, no, or None where the sources don't tell.
   to differ for every call, and none of a scope further out. This never counts between two interfaces for an operator.
 - **None** — The Routine stays. So it is for a type from a missing module, a name under a type guard, an array for an
   `ELEMENTAL` Routine, an argument that names a Routine, `SEQUENCE` and `BIND(C)` types with two definitions, and a
-  Routine with `NO_ARG_CHECK` or `IGNORE_TKR`.
+  Routine with `NO_ARG_CHECK` or `IGNORE_TKR`. The compiler chooses the kind of an operation on two `LOGICAL` kinds, and
+  GNU Fortran gives the default kind to an associate name of any `LOGICAL` operation, so both kinds stay open.
 
 | If no Routine is left | The reference |
 | --- | --- |
