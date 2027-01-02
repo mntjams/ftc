@@ -566,6 +566,10 @@ class Callees(NamedTuple):
     # Keep these reasons separate until the call supplies its keywords.
     missing: tuple[MissingBody, ...] = ()
 
+    # Whether the reference may run no routine of the sources at all: a
+    # structure constructor, an intrinsic function or an intrinsic operation.
+    may_run_none: bool = False
+
     @property
     def reason(self) -> str | None:
         """Explain why the possible targets are incomplete."""
@@ -599,8 +603,12 @@ def join_callees(found: Iterable[Callees]) -> Callees:
         external_state=any(callees.external_state for callees in found),
         dummies=tuple(dummy for callees in found for dummy in callees.dummies),
         missing=tuple(body for callees in found for body in callees.missing),
+        may_run_none=any(callees.may_run_none for callees in found),
     )
 
+
+# A routine that a module that no source holds may add to a generic interface.
+_UNSEEN_SPECIFIC = Callees(outside=(OutsideCode(),))
 
 # What a call may run.
 Target = Callee | OutsideCode | MissingBody
@@ -623,7 +631,8 @@ def _select_targets(found: Callees, kept: Iterable[Target]) -> Callees:
 
 # What each specific name of one generic interface runs: a routine, or the
 # routines of a binding and its overrides.
-# One without targets runs none, such as a structure constructor.
+# One that ``may_run_none`` stands for another meaning of the name, such as a
+# structure constructor.
 Specifics = tuple[Callees, ...]
 
 
@@ -641,13 +650,13 @@ class _Candidates(NamedTuple):
     nearest_first: bool = False
 
     def join(self) -> Callees:
-        """Join them for a name without arguments."""
+        """Join the routines of a name without arguments."""
         return join_callees(
             [
                 self.fixed,
                 *(found for specifics in self.generics for found in specifics),
             ]
-        )
+        )._replace(may_run_none=False)
 
 
 class SourceRoutines(NamedTuple):
@@ -1645,14 +1654,10 @@ def _list_visible_interfaces(
                 found, lookup.enter_declaring(found), routines, None, ()
             )
         ]
-        if any(
-            code.interface is None
-            for specific in specifics
-            for code in specific.outside
-        ):
+        if any(each is _UNSEEN_SPECIFIC for each in specifics):
             unseen.add(spec)
         yield _VisibleInterface(
-            tuple(each for each in specifics if each.routines or each.missing),
+            tuple(each for each in specifics if each is not _UNSEEN_SPECIFIC),
             certain=True,
         )
 
@@ -1967,13 +1972,16 @@ def _resolve_operation(
     (spec,) = read_generic_specs(f"operator({get_operator(operation)})")
     offered = _list_alternatives(spec, operands, at, values, routines)
     kept, defined = _choose_alternatives(offered, at, values, routines)
-    if kept:
-        return _Operation(_pass_operands(join_callees(kept)), defined)
-    if outside or (
-        kind_of(operation) in INTRINSIC_OPERATIONS
+    may_be_intrinsic = (
+        not defined
+        and kind_of(operation) in INTRINSIC_OPERATIONS
         and _may_be_intrinsic_operation(operation, at, values)
-    ):
-        return _Operation(Callees(), defined=False)
+    )
+    if kept or may_be_intrinsic or outside:
+        found = _pass_operands(join_callees(kept))
+        return _Operation(
+            found._replace(may_run_none=may_be_intrinsic), defined
+        )
 
     every = join_callees(found for each in offered for found in each.specifics)
     reason = (
@@ -2030,6 +2038,7 @@ def find_only_routine(found: Callees | None) -> str | None:
     if (
         found is None
         or found.reason is not None
+        or found.may_run_none
         or found.outside
         or len(found.routines) != 1
     ):
@@ -2259,7 +2268,7 @@ def _resolve_assignment(
             " no source defines"
         )
     return Call(
-        _pass_operands(found),
+        _pass_operands(found)._replace(may_run_none=may_be_intrinsic),
         [] if undecided else operands,
         implicit_binding=True,
         operation=statement,
@@ -2432,7 +2441,7 @@ def list_hidden_calls(
                 routines,
                 outside=redefinitions.outside,
             ).callees
-            if found != Callees():
+            if found._replace(may_run_none=False) != Callees():
                 calls.append(
                     Call(found, [], implicit_binding=True, operation=node)
                 )
@@ -3371,7 +3380,7 @@ def _list_specifics(
         elif not is_operation(found.name):
             yield _resolve_declared(brought, inner, routines, None)
     if origins.outside:
-        yield Callees(outside=(OutsideCode(),))
+        yield _UNSEEN_SPECIFIC
     if is_operation(found.name):
         return
 
@@ -3380,10 +3389,11 @@ def _list_specifics(
     if found.name in INTRINSIC_ROUTINES or (
         not _is_subroutine_call(call) and _is_intrinsic_function(found.name)
     ):
-        yield _resolve_intrinsic(found.name, call)
+        intrinsic = _resolve_intrinsic(found.name, call)
+        yield intrinsic._replace(may_run_none=not intrinsic.routines)
     types = lookup.find_origins(found.name, type_name=True)
     if types is None or not types.is_empty():
-        yield Callees()
+        yield Callees(may_run_none=True)
 
 
 def _list_generic_interfaces(

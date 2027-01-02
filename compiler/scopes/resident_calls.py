@@ -754,14 +754,11 @@ def find_called_routine(
         for site in list_call_sites(facts, routine, call)
         if site.node is call
     ]
-    if (
-        len(found) != 1
-        or found[0].reason is not None
-        or found[0].outside
-        or len(found[0].routines) != 1
-    ):
-        return None
-    return find_routine(facts.analysis, found[0].routines[0].routine)
+    return (
+        find_routine(facts.analysis, find_only_routine(found[0]))
+        if len(found) == 1
+        else None
+    )
 
 
 def list_sites(facts: ExportFacts, name: str) -> Iterable[CallSite]:

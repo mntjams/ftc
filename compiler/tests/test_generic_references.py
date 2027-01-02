@@ -46,9 +46,8 @@ def find_callees(source: str, routine: str) -> Callees:
 
             # Change summaries add what a missing module may define.
             every = list_hidden_calls(node, [node], scopes, model.routines)
-            assert [
-                call.callees for call in every if not call.callees.outside
-            ] == [call.callees for call in hidden]
+            assert every[: len(hidden)] == hidden
+            assert len(every) <= len(hidden) + 1
     return join_callees(found)
 
 
@@ -1165,3 +1164,63 @@ def test_copy_is_made_for_routine_that_runs(tmp_path):
     assert [copy["callees"] for copy in prepared["copies"]] == [
         ["work::add_real"]
     ]
+
+
+def test_reference_may_mean_something_else_than_only_routine():
+    # `abs_base` is the only routine of `abs`, but the intrinsic stays, too.
+    source = NAMED.format(
+        uses="use lib, only: seen", statement="call put(abs(seen))"
+    )
+    assert "put_integer" in list_targets(source, "generics::step")
+    sure = NAMED.format(uses="", statement="call put(abs(b))")
+    assert list_targets(sure, "generics::step") == {"abs_base", "put_single"}
+
+
+@pytest.mark.parametrize(
+    "interface",
+    [
+        pytest.param(
+            dedent("""\
+                subroutine assign_c(l, r) bind(c)
+                  import :: box
+                  type(box), intent(inout) :: l
+                  integer, value :: r
+                end subroutine"""),
+            id="c",
+        ),
+        pytest.param(
+            dedent("""\
+                subroutine assign_f(l, r)
+                  import :: box
+                  type(box), intent(inout) :: l
+                  integer, intent(in) :: r
+                end subroutine"""),
+            id="no body",
+        ),
+        pytest.param("procedure assign_lib", id="outside module"),
+    ],
+)
+def test_assignment_keeps_routine_without_source(interface):
+    source = dedent("""\
+        module work
+          use lib, only: assign_lib, seen
+          implicit none
+          type, bind(c) :: box
+            integer :: n
+          end type
+          interface assignment(=)
+            {interface}
+          end interface
+        contains
+          subroutine step(b)
+            type(box) :: b
+            b = {value}
+          end subroutine
+        end module
+        """)
+    for value in ("1", "seen"):
+        written = source.format(
+            interface=indent(interface, " " * 4).lstrip(), value=value
+        )
+        found = find_callees(written, "work::step")
+        assert found.outside or found.missing, value
