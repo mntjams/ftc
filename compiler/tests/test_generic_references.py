@@ -1173,6 +1173,15 @@ def test_copy_is_made_for_routine_that_runs(tmp_path):
     ]
 
 
+def test_all_that_reference_may_run_give_one_type():
+    # `base(seen, 1)` runs `make_base` or constructs the same type, and an
+    # override returns what the overridden routine does.
+    source = NAMED.format(
+        uses="use lib, only: seen", statement="call put(base(seen, 1))"
+    )
+    assert list_targets(source, "generics::step") == {"put_base", "make_base"}
+
+
 def test_reference_may_mean_something_else_than_only_routine():
     # `abs_base` is the only routine of `abs`, but the intrinsic stays, too.
     source = NAMED.format(

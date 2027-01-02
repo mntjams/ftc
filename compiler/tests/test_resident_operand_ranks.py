@@ -14,15 +14,13 @@ from compiler.source_analysis.callees import make_value_types
 from compiler.source_analysis.change_summaries import read_call_model
 from compiler.source_analysis.value_types import (
     OperandRank,
-    ValueType,
-    ValueTypes,
 )
 
 
 def infer_rank(
-    expression, *, imports="", declarations="", functions="", result_type=None
+    expression, *, imports="", declarations="", functions=""
 ) -> OperandRank:
-    """Infer rank with an optional resolved type for the whole expression."""
+    """Infer the rank of an expression in a routine with these declarations."""
     source = dedent(f"""\
         subroutine step()
           {imports}
@@ -41,10 +39,6 @@ def infer_rank(
 
     scopes = model.scopes["$external::step"]
     values = make_value_types(scopes, model.routines)
-    if result_type is not None:
-        values = ValueTypes(
-            scopes, lambda operand: result_type if operand is value else None
-        )
     return values.infer_rank(value)
 
 
@@ -150,14 +144,11 @@ def test_defined_addition_can_return_scalar_for_vector_operand():
           end function
         end interface""")
 
-    # Without a resolved result type the vector alone cannot prove rank one.
-    assert infer_rank("b + v", declarations=declarations) == OperandRank(
-        0, exact=False
-    )
-    scalar = ValueType(rank=0)
+    # The interface tells the rank of the result, not the vector operand.
+    assert infer_rank("b + v", declarations=declarations) == OperandRank(0)
     assert infer_rank(
-        "b + v", declarations=declarations, result_type=scalar
-    ) == OperandRank(0)
+        "b + x", declarations=declarations, imports="use data, only: x"
+    ) == OperandRank(0, exact=False)
     assert infer_rank("i + v", declarations=declarations) == OperandRank(1)
 
 

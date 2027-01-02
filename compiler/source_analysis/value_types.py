@@ -949,6 +949,12 @@ class ValueTypes:
             or lookup.modules.resolver.is_generic(found)
         ):
             return None
+        return self._read_constructed_type(name, lookup)
+
+    def _read_constructed_type(
+        self, name: str, lookup: VisibleNames
+    ) -> ValueType | None:
+        """Read the type of an object that a type of this name constructs."""
         definition = _find_definition(name, lookup)
         return (
             None
@@ -956,6 +962,24 @@ class ValueTypes:
             else ValueType(
                 0, derived=DerivedUse(name, definition, polymorphic=False)
             )
+        )
+
+    def find_type_without_routine(self, value: Base) -> ValueType | None:
+        """
+        Find the type of a reference by a generic name that runs none of its
+        routines: of a structure constructor, or of an intrinsic function.
+
+        None where the sources do not show it, and for an operation.
+        """
+        kind = kind_of(value)
+        if kind == "Intrinsic_Function_Reference":
+            name = get_reference_name(value)
+            return self._find_intrinsic_type(value, name, value)
+        if kind not in {"Part_Ref", "Structure_Constructor"}:
+            return None
+        name = get_reference_name(value)
+        return self._read_constructed_type(
+            name, self.scopes.names.look_at(value)
         )
 
     def _find_operation_type(self, value: Base, at: Base) -> ValueType | None:
@@ -1497,6 +1521,35 @@ class DummyType(NamedTuple):
 
     # Whether it takes a value of any type: CLASS(*) or TYPE(*).
     takes_any: bool = False
+
+
+def join_types(found: Sequence[ValueType | None]) -> ValueType | None:
+    """
+    Join what a value may be: its type and rank where all are the same, None
+    where they differ or one is not known.
+    """
+    first = found[0] if found else None
+    if first is None:
+        return None
+    return first if all(_is_same(first, each) for each in found) else None
+
+
+def _is_same(first: ValueType, other: ValueType | None) -> bool:
+    """Tell whether two values surely have one type, kind and rank."""
+    if other is None or first.rank is None or first.rank != other.rank:
+        return False
+    if first.derived is not None and other.derived is not None:
+        # Equal definitions of two scopes are two types.
+        return (
+            first.derived.definition is not None
+            and first.derived.definition is other.derived.definition
+            and first.derived.polymorphic == other.derived.polymorphic
+        )
+    return (
+        first.intrinsic is not None
+        and first.intrinsic.kind is not None
+        and first.intrinsic == other.intrinsic
+    )
 
 
 class RoutineTypes(NamedTuple):

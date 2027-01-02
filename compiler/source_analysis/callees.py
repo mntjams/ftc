@@ -143,6 +143,7 @@ from compiler.source_analysis.value_types import (
     ValueTypes,
     combine_matches,
     declares_intrinsic,
+    join_types,
     match_arguments_by_type,
     match_derived,
     match_type,
@@ -2680,7 +2681,7 @@ def make_value_types(scopes: Scopes, routines: SourceRoutines) -> ValueTypes:
     """
 
     def find_result(value: Base) -> ValueType | None:
-        """Find the result of a call that may run one routine alone."""
+        """Find the result of a call, one type for all that may run."""
         if kind_of(value) in INTRINSIC_OPERATIONS | DEFINED_OPERATIONS:
             visible = scopes.names.modules.read_redefinitions_at(
                 scopes.routine, value
@@ -2691,23 +2692,31 @@ def make_value_types(scopes: Scopes, routines: SourceRoutines) -> ValueTypes:
             found = _resolve_operation(value, value, values, routines)
             if visible.outside and not found.defined:
                 return None
-            callees = found.callees
-        elif scopes.may_name_function(value, value):
-            callees = _resolve_call(value, values, routines)
-        else:
+            return read_result(value, found.callees)
+        if not scopes.may_name_function(value, value):
             return None
 
-        routine = find_only_routine(callees)
-        if routine is None:
+        calls = _list_calls(value, values, routines)
+        if len(calls) != 1 or (
+            kind_of(value) == "Data_Ref" and calls[0].binding is None
+        ):
             return None
-        signature = routines.signatures.get(routine)
-        if signature is None or signature.result is None:
+        return read_result(value, calls[0].callees)
+
+    def read_result(value: Base, callees: Callees) -> ValueType | None:
+        """Read the result that each routine of a call declares."""
+        if callees.unresolved is not None:
             return None
-        return (
-            values.apply_elemental(signature.result, _list_given(value))
-            if signature.elemental
-            else signature.result
-        )
+        results: list[ValueType | None] = []
+        for target in _list_known_targets(callees):
+            types = _find_target_types(target, routines)
+            result = None if types is None else types.result
+            if types is not None and result is not None and types.elemental:
+                result = values.apply_elemental(result, _list_given(value))
+            results.append(result)
+        if callees.may_run_none:
+            results.append(values.find_type_without_routine(value))
+        return results[0] if len(results) == 1 else join_types(results)
 
     values = ValueTypes(scopes, find_result)
     return values
