@@ -51,6 +51,8 @@ ROWS = [
     Row("i * 0.5", "real 4", 0),
     Row("-a", "real 8", 2),
     Row("x > 0", "logical 4", 0),
+    # The standard leaves this to GNU Fortran, which takes the larger kind.
+    Row("x > 0 .and. .true._8", "logical 8", 0),
     Row("[1, 2]", "integer 4", 1),
     Row("[real(rp) :: 1, 2]", "real 8", 1),
     Row("[p, p]", "type(point)", 1),
