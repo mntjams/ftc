@@ -1682,7 +1682,9 @@ def _list_bound_alternatives(
     around = values.scopes.names.look_at(at).list_scopes()
     for place, operand in enumerate(operands):
         given = values.read_type(operand, at)
-        if given.intrinsic is not None:
+        if given.intrinsic is not None or (
+            given.derived is not None and given.derived.of_standard
+        ):
             continue
 
         known = _find_object_type(given, routines)
@@ -2311,7 +2313,9 @@ def _list_part_assignments(
     the type of the component binds, at any depth (Fortran 2018, 10.2.1.3). An
     interface for the type of a component doesn't count.
     """
-    if ASSIGNMENT not in routines.generic_types:
+    if ASSIGNMENT not in routines.generic_types or (
+        whole.derived is not None and whole.derived.of_standard
+    ):
         return
 
     first = _find_object_type(whole, routines)
@@ -2360,8 +2364,14 @@ def _list_parts(whole: ObjectType) -> list[ValueType]:
             )
         for declared in each.derived.components.values():
             part = read_type_spec(declared.dtype, declared.rank, each.lookup)
-            if part.intrinsic is None and "pointer" not in declared.attributes:
-                parts.append(part)
+            if (
+                part.intrinsic is not None
+                or part.derived is not None
+                and part.derived.of_standard
+                or "pointer" in declared.attributes
+            ):
+                continue
+            parts.append(part)
     return parts
 
 

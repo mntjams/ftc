@@ -344,6 +344,9 @@ class DerivedUse(NamedTuple):
     # Whether the object may be of an extension: CLASS, not TYPE.
     polymorphic: bool
 
+    # Whether an intrinsic module defines it, such as ``type(c_ptr)``.
+    of_standard: bool = False
+
 
 class ValueType(NamedTuple):
     """
@@ -423,12 +426,19 @@ def read_type_spec(
     name = read_derived_type_name(dtype)
     if name is None or lookup is None:
         return ValueType(rank)
+    definition = _find_definition(name, lookup)
+    origins = (
+        lookup.find_origins(name, type_name=True)
+        if definition is None
+        else None
+    )
     return ValueType(
         rank,
         derived=DerivedUse(
             name,
-            _find_definition(name, lookup),
+            definition,
             normalize(dtype).startswith("class("),
+            of_standard=origins is not None and origins.is_intrinsic(),
         ),
     )
 
@@ -1611,7 +1621,13 @@ def match_derived(
 ) -> bool | None:
     """Match the declared type of an object, or for CLASS one it extends."""
     if given.definition is None or wanted.definition is None:
-        return None
+        # No source defines a type of the standard.
+        known = given.definition or wanted.definition
+        return (
+            False
+            if known is not None and (given.of_standard or wanted.of_standard)
+            else None
+        )
     if given.definition is wanted.definition:
         return True
     if _may_be_same_type(given.definition, wanted.definition):

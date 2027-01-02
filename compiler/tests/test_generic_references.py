@@ -228,6 +228,7 @@ def test_assignment_that_nothing_takes_is_unknown_call():
 # The types of the tests below, with their bindings for assignment.
 BOUND = dedent("""\
     module shapes
+      use, intrinsic :: iso_c_binding, only: c_ptr
       implicit none
       type base
         integer :: n = 0
@@ -279,6 +280,9 @@ BOUND = dedent("""\
       end type
       type, extends(plain) :: deep
         type(other) :: held
+      end type
+      type handle_holder
+        type(c_ptr) :: held
       end type
     contains
       subroutine set_base(l, r)
@@ -392,6 +396,9 @@ def test_bound_assignment_runs_overrides_of_declared_type(
         # No binding takes an array, and a pointer only gets a target.
         ("array_holder", set()),
         ("link", set()),
+        # No source gives a type of the standard an assignment.
+        ("handle_holder", set()),
+        ("c_ptr", set()),
     ],
 )
 def test_intrinsic_assignment_runs_those_of_components(type_name, targets):
