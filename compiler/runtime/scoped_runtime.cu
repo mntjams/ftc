@@ -1,5 +1,7 @@
 /* Shared state implementation: compile once with nvcc, or with
- * -DFORT_SCOPE_CPU_TEST for the isolated coherence reference backend. */
+ * -DFORT_SCOPE_CPU_TEST for the isolated coherence reference backend.
+ * That one declines launches, unless -DFORT_SCOPE_CPU_KERNELS says that the
+ * kernels are host functions, as in the host backend of the tests. */
 #include "scoped_runtime.h"
 #include "scoped_faults.hpp"
 #include "section_copy.hpp"
@@ -363,6 +365,8 @@ struct Backend {
         require(!injected("FORT_SCOPE_TEST_FAIL_ALLOC"), FORT_SCOPE_RESOURCE, "injected device allocation failure");
         b.device = std::malloc(b.bytes);
         require(b.device, FORT_SCOPE_RESOURCE, "device reference allocation failed");
+        // New memory often holds zeros, which would hide that a value never came to the device.
+        std::memset(b.device, 0x7f, b.bytes);
         reference_bytes += b.bytes;
     }
     static void release_device(Context &, Buffer &b) {
@@ -383,11 +387,30 @@ struct Backend {
         check_wait(c);
     }
     static void before_enqueue(Context &) {}
+#ifdef FORT_SCOPE_CPU_KERNELS
+    template<class Prepare>
+    static void launch(Context &c, const LaunchBatch &tasks, Prepare prepare) {
+        // A kernel gets its arguments, grid and block, and is done when it returns.
+        using Kernel = void (*)(void *const *, const uint32_t *, const uint32_t *);
+        prepare();
+        seal_uploads(c);
+        initialize(c);
+        const fort_scope_trace_state_v1 unknown{};
+        for (const auto *task : tasks) {
+            const auto &kernel=task->kernel;
+            reinterpret_cast<Kernel>(const_cast<void *>(kernel.function))(kernel.arguments,kernel.grid,kernel.block);
+            ++c.stats.launches; ++c.stats.direct_kernels; mark_context_pending(c);
+            trace(c,"launch",nullptr,0,task->provenance ? task->provenance.get() : &unknown);
+        }
+        ++c.stats.direct_submissions;
+    }
+#else
     template<class Prepare>
     static void launch(Context &, const LaunchBatch &, Prepare) {
         // Decline before reserving buffers or submitting uploads.
         throw Error(FORT_SCOPE_RESOURCE,"CUDA launches unavailable in the CPU reference backend");
     }
+#endif
     static bool ordered_release(Context &) { return false; }
     static void close(Context &) {}
     static bool dispose_device(Context &c) noexcept {

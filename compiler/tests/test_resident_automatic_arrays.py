@@ -4,6 +4,7 @@ to the next.
 """
 
 import re
+from collections.abc import Sequence
 from itertools import product
 from pathlib import Path
 from textwrap import dedent
@@ -19,6 +20,8 @@ from compiler.resident.storage import keep_automatic_arrays
 from compiler.source_analysis.named_constants import collect_integer_constants
 from compiler.tests.pairwise_support import PairwiseCases
 from compiler.tests.resident_application_support import (
+    check_program,
+    count_events,
     prepare_sources,
     run_before_and_after,
 )
@@ -1361,3 +1364,29 @@ def test_array_used_only_by_internal_routine_loop_is_kept():
     # A name that the internal routine declares for itself is not the host's
     # array.
     assert "REAL(KIND = 8) :: w(n)\n" in text
+
+
+def test_array_is_released_only_where_bounds_change(tmp_path, host_builder):
+    def check_storage(trace: Sequence[str]) -> None:
+        # The field and the array get device storage once, and the array anew
+        # where the size changes from 40 to 24 and from 24 to 32: the old
+        # storage goes first.
+        kinds = [
+            kind
+            for line in trace
+            for kind in ("allocate", "retire")
+            if count_events([line], kind)
+        ]
+        assert kinds == ["allocate"] * 2 + ["retire", "allocate"] * 2
+
+    # Six steps launch two nests for each of three columns.
+    prepared, _ = check_program(
+        tmp_path,
+        host_builder,
+        (STEP,),
+        STEPPING,
+        ("steps::step",),
+        launches=6 * 3 * 2,
+        check_trace=check_storage,
+    )
+    check_one_entry(prepared, "steps::step", "f")

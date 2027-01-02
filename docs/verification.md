@@ -92,6 +92,46 @@ Programs of several tests can share one build through `build_grouped` in
 [resident_application_support.py](../compiler/tests/resident_application_support.py).
 If the group fails to build, each test builds its own program, so only the faulty one fails.
 
+### Entries without a GPU
+
+The [host backend](../GLOSSARY.md#builds) builds a resident program with `g++` and runs its Entries on the host.
+Use it for tests that compare output, launches or transfers with the native program. They also run in CI.
+
+```python
+def test_step_gives_native_results(tmp_path, host_builder):
+    sources = {"m.f90": MODULE}
+    check_program(
+        tmp_path, host_builder, sources, MAIN, ("m::step",), launches=2
+    )
+```
+
+`host_builder` takes the place of `resident_builder` in the other helpers too. See
+[host_backend_support.py](../compiler/tests/host_backend_support.py) and
+[resident_application_support.py](../compiler/tests/resident_application_support.py).
+
+| Keep on the GPU | Why |
+| --- | --- |
+| A few programs for each kind of kernel | `nvcc` refuses code that `g++` accepts |
+| Order of copies, launches and waits | The host backend finishes each at once |
+| Math functions and numerical options | The device has its own |
+| Device memory, sizes of launches, CUDA code of the runtime or an application | The host backend has none of it |
+
+- **Data** — Give arrays values that a fault would change. Zeros or equal values can hide it.
+- **Order of threads** — `check_queue_modes` and `check_program` run the program in reversed and in shuffled order.
+  A failure names the order. Try another with `FORT_TEST_THREAD_ORDER=shuffle:12 python -m pytest ...`.
+  If `forward` passes, iterations depend on each other.
+- **Barriers, shared memory and atomics** — A kernel that uses one fails to build, since its threads run one by one.
+- **Compiled objects** — They are [kept like CUDA objects](#cuda-objects-of-earlier-runs). Programs needn't share a build.
+
+`host_builder.sanitize("thread")` and `host_builder.sanitize("address")` find faults that leave the output unchanged:
+
+| Sanitizer | Finds | CPU time |
+| --- | --- | --- |
+| `thread` | Iterations that depend on each other or share a variable | Builds up to 1.5 times as long, launches of many threads 10 times |
+| `address` | An access outside an array | Builds twice as long, launches of many threads 5 times |
+
+Use `thread` only where no OpenMP threads run, as it takes what GNU's OpenMP library does for a fault.
+
 ## Pairwise tests
 
 Use [PairwiseCases](../compiler/tests/pairwise_support.py) where a wrong decision about
